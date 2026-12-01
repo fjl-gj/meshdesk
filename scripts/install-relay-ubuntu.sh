@@ -2,8 +2,11 @@
 set -euo pipefail
 
 # Antigravity Zero-Knowledge Relay - Ubuntu One-Click Installer
-# One-liner:
-#   curl -fsSL https://raw.githubusercontent.com/fjl-gj/antigravity-remote-app/main/scripts/install-relay-ubuntu.sh | sudo bash -s 19443
+# Usage:
+#   sudo bash install-relay-ubuntu.sh [PORT] [SECRET] [LOCAL_BINARY]
+# Optional env:
+#   FORCE_UPDATE=1  强制覆盖已存在的 /usr/local/bin/agy-relay
+#   GH_PROXY=https://v4.gh-proxy.org/  国内 GitHub 下载加速前缀
 
 PORT="${1:-19443}"
 SECRET="${2:-$(openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
@@ -11,6 +14,8 @@ SOURCE="${3:-}"
 REPO="fjl-gj/antigravity-remote-app"
 INSTALL_BIN="/usr/local/bin/agy-relay"
 SERVICE_FILE="/etc/systemd/system/agy-relay.service"
+FORCE_UPDATE="${FORCE_UPDATE:-0}"
+GH_PROXY="${GH_PROXY:-}"
 
 if [[ $EUID -ne 0 ]]; then
   echo "请使用 sudo 运行：sudo bash $0 $*"
@@ -24,19 +29,27 @@ case "$ARCH" in
   *) echo "暂不支持的架构: $ARCH"; exit 1 ;;
 esac
 
-echo "==> [1/3] 获取 agy-relay (linux/${ARCH})..."
-if [[ -n "$SOURCE" && -f "$SOURCE" ]]; then
-  install -m 0755 "$SOURCE" "$INSTALL_BIN"
-elif [[ -f "./dist/agy-relay-linux-${ARCH}" ]]; then
-  install -m 0755 "./dist/agy-relay-linux-${ARCH}" "$INSTALL_BIN"
-elif [[ -f "./services/relay/main.go" ]] && command -v go >/dev/null 2>&1; then
-  (cd ./services/relay && CGO_ENABLED=0 go build -ldflags="-s -w" -o "$INSTALL_BIN" .)
+echo "==> [1/3] 准备 agy-relay (linux/${ARCH})..."
+if [[ -s "$INSTALL_BIN" && "$FORCE_UPDATE" != "1" && -z "$SOURCE" ]]; then
+  echo "检测到已存在 ${INSTALL_BIN}，跳过下载（如需覆盖请设置 FORCE_UPDATE=1）"
   chmod 0755 "$INSTALL_BIN"
 else
-  URL="https://github.com/${REPO}/releases/latest/download/agy-relay-linux-${ARCH}"
-  echo "从 GitHub Releases 下载: ${URL}"
-  curl -fSL --retry 3 -o "$INSTALL_BIN" "$URL"
-  chmod 0755 "$INSTALL_BIN"
+  systemctl stop agy-relay 2>/dev/null || true
+  if [[ -n "$SOURCE" && -f "$SOURCE" ]]; then
+    install -m 0755 "$SOURCE" "$INSTALL_BIN"
+  elif [[ -f "/tmp/agy-relay-linux-${ARCH}" ]]; then
+    install -m 0755 "/tmp/agy-relay-linux-${ARCH}" "$INSTALL_BIN"
+  elif [[ -f "./dist/agy-relay-linux-${ARCH}" ]]; then
+    install -m 0755 "./dist/agy-relay-linux-${ARCH}" "$INSTALL_BIN"
+  elif [[ -f "./services/relay/main.go" ]] && command -v go >/dev/null 2>&1; then
+    (cd ./services/relay && CGO_ENABLED=0 go build -ldflags="-s -w" -o "$INSTALL_BIN" .)
+    chmod 0755 "$INSTALL_BIN"
+  else
+    URL="${GH_PROXY}https://github.com/${REPO}/releases/latest/download/agy-relay-linux-${ARCH}"
+    echo "从 GitHub Releases 下载: ${URL}"
+    curl -fSL --retry 3 -o "$INSTALL_BIN" "$URL"
+    chmod 0755 "$INSTALL_BIN"
+  fi
 fi
 
 echo "==> [2/3] 写入 systemd 服务 ($SERVICE_FILE)..."
