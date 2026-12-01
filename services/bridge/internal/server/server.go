@@ -1,0 +1,182 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+)
+
+type ctxKey int
+
+const (
+	ctxSharedKey ctxKey = iota
+	ctxDeviceID
+	ctxReqAAD
+)
+
+type Server struct {
+	deviceName  string
+	allowedDirs []string
+	version     string
+	auth        *security.AuthManager
+	replay      *security.ReplayGuard
+	limiter     *security.RateLimiter
+	registry    *provider.Registry
+	store       *store.SessionStore
+	mux         *http.ServeMux
+}
+
+func New(
+	deviceName string,
+	allowedDirs []string,
+	version string,
+	auth *security.AuthManager,
+	reg *provider.Registry,
+	st *store.SessionStore,
+) *Server {
+	s := &Server{
+		deviceName:  deviceName,
+		allowedDirs: allowedDirs,
+		version:     version,
+		auth:        auth,
+		replay:      security.NewReplayGuard(),
+		limiter:     security.NewRateLimiter(),
+		registry:    reg,
+		store:       st,
+		mux:         http.NewServeMux(),
+	}
+	s.routes()
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Agy-Device, X-Agy-Ts, X-Agy-Nonce, X-Agy-Sig")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ip := clientIP(r)
+	if s.limiter.IsBlocked(ip) {
+		writePlainJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed attempts, try later"})
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/pair" {
+		s.handlePair(w, r, ip)
+		return
+	}
+	ctx, err := s.authenticate(r)
+	if err != nil {
+		s.limiter.RecordFailure(ip)
+		writePlainJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.Reset(ip)
+	s.mux.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func (s *Server) authenticate(r *http.Request) (context.Context, error) {
+	devID := strings.TrimSpace(r.Header.Get("X-Agy-Device"))
+	ts := strings.TrimSpace(r.Header.Get("X-Agy-Ts"))
+	nonce := strings.TrimSpace(r.Header.Get("X-Agy-Nonce"))
+	sig := strings.TrimSpace(r.Header.Get("X-Agy-Sig"))
+
+	key, ok := s.auth.SharedKey(devID)
+	if !ok {
+		return nil, fmt.Errorf("device not paired or revoked")
+	}
+	if err := s.replay.Check(ts, nonce); err != nil {
+		return nil, err
+	}
+	sigPayload := fmt.Sprintf("%s\n%s\n%s\n%s", r.Method, r.URL.Path, ts, nonce)
+	if !e2ee.VerifyProof(key, sigPayload, sig) {
+		return nil, fmt.Errorf("invalid request signature")
+	}
+	aad := []byte(fmt.Sprintf("%s|%s|%s|%s", devID, ts, r.Method, r.URL.Path))
+	ctx := context.WithValue(r.Context(), ctxSharedKey, key)
+	ctx = context.WithValue(ctx, ctxDeviceID, devID)
+	ctx = context.WithValue(ctx, ctxReqAAD, aad)
+	return ctx, nil
+}
+
+func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
+	var body struct {
+		DeviceID   string `json:"deviceId"`
+		DeviceName string `json:"deviceName"`
+		ClientPub  string `json:"clientPub"`
+		PairCode   string `json:"pairCode"`
+		Proof      string `json:"proof"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		s.limiter.RecordFailure(ip)
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	dev, err := s.auth.CompletePairing(body.DeviceID, body.DeviceName, body.ClientPub, body.PairCode, body.Proof)
+	if err != nil {
+		s.limiter.RecordFailure(ip)
+		writePlainJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.Reset(ip)
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"paired":     true,
+		"deviceId":   dev.ID,
+		"bridgeName": s.deviceName,
+		"version":    s.version,
+	})
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/providers", s.handleProviders)
+	s.mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
+	s.mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+		"status":         "ok",
+		"e2ee":           true,
+		"deviceName":     s.deviceName,
+		"defaultWorkdir": s.allowedDirs[0],
+		"allowedDirs":    s.allowedDirs,
+		"version":        s.version,
+		"providers":      s.registry.ListInfo(),
+	})
+}
+
+func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+		"providers": s.registry.ListInfo(),
+	})
+}
+
+func clientIP(r *http.Request) string {
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		return strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func writePlainJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

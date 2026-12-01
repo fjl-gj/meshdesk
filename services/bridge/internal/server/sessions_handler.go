@@ -1,0 +1,118 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
+)
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"sessions": s.store.List()})
+}
+
+func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProviderID string `json:"providerId"`
+		Title      string `json:"title"`
+		Workdir    string `json:"workdir"`
+		Model      string `json:"model"`
+	}
+	if err := readEncryptedJSON(r, &body); err != nil {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if _, ok := s.registry.Get(body.ProviderID); !ok {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
+		return
+	}
+	safeDir, err := security.ValidateWorkdir(body.Workdir, s.allowedDirs)
+	if err != nil {
+		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	sess := s.store.Create(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+	writeEncryptedJSON(w, r, http.StatusCreated, map[string]any{"session": sess})
+}
+
+func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.store.Get(r.PathValue("id"))
+	if !ok {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"session": sess})
+}
+
+func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	s.store.Delete(r.PathValue("id"))
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sess, ok := s.store.Get(id)
+	if !ok {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	prov, ok := s.registry.Get(sess.ProviderID)
+	if !ok {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
+		return
+	}
+	if _, err := security.ValidateWorkdir(sess.Workdir, s.allowedDirs); err != nil {
+		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	_ = s.store.AppendMessage(id, "user", prompt, "")
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	key, aad := reqCrypto(r)
+	flusher, _ := w.(http.Flusher)
+	sendSSE := func(evt provider.StreamEvent) {
+		plain, _ := json.Marshal(evt)
+		env, err := e2ee.Encrypt(key, plain, aad)
+		if err != nil {
+			return
+		}
+		raw, _ := json.Marshal(env)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	res, err := prov.RunTurn(r.Context(), provider.TurnRequest{
+		Prompt:          prompt,
+		Workdir:         sess.Workdir,
+		RemoteSessionID: sess.RemoteSessionID,
+		Model:           sess.Model,
+	}, sendSSE)
+
+	if err != nil {
+		sendSSE(provider.StreamEvent{Type: "error", Text: err.Error()})
+		return
+	}
+	if res.AssistantText != "" {
+		_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
+	}
+	sendSSE(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
+}

@@ -1,0 +1,167 @@
+package main
+
+import (
+	"bufio"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/relayclient"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/server"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+)
+
+const bridgeVersion = "0.3.0-e2ee"
+
+func main() {
+	hostname, _ := os.Hostname()
+	cwd, _ := os.Getwd()
+
+	port := flag.Int("port", 7890, "HTTP listen port")
+	host := flag.String("host", "0.0.0.0", "HTTP listen host")
+	name := flag.String("name", hostname, "Device display name")
+	publicURL := flag.String("public-url", "", "Public HTTPS tunnel URL (optional)")
+	relayURL := flag.String("relay", "", "Zero-knowledge relay URL (e.g. http://203.0.113.10:19443)")
+	relaySecret := flag.String("relay-secret", os.Getenv("AGY_RELAY_SECRET"), "Relay registration secret")
+	nodeID := flag.String("node", strings.ToLower(hostname), "Node ID on relay server")
+	allowDirs := flag.String("allow-dir", cwd, "Comma-separated allowed workspace directories")
+	listDevs := flag.Bool("list-devices", false, "List paired devices and exit")
+	revokeID := flag.String("revoke", "", "Revoke a paired device ID and exit")
+	flag.Parse()
+
+	home, _ := os.UserHomeDir()
+	dataDir := filepath.Join(home, ".antigravity-bridge")
+
+	auth, err := security.NewAuthManager(dataDir)
+	if err != nil {
+		log.Fatalf("init auth failed: %v", err)
+	}
+	if *listDevs {
+		for _, d := range auth.ListDevices() {
+			fmt.Printf("%s\t%s\tpaired=%s\n", d.ID, d.Name, d.PairedAt.Format(time.RFC3339))
+		}
+		return
+	}
+	if *revokeID != "" {
+		if auth.Revoke(*revokeID) {
+			fmt.Printf("已吊销设备授权: %s\n", *revokeID)
+		} else {
+			fmt.Printf("未找到设备: %s\n", *revokeID)
+		}
+		return
+	}
+
+	allowed := parseAllowedDirs(*allowDirs, cwd)
+	st, err := store.NewSessionStore(filepath.Join(dataDir, "sessions.json"))
+	if err != nil {
+		log.Fatalf("init store failed: %v", err)
+	}
+	reg := provider.NewRegistry(
+		provider.NewAntigravityProvider(),
+		provider.NewCodexProvider(),
+		provider.NewClaudeProvider(),
+	)
+
+	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
+	addr := fmt.Sprintf("%s:%d", *host, *port)
+
+	effectivePub := strings.TrimSpace(*publicURL)
+	if effectivePub == "" && strings.TrimSpace(*relayURL) != "" {
+		effectivePub = strings.TrimRight(strings.TrimSpace(*relayURL), "/") + "/r/" + strings.TrimSpace(*nodeID)
+	}
+	if strings.TrimSpace(*relayURL) != "" {
+		go relayclient.RunForever(*relayURL, *relaySecret, strings.TrimSpace(*nodeID), srv)
+	}
+
+	printBanner(addr, *name, allowed, reg.ListInfo())
+	printPairURI(auth, effectivePub, *port, *name)
+
+	go func() {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			printPairURI(auth, effectivePub, *port, *name)
+		}
+	}()
+
+	log.Fatal(http.ListenAndServe(addr, srv))
+}
+
+func printBanner(addr, name string, allowed []string, provs []provider.ProviderInfo) {
+	fmt.Println("==============================================")
+	fmt.Printf("  Antigravity E2EE Bridge v%s\n", bridgeVersion)
+	fmt.Println("==============================================")
+	fmt.Printf("  Listen    : http://%s\n", addr)
+	fmt.Printf("  Device    : %s\n", name)
+	fmt.Printf("  Whitelist : %s\n", strings.Join(allowed, ", "))
+	fmt.Println("  Providers :")
+	for _, info := range provs {
+		mark := "[OFF]"
+		if info.Available {
+			mark = "[OK ]"
+		}
+		fmt.Printf("    %s %-16s %s\n", mark, info.Name, info.Version)
+	}
+	fmt.Println("----------------------------------------------")
+}
+
+func printPairURI(auth *security.AuthManager, publicURL string, port int, name string) {
+	code, exp := auth.IssuePairCode(2 * time.Minute)
+	q := url.Values{}
+	q.Set("code", code)
+	q.Set("pub", auth.PublicKeyB64())
+	q.Set("name", name)
+
+	var uri string
+	if strings.TrimSpace(publicURL) != "" {
+		if u, err := url.Parse(strings.TrimSpace(publicURL)); err == nil && u.Host != "" {
+			if u.Scheme == "https" {
+				q.Set("tls", "1")
+			} else {
+				q.Set("tls", "0")
+			}
+			cleanPath := strings.TrimRight(u.Path, "/")
+			uri = fmt.Sprintf("agy-pair://%s%s?%s", u.Host, cleanPath, q.Encode())
+		}
+	}
+	if uri == "" {
+		q.Set("tls", "0")
+		uri = fmt.Sprintf("agy-pair://%s:%d?%s", detectLanIP(), port, q.Encode())
+	}
+	fmt.Printf("  [一次性配对链接 - 有效期至 %s - 按回车可刷新]\n  %s\n", exp.Format("15:04:05"), uri)
+	fmt.Println("==============================================")
+}
+
+func parseAllowedDirs(raw, fallback string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			if abs, err := filepath.Abs(p); err == nil {
+				out = append(out, abs)
+			}
+		}
+	}
+	if len(out) == 0 {
+		abs, _ := filepath.Abs(fallback)
+		out = append(out, abs)
+	}
+	return out
+}
+
+func detectLanIP() string {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
+			return ipnet.IP.String()
+		}
+	}
+	return "127.0.0.1"
+}

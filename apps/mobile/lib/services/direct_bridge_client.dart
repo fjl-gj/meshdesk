@@ -1,0 +1,252 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/bridge_models.dart';
+import '../models/remote_device.dart';
+import 'e2ee_http.dart';
+import 'e2ee_service.dart';
+
+class PairOutcome {
+  const PairOutcome({required this.clientDeviceId, required this.sharedKey});
+  final String clientDeviceId;
+  final String sharedKey;
+}
+
+class BridgeHealthResult {
+  const BridgeHealthResult({
+    required this.reachable,
+    required this.message,
+    this.e2eeVerified = false,
+    this.latencyMs,
+    this.remoteDeviceName,
+    this.defaultWorkdir,
+    this.version,
+    this.providers = const [],
+  });
+
+  final bool reachable;
+  final String message;
+  final bool e2eeVerified;
+  final int? latencyMs;
+  final String? remoteDeviceName;
+  final String? defaultWorkdir;
+  final String? version;
+  final List<AgentProviderInfo> providers;
+}
+
+class DirectBridgeClient {
+  DirectBridgeClient(this.device);
+  final RemoteDevice device;
+
+  String get _base => device.endpoint.endsWith('/')
+      ? device.endpoint.substring(0, device.endpoint.length - 1)
+      : device.endpoint;
+
+  static Future<PairOutcome> pairDevice({
+    required String endpoint,
+    required String bridgePub,
+    required String pairCode,
+    String deviceName = 'Android Phone',
+  }) async {
+    final base = endpoint.endsWith('/')
+        ? endpoint.substring(0, endpoint.length - 1)
+        : endpoint;
+    final devId = 'mob_${E2eeService.randomHex(8)}';
+    final mat = await E2eeService.preparePairing(
+      bridgePubB64: bridgePub,
+      pairCode: pairCode,
+      deviceId: devId,
+    );
+    final resp = await http
+        .post(
+          Uri.parse('$base/api/v1/pair'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'deviceId': devId,
+            'deviceName': deviceName,
+            'clientPub': mat.clientPubB64,
+            'pairCode': pairCode,
+            'proof': mat.proofB64,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) {
+      String msg = '配对失败 (HTTP ${resp.statusCode})';
+      try {
+        final j = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (j['error'] is String) msg = j['error'] as String;
+      } catch (_) {}
+      throw Exception(msg);
+    }
+    return PairOutcome(clientDeviceId: devId, sharedKey: mat.sharedKeyB64);
+  }
+
+  Future<SignedContext> _sign(String method, String path, {bool body = false, bool sse = false}) {
+    if (!device.hasE2ee) {
+      throw Exception('该主机未完成 E2EE 安全配对，请重新扫描电脑端 agy-pair:// 配对码');
+    }
+    return E2eeHttp.sign(
+      deviceId: device.clientDeviceId!,
+      sharedKey: device.sharedKey!,
+      method: method,
+      path: path,
+      jsonBody: body,
+      sse: sse,
+    );
+  }
+
+  Future<BridgeHealthResult> checkHealth() async {
+    if (!device.hasE2ee) {
+      return const BridgeHealthResult(
+        reachable: false,
+        message: '未完成 E2EE 配对，请在电脑启动新版 agy-bridge.exe 后重新扫码配对',
+      );
+    }
+    final sw = Stopwatch()..start();
+    try {
+      final ctx = await _sign('GET', '/health');
+      final resp = await http
+          .get(Uri.parse('$_base/health'), headers: ctx.headers)
+          .timeout(const Duration(seconds: 6));
+      sw.stop();
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final data = await E2eeHttp.decodeResponse(
+          resp: resp,
+          sharedKey: device.sharedKey!,
+          aad: ctx.aad,
+        );
+        final rawProvs = (data['providers'] as List<dynamic>?) ?? const [];
+        return BridgeHealthResult(
+          reachable: true,
+          e2eeVerified: (data['e2ee'] as bool?) ?? true,
+          message: 'E2EE 加密通道已验证',
+          latencyMs: sw.elapsedMilliseconds,
+          remoteDeviceName: data['deviceName'] as String?,
+          defaultWorkdir: data['defaultWorkdir'] as String?,
+          version: data['version'] as String?,
+          providers: rawProvs
+              .whereType<Map<String, dynamic>>()
+              .map(AgentProviderInfo.fromJson)
+              .toList(),
+        );
+      }
+      return BridgeHealthResult(
+        reachable: false,
+        message: '鉴权失败或设备已吊销 (HTTP ${resp.statusCode})',
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    } catch (e) {
+      sw.stop();
+      return const BridgeHealthResult(
+        reachable: false,
+        message: '无法连接 E2EE Bridge，请确认服务和网络通道在线',
+      );
+    }
+  }
+
+  Future<List<AgentSession>> listSessions() async {
+    final ctx = await _sign('GET', '/api/v1/sessions');
+    final resp = await http
+        .get(Uri.parse('$_base/api/v1/sessions'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    final raw = (data['sessions'] as List<dynamic>?) ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList();
+  }
+
+  Future<AgentSession> createSession({
+    required String providerId,
+    required String title,
+    String workdir = '',
+  }) async {
+    const path = '/api/v1/sessions';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {'providerId': providerId, 'title': title, 'workdir': workdir},
+      aad: ctx.aad,
+    );
+    final resp = await http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 8));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 201) {
+      throw Exception(data['error'] ?? '创建会话失败 (HTTP ${resp.statusCode})');
+    }
+    return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
+  }
+
+  Future<AgentSession> getSession(String id) async {
+    final path = '/api/v1/sessions/$id';
+    final ctx = await _sign('GET', path);
+    final resp = await http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteSession(String id) async {
+    final path = '/api/v1/sessions/$id';
+    final ctx = await _sign('DELETE', path);
+    await http
+        .delete(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+  }
+
+  Stream<BridgeStreamEvent> streamPrompt(String sessionId, String prompt) async* {
+    final client = http.Client();
+    try {
+      final path = '/api/v1/sessions/$sessionId/messages';
+      final ctx = await _sign('POST', path, body: true, sse: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: {'prompt': prompt},
+        aad: ctx.aad,
+      );
+      final req = http.Request('POST', Uri.parse('$_base$path'));
+      req.headers.addAll(ctx.headers);
+      req.body = jsonEncode(env);
+
+      final streamed = await client.send(req);
+      if (streamed.statusCode != 200) {
+        yield BridgeStreamEvent(type: 'error', text: '请求被拒绝 (HTTP ${streamed.statusCode})');
+        return;
+      }
+
+      await for (final line
+          in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        try {
+          final outer = jsonDecode(payload) as Map<String, dynamic>;
+          final plain = await E2eeService.decryptJson(
+            sharedKeyB64: device.sharedKey!,
+            envelope: outer,
+            aad: ctx.aad,
+          );
+          yield BridgeStreamEvent.fromJson(plain);
+        } catch (_) {}
+      }
+    } catch (e) {
+      yield BridgeStreamEvent(type: 'error', text: 'E2EE 通道中断：$e');
+    } finally {
+      client.close();
+    }
+  }
+}

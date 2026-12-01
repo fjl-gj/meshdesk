@@ -1,0 +1,42 @@
+package provider
+
+import "context"
+
+// ProviderInfo describes an installed or available local AI coding agent.
+type ProviderInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Available   bool   `json:"available"`
+	BinaryPath  string `json:"binaryPath,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Description string `json:"description"`
+}
+
+// StreamEvent is emitted over SSE while an agent executes a turn.
+type StreamEvent struct {
+	Type            string `json:"type"` // status | delta | tool | session | done | error
+	Text            string `json:"text,omitempty"`
+	ToolName        string `json:"toolName,omitempty"`
+	RemoteSessionID string `json:"remoteSessionId,omitempty"`
+}
+
+// TurnRequest holds the parameters for one user prompt turn.
+type TurnRequest struct {
+	Prompt          string
+	Workdir         string
+	RemoteSessionID string
+	Model           string
+}
+
+// TurnResult summarizes the completed turn.
+type TurnResult struct {
+	AssistantText   string
+	RemoteSessionID string
+}
+
+// AgentProvider is the unified plugin interface for local coding agents.
+type AgentProvider interface {
+	ID() string
+	Info() ProviderInfo
+	RunTurn(ctx context.Context, req TurnRequest, emit func(StreamEvent)) (TurnResult, error)
+}

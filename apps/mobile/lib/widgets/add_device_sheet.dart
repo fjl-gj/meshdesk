@@ -1,0 +1,229 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import '../app_theme.dart';
+import '../models/remote_device.dart';
+import '../services/direct_bridge_client.dart';
+import '../services/link_parser.dart';
+import 'gradient_button.dart';
+
+class AddDeviceResult {
+  const AddDeviceResult({
+    required this.parsed,
+    required this.name,
+    this.note,
+    this.clientDeviceId,
+    this.sharedKey,
+  });
+
+  final ParsedLink parsed;
+  final String name;
+  final String? note;
+  final String? clientDeviceId;
+  final String? sharedKey;
+}
+
+class AddDeviceSheet extends StatefulWidget {
+  const AddDeviceSheet({super.key, this.initialRaw});
+  final String? initialRaw;
+
+  @override
+  State<AddDeviceSheet> createState() => _AddDeviceSheetState();
+}
+
+class _AddDeviceSheetState extends State<AddDeviceSheet> {
+  final _linkCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  ParsedLink? _parsed;
+  String? _error;
+  bool _pairing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialRaw != null) {
+      _linkCtrl.text = widget.initialRaw!;
+      _onLinkChanged(widget.initialRaw!);
+    }
+  }
+
+  @override
+  void dispose() {
+    _linkCtrl.dispose();
+    _nameCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onLinkChanged(String value) {
+    final parsed = LinkParser.parse(value);
+    setState(() {
+      _parsed = parsed;
+      _error = value.trim().isNotEmpty && parsed == null
+          ? '无法识别，请输入 agy-pair:// 一次性安全配对链接或官方链接'
+          : null;
+      if (parsed != null && _nameCtrl.text.trim().isEmpty) {
+        _nameCtrl.text = parsed.suggestedName;
+      }
+    });
+  }
+
+  Future<void> _pasteClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) return;
+    _linkCtrl.text = text;
+    _onLinkChanged(text);
+  }
+
+  Future<void> _submit() async {
+    final parsed = _parsed;
+    if (parsed == null || _pairing) return;
+    final name = _nameCtrl.text.trim().isEmpty
+        ? parsed.suggestedName
+        : _nameCtrl.text.trim();
+    final note = _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim();
+
+    if (!parsed.needsE2eePairing) {
+      Navigator.of(context).pop(
+        AddDeviceResult(parsed: parsed, name: name, note: note),
+      );
+      return;
+    }
+
+    setState(() {
+      _pairing = true;
+      _error = null;
+    });
+    try {
+      final outcome = await DirectBridgeClient.pairDevice(
+        endpoint: parsed.endpoint,
+        bridgePub: parsed.bridgePub!,
+        pairCode: parsed.pairCode!,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        AddDeviceResult(
+          parsed: parsed,
+          name: name,
+          note: note,
+          clientDeviceId: outcome.clientDeviceId,
+          sharedKey: outcome.sharedKey,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pairing = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final bottom = MediaQuery.of(context).viewInsets.bottom;
+    final isE2ee = _parsed?.needsE2eePairing == true;
+    final accent = _parsed?.mode == ConnectionMode.directBridge
+        ? p.directAccent
+        : p.brandStart;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottom + 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                '添加远程主机',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: p.brandStart),
+                onPressed: _pairing ? null : _pasteClipboard,
+                icon: const Icon(Icons.content_paste_rounded, size: 17),
+                label: const Text('从剪贴板粘贴'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _linkCtrl,
+            onChanged: _onLinkChanged,
+            decoration: InputDecoration(
+              labelText: 'E2EE 配对链接 / 官方链接',
+              hintText: 'agy-pair://... 或 https://antigravity.google.com/r/...',
+              errorText: _error,
+            ),
+          ),
+          if (_parsed != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: accent.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    isE2ee ? Icons.lock_rounded : Icons.verified_rounded,
+                    size: 16,
+                    color: accent,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isE2ee
+                          ? 'E2EE 一次性安全配对（X25519 + AES-256-GCM）'
+                          : '已识别为「${_parsed!.mode.label}」模式',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(labelText: '主机名称'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _noteCtrl,
+            decoration: const InputDecoration(labelText: '备注（可选）'),
+          ),
+          const SizedBox(height: 18),
+          GradientActionButton(
+            label: _pairing
+                ? '正在执行 E2EE 密钥协商...'
+                : isE2ee
+                    ? '安全配对并保存'
+                    : '保存并接入主机',
+            icon: isE2ee ? Icons.lock_open_rounded : Icons.check_rounded,
+            height: 50,
+            onTap: (_parsed == null || _pairing) ? null : _submit,
+          ),
+        ],
+      ),
+    );
+  }
+}

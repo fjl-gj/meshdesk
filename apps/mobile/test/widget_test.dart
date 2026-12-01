@@ -1,0 +1,74 @@
+import 'package:antigravity_remote/main.dart';
+import 'package:antigravity_remote/models/remote_device.dart';
+import 'package:antigravity_remote/services/device_repository.dart';
+import 'package:antigravity_remote/services/link_parser.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('LinkParser', () {
+    test('parses official Antigravity remote link with conversation', () {
+      final parsed = LinkParser.parse(
+        'https://antigravity.google.com/r/inst12345678?p=c%2Fconv999',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.officialTunnel);
+      expect(parsed.instanceId, 'inst12345678');
+      expect(parsed.conversationId, 'conv999');
+    });
+
+    test('unwraps Google AccountChooser official QR link', () {
+      final parsed = LinkParser.parse(
+        'https://accounts.google.com/AccountChooser?Email=demo%40gmail.com&continue=https%3A%2F%2Fantigravity.google.com%2Fr%2F293c6df4-v2',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.officialTunnel);
+      expect(parsed.instanceId, '293c6df4-v2');
+    });
+
+    test('parses agy-direct URI with tls and token', () {
+      final parsed = LinkParser.parse(
+        'agy-direct://100.64.0.12:7890?token=abc&name=chrisfang-lunar-sky&tls=1',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.directBridge);
+      expect(parsed.endpoint, 'https://100.64.0.12:7890');
+      expect(parsed.token, 'abc');
+      expect(parsed.suggestedName, 'chrisfang-lunar-sky');
+    });
+
+    test('parses plain LAN http endpoint as directBridge', () {
+      final parsed = LinkParser.parse('http://192.168.1.25:7890/');
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.directBridge);
+      expect(parsed.endpoint, 'http://192.168.1.25:7890');
+    });
+
+    test('parses agy-pair E2EE pairing URI with relay path', () {
+      final parsed = LinkParser.parse(
+        'agy-pair://203.0.113.10:19443/r/workbox?code=abc12345&pub=AAAA&name=workbox&tls=0',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.needsE2eePairing, isTrue);
+      expect(parsed.endpoint, 'http://203.0.113.10:19443/r/workbox');
+      expect(parsed.pairCode, 'abc12345');
+      expect(parsed.bridgePub, 'AAAA');
+    });
+
+    test('rejects invalid input', () {
+      expect(LinkParser.parse('not-a-link'), isNull);
+    });
+  });
+
+  testWidgets('renders empty state on launch', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = DeviceRepository();
+    await repo.load();
+
+    await tester.pumpWidget(AntigravityRemoteApp(repo: repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Antigravity Remote'), findsOneWidget);
+    expect(find.text('扫码添加主机'), findsOneWidget);
+  });
+}

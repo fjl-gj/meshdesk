@@ -1,0 +1,135 @@
+import 'package:material_ui/material_ui.dart';
+
+class AppPalette extends ThemeExtension<AppPalette> {
+  const AppPalette({
+    required this.bg,
+    required this.surface,
+    required this.surfaceElevated,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.brandStart,
+    required this.brandEnd,
+    required this.directAccent,
+    required this.onlineGreen,
+    required this.danger,
+  });
+
+  final Color bg;
+  final Color surface;
+  final Color surfaceElevated;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color brandStart;
+  final Color brandEnd;
+  final Color directAccent;
+  final Color onlineGreen;
+  final Color danger;
+
+  static const dark = AppPalette(
+    bg: Color(0xFF070B14),
+    surface: Color(0xFF101726),
+    surfaceElevated: Color(0xFF162033),
+    border: Color(0xFF22304A),
+    textPrimary: Color(0xFFF8FAFC),
+    textSecondary: Color(0xFF94A3B8),
+    brandStart: Color(0xFF3B82F6),
+    brandEnd: Color(0xFF06B6D4),
+    directAccent: Color(0xFF10B981),
+    onlineGreen: Color(0xFF22C55E),
+    danger: Color(0xFFEF4444),
+  );
+
+  static const light = AppPalette(
+    bg: Color(0xFFF3F6FB),
+    surface: Color(0xFFFFFFFF),
+    surfaceElevated: Color(0xFFF8FAFC),
+    border: Color(0xFFE2E8F0),
+    textPrimary: Color(0xFF0F172A),
+    textSecondary: Color(0xFF64748B),
+    brandStart: Color(0xFF2563EB),
+    brandEnd: Color(0xFF0891B2),
+    directAccent: Color(0xFF0D9488),
+    onlineGreen: Color(0xFF16A34A),
+    danger: Color(0xFFDC2626),
+  );
+
+  LinearGradient get brandGradient => LinearGradient(
+        colors: [brandStart, brandEnd],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      );
+
+  @override
+  AppPalette copyWith() => this;
+
+  @override
+  AppPalette lerp(AppPalette? other, double t) => t < 0.5 ? this : (other ?? this);
+}
+
+extension AppPaletteX on BuildContext {
+  AppPalette get palette =>
+      Theme.of(this).extension<AppPalette>() ?? AppPalette.dark;
+}
+
+class AppTheme {
+  static ThemeData dark() => _build(AppPalette.dark, Brightness.dark);
+  static ThemeData light() => _build(AppPalette.light, Brightness.light);
+
+  static ThemeData _build(AppPalette p, Brightness brightness) {
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: p.brandStart,
+      onPrimary: Colors.white,
+      secondary: p.directAccent,
+      onSecondary: Colors.white,
+      error: p.danger,
+      onError: Colors.white,
+      surface: p.surface,
+      onSurface: p.textPrimary,
+      onSurfaceVariant: p.textSecondary,
+      outline: p.border,
+      outlineVariant: p.border,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: p.bg,
+      extensions: [p],
+      appBarTheme: AppBarTheme(
+        backgroundColor: p.bg,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: p.textPrimary,
+        elevation: 0,
+        titleTextStyle: TextStyle(
+          color: p.textPrimary,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceElevated,
+        labelStyle: TextStyle(color: p.textSecondary, fontSize: 14),
+        hintStyle: TextStyle(color: p.textSecondary.withValues(alpha: 0.65)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: p.brandStart, width: 1.5),
+        ),
+      ),
+    );
+  }
+}
