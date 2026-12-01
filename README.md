@@ -36,12 +36,19 @@
 .\scripts\build-all.ps1
 ```
 
-### 2. Ubuntu 服务器一键部署零知识中继（以端口 `19443` 为例）
-将 `dist/agy-relay-linux-amd64` 与 `scripts/install-relay-ubuntu.sh` 上传到服务器（或服务器直接 clone 本仓库），放行防火墙 TCP `19443` 后运行：
+### 2. Ubuntu 服务器一行命令一键部署零知识中继（以端口 `19443` 为例）
+在云服务器防火墙放行 TCP `19443` 后，直接执行：
 ```bash
-sudo bash scripts/install-relay-ubuntu.sh 19443
+curl -fsSL https://raw.githubusercontent.com/fjl-gj/antigravity-remote-app/main/scripts/install-relay-ubuntu.sh | sudo bash -s 19443
 ```
-脚本会自动生成强随机口令、配置 `systemd` 开机自启，并直接打印电脑端一键启动命令。
+脚本会自动识别 `amd64/arm64` 架构、从 GitHub Releases 拉取二进制（本地执行也支持源码编译）、自动生成强随机口令、配置 `systemd` 开机自启，并打印电脑端一键连接命令。
+
+### GitHub Actions CI & 自动发版
+- 每次推送到 `main` 或发起 PR 会自动运行 Go 单元测试、Flutter 静态分析与测试，并构建产物预览。
+- 推送 `v*` 标签（例如 `git tag v0.3.1 && git push --tags`）会自动编译发布：
+  - **Bridge**：Linux (`amd64`/`arm64`)、macOS (`amd64`/`arm64`)、Windows (`amd64`)
+  - **Relay**：Linux (`amd64`/`arm64`)
+  - **Mobile**：Android (`arm64-v8a` Release APK)
 
 ### 3. Windows 电脑一键启动 Bridge（记住配置，下次直接运行）
 ```powershell

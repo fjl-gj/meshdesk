@@ -2,33 +2,41 @@
 set -euo pipefail
 
 # Antigravity Zero-Knowledge Relay - Ubuntu One-Click Installer
-# Usage:
-#   sudo bash install-relay-ubuntu.sh [PORT] [SECRET] [BINARY_OR_REPO_URL]
-# Example:
-#   sudo bash install-relay-ubuntu.sh 19443
-#   sudo bash install-relay-ubuntu.sh 19443 my-strong-secret ./agy-relay-linux-amd64
+# One-liner:
+#   curl -fsSL https://raw.githubusercontent.com/fjl-gj/antigravity-remote-app/main/scripts/install-relay-ubuntu.sh | sudo bash -s 19443
 
 PORT="${1:-19443}"
 SECRET="${2:-$(openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
-SOURCE="${3:-./dist/agy-relay-linux-amd64}"
+SOURCE="${3:-}"
+REPO="fjl-gj/antigravity-remote-app"
 INSTALL_BIN="/usr/local/bin/agy-relay"
 SERVICE_FILE="/etc/systemd/system/agy-relay.service"
 
 if [[ $EUID -ne 0 ]]; then
-  echo "请使用 sudo 运行此脚本：sudo bash $0 $*"
+  echo "请使用 sudo 运行：sudo bash $0 $*"
   exit 1
 fi
 
-echo "==> [1/3] 准备 agy-relay 二进制文件..."
-if [[ -f "$SOURCE" ]]; then
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) echo "暂不支持的架构: $ARCH"; exit 1 ;;
+esac
+
+echo "==> [1/3] 获取 agy-relay (linux/${ARCH})..."
+if [[ -n "$SOURCE" && -f "$SOURCE" ]]; then
   install -m 0755 "$SOURCE" "$INSTALL_BIN"
-elif [[ -f "./services/relay/main.go" ]]; then
-  command -v go >/dev/null 2>&1 || { echo "未检测到 go，请先安装 golang 或直接传入预编译二进制路径"; exit 1; }
+elif [[ -f "./dist/agy-relay-linux-${ARCH}" ]]; then
+  install -m 0755 "./dist/agy-relay-linux-${ARCH}" "$INSTALL_BIN"
+elif [[ -f "./services/relay/main.go" ]] && command -v go >/dev/null 2>&1; then
   (cd ./services/relay && CGO_ENABLED=0 go build -ldflags="-s -w" -o "$INSTALL_BIN" .)
   chmod 0755 "$INSTALL_BIN"
 else
-  echo "未找到二进制文件 ($SOURCE) 或源码目录 (./services/relay)"
-  exit 1
+  URL="https://github.com/${REPO}/releases/latest/download/agy-relay-linux-${ARCH}"
+  echo "从 GitHub Releases 下载: ${URL}"
+  curl -fSL --retry 3 -o "$INSTALL_BIN" "$URL"
+  chmod 0755 "$INSTALL_BIN"
 fi
 
 echo "==> [2/3] 写入 systemd 服务 ($SERVICE_FILE)..."
