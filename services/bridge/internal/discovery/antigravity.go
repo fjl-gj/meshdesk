@@ -1,0 +1,231 @@
+package discovery
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+)
+
+func DefaultAntigravityBrainDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity", "brain")
+}
+
+func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
+	entries, err := os.ReadDir(brainDir)
+	if err != nil {
+		return nil
+	}
+	type cand struct {
+		id         string
+		dir        string
+		transcript string
+		mtime      time.Time
+	}
+	var cands []cand
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(brainDir, e.Name())
+		tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+		info, err := os.Stat(tr)
+		if err != nil {
+			continue
+		}
+		cands = append(cands, cand{id: e.Name(), dir: dir, transcript: tr, mtime: info.ModTime()})
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime.After(cands[j].mtime) })
+	if limit > 0 && len(cands) > limit {
+		cands = cands[:limit]
+	}
+
+	out := make([]SessionSummary, 0, len(cands))
+	for _, c := range cands {
+		title := firstAntigravityTitle(c.transcript)
+		if title == "" {
+			title = "Antigravity " + c.id[:min(8, len(c.id))]
+		}
+		arts := ScanArtifacts(c.dir)
+		out = append(out, SessionSummary{
+			ID:              "agy_" + c.id,
+			ProviderID:      "antigravity",
+			Title:           title,
+			Workdir:         c.dir,
+			RemoteSessionID: c.id,
+			Source:          "local",
+			ArtifactCount:   len(arts),
+			UpdatedAt:       c.mtime,
+		})
+	}
+	return out
+}
+
+func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
+	if strings.ContainsAny(rawID, `/\..`) {
+		return nil, errors.New("invalid session id")
+	}
+	dir := filepath.Join(brainDir, rawID)
+	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+	info, err := os.Stat(tr)
+	if err != nil {
+		return nil, err
+	}
+	msgs, title := parseAntigravityTranscript(tr)
+	if title == "" {
+		title = "Antigravity " + rawID[:min(8, len(rawID))]
+	}
+	arts := ScanArtifacts(dir)
+	return &SessionDetail{
+		SessionSummary: SessionSummary{
+			ID:              "agy_" + rawID,
+			ProviderID:      "antigravity",
+			Title:           title,
+			Workdir:         dir,
+			RemoteSessionID: rawID,
+			Source:          "local",
+			ArtifactCount:   len(arts),
+			UpdatedAt:       info.ModTime(),
+		},
+		Messages:  msgs,
+		Artifacts: arts,
+	}, nil
+}
+
+func ScanArtifacts(rootDir string) []ArtifactItem {
+	var out []ArtifactItem
+	_ = filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(rootDir, path)
+		if err != nil || rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "scratch" || strings.Count(rel, string(os.PathSeparator)) >= 2 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		kind := classifyArtifact(d.Name())
+		if kind == "file" {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		out = append(out, ArtifactItem{
+			Path:      filepath.ToSlash(rel),
+			Name:      d.Name(),
+			Kind:      kind,
+			Size:      info.Size(),
+			UpdatedAt: info.ModTime(),
+		})
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out
+}
+
+func ResolveSafeArtifactPath(sessionDir, relPath string) (string, error) {
+	cleaned := filepath.Clean(filepath.FromSlash(relPath))
+	if cleaned == "." || strings.HasPrefix(cleaned, "..") || filepath.IsAbs(cleaned) {
+		return "", errors.New("invalid artifact path")
+	}
+	full := filepath.Join(sessionDir, cleaned)
+	rel, err := filepath.Rel(sessionDir, full)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", errors.New("artifact outside session dir")
+	}
+	return full, nil
+}
+
+func firstAntigravityTitle(trPath string) string {
+	f, err := os.Open(trPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for i := 0; i < 40 && sc.Scan(); i++ {
+		var row struct {
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) == nil && row.Type == "USER_INPUT" {
+			if txt := extractUserRequest(row.Content); txt != "" {
+				return truncateTitle(txt, 36)
+			}
+		}
+	}
+	return ""
+}
+
+func parseAntigravityTranscript(trPath string) ([]store.Message, string) {
+	f, err := os.Open(trPath)
+	if err != nil {
+		return nil, ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	var msgs []store.Message
+	var title string
+	idx := 0
+	for sc.Scan() {
+		var row struct {
+			Type      string `json:"type"`
+			Content   string `json:"content"`
+			CreatedAt string `json:"created_at"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) != nil || strings.TrimSpace(row.Content) == "" {
+			continue
+		}
+		ts, _ := time.Parse(time.RFC3339, row.CreatedAt)
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		switch row.Type {
+		case "USER_INPUT":
+			txt := extractUserRequest(row.Content)
+			if txt == "" {
+				continue
+			}
+			if title == "" {
+				title = truncateTitle(txt, 36)
+			}
+			idx++
+			msgs = append(msgs, store.Message{ID: "u_" + string(rune('0'+idx%10)), Role: "user", Content: txt, CreatedAt: ts})
+		case "PLANNER_RESPONSE":
+			idx++
+			msgs = append(msgs, store.Message{ID: "a_" + string(rune('0'+idx%10)), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
+		}
+	}
+	return msgs, title
+}
+
+func extractUserRequest(raw string) string {
+	const startTag = "<USER_REQUEST>"
+	const endTag = "</USER_REQUEST>"
+	if s := strings.Index(raw, startTag); s >= 0 {
+		rest := raw[s+len(startTag):]
+		if e := strings.Index(rest, endTag); e >= 0 {
+			return strings.TrimSpace(rest[:e])
+		}
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(raw)
+}

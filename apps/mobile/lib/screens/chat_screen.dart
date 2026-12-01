@@ -3,6 +3,7 @@ import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/chat_bubble.dart';
+import 'artifact_viewer_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -22,6 +23,8 @@ class _ChatScreenState extends State<ChatScreen> {
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final List<ChatMessage> _messages = [];
+  final List<ArtifactItem> _artifacts = [];
+  bool _showArtifacts = false;
   bool _loading = true;
   bool _streaming = false;
   String? _statusHint;
@@ -47,6 +50,9 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages
           ..clear()
           ..addAll(full.messages);
+        _artifacts
+          ..clear()
+          ..addAll(full.artifacts);
         _loading = false;
       });
       _scrollToBottom();
@@ -132,8 +138,19 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
+        actions: [
+          if (_artifacts.isNotEmpty)
+            TextButton.icon(
+              onPressed: () => setState(() => _showArtifacts = !_showArtifacts),
+              icon: Icon(
+                _showArtifacts ? Icons.chat_bubble_outline_rounded : Icons.folder_open_rounded,
+                size: 17,
+              ),
+              label: Text(_showArtifacts ? '对话' : '产物(${_artifacts.length})'),
+            ),
+        ],
       ),
-      body: Column(
+      body: _showArtifacts ? _buildArtifactList(p) : Column(
         children: [
           if (_statusHint != null)
             Container(
@@ -205,6 +222,47 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildArtifactList(AppPalette p) {
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _artifacts.length,
+      itemBuilder: (_, i) {
+        final item = _artifacts[i];
+        final icon = switch (item.kind) {
+          'image' => Icons.image_outlined,
+          'video' => Icons.play_circle_outline_rounded,
+          _ => Icons.description_outlined,
+        };
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p.border),
+          ),
+          child: ListTile(
+            leading: Icon(icon, color: p.brandStart),
+            title: Text(item.name, style: TextStyle(color: p.textPrimary, fontSize: 14)),
+            subtitle: Text(
+              '${item.path} · ${item.sizeLabel}',
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
+            trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ArtifactViewerScreen(
+                  client: widget.client,
+                  sessionId: widget.session.id,
+                  item: item,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -18,9 +18,10 @@ import (
 	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
 	"github.com/chrisfang/antigravity-remote-bridge/internal/server"
 	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+	"github.com/chrisfang/antigravity-remote-bridge/internal/updater"
 )
 
-const bridgeVersion = "0.3.0-e2ee"
+const bridgeVersion = "0.4.0-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -36,7 +37,16 @@ func main() {
 	allowDirs := flag.String("allow-dir", cwd, "Comma-separated allowed workspace directories")
 	listDevs := flag.Bool("list-devices", false, "List paired devices and exit")
 	revokeID := flag.String("revoke", "", "Revoke a paired device ID and exit")
+	doUpdate := flag.Bool("update", false, "Download and apply latest GitHub Release")
+	ghProxy := flag.String("gh-proxy", os.Getenv("GH_PROXY"), "Optional GitHub mirror prefix (e.g. https://gh-proxy.org/)")
 	flag.Parse()
+
+	if *doUpdate {
+		if err := updater.SelfUpdate("agy-bridge", bridgeVersion, *ghProxy); err != nil {
+			log.Fatalf("update failed: %v", err)
+		}
+		return
+	}
 
 	home, _ := os.UserHomeDir()
 	dataDir := filepath.Join(home, ".antigravity-bridge")
@@ -78,11 +88,14 @@ func main() {
 	if effectivePub == "" && strings.TrimSpace(*relayURL) != "" {
 		effectivePub = strings.TrimRight(strings.TrimSpace(*relayURL), "/") + "/r/" + strings.TrimSpace(*nodeID)
 	}
+	srv.SetPairURIBuilder(func() (string, time.Time) {
+		return buildPairURI(auth, effectivePub, *port, *name)
+	})
 	if strings.TrimSpace(*relayURL) != "" {
 		go relayclient.RunForever(*relayURL, *relaySecret, strings.TrimSpace(*nodeID), srv)
 	}
 
-	printBanner(addr, *name, allowed, reg.ListInfo())
+	printBanner(addr, *port, *name, allowed, reg.ListInfo())
 	printPairURI(auth, effectivePub, *port, *name)
 
 	go func() {
@@ -95,11 +108,12 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, srv))
 }
 
-func printBanner(addr, name string, allowed []string, provs []provider.ProviderInfo) {
+func printBanner(addr string, port int, name string, allowed []string, provs []provider.ProviderInfo) {
 	fmt.Println("==============================================")
 	fmt.Printf("  Antigravity E2EE Bridge v%s\n", bridgeVersion)
 	fmt.Println("==============================================")
 	fmt.Printf("  Listen    : http://%s\n", addr)
+	fmt.Printf("  Local UI  : http://127.0.0.1:%d/ui\n", port)
 	fmt.Printf("  Device    : %s\n", name)
 	fmt.Printf("  Whitelist : %s\n", strings.Join(allowed, ", "))
 	fmt.Println("  Providers :")
@@ -113,7 +127,7 @@ func printBanner(addr, name string, allowed []string, provs []provider.ProviderI
 	fmt.Println("----------------------------------------------")
 }
 
-func printPairURI(auth *security.AuthManager, publicURL string, port int, name string) {
+func buildPairURI(auth *security.AuthManager, publicURL string, port int, name string) (string, time.Time) {
 	code, exp := auth.IssuePairCode(2 * time.Minute)
 	q := url.Values{}
 	q.Set("code", code)
@@ -136,6 +150,11 @@ func printPairURI(auth *security.AuthManager, publicURL string, port int, name s
 		q.Set("tls", "0")
 		uri = fmt.Sprintf("agy-pair://%s:%d?%s", detectLanIP(), port, q.Encode())
 	}
+	return uri, exp
+}
+
+func printPairURI(auth *security.AuthManager, publicURL string, port int, name string) {
+	uri, exp := buildPairURI(auth, publicURL, port, name)
 	fmt.Printf("  [一次性配对链接 - 有效期至 %s - 按回车可刷新]\n  %s\n", exp.Format("15:04:05"), uri)
 	fmt.Println("==============================================")
 }

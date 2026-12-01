@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"sessions": s.store.List()})
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"sessions": s.listMergedSessions()})
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +40,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.store.Get(r.PathValue("id"))
+	sess, ok := s.loadAnySession(r.PathValue("id"))
 	if !ok {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
 		return
@@ -55,7 +55,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	sess, ok := s.store.Get(id)
+	sess, ok := s.loadAnySession(id)
 	if !ok {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
 		return
@@ -65,9 +65,14 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
 		return
 	}
-	if _, err := security.ValidateWorkdir(sess.Workdir, s.allowedDirs); err != nil {
-		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
-		return
+	workdir := sess.Workdir
+	if sess.Source == "bridge" {
+		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
+		if err != nil {
+			writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		workdir = safeDir
 	}
 
 	var body struct {
@@ -78,7 +83,9 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
-	_ = s.store.AppendMessage(id, "user", prompt, "")
+	if sess.Source == "bridge" {
+		_ = s.store.AppendMessage(id, "user", prompt, "")
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -102,16 +109,15 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	res, err := prov.RunTurn(r.Context(), provider.TurnRequest{
 		Prompt:          prompt,
-		Workdir:         sess.Workdir,
+		Workdir:         workdir,
 		RemoteSessionID: sess.RemoteSessionID,
-		Model:           sess.Model,
 	}, sendSSE)
 
 	if err != nil {
 		sendSSE(provider.StreamEvent{Type: "error", Text: err.Error()})
 		return
 	}
-	if res.AssistantText != "" {
+	if sess.Source == "bridge" && res.AssistantText != "" {
 		_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
 	}
 	sendSSE(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})

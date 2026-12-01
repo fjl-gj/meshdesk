@@ -7,7 +7,10 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/chrisfang/antigravity-remote-bridge/internal/discovery"
 	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
 	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
 	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
@@ -23,6 +26,7 @@ const (
 )
 
 type Server struct {
+	mu          sync.RWMutex
 	deviceName  string
 	allowedDirs []string
 	version     string
@@ -31,6 +35,11 @@ type Server struct {
 	limiter     *security.RateLimiter
 	registry    *provider.Registry
 	store       *store.SessionStore
+	brainDir    string
+	codexIdx    *discovery.CodexIndex
+	pairBuilder func() (string, time.Time)
+	pairURI     string
+	pairExp     time.Time
 	mux         *http.ServeMux
 }
 
@@ -51,6 +60,8 @@ func New(
 		limiter:     security.NewRateLimiter(),
 		registry:    reg,
 		store:       st,
+		brainDir:    discovery.DefaultAntigravityBrainDir(),
+		codexIdx:    discovery.NewCodexIndex(""),
 		mux:         http.NewServeMux(),
 	}
 	s.routes()
@@ -63,6 +74,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if s.handleLocalRequest(w, r) {
 		return
 	}
 	ip := clientIP(r)
@@ -144,6 +158,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.handleReadArtifact)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -179,4 +194,43 @@ func writePlainJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) currentPairURI() string {
+	s.mu.RLock()
+	uri, exp := s.pairURI, s.pairExp
+	s.mu.RUnlock()
+	if uri != "" && time.Now().Before(exp) {
+		return uri
+	}
+	u, _ := s.refreshPairURI()
+	return u
+}
+
+func (s *Server) refreshPairURI() (string, time.Time) {
+	if s.pairBuilder == nil {
+		return "", time.Time{}
+	}
+	u, exp := s.pairBuilder()
+	s.mu.Lock()
+	s.pairURI, s.pairExp = u, exp
+	s.mu.Unlock()
+	return u, exp
+}
+
+func (s *Server) getAllowedDirs() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.allowedDirs...)
+}
+
+func (s *Server) addAllowedDir(dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.allowedDirs {
+		if strings.EqualFold(existing, dir) {
+			return
+		}
+	}
+	s.allowedDirs = append(s.allowedDirs, dir)
 }

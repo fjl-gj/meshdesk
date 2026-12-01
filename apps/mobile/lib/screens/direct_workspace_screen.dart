@@ -4,7 +4,6 @@ import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/create_session_sheet.dart';
-import '../widgets/gradient_button.dart';
 import 'chat_screen.dart';
 
 class DirectWorkspaceScreen extends StatefulWidget {
@@ -19,6 +18,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   late final DirectBridgeClient _client = DirectBridgeClient(widget.device);
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
+  String? _providerFilter;
   bool _loading = true;
 
   @override
@@ -89,148 +89,150 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         : ok
             ? p.onlineGreen
             : p.danger;
+    final filtered = _providerFilter == null
+        ? _sessions
+        : _sessions.where((s) => s.providerId == _providerFilter).toList();
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.device.name),
         actions: [
+          if (ok)
+            IconButton(
+              tooltip: '新建会话',
+              onPressed: _createSession,
+              icon: Icon(Icons.add_comment_outlined, color: p.textPrimary),
+            ),
           IconButton(
-            tooltip: '刷新',
+            tooltip: '刷新会话',
             onPressed: _loading ? null : _refresh,
             icon: Icon(Icons.refresh_rounded, color: p.textPrimary),
           ),
         ],
       ),
-      floatingActionButton: ok
-          ? GradientActionButton(
-              label: '新建会话',
-              icon: Icons.add_rounded,
-              height: 46,
-              onTap: _createSession,
-            )
-          : null,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _loading
-                          ? '正在连接 Bridge...'
-                          : ok
-                              ? 'Multi-Provider Bridge 在线 · ${_health!.latencyMs}ms'
-                              : _health?.message ?? '无法连接',
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                if (ok && _health!.providers.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final prov in _health!.providers)
-                        _ProviderBadge(p: p, prov: prov),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (ok && _sessions.isEmpty)
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          children: [
             Container(
-              padding: const EdgeInsets.all(22),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: p.surface,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: p.border),
+                border: Border.all(color: statusColor.withValues(alpha: 0.4)),
               ),
-              child: Text(
-                '暂无会话，点击右下角「新建会话」选择 Antigravity / Codex / Claude 即可原生对话。',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textSecondary, height: 1.5),
-              ),
-            ),
-          for (final s in _sessions)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: p.border),
-              ),
-              child: ListTile(
-                title: Text(
-                  s.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  '${s.providerId.toUpperCase()} · ${s.workdir}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.textSecondary, fontSize: 12),
-                ),
-                trailing: IconButton(
-                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: p.textSecondary),
-                  onPressed: () async {
-                    await _client.deleteSession(s.id);
-                    _refresh();
-                  },
-                ),
-                onTap: () => _openChat(s),
+              child: Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _loading
+                          ? '正在同步电脑端会话...'
+                          : ok
+                              ? 'E2EE 已加密 · 已发现 ${_sessions.length} 条会话 (${_health!.latencyMs}ms)'
+                              : _health?.message ?? '无法连接',
+                      style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ),
             ),
-        ],
+            if (ok) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  _filterChip(p, '全部', null),
+                  _filterChip(p, 'Antigravity', 'antigravity'),
+                  _filterChip(p, 'Codex', 'codex'),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            for (final s in filtered) _sessionTile(p, s),
+          ],
+        ),
       ),
     );
   }
-}
 
-class _ProviderBadge extends StatelessWidget {
-  const _ProviderBadge({required this.p, required this.prov});
-  final AppPalette p;
-  final AgentProviderInfo prov;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = prov.available ? p.onlineGreen : p.textSecondary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: c.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: c.withValues(alpha: 0.3)),
+  Widget _filterChip(AppPalette p, String label, String? id) {
+    final active = _providerFilter == id;
+    return GestureDetector(
+      onTap: () => setState(() => _providerFilter = id),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? p.brandStart.withValues(alpha: 0.16) : p.surface,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: active ? p.brandStart : p.border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? p.brandStart : p.textSecondary,
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
       ),
-      child: Text(
-        prov.available ? '● ${prov.name}' : '○ ${prov.name}',
-        style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.w600),
+    );
+  }
+
+  Widget _sessionTile(AppPalette p, AgentSession s) {
+    final isAgy = s.providerId == 'antigravity';
+    final accent = isAgy ? p.brandStart : p.directAccent;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.border),
+      ),
+      child: ListTile(
+        title: Text(
+          s.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  isAgy ? 'Antigravity' : s.providerId.toUpperCase(),
+                  style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (s.artifactCount > 0) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '📎 ${s.artifactCount} 产物',
+                  style: TextStyle(color: p.brandEnd, fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const Spacer(),
+              Text(
+                '${s.updatedAt.month}-${s.updatedAt.day} ${s.updatedAt.hour.toString().padLeft(2, '0')}:${s.updatedAt.minute.toString().padLeft(2, '0')}',
+                style: TextStyle(color: p.textSecondary, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+        onTap: () => _openChat(s),
       ),
     );
   }

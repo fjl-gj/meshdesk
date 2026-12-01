@@ -3,6 +3,7 @@ import '../app_theme.dart';
 import '../services/device_repository.dart';
 import '../services/link_parser.dart';
 import '../services/official_connector.dart';
+import '../widgets/update_check_card.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.repo});
@@ -49,6 +50,8 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            const UpdateCheckCard(),
             const SizedBox(height: 14),
             InkWell(
               borderRadius: BorderRadius.circular(20),

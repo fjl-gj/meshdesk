@@ -208,6 +208,43 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
+  Future<List<int>> downloadArtifactBytes(
+    String sessionId,
+    String relPath, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/artifact';
+    final out = <int>[];
+    var offset = 0;
+    const chunk = 512 * 1024;
+    while (true) {
+      final ctx = await _sign('POST', path, body: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: {'path': relPath, 'offset': offset, 'limit': chunk},
+        aad: ctx.aad,
+      );
+      final resp = await http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(const Duration(seconds: 20));
+      final data = await E2eeHttp.decodeResponse(
+        resp: resp,
+        sharedKey: device.sharedKey!,
+        aad: ctx.aad,
+      );
+      if (resp.statusCode != 200) {
+        throw Exception(data['error'] ?? '读取产物失败 (HTTP ${resp.statusCode})');
+      }
+      final bytes = base64Decode(data['dataB64'] as String? ?? '');
+      out.addAll(bytes);
+      final total = (data['size'] as num?)?.toInt() ?? out.length;
+      onProgress?.call(out.length, total);
+      if ((data['eof'] as bool?) == true || bytes.isEmpty) break;
+      offset += bytes.length;
+    }
+    return out;
+  }
+
   Stream<BridgeStreamEvent> streamPrompt(String sessionId, String prompt) async* {
     final client = http.Client();
     try {
