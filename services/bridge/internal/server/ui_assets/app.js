@@ -354,6 +354,16 @@ async function revokeDev(id) {
 
 let latestTag = '';
 
+function cmpVer(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const va = pa[i] || 0, vb = pb[i] || 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
+}
+
 function openUpdateModal() {
   document.getElementById('updateModal').classList.add('show');
   checkUpdate(false);
@@ -373,15 +383,21 @@ function renderUpdateRelays() {
   el.innerHTML = relayItems.map(it => {
     const cur = it.id === activeRelayId;
     const pr = relayProbes[it.id];
-    const ver = pr && pr.version ? `v${pr.version}` : (pr ? (pr.ok ? '旧版' : '离线') : '探测中...');
-    const target = latestTag ? ` → 最新 ${latestTag}` : '';
+    const hasVer = pr && pr.version;
+    const cmp = hasVer && latestTag ? cmpVer(latestTag, pr.version) : 1;
+    const ver = hasVer ? `v${pr.version}` : (pr ? (pr.ok ? '旧版' : '离线') : '探测中...');
+    const tagTxt = hasVer && latestTag
+      ? (cmp > 0 ? ` → ${latestTag}（可更新）` : (cmp === 0 ? '（已是最新）' : '（超前）'))
+      : (latestTag ? ` → ${latestTag}` : '');
+    const btnCls = cmp > 0 ? 'btn primary sm' : 'btn sm';
+    const btnTxt = cmp > 0 ? '更新云端' : '覆盖重装';
     return `
       <div class="row">
         <div style="min-width:0">
           <div class="row-title">${esc(it.name)} ${cur ? '<span class="tag-cur">当前</span>' : ''}</div>
-          <div class="muted mono">${esc(ver)}${esc(target)}</div>
+          <div class="muted mono">${esc(ver)}${esc(tagTxt)}</div>
         </div>
-        <button class="btn primary sm" onclick="closeUpdateModal();updateRelay('${esc(it.id)}')">更新云端</button>
+        <button class="${btnCls}" onclick="closeUpdateModal();updateRelay('${esc(it.id)}')">${btnTxt}</button>
       </div>`;
   }).join('');
 }
@@ -389,6 +405,7 @@ function renderUpdateRelays() {
 async function checkUpdate(notify = false) {
   const el = document.getElementById('updMeta');
   const deskEl = document.getElementById('updDeskVer');
+  const deskBtn = document.getElementById('btnUpdBridge');
   if (el) el.textContent = '检查中...';
   try {
     const [r] = await Promise.all([
@@ -397,12 +414,16 @@ async function checkUpdate(notify = false) {
     ]);
     if (r.error) throw new Error(r.error);
     latestTag = r.latest || '';
+    const cmp = cmpVer(latestTag, r.current);
+    const deskState = cmp > 0 ? '（可更新）' : (cmp === 0 ? '（已是最新）' : '（本地超前）');
     if (el) el.textContent = `最新 ${latestTag}`;
-    if (deskEl) {
-      deskEl.textContent = `当前 v${r.current} · 最新 ${latestTag}${r.hasUpdate ? '（可更新）' : '（已是最新）'}`;
+    if (deskEl) deskEl.textContent = `当前 v${r.current} · 最新 ${latestTag}${deskState}`;
+    if (deskBtn) {
+      deskBtn.className = cmp > 0 ? 'btn primary sm' : 'btn sm';
+      deskBtn.textContent = cmp > 0 ? '更新 Desk' : (cmp === 0 ? '覆盖重装' : '回退覆盖');
     }
     const dot = document.getElementById('updDot');
-    if (dot) dot.classList.toggle('show', Boolean(r.hasUpdate));
+    if (dot) dot.classList.toggle('show', cmp > 0);
     renderUpdateRelays();
     await Promise.all(relayItems.map(async it => {
       const pr = await (await fetch('/local/relays/probe', {
@@ -411,7 +432,7 @@ async function checkUpdate(notify = false) {
       relayProbes[it.id] = pr;
       renderUpdateRelays();
     }));
-    if (notify) toast(r.hasUpdate ? `发现新版本 ${latestTag}` : `已是最新 (${latestTag})`);
+    if (notify) toast(cmp > 0 ? `发现新版本 ${latestTag}` : `当前已是最新 (${r.current})`);
   } catch (e) {
     if (el) el.textContent = '检查失败';
     if (notify) toast(e.message || '检查失败');

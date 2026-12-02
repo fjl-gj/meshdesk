@@ -43,9 +43,30 @@ func CheckLatest(currentVersion string) (ReleaseInfo, error) {
 	return ReleaseInfo{
 		Current:   currentVersion,
 		Latest:    rel.TagName,
-		HasUpdate: latClean != "" && latClean != curClean,
+		HasUpdate: isNewerSemver(latClean, curClean),
 		Notes:     strings.TrimSpace(rel.Body),
 	}, nil
+}
+
+func isNewerSemver(latest, current string) bool {
+	if latest == "" {
+		return false
+	}
+	lp := strings.Split(latest, ".")
+	cp := strings.Split(current, ".")
+	for i := 0; i < 3; i++ {
+		lv, cv := 0, 0
+		if i < len(lp) {
+			_, _ = fmt.Sscanf(lp[i], "%d", &lv)
+		}
+		if i < len(cp) {
+			_, _ = fmt.Sscanf(cp[i], "%d", &cv)
+		}
+		if lv != cv {
+			return lv > cv
+		}
+	}
+	return false
 }
 
 func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
