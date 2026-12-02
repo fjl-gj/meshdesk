@@ -15,12 +15,27 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 )
 
+type DeviceMeta struct {
+	Brand        string `json:"brand,omitempty"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Device       string `json:"device,omitempty"`
+	Product      string `json:"product,omitempty"`
+	AndroidVer   string `json:"androidVer,omitempty"`
+	AndroidID    string `json:"androidId,omitempty"`
+	MAC          string `json:"mac,omitempty"`
+	LastIP       string `json:"lastIp,omitempty"`
+	AppVersion   string `json:"appVersion,omitempty"`
+	ADBSerial    string `json:"adbSerial,omitempty"`
+}
+
 type PairedDevice struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	SharedKey  string    `json:"sharedKey"`
-	PairedAt   time.Time `json:"pairedAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	SharedKey  string     `json:"sharedKey"`
+	Meta       DeviceMeta `json:"meta,omitempty"`
+	PairedAt   time.Time  `json:"pairedAt"`
+	LastSeenAt time.Time  `json:"lastSeenAt"`
 }
 
 type AuthManager struct {
@@ -117,6 +132,50 @@ func (m *AuthManager) ListDevices() []*PairedDevice {
 		out = append(out, &cp)
 	}
 	return out
+}
+
+func (m *AuthManager) UpdateDeviceMeta(deviceID, displayName string, meta DeviceMeta) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dev, ok := m.devices[deviceID]
+	if !ok {
+		return
+	}
+	if displayName != "" && (dev.Name == "" || dev.Name == "Android Phone" || dev.Name == "MeshDesk Mobile") {
+		dev.Name = displayName
+	}
+	if meta.Brand != "" {
+		dev.Meta.Brand = meta.Brand
+	}
+	if meta.Manufacturer != "" {
+		dev.Meta.Manufacturer = meta.Manufacturer
+	}
+	if meta.Model != "" {
+		dev.Meta.Model = meta.Model
+	}
+	if meta.Device != "" {
+		dev.Meta.Device = meta.Device
+	}
+	if meta.Product != "" {
+		dev.Meta.Product = meta.Product
+	}
+	if meta.AndroidVer != "" {
+		dev.Meta.AndroidVer = meta.AndroidVer
+	}
+	if meta.AndroidID != "" {
+		dev.Meta.AndroidID = meta.AndroidID
+	}
+	if meta.MAC != "" {
+		dev.Meta.MAC = meta.MAC
+	}
+	if meta.LastIP != "" {
+		dev.Meta.LastIP = meta.LastIP
+	}
+	if meta.AppVersion != "" {
+		dev.Meta.AppVersion = meta.AppVersion
+	}
+	dev.LastSeenAt = time.Now()
+	_ = m.saveDevicesLocked()
 }
 
 func (m *AuthManager) Revoke(deviceID string) bool {

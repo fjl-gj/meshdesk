@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
+import 'device_info_service.dart';
 import 'e2ee_http.dart';
 import 'e2ee_service.dart';
 
@@ -51,6 +52,10 @@ class DirectBridgeClient {
     final base = endpoint.endsWith('/')
         ? endpoint.substring(0, endpoint.length - 1)
         : endpoint;
+    final meta = await DeviceInfoService.getMeta();
+    final realName = (deviceName == 'Android Phone' || deviceName.trim().isEmpty)
+        ? meta.displayName
+        : deviceName;
     final devId = 'mob_${E2eeService.randomHex(8)}';
     final mat = await E2eeService.preparePairing(
       bridgePubB64: bridgePub,
@@ -63,10 +68,11 @@ class DirectBridgeClient {
           headers: const {'Content-Type': 'application/json'},
           body: jsonEncode({
             'deviceId': devId,
-            'deviceName': deviceName,
+            'deviceName': realName,
             'clientPub': mat.clientPubB64,
             'pairCode': pairCode,
             'proof': mat.proofB64,
+            'meta': meta.toJson(),
           }),
         )
         .timeout(const Duration(seconds: 8));
@@ -116,6 +122,7 @@ class DirectBridgeClient {
           aad: ctx.aad,
         );
         final rawProvs = (data['providers'] as List<dynamic>?) ?? const [];
+        unawaited(reportDeviceMeta());
         return BridgeHealthResult(
           reachable: true,
           e2eeVerified: (data['e2ee'] as bool?) ?? true,
@@ -206,6 +213,22 @@ class DirectBridgeClient {
     await http
         .delete(Uri.parse('$_base$path'), headers: ctx.headers)
         .timeout(const Duration(seconds: 8));
+  }
+
+  Future<void> reportDeviceMeta() async {
+    try {
+      final meta = await DeviceInfoService.getMeta();
+      const path = '/api/v1/device/meta';
+      final ctx = await _sign('POST', path, body: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: {'name': meta.displayName, 'meta': meta.toJson()},
+        aad: ctx.aad,
+      );
+      await http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
   }
 
   Future<List<Map<String, dynamic>>> listRelays() async {

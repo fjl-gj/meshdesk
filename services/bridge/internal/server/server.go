@@ -132,11 +132,12 @@ func (s *Server) authenticate(r *http.Request) (context.Context, error) {
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
 	var body struct {
-		DeviceID   string `json:"deviceId"`
-		DeviceName string `json:"deviceName"`
-		ClientPub  string `json:"clientPub"`
-		PairCode   string `json:"pairCode"`
-		Proof      string `json:"proof"`
+		DeviceID   string              `json:"deviceId"`
+		DeviceName string              `json:"deviceName"`
+		ClientPub  string              `json:"clientPub"`
+		PairCode   string              `json:"pairCode"`
+		Proof      string              `json:"proof"`
+		Meta       security.DeviceMeta `json:"meta"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		s.limiter.RecordFailure(ip)
@@ -149,6 +150,12 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
 		writePlainJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
+	meta := body.Meta
+	meta.LastIP = ip
+	if meta.MAC == "" {
+		meta.MAC = discovery.LookupMACByIP(ip)
+	}
+	s.auth.UpdateDeviceMeta(dev.ID, body.DeviceName, meta)
 	s.limiter.Reset(ip)
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"paired":     true,
@@ -168,6 +175,26 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.handleReadArtifact)
 	s.mux.HandleFunc("GET /api/v1/relays", s.handleListRelaysE2EE)
+	s.mux.HandleFunc("POST /api/v1/device/meta", s.handleReportDeviceMeta)
+}
+
+func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) {
+	devID, _ := r.Context().Value(ctxDeviceID).(string)
+	var body struct {
+		Name string              `json:"name"`
+		Meta security.DeviceMeta `json:"meta"`
+	}
+	if err := readEncryptedJSON(r, &body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	ip := clientIP(r)
+	body.Meta.LastIP = ip
+	if body.Meta.MAC == "" {
+		body.Meta.MAC = discovery.LookupMACByIP(ip)
+	}
+	s.auth.UpdateDeviceMeta(devID, body.Name, body.Meta)
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

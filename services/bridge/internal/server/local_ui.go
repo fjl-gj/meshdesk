@@ -129,6 +129,19 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	if s.codexIdx != nil {
 		cdxCnt = len(s.codexIdx.List(100))
 	}
+	adbList := discovery.ListADBDevices()
+	devs := s.auth.ListDevices()
+	for _, d := range devs {
+		if d.Meta.ADBSerial == "" && (d.Meta.Model != "" || d.Meta.Device != "") {
+			for _, a := range adbList {
+				if (d.Meta.Model != "" && strings.EqualFold(a.Model, d.Meta.Model)) ||
+					(d.Meta.Device != "" && strings.EqualFold(a.Device, d.Meta.Device)) {
+					d.Meta.ADBSerial = a.Serial
+					break
+				}
+			}
+		}
+	}
 	s.mu.RLock()
 	pm, rURL, nodeID, exp := s.pairMode, s.relayURL, s.nodeID, s.pairExp
 	s.mu.RUnlock()
@@ -137,7 +150,8 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"version":           s.version,
 		"providers":         s.registry.ListInfo(),
 		"allowedDirs":       s.getAllowedDirs(),
-		"devices":           s.auth.ListDevices(),
+		"devices":           devs,
+		"adbDevices":        adbList,
 		"pairUri":           uri,
 		"pairMode":          pm,
 		"relayUrl":          rURL,

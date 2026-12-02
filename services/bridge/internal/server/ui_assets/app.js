@@ -90,14 +90,48 @@ async function loadState(notify = false) {
     </div>`).join('');
 
   const devs = s.devices || [];
-  document.getElementById('devList').innerHTML = devs.length ? devs.map(d => `
-    <div class="row">
-      <div>
-        <div class="row-title">${esc(d.name || d.id)}</div>
-        <div class="muted mono">${esc(d.id)}</div>
-      </div>
-      <button class="btn danger sm" onclick="revokeDev('${esc(d.id)}')">吊销</button>
-    </div>`).join('') : '<div class="empty">暂无已绑定设备</div>';
+  document.getElementById('devList').innerHTML = devs.length ? devs.map(d => {
+    const m = d.meta || {};
+    const title = [d.name || d.id, m.androidVer].filter(Boolean).join(' · ');
+    const info = [];
+    if (m.model) info.push(`model:${m.model}`);
+    if (m.device && m.device !== m.model) info.push(`device:${m.device}`);
+    if (m.mac) info.push(`MAC:${m.mac}`);
+    else if (m.lastIp) info.push(`IP:${m.lastIp}`);
+    if (m.adbSerial) info.push(`ADB:${m.adbSerial}`);
+    if (m.androidId) info.push(`AID:${m.androidId.slice(0, 8)}`);
+    else info.push(`ID:${d.id}`);
+    return `
+      <div class="row">
+        <div style="min-width:0">
+          <div class="row-title">${esc(title)}</div>
+          <div class="muted mono" style="word-break:break-all">${esc(info.join(' · '))}</div>
+        </div>
+        <button class="btn danger sm" onclick="revokeDev('${esc(d.id)}')">吊销</button>
+      </div>`;
+  }).join('') : '<div class="empty">暂无已绑定设备</div>';
+
+  const adbs = s.adbDevices || [];
+  const adbBox = document.getElementById('adbBox');
+  if (adbBox) {
+    adbBox.style.display = adbs.length ? 'block' : 'none';
+    document.getElementById('kpiAdb').textContent = adbs.length;
+    document.getElementById('adbList').innerHTML = adbs.map(a => {
+      const meta = [
+        a.model ? `model:${a.model}` : '',
+        a.device ? `device:${a.device}` : '',
+        a.product ? `product:${a.product}` : '',
+      ].filter(Boolean).join(' · ');
+      return `
+        <div class="row">
+          <div style="min-width:0">
+            <div class="row-title mono">${esc(a.serial)}</div>
+            <div class="muted mono">${esc(meta || a.state)}</div>
+          </div>
+          <span class="muted mono ${a.state === 'device' ? 'state-ok' : ''}">${esc(a.state)}</span>
+        </div>`;
+    }).join('');
+  }
 
   if (notify) toast('已刷新');
 }
