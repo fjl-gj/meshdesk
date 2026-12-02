@@ -12,31 +12,82 @@ import (
 )
 
 var (
-	modelCacheMu   sync.RWMutex
-	agyModelCache  []ModelOption
-	agyModelLoaded time.Time
+	modelCacheMu    sync.RWMutex
+	agyModelCache   []ModelOption
+	agyModelLoaded  time.Time
+	agyModelLoading bool
 )
 
-func fetchAntigravityModels(bin string) []ModelOption {
-	if bin == "" {
+func agyModelsCachePath() string {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".antigravity-bridge", "agy_models_cache.json")
+}
+
+func loadAgyModelsDiskCache() []ModelOption {
+	p := agyModelsCachePath()
+	if p == "" {
 		return nil
 	}
-	modelCacheMu.RLock()
-	if len(agyModelCache) > 0 && time.Since(agyModelLoaded) < 10*time.Minute {
-		out := append([]ModelOption(nil), agyModelCache...)
-		modelCacheMu.RUnlock()
-		return out
-	}
-	modelCacheMu.RUnlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	raw, err := exec.CommandContext(ctx, bin, "models").Output()
+	raw, err := os.ReadFile(p)
 	if err != nil {
 		return nil
 	}
 	var out []ModelOption
-	for _, line := range strings.Split(string(raw), "\n") {
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	return out
+}
+
+func saveAgyModelsDiskCache(models []ModelOption) {
+	p := agyModelsCachePath()
+	if p == "" || len(models) == 0 {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0700)
+	if raw, err := json.Marshal(models); err == nil {
+		_ = os.WriteFile(p, raw, 0600)
+	}
+}
+
+func refreshAntigravityModelsAsync(bin string) {
+	modelCacheMu.Lock()
+	if agyModelLoading {
+		modelCacheMu.Unlock()
+		return
+	}
+	agyModelLoading = true
+	modelCacheMu.Unlock()
+
+	go func() {
+		defer func() {
+			modelCacheMu.Lock()
+			agyModelLoading = false
+			modelCacheMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		raw, err := exec.CommandContext(ctx, bin, "models").Output()
+		if err != nil {
+			return
+		}
+		out := parseAgyModelsOutput(string(raw))
+		if len(out) > 0 {
+			modelCacheMu.Lock()
+			agyModelCache = out
+			agyModelLoaded = time.Now()
+			modelCacheMu.Unlock()
+			saveAgyModelsDiskCache(out)
+		}
+	}()
+}
+
+func parseAgyModelsOutput(raw string) []ModelOption {
+	var out []ModelOption
+	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Fetching") {
 			continue
@@ -52,13 +103,32 @@ func fetchAntigravityModels(bin string) []ModelOption {
 		}
 		out = append(out, ModelOption{ID: id, Name: name})
 	}
-	if len(out) > 0 {
-		modelCacheMu.Lock()
-		agyModelCache = out
-		agyModelLoaded = time.Now()
-		modelCacheMu.Unlock()
-	}
 	return out
+}
+
+func fetchAntigravityModels(bin string) []ModelOption {
+	if bin == "" {
+		return nil
+	}
+	modelCacheMu.RLock()
+	cached := append([]ModelOption(nil), agyModelCache...)
+	stale := len(cached) == 0 || time.Since(agyModelLoaded) >= 15*time.Minute
+	modelCacheMu.RUnlock()
+
+	if len(cached) == 0 {
+		if disk := loadAgyModelsDiskCache(); len(disk) > 0 {
+			modelCacheMu.Lock()
+			if len(agyModelCache) == 0 {
+				agyModelCache = disk
+			}
+			cached = append([]ModelOption(nil), agyModelCache...)
+			modelCacheMu.Unlock()
+		}
+	}
+	if stale {
+		refreshAntigravityModelsAsync(bin)
+	}
+	return cached
 }
 
 func fetchCodexModels() []ModelOption {
