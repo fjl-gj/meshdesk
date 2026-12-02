@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 func TestE2EESecurityFlow(t *testing.T) {
@@ -61,10 +61,10 @@ func TestE2EESecurityFlow(t *testing.T) {
 	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	nonce := "nonce-12345678"
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	req.Header.Set("X-Agy-Device", devID)
-	req.Header.Set("X-Agy-Ts", ts)
-	req.Header.Set("X-Agy-Nonce", nonce)
-	req.Header.Set("X-Agy-Sig", e2ee.ComputeProof(shared, "GET\n/health\n"+ts+"\n"+nonce))
+	req.Header.Set("X-MeshDesk-Device", devID)
+	req.Header.Set("X-MeshDesk-Ts", ts)
+	req.Header.Set("X-MeshDesk-Nonce", nonce)
+	req.Header.Set("X-MeshDesk-Sig", e2ee.ComputeProof(shared, "GET\n/health\n"+ts+"\n"+nonce))
 
 	hRec := httptest.NewRecorder()
 	srv.ServeHTTP(hRec, req)
@@ -103,10 +103,10 @@ func TestE2EESecurityFlow(t *testing.T) {
 	badEnv, _ := e2ee.Encrypt(shared, badPlain, aad2)
 	badBytes, _ := json.Marshal(badEnv)
 	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", bytes.NewReader(badBytes))
-	badReq.Header.Set("X-Agy-Device", devID)
-	badReq.Header.Set("X-Agy-Ts", ts2)
-	badReq.Header.Set("X-Agy-Nonce", nonce2)
-	badReq.Header.Set("X-Agy-Sig", e2ee.ComputeProof(shared, "POST\n/api/v1/sessions\n"+ts2+"\n"+nonce2))
+	badReq.Header.Set("X-MeshDesk-Device", devID)
+	badReq.Header.Set("X-MeshDesk-Ts", ts2)
+	badReq.Header.Set("X-MeshDesk-Nonce", nonce2)
+	badReq.Header.Set("X-MeshDesk-Sig", e2ee.ComputeProof(shared, "POST\n/api/v1/sessions\n"+ts2+"\n"+nonce2))
 	badRec := httptest.NewRecorder()
 	srv.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusForbidden {
@@ -118,10 +118,10 @@ func TestE2EESecurityFlow(t *testing.T) {
 	ts3 := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	nonce3 := "nonce-32345678"
 	revReq := httptest.NewRequest(http.MethodGet, "/health", nil)
-	revReq.Header.Set("X-Agy-Device", devID)
-	revReq.Header.Set("X-Agy-Ts", ts3)
-	revReq.Header.Set("X-Agy-Nonce", nonce3)
-	revReq.Header.Set("X-Agy-Sig", e2ee.ComputeProof(shared, "GET\n/health\n"+ts3+"\n"+nonce3))
+	revReq.Header.Set("X-MeshDesk-Device", devID)
+	revReq.Header.Set("X-MeshDesk-Ts", ts3)
+	revReq.Header.Set("X-MeshDesk-Nonce", nonce3)
+	revReq.Header.Set("X-MeshDesk-Sig", e2ee.ComputeProof(shared, "GET\n/health\n"+ts3+"\n"+nonce3))
 	revRec := httptest.NewRecorder()
 	srv.ServeHTTP(revRec, revReq)
 	if revRec.Code != http.StatusUnauthorized {

@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/discovery"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 )
 
 func (s *Server) listMergedSessions() []discovery.SessionSummary {

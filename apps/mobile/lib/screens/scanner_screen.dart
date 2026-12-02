@@ -30,7 +30,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final parsed = LinkParser.parse(raw);
       if (parsed == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('非 Antigravity 远程控制或直连二维码')),
+          const SnackBar(content: Text('非 MeshDesk 安全配对码或受支持的远程连接二维码')),
         );
         return;
       }
@@ -90,7 +90,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: const Text(
-                '支持扫描 Antigravity 设置中的「远程控制」二维码\n或自建局域网桥接服务的配对二维码',
+                '支持扫描 MeshDesk Bridge 控制台的 E2EE 安全配对二维码\n或 Antigravity 官方远程控制二维码',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white, fontSize: 13, height: 1.4),
               ),

@@ -44,10 +44,10 @@ class LinkParser {
     if (uri == null || !uri.hasScheme) return null;
 
     final scheme = uri.scheme.toLowerCase();
-    if (scheme == 'agy-pair') {
+    if (scheme == 'meshdesk-pair') {
       return _parsePairUri(uri);
     }
-    if (scheme == 'agy-direct') {
+    if (scheme == 'meshdesk-direct') {
       return _parseDirectUri(uri);
     }
 

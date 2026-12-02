@@ -76,7 +76,7 @@ func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	_, _ = bufrw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: agy-relay\r\nConnection: Upgrade\r\n\r\n")
+	_, _ = bufrw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: meshdesk-relay\r\nConnection: Upgrade\r\n\r\n")
 	if err := bufrw.Flush(); err != nil {
 		_ = conn.Close()
 		return

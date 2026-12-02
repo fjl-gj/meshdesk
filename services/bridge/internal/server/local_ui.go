@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/discovery"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	qrcode "github.com/skip2/go-qrcode"
 )
 

@@ -1,7 +1,7 @@
-import 'package:antigravity_remote/main.dart';
-import 'package:antigravity_remote/models/remote_device.dart';
-import 'package:antigravity_remote/services/device_repository.dart';
-import 'package:antigravity_remote/services/link_parser.dart';
+import 'package:meshdesk_mobile/main.dart';
+import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/services/device_repository.dart';
+import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,9 +26,9 @@ void main() {
       expect(parsed.instanceId, '293c6df4-v2');
     });
 
-    test('parses agy-direct URI with tls and token', () {
+    test('parses meshdesk-direct URI with tls and token', () {
       final parsed = LinkParser.parse(
-        'agy-direct://100.64.0.12:7890?token=abc&name=chrisfang-lunar-sky&tls=1',
+        'meshdesk-direct://100.64.0.12:7890?token=abc&name=chrisfang-lunar-sky&tls=1',
       );
       expect(parsed, isNotNull);
       expect(parsed!.mode, ConnectionMode.directBridge);
@@ -44,9 +44,9 @@ void main() {
       expect(parsed.endpoint, 'http://192.168.1.25:7890');
     });
 
-    test('parses agy-pair E2EE pairing URI with relay path', () {
+    test('parses meshdesk-pair E2EE pairing URI with relay path', () {
       final parsed = LinkParser.parse(
-        'agy-pair://203.0.113.10:19443/r/workbox?code=abc12345&pub=AAAA&name=workbox&tls=0',
+        'meshdesk-pair://203.0.113.10:19443/r/workbox?code=abc12345&pub=AAAA&name=workbox&tls=0',
       );
       expect(parsed, isNotNull);
       expect(parsed!.needsE2eePairing, isTrue);
@@ -65,10 +65,10 @@ void main() {
     final repo = DeviceRepository();
     await repo.load();
 
-    await tester.pumpWidget(AntigravityRemoteApp(repo: repo));
+    await tester.pumpWidget(MeshDeskApp(repo: repo));
     await tester.pumpAndSettle();
 
-    expect(find.text('Antigravity Remote'), findsOneWidget);
+    expect(find.text('MeshDesk'), findsOneWidget);
     expect(find.text('扫码添加主机'), findsOneWidget);
   });
 }

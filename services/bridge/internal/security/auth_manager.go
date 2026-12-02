@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 )
 
 type PairedDevice struct {

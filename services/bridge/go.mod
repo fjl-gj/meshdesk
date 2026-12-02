@@ -1,4 +1,4 @@
-module github.com/chrisfang/antigravity-remote-bridge
+module github.com/fjl-gj/meshdesk/services/bridge
 
 go 1.26.0
 

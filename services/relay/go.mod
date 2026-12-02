@@ -1,4 +1,4 @@
-module github.com/chrisfang/antigravity-remote-relay
+module github.com/fjl-gj/meshdesk/services/relay
 
 go 1.25.1
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 )
 
 func reqCrypto(r *http.Request) ([]byte, []byte) {

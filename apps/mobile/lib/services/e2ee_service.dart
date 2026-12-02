@@ -51,7 +51,7 @@ class E2eeService {
     final derived = await _hkdf.deriveKey(
       secretKey: sharedSecret,
       nonce: utf8.encode(pairCode),
-      info: utf8.encode('agy-e2ee-v1'),
+      info: utf8.encode('meshdesk-e2ee-v1'),
     );
     final keyBytes = await derived.extractBytes();
     final sharedB64 = encodeB64(keyBytes);

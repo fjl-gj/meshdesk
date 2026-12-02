@@ -27,10 +27,10 @@ class E2eeHttp {
       headers: {
         'Accept': sse ? 'text/event-stream' : 'application/json',
         if (jsonBody) 'Content-Type': 'application/json',
-        'X-Agy-Device': deviceId,
-        'X-Agy-Ts': ts,
-        'X-Agy-Nonce': nonce,
-        'X-Agy-Sig': sig,
+        'X-MeshDesk-Device': deviceId,
+        'X-MeshDesk-Ts': ts,
+        'X-MeshDesk-Nonce': nonce,
+        'X-MeshDesk-Sig': sig,
       },
       aad: '$deviceId|$ts|$method|$path',
     );

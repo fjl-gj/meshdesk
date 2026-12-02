@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {

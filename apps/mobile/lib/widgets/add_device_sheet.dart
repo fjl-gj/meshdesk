@@ -60,7 +60,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
     setState(() {
       _parsed = parsed;
       _error = value.trim().isNotEmpty && parsed == null
-          ? '无法识别，请输入 agy-pair:// 一次性安全配对链接或官方链接'
+          ? '无法识别，请输入 meshdesk-pair:// 一次性安全配对链接或受支持的远程链接'
           : null;
       if (parsed != null && _nameCtrl.text.trim().isEmpty) {
         _nameCtrl.text = parsed.suggestedName;
@@ -164,7 +164,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
             onChanged: _onLinkChanged,
             decoration: InputDecoration(
               labelText: 'E2EE 配对链接 / 官方链接',
-              hintText: 'agy-pair://... 或 https://antigravity.google.com/r/...',
+              hintText: 'meshdesk-pair://... 或 https://antigravity.google.com/r/...',
               errorText: _error,
             ),
           ),

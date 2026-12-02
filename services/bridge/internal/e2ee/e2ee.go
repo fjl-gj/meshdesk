@@ -12,7 +12,7 @@ import (
 	"fmt"
 )
 
-const hkdfInfo = "agy-e2ee-v1"
+const hkdfInfo = "meshdesk-e2ee-v1"
 
 // Envelope represents an AES-256-GCM encrypted payload.
 type Envelope struct {

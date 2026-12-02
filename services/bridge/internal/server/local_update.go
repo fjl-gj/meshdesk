@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/updater"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
 func (s *Server) SetRelayConfig(relayURL, relaySecret string) {
@@ -52,7 +52,7 @@ func (s *Server) handleLocalUpdateBridge(w http.ResponseWriter, r *http.Request)
 	var body struct{ GhProxy string `json:"ghProxy"` }
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
-	tag, err := updater.SelfUpdate("agy-bridge", s.version, body.GhProxy)
+	tag, err := updater.SelfUpdate("meshdesk-bridge", s.version, body.GhProxy)
 	if err != nil {
 		writePlainJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -100,7 +100,7 @@ func (s *Server) handleLocalUpdateRelay(w http.ResponseWriter, r *http.Request) 
 	var out map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	if resp.StatusCode != http.StatusOK {
-		msg := "中继更新失败，请确认服务器上的 Relay 已升级至 v0.4.1+（旧版需先手动覆盖一次）"
+		msg := "中继更新失败，请确认服务器已升级至 MeshDesk Relay v0.6.0+"
 		if e, ok := out["error"].(string); ok && e != "" {
 			msg = e
 		}

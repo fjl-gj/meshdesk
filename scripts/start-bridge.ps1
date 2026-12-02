@@ -8,12 +8,12 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$bin = Join-Path $root 'dist\agy-bridge.exe'
-$cfgDir = Join-Path $env:USERPROFILE '.antigravity-bridge'
+$bin = Join-Path $root 'dist\meshdesk-bridge.exe'
+$cfgDir = Join-Path $env:USERPROFILE '.meshdesk'
 $cfgPath = Join-Path $cfgDir 'launch.json'
 
 if (-not (Test-Path $bin)) {
-  Write-Host '==> 未找到 dist\agy-bridge.exe，正在自动编译...' -ForegroundColor Cyan
+  Write-Host '==> 未找到 dist\meshdesk-bridge.exe，正在自动编译...' -ForegroundColor Cyan
   New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
   Push-Location (Join-Path $root 'services\bridge')
   go build -ldflags="-s -w" -o $bin .
@@ -50,5 +50,5 @@ if ($Relay) {
   if ($Secret) { $argsList += @('--relay-secret', $Secret) }
 }
 
-Write-Host "==> 启动 Antigravity E2EE Bridge (允许目录: $AllowDir)" -ForegroundColor Green
+Write-Host "==> 启动 MeshDesk E2EE Bridge (允许目录: $AllowDir)" -ForegroundColor Green
 & $bin @argsList

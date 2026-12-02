@@ -1,36 +1,20 @@
-# Antigravity Zero-Knowledge Relay (Go)
+# MeshDesk Zero-Knowledge Relay (Go)
 
-单文件零知识哑中继：不存任何会话数据、不存任何 E2EE 密钥，仅通过单端口 `yamux` 反向多路复用透明转发端到端密文（支持 HTTP + 实时 SSE）。
+极简无状态、单端口、零知识（Zero-Knowledge）密文转发中继，只认 `X-Relay-Secret` 并透传 E2EE 密文流，不保存任何端到端密钥。
 
-## Ubuntu 24 服务器部署步骤（任意自定义端口，如 `19443`）
+## Ubuntu 一键安装 / 升级
 
-1. **腾讯云防火墙放行 TCP 端口**（例如 `19443`）。
-2. **上传 `dist/agy-relay-linux-amd64` 到服务器 `/usr/local/bin/agy-relay`**：
-   ```bash
-   chmod +x /usr/local/bin/agy-relay
-   ```
-3. **配置 systemd 后台自启（把 `YOUR_STRONG_SECRET` 换成你自己设的随机长口令）**：
-   ```bash
-   sudo tee /etc/systemd/system/agy-relay.service <<'EOF'
-   [Unit]
-   Description=Antigravity Zero-Knowledge Relay
-   After=network.target
+```bash
+sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
+```
 
-   [Service]
-   ExecStart=/usr/local/bin/agy-relay --port 19443 --secret YOUR_STRONG_SECRET
-   Restart=always
-   RestartSec=3
+安装脚本会自动：
+1. 若检测到旧版 `agy-relay.service`，自动停止并禁用释放端口；
+2. 下载或编译最新 `meshdesk-relay` 至 `/usr/local/bin/meshdesk-relay`；
+3. 注册并启动 `meshdesk-relay.service`（`sudo systemctl status meshdesk-relay`）。
 
-   [Install]
-   WantedBy=multi-user.target
-   EOF
+## 电脑端接入
 
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now agy-relay
-   sudo systemctl status agy-relay
-   ```
-4. **电脑端启动 Bridge 主动反连**：
-   ```powershell
-   .\dist\agy-bridge.exe --allow-dir "E:\apps\your-project" --relay "http://<你的服务器IP>:19443" --relay-secret "YOUR_STRONG_SECRET" --node "my-pc"
-   ```
-5. 把电脑终端打印出的 `agy-pair://...` 链接粘贴到手机 App「添加远程主机」，点击「安全配对并保存」，即可在 4G/5G 下全链路 E2EE 毫秒级直连操控！
+```powershell
+.\scripts\start-bridge.ps1 -Relay "http://<SERVER_IP>:9443" -Secret "<YOUR_STRONG_SECRET>" -AllowDir "E:\apps\your-project"
+```

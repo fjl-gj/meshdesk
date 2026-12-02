@@ -6,11 +6,11 @@ import 'services/device_repository.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final repo = DeviceRepository()..load();
-  runApp(AntigravityRemoteApp(repo: repo));
+  runApp(MeshDeskApp(repo: repo));
 }
 
-class AntigravityRemoteApp extends StatelessWidget {
-  const AntigravityRemoteApp({super.key, required this.repo});
+class MeshDeskApp extends StatelessWidget {
+  const MeshDeskApp({super.key, required this.repo});
   final DeviceRepository repo;
 
   @override
@@ -18,7 +18,7 @@ class AntigravityRemoteApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: repo,
       builder: (context, _) => MaterialApp(
-        title: 'Antigravity Remote',
+        title: 'MeshDesk',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),

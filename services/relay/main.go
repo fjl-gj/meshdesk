@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-const relayVersion = "0.5.0-e2ee"
+const relayVersion = "0.6.0-e2ee"
 
 func main() {
 	port := flag.Int("port", 19443, "Relay TCP listen port (any port allowed)")
 	host := flag.String("host", "0.0.0.0", "Listen host")
-	secretFlag := flag.String("secret", os.Getenv("AGY_RELAY_SECRET"), "Shared secret for bridge registration")
+	secretFlag := flag.String("secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Shared secret for bridge registration")
 	doUpdate := flag.Bool("update", false, "Download and apply latest GitHub Release")
 	ghProxy := flag.String("gh-proxy", os.Getenv("GH_PROXY"), "Optional GitHub mirror prefix")
 	flag.Parse()
@@ -39,7 +39,7 @@ func main() {
 	hub := NewRelayHub(secret)
 
 	fmt.Println("==============================================")
-	fmt.Printf("  Antigravity Zero-Knowledge Relay v%s\n", relayVersion)
+	fmt.Printf("  MeshDesk Zero-Knowledge Relay v%s\n", relayVersion)
 	fmt.Println("==============================================")
 	fmt.Printf("  Listen : %s\n", addr)
 	fmt.Printf("  Secret : %s\n", secret)

@@ -1,30 +1,24 @@
-# Antigravity Multi-Provider E2EE Bridge (Go v0.3.0)
+# MeshDesk Bridge (Go)
 
-零知识端到端加密（E2EE）多智能体远程控制守护进程，将本地 AI 编程智能体统一封装为加密 **HTTP + SSE 流式服务**。
+运行在开发机（Windows / macOS / Linux）上的轻量级端到端加密（E2EE）守护进程，负责：
 
-## 安全底座特性
+- 统一封装本机 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Claude Code (`claude`)** 及未来 `dsh` / 远程终端 Provider
+- 自动发现本机历史会话与模型列表（异步刷新 + `~/.meshdesk/agy_models_cache.json` 缓存）
+- 提供仅限 `127.0.0.1:7890/ui` 访问的本地 Web 控制台（二维码配对、设备吊销、目录白名单、在线更新）
+- 通过 `--relay` 反向连接零知识中继，无公网 IP 也能在外网 4G/5G 毫秒级安全直连
 
-- **端到端加密（E2EE）**：X25519 密钥协商 + HKDF-SHA256 + AES-256-GCM（请求体、响应体及每条 SSE 帧全程密文，中转节点零明文可见）
-- **一次性配对码**：`agy-pair://` 链接 120 秒过期、配对成功立即作废，彻底废除静态明文长期 Token
-- **防重放与防爆破**：所有请求强制携带 `X-Agy-Ts` + `X-Agy-Nonce` + `X-Agy-Sig` 签名；单 IP 连续失败 5 次自动封禁 5 分钟
-- **目录白名单 & 沙箱**：严格校验 `--allow-dir` 白名单（防路径穿越），Codex 默认 `--sandbox workspace-write`，Antigravity 默认 `--sandbox`
-
-## 内置 Provider
-
-- **Antigravity**：`agy -p --output-format stream-json --sandbox [--conversation <id>]`
-- **ChatGPT / Codex**：`codex exec --json --skip-git-repo-check --sandbox workspace-write` / `resume`
-- **Claude Code**：`claude -p --output-format stream-json --verbose [--resume <id>]`
-
-## 常用命令
+## 快速运行
 
 ```powershell
-# 启动（仅放行指定项目目录）
-.\dist\agy-bridge.exe --port 7890 --allow-dir "E:\apps\project-a,E:\apps\project-b"
+# 编译
+go build -ldflags="-s -w" -o ../../dist/meshdesk-bridge.exe .
 
-# 配合公网 HTTPS 隧道启动（手机 4G/5G 跨网直连，全程 E2EE 密文）
-.\dist\agy-bridge.exe --port 7890 --allow-dir "E:\apps\project-a" --public-url https://your-tunnel.example.com
+# 局域网启动
+..\..\dist\meshdesk-bridge.exe --allow-dir "E:\apps\your-project"
 
-# 查看已绑定手机 / 一键吊销丢失手机授权
-.\dist\agy-bridge.exe --list-devices
-.\dist\agy-bridge.exe --revoke mob_xxxxxxxx
+# 连接云端零知识 Relay 启动
+..\..\dist\meshdesk-bridge.exe --allow-dir "E:\apps\your-project" --relay "http://<RELAY_IP>:9443" --relay-secret "<SECRET>" --node "my-pc"
+
+# 命令行在线更新
+..\..\dist\meshdesk-bridge.exe --update --gh-proxy "https://gh-proxy.org/"
 ```

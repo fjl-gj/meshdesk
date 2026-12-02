@@ -96,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Antigravity Remote',
+                      'MeshDesk',
                       style: TextStyle(
                         color: p.textPrimary,
                         fontSize: 17,
@@ -105,7 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     Text(
-                      'REMOTE AGENT CONSOLE',
+                      'E2EE AGENT & SHELL CONSOLE',
                       style: TextStyle(
                         color: p.textSecondary,
                         fontSize: 10,

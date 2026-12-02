@@ -10,13 +10,13 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 Write-Host '==> [1/3] 编译零知识中继 (Ubuntu Linux amd64)...' -ForegroundColor Cyan
 Push-Location (Join-Path $root 'services\relay')
 $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-go build -ldflags="-s -w" -o (Join-Path $dist 'agy-relay-linux-amd64') .
+go build -ldflags="-s -w" -o (Join-Path $dist 'meshdesk-relay-linux-amd64') .
 Pop-Location
 
 Write-Host '==> [2/3] 编译电脑端 E2EE Bridge (Windows amd64)...' -ForegroundColor Cyan
 Push-Location (Join-Path $root 'services\bridge')
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-go build -ldflags="-s -w" -o (Join-Path $dist 'agy-bridge.exe') .
+go build -ldflags="-s -w" -o (Join-Path $dist 'meshdesk-bridge.exe') .
 Pop-Location
 
 if (-not $SkipApk) {
@@ -33,7 +33,7 @@ if (-not $SkipApk) {
   }
   Push-Location (Join-Path $root 'apps\mobile')
   flutter build apk --release --target-platform android-arm64
-  Copy-Item -Force 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $dist 'antigravity-remote-arm64.apk')
+  Copy-Item -Force 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $dist 'meshdesk-arm64.apk')
   Pop-Location
 }
 

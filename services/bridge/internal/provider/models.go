@@ -23,7 +23,7 @@ func agyModelsCachePath() string {
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".antigravity-bridge", "agy_models_cache.json")
+	return filepath.Join(home, ".meshdesk", "agy_models_cache.json")
 }
 
 func loadAgyModelsDiskCache() []ModelOption {

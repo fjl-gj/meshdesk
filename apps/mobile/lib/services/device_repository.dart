@@ -5,8 +5,8 @@ import '../models/remote_device.dart';
 import 'link_parser.dart';
 
 class DeviceRepository extends ChangeNotifier {
-  static const _devicesKey = 'ag_remote_devices_v1';
-  static const _themeKey = 'ag_remote_theme_v1';
+  static const _devicesKey = 'meshdesk_devices_v1';
+  static const _themeKey = 'meshdesk_theme_v1';
 
   final List<RemoteDevice> _devices = [];
   ThemeMode _themeMode = ThemeMode.dark;

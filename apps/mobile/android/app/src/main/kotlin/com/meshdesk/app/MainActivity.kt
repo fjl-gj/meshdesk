@@ -1,4 +1,4 @@
-package com.antigravity.remote.antigravity_remote
+package com.meshdesk.app
 
 import io.flutter.embedding.android.FlutterActivity
 

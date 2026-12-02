@@ -72,13 +72,13 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
     final data = _bytes;
     if (data == null || !mounted) return;
     try {
-      final dir = Directory('/storage/emulated/0/Download/AntigravityRemote');
+      final dir = Directory('/storage/emulated/0/Download/MeshDesk');
       if (!dir.existsSync()) dir.createSync(recursive: true);
       final out = File('${dir.path}/${widget.item.name}');
       await out.writeAsBytes(data);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存至 Download/AntigravityRemote/${widget.item.name}')),
+        SnackBar(content: Text('已保存至 Download/MeshDesk/${widget.item.name}')),
       );
     } catch (e) {
       if (!mounted) return;

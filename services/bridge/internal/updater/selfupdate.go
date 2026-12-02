@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const repoSlug = "fjl-gj/antigravity-remote-app"
+const repoSlug = "fjl-gj/meshdesk"
 
 type ReleaseInfo struct {
 	Current   string `json:"current"`
@@ -25,7 +25,7 @@ func CheckLatest(currentVersion string) (ReleaseInfo, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
 	req, _ := http.NewRequest(http.MethodGet, apiURL, nil)
-	req.Header.Set("User-Agent", "agy-updater")
+	req.Header.Set("User-Agent", "meshdesk-updater")
 	resp, err := client.Do(req)
 	if err != nil {
 		return ReleaseInfo{}, fmt.Errorf("检查最新版本失败: %w", err)

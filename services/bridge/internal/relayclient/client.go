@@ -60,7 +60,7 @@ func connectAndServe(relayURL, secret, nodeID string, handler http.Handler) erro
 	defer conn.Close()
 
 	reqStr := fmt.Sprintf(
-		"POST /_bridge/connect?node=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: agy-relay\r\nConnection: Upgrade\r\nX-Relay-Secret: %s\r\n\r\n",
+		"POST /_bridge/connect?node=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: meshdesk-relay\r\nConnection: Upgrade\r\nX-Relay-Secret: %s\r\n\r\n",
 		url.QueryEscape(nodeID),
 		u.Host,
 		secret,

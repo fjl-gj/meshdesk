@@ -83,7 +83,7 @@ class DirectBridgeClient {
 
   Future<SignedContext> _sign(String method, String path, {bool body = false, bool sse = false}) {
     if (!device.hasE2ee) {
-      throw Exception('该主机未完成 E2EE 安全配对，请重新扫描电脑端 agy-pair:// 配对码');
+      throw Exception('该主机未完成 E2EE 安全配对，请重新扫描电脑端 meshdesk-pair:// 配对码');
     }
     return E2eeHttp.sign(
       deviceId: device.clientDeviceId!,
@@ -99,7 +99,7 @@ class DirectBridgeClient {
     if (!device.hasE2ee) {
       return const BridgeHealthResult(
         reachable: false,
-        message: '未完成 E2EE 配对，请在电脑启动新版 agy-bridge.exe 后重新扫码配对',
+        message: '未完成 E2EE 配对，请在电脑启动新版 meshdesk-bridge.exe 后重新扫码配对',
       );
     }
     final sw = Stopwatch()..start();

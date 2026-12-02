@@ -13,15 +13,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/relayclient"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/server"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/updater"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/server"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.5.0-e2ee"
+const bridgeVersion = "0.6.0-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -32,7 +32,7 @@ func main() {
 	name := flag.String("name", hostname, "Device display name")
 	publicURL := flag.String("public-url", "", "Public HTTPS tunnel URL (optional)")
 	relayURL := flag.String("relay", "", "Zero-knowledge relay URL (e.g. http://203.0.113.10:19443)")
-	relaySecret := flag.String("relay-secret", os.Getenv("AGY_RELAY_SECRET"), "Relay registration secret")
+	relaySecret := flag.String("relay-secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Relay registration secret")
 	nodeID := flag.String("node", strings.ToLower(hostname), "Node ID on relay server")
 	allowDirs := flag.String("allow-dir", cwd, "Comma-separated allowed workspace directories")
 	listDevs := flag.Bool("list-devices", false, "List paired devices and exit")
@@ -42,7 +42,7 @@ func main() {
 	flag.Parse()
 
 	if *doUpdate {
-		tag, err := updater.SelfUpdate("agy-bridge", bridgeVersion, *ghProxy)
+		tag, err := updater.SelfUpdate("meshdesk-bridge", bridgeVersion, *ghProxy)
 		if err != nil {
 			log.Fatalf("update failed: %v", err)
 		}
@@ -51,7 +51,7 @@ func main() {
 	}
 
 	home, _ := os.UserHomeDir()
-	dataDir := filepath.Join(home, ".antigravity-bridge")
+	dataDir := filepath.Join(home, ".meshdesk")
 
 	auth, err := security.NewAuthManager(dataDir)
 	if err != nil {
@@ -113,7 +113,7 @@ func main() {
 
 func printBanner(addr string, port int, name string, allowed []string, provs []provider.ProviderInfo) {
 	fmt.Println("==============================================")
-	fmt.Printf("  Antigravity E2EE Bridge v%s\n", bridgeVersion)
+	fmt.Printf("  MeshDesk E2EE Bridge v%s\n", bridgeVersion)
 	fmt.Println("==============================================")
 	fmt.Printf("  Listen    : http://%s\n", addr)
 	fmt.Printf("  Local UI  : http://127.0.0.1:%d/ui\n", port)
@@ -146,12 +146,12 @@ func buildPairURI(auth *security.AuthManager, publicURL string, port int, name s
 				q.Set("tls", "0")
 			}
 			cleanPath := strings.TrimRight(u.Path, "/")
-			uri = fmt.Sprintf("agy-pair://%s%s?%s", u.Host, cleanPath, q.Encode())
+			uri = fmt.Sprintf("meshdesk-pair://%s%s?%s", u.Host, cleanPath, q.Encode())
 		}
 	}
 	if uri == "" {
 		q.Set("tls", "0")
-		uri = fmt.Sprintf("agy-pair://%s:%d?%s", detectLanIP(), port, q.Encode())
+		uri = fmt.Sprintf("meshdesk-pair://%s:%d?%s", detectLanIP(), port, q.Encode())
 	}
 	return uri, exp
 }

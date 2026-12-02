@@ -116,8 +116,9 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '• 官方隧道模式：直接扫 Antigravity 设置里的二维码或粘贴 https://antigravity.google.com/r/... 链接，经 Chrome Custom Tabs 复用 Google 登录态。\n\n'
-                    '• 局域网/Tailscale 直连：支持扫描 agy-direct://<host>:<port>?token=...&name=... 或手动输入 Bridge 服务地址。',
+                    '• MeshDesk E2EE 直连 / 零知识中继：扫描电脑端 Bridge 控制台的 meshdesk-pair:// 一次性安全配对码，全链路端到端加密操控 Antigravity、Codex、Claude 与未来远程终端。\n\n'
+                    '• 局域网 / 直连地址：支持 meshdesk-direct://<host>:<port>?token=...&name=... 或直接输入 Bridge 地址。\n\n'
+                    '• Antigravity 官方链接：兼容粘贴 https://antigravity.google.com/r/... 经 Chrome Custom Tabs 复用 Google 登录态。',
                     style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.5),
                   ),
                 ],

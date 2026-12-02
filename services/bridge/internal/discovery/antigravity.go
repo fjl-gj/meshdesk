@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 func DefaultAntigravityBrainDir() string {

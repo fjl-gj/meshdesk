@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chrisfang/antigravity-remote-bridge/internal/discovery"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/e2ee"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/provider"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/security"
-	"github.com/chrisfang/antigravity-remote-bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 type ctxKey int
@@ -72,7 +72,7 @@ func New(
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Agy-Device, X-Agy-Ts, X-Agy-Nonce, X-Agy-Sig")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MeshDesk-Device, X-MeshDesk-Ts, X-MeshDesk-Nonce, X-MeshDesk-Sig")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -101,10 +101,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authenticate(r *http.Request) (context.Context, error) {
-	devID := strings.TrimSpace(r.Header.Get("X-Agy-Device"))
-	ts := strings.TrimSpace(r.Header.Get("X-Agy-Ts"))
-	nonce := strings.TrimSpace(r.Header.Get("X-Agy-Nonce"))
-	sig := strings.TrimSpace(r.Header.Get("X-Agy-Sig"))
+	devID := strings.TrimSpace(r.Header.Get("X-MeshDesk-Device"))
+	ts := strings.TrimSpace(r.Header.Get("X-MeshDesk-Ts"))
+	nonce := strings.TrimSpace(r.Header.Get("X-MeshDesk-Nonce"))
+	sig := strings.TrimSpace(r.Header.Get("X-MeshDesk-Sig"))
 
 	key, ok := s.auth.SharedKey(devID)
 	if !ok {

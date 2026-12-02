@@ -37,11 +37,11 @@ jobs:
             ext=""
             [ "$os" = "windows" ] && ext=".exe"
             (cd services/bridge && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-              go build -ldflags="-s -w" -o "../../artifacts/agy-bridge-${os}-${arch}${ext}" .)
+              go build -ldflags="-s -w" -o "../../artifacts/meshdesk-bridge-${os}-${arch}${ext}" .)
           done
           for arch in amd64 arm64; do
             (cd services/relay && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-              go build -ldflags="-s -w" -o "../../artifacts/agy-relay-linux-${arch}" .)
+              go build -ldflags="-s -w" -o "../../artifacts/meshdesk-relay-linux-${arch}" .)
           done
 
       - uses: actions/upload-artifact@v4
@@ -74,7 +74,7 @@ jobs:
         run: |
           flutter build apk --release --target-platform android-arm64
           mkdir -p ../../artifacts
-          cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/antigravity-remote-android-arm64.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/meshdesk-android-arm64.apk
 
       - uses: actions/upload-artifact@v4
         with:

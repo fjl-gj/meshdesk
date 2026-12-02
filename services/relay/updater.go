@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-const repoSlug = "fjl-gj/antigravity-remote-app"
+const repoSlug = "fjl-gj/meshdesk"
 
 func selfUpdateRelay(ghProxy string) error {
 	client := &http.Client{Timeout: 60 * time.Second}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
 	req, _ := http.NewRequest(http.MethodGet, apiURL, nil)
-	req.Header.Set("User-Agent", "agy-relay-updater")
+	req.Header.Set("User-Agent", "meshdesk-relay-updater")
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -28,11 +28,11 @@ func selfUpdateRelay(ghProxy string) error {
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil || rel.TagName == "" {
 		return fmt.Errorf("failed to query latest release (HTTP %d)", resp.StatusCode)
 	}
-	asset := fmt.Sprintf("agy-relay-%s-%s", runtime.GOOS, runtime.GOARCH)
+	asset := fmt.Sprintf("meshdesk-relay-%s-%s", runtime.GOOS, runtime.GOARCH)
 	dlURL := fmt.Sprintf("%shttps://github.com/%s/releases/download/%s/%s",
 		strings.TrimSpace(ghProxy), repoSlug, rel.TagName, asset)
 
-	fmt.Printf("Updating agy-relay (%s -> %s) from %s\n", relayVersion, rel.TagName, dlURL)
+	fmt.Printf("Updating meshdesk-relay (%s -> %s) from %s\n", relayVersion, rel.TagName, dlURL)
 	dlResp, err := client.Get(dlURL)
 	if err != nil {
 		return err
@@ -61,6 +61,6 @@ func selfUpdateRelay(ghProxy string) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	fmt.Printf("Updated to %s! Run: sudo systemctl restart agy-relay\n", rel.TagName)
+	fmt.Printf("Updated to %s! Run: sudo systemctl restart meshdesk-relay\n", rel.TagName)
 	return nil
 }
