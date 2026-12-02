@@ -28,6 +28,8 @@ type ReleaseInfo struct {
 }
 
 type releaseManifest struct {
+	Tag        string `json:"tag"`
+	Notes      string `json:"notes"`
 	Components map[string]struct {
 		Version string `json:"version"`
 	} `json:"components"`
@@ -41,7 +43,9 @@ func fetchManifest(client *http.Client, rawURL, ghProxy string) *releaseManifest
 		return nil
 	}
 	u := strings.TrimSpace(ghProxy) + rawURL
-	resp, err := client.Get(u)
+	req, _ := http.NewRequest(http.MethodGet, u, nil)
+	req.Header.Set("User-Agent", "meshdesk-updater")
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil
 	}
@@ -56,6 +60,39 @@ func fetchManifest(client *http.Client, rawURL, ghProxy string) *releaseManifest
 	return &m
 }
 
+func infoFromManifest(currentVersion string, m *releaseManifest) (ReleaseInfo, bool) {
+	if m == nil || strings.TrimSpace(m.Tag) == "" {
+		return ReleaseInfo{}, false
+	}
+	fb := cleanVer(m.Tag)
+	bridgeLat, relayLat, mobileLat := fb, fb, fb
+	if v := cleanVer(m.Components["bridge"].Version); v != "" {
+		bridgeLat = v
+	}
+	if v := cleanVer(m.Components["relay"].Version); v != "" {
+		relayLat = v
+	}
+	if v := cleanVer(m.Components["mobile"].Version); v != "" {
+		mobileLat = v
+	}
+	shaMap := map[string]string{}
+	for name, meta := range m.Assets {
+		if meta.SHA256 != "" {
+			shaMap[name] = strings.ToLower(strings.TrimSpace(meta.SHA256))
+		}
+	}
+	return ReleaseInfo{
+		Current:      currentVersion,
+		Latest:       m.Tag,
+		BridgeLatest: "v" + bridgeLat,
+		RelayLatest:  "v" + relayLat,
+		MobileLatest: "v" + mobileLat,
+		HasUpdate:    isNewerSemver(bridgeLat, cleanVer(currentVersion)),
+		Notes:        strings.TrimSpace(m.Notes),
+		AssetSHA256:  shaMap,
+	}, true
+}
+
 func cleanVer(v string) string {
 	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
 	if idx := strings.Index(s, "-"); idx > 0 {
@@ -65,7 +102,13 @@ func cleanVer(v string) string {
 }
 
 func CheckLatest(currentVersion, ghProxy string) (ReleaseInfo, error) {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 12 * time.Second}
+	if p := strings.TrimSpace(ghProxy); p != "" {
+		latestManifestURL := fmt.Sprintf("https://github.com/%s/releases/latest/download/release-manifest.json", repoSlug)
+		if info, ok := infoFromManifest(currentVersion, fetchManifest(client, latestManifestURL, p)); ok {
+			return info, nil
+		}
+	}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
 	req, _ := http.NewRequest(http.MethodGet, apiURL, nil)
 	req.Header.Set("User-Agent", "meshdesk-updater")

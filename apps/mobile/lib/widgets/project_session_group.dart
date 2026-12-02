@@ -10,6 +10,10 @@ class ProjectSessionGroup extends StatefulWidget {
     required this.sessions,
     required this.onOpenSession,
     this.onCreateInProject,
+    this.onLongPressProject,
+    this.onLongPressSession,
+    this.isPinned = false,
+    this.pinnedSessionIds = const {},
     this.streamingIds = const {},
     this.initiallyExpanded = false,
   });
@@ -18,6 +22,10 @@ class ProjectSessionGroup extends StatefulWidget {
   final List<AgentSession> sessions;
   final ValueChanged<AgentSession> onOpenSession;
   final VoidCallback? onCreateInProject;
+  final VoidCallback? onLongPressProject;
+  final ValueChanged<AgentSession>? onLongPressSession;
+  final bool isPinned;
+  final Set<String> pinnedSessionIds;
   final Set<String> streamingIds;
   final bool initiallyExpanded;
 
@@ -50,6 +58,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
         InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() => _expanded = !_expanded),
+          onLongPress: widget.onLongPressProject,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
             child: Row(
@@ -63,9 +72,11 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                 ),
                 const SizedBox(width: 6),
                 Icon(
-                  _expanded ? Icons.folder_open_rounded : Icons.folder_outlined,
-                  size: 18,
-                  color: hasRunning ? p.brandStart : p.textSecondary,
+                  widget.isPinned
+                      ? Icons.push_pin_rounded
+                      : (_expanded ? Icons.folder_open_rounded : Icons.folder_outlined),
+                  size: widget.isPinned ? 16 : 18,
+                  color: (hasRunning || widget.isPinned) ? p.brandStart : p.textSecondary,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -108,7 +119,11 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
               showProject: false,
               indent: 18,
               isStreaming: widget.streamingIds.contains(s.id),
+              isPinned: widget.pinnedSessionIds.contains(s.id),
               onTap: () => widget.onOpenSession(s),
+              onLongPress: widget.onLongPressSession == null
+                  ? null
+                  : () => widget.onLongPressSession!(s),
             ),
         Divider(height: 1, indent: 14, endIndent: 14, color: p.border.withValues(alpha: 0.55)),
       ],

@@ -4,11 +4,24 @@ import '../models/bridge_models.dart';
 import 'direct_bridge_client.dart';
 import 'native_bridge.dart';
 
+class ToolTraceStep {
+  const ToolTraceStep({
+    required this.toolName,
+    required this.detail,
+    required this.timestamp,
+  });
+
+  final String toolName;
+  final String detail;
+  final DateTime timestamp;
+}
+
 class ActiveSessionState {
   ActiveSessionState();
 
   final List<ChatMessage> messages = [];
   final List<ArtifactItem> artifacts = [];
+  final Map<String, List<ToolTraceStep>> toolTraces = {};
   bool loadedOnce = false;
   bool streaming = false;
   String? statusHint;
@@ -126,7 +139,16 @@ class SessionStreamManager extends ChangeNotifier {
           case 'status':
             st.statusHint = evt.text;
           case 'tool':
-            st.statusHint = '执行工具 ${evt.toolName ?? ''}: ${evt.text ?? ''}';
+            final name = (evt.toolName ?? 'tool').trim();
+            final detail = (evt.text ?? '').trim();
+            st.statusHint = detail.isNotEmpty ? '执行 $name: $detail' : '执行 $name';
+            st.toolTraces.putIfAbsent(assistantId, () => []).add(
+                  ToolTraceStep(
+                    toolName: name.isEmpty ? 'tool' : name,
+                    detail: detail,
+                    timestamp: DateTime.now(),
+                  ),
+                );
           case 'delta':
             buf.write(evt.text ?? '');
             _replaceLast(st, assistantId, 'assistant', buf.toString(), now);

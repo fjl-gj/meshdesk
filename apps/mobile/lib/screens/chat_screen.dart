@@ -9,6 +9,7 @@ import '../services/session_stream_manager.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/session_switcher_drawer.dart';
+import '../widgets/tool_trace_card.dart';
 import 'artifact_viewer_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class ChatScreen extends StatefulWidget {
     this.providers = const [],
     this.defaultWorkdir = '',
     this.onSessionCreated,
+    this.onSessionUpdated,
   });
 
   final DirectBridgeClient client;
@@ -30,6 +32,7 @@ class ChatScreen extends StatefulWidget {
   final List<AgentProviderInfo> providers;
   final String defaultWorkdir;
   final ValueChanged<AgentSession>? onSessionCreated;
+  final ValueChanged<AgentSession>? onSessionUpdated;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -222,11 +225,47 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _isPlaceholderTitle(String t) {
+    final s = t.trim().toLowerCase();
+    return s.isEmpty ||
+        s == '未命名会话' ||
+        s == '新会话' ||
+        s == 'new session' ||
+        s == _session.providerId.toLowerCase() ||
+        s.startsWith('${_session.providerId.toLowerCase()} ');
+  }
+
   Future<void> _send([String? overrideText]) async {
     final rawText = (overrideText ?? _inputCtrl.text).trim();
     final img = _pendingImage;
     if ((rawText.isEmpty && img == null) || _st.streaming) return;
     if (overrideText == null) _inputCtrl.clear();
+
+    if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
+      final firstLine = rawText.split('\n').first.trim();
+      final nextTitle = firstLine.length > 26
+          ? '${firstLine.substring(0, 26)}...'
+          : firstLine;
+      final updated = AgentSession(
+        id: _session.id,
+        providerId: _session.providerId,
+        projectName: _session.projectName,
+        title: nextTitle,
+        workdir: _session.workdir,
+        model: _selectedModel.isNotEmpty ? _selectedModel : _session.model,
+        running: true,
+        updatedAt: DateTime.now(),
+        source: _session.source,
+        artifactCount: _session.artifactCount,
+        remoteSessionId: _session.remoteSessionId,
+      );
+      _session = updated;
+      _allSessions = _allSessions
+          .map((s) => s.id == updated.id ? updated : s)
+          .toList();
+      widget.onSessionUpdated?.call(updated);
+    }
+
     setState(() {
       _pendingImage = null;
       _stickToBottom = true;
@@ -373,16 +412,35 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   controller: _scrollCtrl,
                                   padding: const EdgeInsets.all(16),
                                   itemCount: messages.length,
-                                  itemBuilder: (_, i) => ChatBubble(
-                                    message: messages[i],
-                                    isStreaming: streaming && i == messages.length - 1,
-                                    onQuote: (q) {
-                                      _inputCtrl.text = '$q${_inputCtrl.text}';
-                                      _inputCtrl.selection = TextSelection.collapsed(
-                                        offset: _inputCtrl.text.length,
-                                      );
-                                    },
-                                  ),
+                                  itemBuilder: (_, i) {
+                                    final msg = messages[i];
+                                    final traces = _st.toolTraces[msg.id];
+                                    final isLastStreaming =
+                                        streaming && i == messages.length - 1;
+                                    final bubble = ChatBubble(
+                                      message: msg,
+                                      isStreaming: isLastStreaming,
+                                      onQuote: (q) {
+                                        _inputCtrl.text = '$q${_inputCtrl.text}';
+                                        _inputCtrl.selection = TextSelection.collapsed(
+                                          offset: _inputCtrl.text.length,
+                                        );
+                                      },
+                                    );
+                                    if (traces == null || traces.isEmpty) {
+                                      return bubble;
+                                    }
+                                    return Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        ToolTraceCard(
+                                          steps: traces,
+                                          running: isLastStreaming,
+                                        ),
+                                        bubble,
+                                      ],
+                                    );
+                                  },
                                 ),
                                 if (!_stickToBottom)
                                   Positioned(

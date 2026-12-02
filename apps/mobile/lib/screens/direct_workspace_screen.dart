@@ -6,6 +6,7 @@ import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/session_stream_manager.dart';
+import '../services/workspace_prefs.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
 import '../widgets/session_row_tile.dart';
@@ -41,6 +42,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   @override
   void initState() {
     super.initState();
+    WorkspacePrefs.instance.ensureLoaded();
     _loadCacheThenRefresh();
   }
 
@@ -65,8 +67,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     await _refresh();
   }
 
-  Future<void> _refresh() async {
-    setState(() => _loading = true);
+  Future<void> _refresh({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
     final health = await _client.checkHealth();
     var sessions = _sessions;
     if (health.reachable) {
@@ -137,10 +139,88 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           onSessionCreated: (created) {
             if (mounted) setState(() => _sessions = [created, ..._sessions]);
           },
+          onSessionUpdated: (updated) {
+            if (!mounted) return;
+            setState(() {
+              _sessions = _sessions
+                  .map((s) => s.id == updated.id ? updated : s)
+                  .toList();
+            });
+          },
         ),
       ),
     );
-    if (mounted) _refresh();
+    if (mounted) _refresh(silent: true);
+  }
+
+  Future<void> _showProjectActions(String projectName) async {
+    final p = context.palette;
+    final pinned = WorkspacePrefs.instance.isProjectPinned(projectName);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.push_pin_outlined, color: p.brandStart),
+                title: Text(pinned ? '取消置顶「$projectName」' : '置顶项目「$projectName」',
+                    style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  WorkspacePrefs.instance.togglePinProject(projectName);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSessionActions(AgentSession sess) async {
+    final p = context.palette;
+    final pinned = WorkspacePrefs.instance.isSessionPinned(sess.id);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.push_pin_outlined, color: p.brandStart),
+                title: Text(pinned ? '取消置顶' : '置顶会话',
+                    style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  WorkspacePrefs.instance.togglePinSession(sess.id);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.visibility_off_outlined, color: p.danger),
+                title: Text('隐藏此会话', style: TextStyle(color: p.danger, fontSize: 14.5)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  WorkspacePrefs.instance.hideSession(sess.id);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _pickProviderFilter() async {
@@ -173,6 +253,21 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                       : null,
                   onTap: () => Navigator.of(ctx).pop(id ?? '__ALL__'),
                 ),
+              if (WorkspacePrefs.instance.hiddenSessions.isNotEmpty) ...[
+                Divider(height: 1, color: p.border),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.visibility_outlined, size: 18, color: p.textSecondary),
+                  title: Text(
+                    '恢复已隐藏的 ${WorkspacePrefs.instance.hiddenSessions.length} 条会话',
+                    style: TextStyle(color: p.textSecondary, fontSize: 13.5),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    WorkspacePrefs.instance.restoreAllHidden();
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -183,15 +278,26 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   List<MapEntry<String, List<AgentSession>>> _groupedByProject(List<AgentSession> list) {
+    final prefs = WorkspacePrefs.instance;
     final map = <String, List<AgentSession>>{};
     for (final s in list) {
       map.putIfAbsent(s.projectName, () => []).add(s);
     }
     final entries = map.entries.toList();
     for (final e in entries) {
-      e.value.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      e.value.sort((a, b) {
+        final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
+        final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
+        if (ap != bp) return bp - ap;
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
     }
-    entries.sort((a, b) => b.value.first.updatedAt.compareTo(a.value.first.updatedAt));
+    entries.sort((a, b) {
+      final ap = prefs.isProjectPinned(a.key) ? 1 : 0;
+      final bp = prefs.isProjectPinned(b.key) ? 1 : 0;
+      if (ap != bp) return bp - ap;
+      return b.value.first.updatedAt.compareTo(a.value.first.updatedAt);
+    });
     return entries;
   }
   @override
@@ -204,18 +310,25 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         : (ok ? '已连接 · ${_health!.latencyMs}ms' : (_health?.message ?? '离线'));
 
     return ListenableBuilder(
-      listenable: SessionStreamManager.instance,
+      listenable: Listenable.merge([SessionStreamManager.instance, WorkspacePrefs.instance]),
       builder: (context, _) {
         final streamingIds = SessionStreamManager.instance.streamingSessionIds;
+        final prefs = WorkspacePrefs.instance;
         final q = _query.trim().toLowerCase();
         final filtered = _sessions.where((s) {
+          if (prefs.isSessionHidden(s.id)) return false;
           if (_providerFilter != null && s.providerId != _providerFilter) return false;
           if (q.isEmpty) return true;
           return s.title.toLowerCase().contains(q) ||
               s.projectName.toLowerCase().contains(q) ||
               s.model.toLowerCase().contains(q);
         }).toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+          ..sort((a, b) {
+            final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
+            final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
+            if (ap != bp) return bp - ap;
+            return b.updatedAt.compareTo(a.updatedAt);
+          });
 
         final runningList = filtered
             .where((s) => s.running || streamingIds.contains(s.id))
@@ -291,14 +404,18 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                       SessionRowTile(
                         session: s,
                         isStreaming: streamingIds.contains(s.id),
+                        isPinned: prefs.isSessionPinned(s.id),
                         onTap: () => _openChat(s),
+                        onLongPress: () => _showSessionActions(s),
                       ),
                     _sectionLabel(p, '最近对话'),
                   ],
                   for (var i = 0; i < normalList.length; i++) ...[
                     SessionRowTile(
                       session: normalList[i],
+                      isPinned: prefs.isSessionPinned(normalList[i].id),
                       onTap: () => _openChat(normalList[i]),
+                      onLongPress: () => _showSessionActions(normalList[i]),
                     ),
                     if (i < normalList.length - 1)
                       Divider(height: 1, indent: 14, endIndent: 14, color: p.border.withValues(alpha: 0.45)),
@@ -309,9 +426,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                       key: ValueKey('proj_${projects[i].key}'),
                       projectName: projects[i].key,
                       sessions: projects[i].value,
+                      isPinned: prefs.isProjectPinned(projects[i].key),
+                      pinnedSessionIds: prefs.pinnedSessions,
                       streamingIds: streamingIds,
                       initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
                       onOpenSession: _openChat,
+                      onLongPressProject: () => _showProjectActions(projects[i].key),
+                      onLongPressSession: _showSessionActions,
                       onCreateInProject: ok
                           ? () => _createSession(
                                 workdir: projects[i].value.first.workdir,

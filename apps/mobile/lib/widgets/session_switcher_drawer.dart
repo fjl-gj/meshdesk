@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../services/session_stream_manager.dart';
+import '../services/workspace_prefs.dart';
 import 'session_row_tile.dart';
 
 class SessionSwitcherDrawer extends StatefulWidget {
@@ -35,11 +36,15 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       backgroundColor: p.bg,
       child: SafeArea(
         child: ListenableBuilder(
-          listenable: SessionStreamManager.instance,
+          listenable: Listenable.merge([SessionStreamManager.instance, WorkspacePrefs.instance]),
           builder: (context, _) {
             final streamingIds = SessionStreamManager.instance.streamingSessionIds;
+            final prefs = WorkspacePrefs.instance;
             final q = _query.trim().toLowerCase();
             final list = widget.allSessions.where((s) {
+              if (prefs.isSessionHidden(s.id) && s.id != widget.currentSession.id) {
+                return false;
+              }
               if (_onlyCurrentProject &&
                   s.projectName != widget.currentSession.projectName) {
                 return false;
@@ -48,7 +53,12 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
               return s.title.toLowerCase().contains(q) ||
                   s.projectName.toLowerCase().contains(q);
             }).toList()
-              ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+              ..sort((a, b) {
+                final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
+                final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
+                if (ap != bp) return bp - ap;
+                return b.updatedAt.compareTo(a.updatedAt);
+              });
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

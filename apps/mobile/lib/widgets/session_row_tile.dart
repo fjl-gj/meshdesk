@@ -32,7 +32,9 @@ class SessionRowTile extends StatelessWidget {
     super.key,
     required this.session,
     required this.onTap,
+    this.onLongPress,
     this.isStreaming = false,
+    this.isPinned = false,
     this.selected = false,
     this.showProject = true,
     this.indent = 0,
@@ -40,7 +42,9 @@ class SessionRowTile extends StatelessWidget {
 
   final AgentSession session;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool isStreaming;
+  final bool isPinned;
   final bool selected;
   final bool showProject;
   final double indent;
@@ -61,6 +65,7 @@ class SessionRowTile extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: EdgeInsets.fromLTRB(14 + indent, 11, 14, 11),
           child: Column(
@@ -77,6 +82,11 @@ class SessionRowTile extends StatelessWidget {
                         color: p.brandStart,
                         shape: BoxShape.circle,
                       ),
+                    ),
+                  ] else if (isPinned) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Icon(Icons.push_pin_rounded, size: 13, color: p.textSecondary),
                     ),
                   ],
                   Expanded(

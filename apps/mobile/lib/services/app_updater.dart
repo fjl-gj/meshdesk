@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class CachedApkInfo {
   const CachedApkInfo({
@@ -41,11 +42,22 @@ class AppReleaseInfo {
 }
 
 class AppUpdater {
-  static const currentVersion = '0.9.0';
+  static const currentVersion = '0.9.1';
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
+  static const _proxyPrefKey = 'meshdesk_gh_proxy';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
   static const _minApkBytes = 5 * 1024 * 1024;
+
+  static Future<String> loadGhProxy() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_proxyPrefKey) ?? defaultGhProxy;
+  }
+
+  static Future<void> saveGhProxy(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_proxyPrefKey, value.trim());
+  }
 
   static Future<String?> _getCacheDir() async {
     try {
@@ -91,13 +103,13 @@ class AppUpdater {
   }
   static Future<Map<String, dynamic>?> _fetchManifest(
     String rawUrl,
-    bool useMirror,
+    String proxyPrefix,
   ) async {
-    final url = useMirror ? '$defaultGhProxy$rawUrl' : rawUrl;
+    final url = proxyPrefix.isNotEmpty ? '$proxyPrefix$rawUrl' : rawUrl;
     try {
       final resp = await http
           .get(Uri.parse(url), headers: const {'User-Agent': 'meshdesk-android'})
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map<String, dynamic>) return decoded;
@@ -106,7 +118,55 @@ class AppUpdater {
     return null;
   }
 
-  static Future<AppReleaseInfo> checkLatest({bool useMirror = true}) async {
+  static Future<AppReleaseInfo?> _checkViaMirrorManifest(String proxyPrefix) async {
+    const latestManifest =
+        'https://github.com/$repoSlug/releases/latest/download/release-manifest.json';
+    final manifest = await _fetchManifest(latestManifest, proxyPrefix);
+    final tag = (manifest?['tag'] as String? ?? '').trim();
+    if (manifest == null || tag.isEmpty) return null;
+
+    final comps = manifest['components'] as Map<String, dynamic>?;
+    final mv = (comps?['mobile'] as Map<String, dynamic>?)?['version'] as String?;
+    final rv = (comps?['relay'] as Map<String, dynamic>?)?['version'] as String?;
+    final mobileVer = (mv != null && mv.trim().isNotEmpty) ? _normVer(mv) : _normVer(tag);
+    final relayVer = (rv != null && rv.trim().isNotEmpty) ? _normVer(rv) : _normVer(tag);
+
+    const apkName = 'meshdesk-android-arm64.apk';
+    final mAssets = manifest['assets'] as Map<String, dynamic>?;
+    final apkMeta = mAssets?[apkName] as Map<String, dynamic>?;
+    final expectedSha = apkMeta?['sha256'] as String?;
+    final expectedSize = (apkMeta?['size'] as num?)?.toInt() ?? 0;
+    final notes = cleanReleaseNotes(manifest['notes'] as String? ?? '');
+    final rawApkUrl =
+        'https://github.com/$repoSlug/releases/download/$tag/$apkName';
+    final cached =
+        await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
+
+    return AppReleaseInfo(
+      tagName: tag,
+      mobileVersion: mobileVer,
+      relayVersion: relayVer,
+      notes: notes,
+      apkUrl: proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl,
+      hasUpdate: isNewer(mobileVer, currentVersion),
+      expectedSize: expectedSize,
+      expectedSha256: expectedSha,
+      cachedApkPath: cached?.filePath,
+    );
+  }
+
+  static Future<AppReleaseInfo> checkLatest({
+    bool useMirror = true,
+    String? ghProxy,
+  }) async {
+    final savedProxy = ghProxy ?? await loadGhProxy();
+    final proxyPrefix = useMirror ? savedProxy.trim() : '';
+
+    if (proxyPrefix.isNotEmpty) {
+      final fast = await _checkViaMirrorManifest(proxyPrefix);
+      if (fast != null) return fast;
+    }
+
     final resp = await http
         .get(
           Uri.parse('https://api.github.com/repos/$repoSlug/releases/latest'),
@@ -143,7 +203,7 @@ class AppUpdater {
     var relayVer = _normVer(tag);
     String? expectedSha;
     if (manifestUrl != null) {
-      final manifest = await _fetchManifest(manifestUrl, useMirror);
+      final manifest = await _fetchManifest(manifestUrl, proxyPrefix);
       final comps = manifest?['components'] as Map<String, dynamic>?;
       final mv = (comps?['mobile'] as Map<String, dynamic>?)?['version'] as String?;
       final rv = (comps?['relay'] as Map<String, dynamic>?)?['version'] as String?;
@@ -157,7 +217,7 @@ class AppUpdater {
     }
 
     final cached = await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
-    final finalUrl = useMirror ? '$defaultGhProxy$rawApkUrl' : rawApkUrl;
+    final finalUrl = proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl;
     return AppReleaseInfo(
       tagName: tag,
       mobileVersion: mobileVer,

@@ -13,6 +13,7 @@ class UpdateCheckCard extends StatefulWidget {
 
 class _UpdateCheckCardState extends State<UpdateCheckCard>
     with WidgetsBindingObserver {
+  final _proxyCtrl = TextEditingController(text: AppUpdater.defaultGhProxy);
   bool _useMirror = true;
   bool _checking = false;
   bool _downloading = false;
@@ -26,12 +27,19 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadSavedProxy();
     _scanCachedApk();
+  }
+
+  Future<void> _loadSavedProxy() async {
+    final saved = await AppUpdater.loadGhProxy();
+    if (mounted) _proxyCtrl.text = saved;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _proxyCtrl.dispose();
     super.dispose();
   }
 
@@ -78,7 +86,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
       _status = null;
     });
     try {
-      final info = await AppUpdater.checkLatest(useMirror: _useMirror);
+      final info = await AppUpdater.checkLatest(
+        useMirror: _useMirror,
+        ghProxy: _proxyCtrl.text.trim(),
+      );
       if (!mounted) return;
       setState(() => _checking = false);
       if (!info.hasUpdate) {
@@ -240,6 +251,21 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
               ),
             ],
           ),
+          if (_useMirror) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _proxyCtrl,
+              enabled: !_downloading,
+              onChanged: AppUpdater.saveGhProxy,
+              style: TextStyle(color: p.textPrimary, fontSize: 12.5),
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: '加速/代理地址',
+                hintText: AppUpdater.defaultGhProxy,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+          ],
           if (cached != null && !_downloading) ...[
             const SizedBox(height: 10),
             Container(

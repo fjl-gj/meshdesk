@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -127,19 +127,6 @@ jobs:
                       h.update(chunk)
               assets[name] = {"sha256": h.hexdigest(), "size": os.path.getsize(p)}
 
-          manifest = {
-              "tag": tag,
-              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "components": {
-                  "mobile": {"version": versions["mobile"]},
-                  "bridge": {"version": versions["bridge"]},
-                  "relay": {"version": versions["relay"]},
-              },
-              "assets": assets,
-          }
-          with open(os.path.join(assets_dir, "release-manifest.json"), "w", encoding="utf-8") as f:
-              json.dump(manifest, f, indent=2, ensure_ascii=False)
-
           prev = subprocess.run(
               ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
               capture_output=True, text=True
@@ -150,7 +137,7 @@ jobs:
               capture_output=True, text=True
           ).stdout.strip()
 
-          body = [
+          body_text = "\n".join([
               "### 组件版本",
               f"- **Mobile (Android)**: `v{versions['mobile']}`",
               f"- **Bridge (Desk)**: `v{versions['bridge']}`",
@@ -158,9 +145,23 @@ jobs:
               "",
               "### 更新内容",
               logs if logs else "- 常规功能优化与问题修复",
-          ]
+          ])
           with open("RELEASE_NOTES.md", "w", encoding="utf-8") as f:
-              f.write("\n".join(body) + "\n")
+              f.write(body_text + "\n")
+
+          manifest = {
+              "tag": tag,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": body_text,
+              "components": {
+                  "mobile": {"version": versions["mobile"]},
+                  "bridge": {"version": versions["bridge"]},
+                  "relay": {"version": versions["relay"]},
+              },
+              "assets": assets,
+          }
+          with open(os.path.join(assets_dir, "release-manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
           PY
 
       - name: Publish GitHub Release
