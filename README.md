@@ -1,78 +1,120 @@
+<div align="center">
+
 # MeshDesk
 
-> 开源、零信任、端到端加密（E2EE）的**多 AI 智能体与远程开发工作台移动中控台**。
+**Open-Source, Zero-Trust, End-to-End Encrypted Mobile Control Plane for Local AI Coding Agents**
 
-通过 Android 客户端随时随地管理多台开发机上的 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Claude Code (`claude`)**，并预留可扩展的远程交互式终端 / `dsh` Provider 架构。
+[![Release](https://img.shields.io/github/v/release/fjl-gj/meshdesk?style=flat-square&color=18181b)](https://github.com/fjl-gj/meshdesk/releases)
+[![Platform](https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
+[![Mobile](https://img.shields.io/badge/Mobile-Android%20arm64-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
+[![Security](https://img.shields.io/badge/Crypto-X25519%20%2B%20AES--256--GCM-16a34a?style=flat-square)](#security-architecture)
 
-## 核心特性
+**English** · [简体中文](README.zh-CN.md)
 
-- **全链路端到端加密（E2EE）**：X25519 密钥协商 + HKDF-SHA256 (`meshdesk-e2ee-v1`) + AES-256-GCM 载荷加密 + 防重放签名（`X-MeshDesk-*`）；一次性 120 秒 `meshdesk-pair://` 配对码，用完即焚。
-- **官方级会话体验与模型对称**：
-  - 自动解析本机 Antigravity (`conversation_summaries.db`) 与 Codex (`session_index.jsonl`) 历史会话，按真实项目目录分组并过滤内部子线程；
-  - 实时同步本机可用模型列表（支持聊天页即时切换模型），内置原生 Markdown 渲染与产物在线预览/下载。
-- **双模连接与多中继管理池**：
-  - 同时支持**局域网直连**与**云端零知识中继穿透**（单端口、不占手机 VPN 槽位、中继服务器不存任何密钥）；
-  - 电脑端与手机端均支持管理多台 Relay 服务器、批量测速、保存前精准故障诊断（区分端口/防火墙、非 Relay 服务、口令 403、旧版 Relay）、E2EE 一键同步中继池以及**远程一键在线更新**。
-- **原生极简控制台与悬浮胶囊 App**：
-  - Bridge 内置仅限本机 `127.0.0.1:7890/ui` 访问的 Web 控制台（智能体 / 设备连接 / 云端中继）；
-  - Android 端采用底部悬浮胶囊菜单（左侧独立「扫码」圆钮 + 右侧「主机 / 会话 / 云端 / 我的」四 Tab）。
+</div>
 
-## 三端架构
+---
 
-```text
-+-------------------+       E2EE 密文流 (HTTPS/HTTP)       +----------------------+
-|  MeshDesk Mobile  | <==================================> | MeshDesk Relay (可选) |
-|  Android / Flutter|   (X25519 + AES-256-GCM + 防重放)     |  Linux 单端口零知识中继 |
-+-------------------+                                      +----------+-----------+
-                                                                      ^
-                                                        出站反向 yamux 隧道 (无需公网IP)
-                                                                      |
-                                                           +----------+-----------+
-                                                           |   MeshDesk Bridge    |
-                                                           | Win / macOS / Linux  |
-                                                           | Antigravity/Codex/...|
-                                                           +----------------------+
+MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **ChatGPT / Codex (`codex`)**, **Claude Code (`claude`)**, and **DeepSeek (`dsh`)** coding sessions from your Android phone — over LAN or 4G/5G via a self-hosted zero-knowledge relay — without ever exposing plaintext prompts, code, or keys.
+
+## Highlights
+
+- **Native Persistent Agent Protocols (No Fragile Scraping)**
+  - **Antigravity**: Speaks native `agy acp --app-data-dir antigravity --stdio` JSON-RPC to resume desktop IDE conversations directly with zero context loss.
+  - **Codex**: Connects over persistent `codex app-server` JSON-RPC v2 (`thread/resume`, `turn/start`, real-time token streaming, `turn/interrupt`).
+  - **Claude Code**: Streams live `stream-json` token deltas and resumes local `~/.claude/projects` sessions natively.
+- **Zero-Trust End-to-End Encryption (E2EE)**
+  - `X25519` key exchange + `HKDF-SHA256` + `AES-256-GCM` payload & SSE encryption + anti-replay signatures (`X-MeshDesk-*`).
+  - One-time 120-second `meshdesk-pair://` QR pairing; optional single-port Linux Relay forwards opaque ciphertext only and holds **zero keys**.
+- **Fast, Clean Mobile Experience (Android)**
+  - **Tail-First Pagination**: Opens any huge conversation with the latest 5 messages instantly and auto-loads older turns as you scroll up.
+  - **Separate Model & Reasoning Effort Pickers**: Switch base model and reasoning effort (`low / medium / high / xhigh`) independently, synced directly from your PC.
+  - **Live Sync & Semantic Dock Alerts**: 3-second Live Follow for desktop-running tasks, 10-second foreground watcher with completion notifications, and clean event-driven status dots.
+  - **Hosts Dual-Tab Hub**: Manage self-hosted E2EE Bridge machines alongside **Codex Official QR Remote** and **Antigravity Official Account Remote** in one place.
+- **Native Windows Desktop App & Cross-Platform Bridge**
+  - Silent Windows desktop app (`MeshDesk.exe`, Wails v2 + system tray + auto-start + zero flashing console windows) plus headless CLI (`meshdesk-bridge`) for macOS/Linux.
+
+## Supported Agents
+
+| Agent | Local Session Sync | Execution Protocol | Native Resume | Model & Effort | Token Streaming |
+|---|---|---|---|---|---|
+| **Antigravity (`agy`)** | `conversation_summaries.db` + `transcript.jsonl` + Artifacts | Persistent ACP JSON-RPC (`agy acp`) | Yes (Desktop IDE & CLI) | Base Model + `thought_level` | Real-time SSE |
+| **ChatGPT / Codex (`codex`)** | `~/.codex/sessions/*.jsonl` (tail reader + subagent filter) | Persistent `codex app-server` JSON-RPC v2 | Yes (`thread/resume`) | Native `models_cache.json` + `effort` | Real-time SSE |
+| **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json` (`--include-partial-messages`) | Yes (`--resume`) | Model + `--effort` | Real-time SSE |
+| **DeepSeek (`dsh`)** | Bridge sessions | Extensible Provider CLI | Planned | Planned | Streaming |
+
+## Security Architecture
+
+```mermaid
+flowchart LR
+    M["MeshDesk Mobile<br/>(Flutter Android)"]
+    R["MeshDesk Relay (Optional)<br/>Single-Port Zero-Knowledge Proxy"]
+    B["MeshDesk Bridge / Desktop<br/>(Go + Wails v2)"]
+    A["Local AI Agents<br/>Antigravity ACP · Codex App-Server · Claude"]
+
+    M <== "E2EE Ciphertext (X25519 + AES-256-GCM)" ==> R
+    B -- "Outbound yamux Tunnel (No Public IP)" --> R
+    M -. "Direct LAN E2EE (Same Wi-Fi)" .-> B
+    B <--> A
 ```
 
-## 快速开始
+- **Loopback-Only Local Control**: Management endpoints (`/local/*`, `/ui`) accept `127.0.0.1` only.
+- **Zero-Knowledge Relay**: Your VPS only sees encrypted envelopes and never holds E2EE keys or device credentials.
 
-### 1. 启动开发机 Bridge（Windows / macOS / Linux）
-从 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载对应平台的 `meshdesk-bridge` 或在源码根目录运行：
-```powershell
-.\scripts\start-bridge.ps1 -AllowDir "E:\apps\your-project"
-```
-启动后在电脑浏览器打开 **http://127.0.0.1:7890/ui** 即可管理智能体、切换局域网/云端配对二维码以及配置多台云端中继。
+## Quick Start
 
-### 2. 部署云端零知识中继（可选，4G/5G 外网穿透）
-在任意 Linux (Ubuntu) 云服务器上执行一键安装脚本（仅需放行 1 个自定义 TCP 端口，如 `9443`）：
+### 1. Run Desktop App or Bridge on Your Computer
+Download the latest binary from [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
+- **Windows Desktop (Recommended)**: Launch `MeshDesk-windows-amd64.exe` directly — includes native UI, system tray, auto-start toggle, and instant QR pairing.
+- **CLI / Headless (Windows / macOS / Linux)**:
+  ```powershell
+  .\scripts\start-bridge.ps1 -AllowDir "E:\apps\your-project"
+  ```
+  Then open **http://127.0.0.1:7890/ui** locally to manage agents, paired devices, and relays.
+
+### 2. Install Android Mobile Client
+Download and install `meshdesk-android-arm64.apk` (`com.meshdesk.app`) from [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
+1. Tap the bottom-left **Scan** button and scan the one-time E2EE QR code on your desktop.
+2. Open the **Sessions** tab to browse all Antigravity / Codex / Claude conversations grouped by recent activity or project.
+3. Need official tunnels too? Switch to **Hosts → Official Remote** to scan **Codex Official Remote** QR codes or sign in to the **Antigravity Official Dashboard**.
+
+### 3. Deploy Optional Zero-Knowledge Cloud Relay (4G/5G Access)
+On any Ubuntu/Linux VPS (only **1 TCP port** needs to be open, e.g. `9443`):
 ```bash
 curl -fSL "https://gh-proxy.org/https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh
 sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
 ```
-随后在电脑端 `http://127.0.0.1:7890/ui` → **「云端中继」** 点击「新增中继」，测试连接通过后点击「启用」即可热切换上线。
+Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and **Enable**, then sync the relay list to your phone with one tap in the **Cloud** tab.
 
-### 3. 安装手机端 App（Android arm64）
-从 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载安装 `meshdesk-android-arm64.apk`（包名 `com.meshdesk.app`）：
-- 点击底部左侧 **「扫码」** 圆钮扫描电脑控制台二维码完成安全配对；
-- 切到 **「云端」** Tab 点右上角同步图标，可通过 E2EE 通道一键拉取电脑维护的所有中继配置。
+## Screenshots
 
-## 在线更新与本地构建
+> Screenshots will be added progressively in [`docs/screenshots/`](docs/screenshots/README.md).
+> See the [Screenshot Guide](docs/screenshots/README.md) for recommended filenames and privacy checklist (remember to mask private relay IPs, pairing QR codes, and personal paths).
 
-- **三端在线更新**：
-  - 电脑 Bridge：`http://127.0.0.1:7890/ui` →「设备连接」→「更新本机 Bridge」；
-  - 云端 Relay：电脑端「云端中继」或手机端「云端」Tab → 点击对应服务器的「升级」（要求服务端已升级至 `v0.6.0+`）；
-  - 手机 App：「我的」→「检查更新」。
-- **本地全量构建（Windows）**：
-  ```powershell
-  .\scripts\build-all.ps1
-  ```
+## OTA Updates & Local Development
 
-## 目录结构与子模块文档
+- **One-Click OTA Across All 3 Tiers**:
+  - **Desktop / Bridge**: `Devices` → **Update Local Bridge** (auto-restarts cleanly).
+  - **Cloud Relay**: Desktop or Mobile `Cloud` tab → **Upgrade** (SHA-256 verified).
+  - **Android App**: `Me` → **Check for Updates** (mirror-accelerated & resumable).
 
-| 目录 | 说明 | 文档 |
+<details>
+<summary><b>Build from Source (Windows)</b></summary>
+
+```powershell
+# Build Windows Desktop (MeshDesk.exe), CLI Bridge, Linux Relay & Android APK
+.\scripts\build-all.ps1
+```
+
+</details>
+
+## Repository Layout
+
+| Path | Description | Docs |
 |---|---|---|
-| `apps/mobile/` | Flutter Android 客户端（`com.meshdesk.app`） | [apps/mobile/README.md](apps/mobile/README.md) |
-| `services/bridge/` | 跨平台 Go E2EE Bridge 与内置 Web 控制台 | [services/bridge/README.md](services/bridge/README.md) |
-| `services/relay/` | Linux Go 单端口零知识密文中继 | [services/relay/README.md](services/relay/README.md) |
-| `scripts/` | 一键构建、Windows 启动与 Ubuntu 安装脚本 | — |
-| `ROADMAP.md` | 版本演进记录与后续规划（`dsh` / Claude Code 等） | [ROADMAP.md](ROADMAP.md) |
+| `apps/mobile/` | Flutter Android client (`com.meshdesk.app`, `shadcn_ui` Zinc UI) | [apps/mobile/README.md](apps/mobile/README.md) |
+| `services/bridge/` | Cross-platform Go E2EE Bridge & Wails v2 Windows Desktop App | [services/bridge/README.md](services/bridge/README.md) |
+| `services/relay/` | Linux Go single-port zero-knowledge `yamux` reverse proxy | [services/relay/README.md](services/relay/README.md) |
+| `scripts/` | Build scripts, Windows launcher & Ubuntu relay installer | — |
+| `docs/screenshots/` | Screenshot assets & contribution checklist | [docs/screenshots/README.md](docs/screenshots/README.md) |
+| `ROADMAP.md` | Release milestones and upcoming features | [ROADMAP.md](ROADMAP.md) |
