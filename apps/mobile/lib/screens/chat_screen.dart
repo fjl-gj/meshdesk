@@ -205,7 +205,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     final cnt = _st.messages.length;
     setState(() {});
-    if (_st.streaming || cnt > _lastMsgCount) {
+    if (!_loadingOlder && (_st.streaming || cnt > _lastMsgCount)) {
       _lastMsgCount = cnt;
       _scrollToBottom();
     }
@@ -278,6 +278,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _remoteRunning = next.running;
       _pendingImage = null;
       _showArtifacts = false;
+      _loadingOlder = false;
       _stickToBottom = true;
       _loading = !_mgr.stateOf(next.id).loadedOnce;
       _lastMsgCount = _mgr.stateOf(next.id).messages.length;
@@ -586,6 +587,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               children: [
                                 ListView.builder(
                                   controller: _scrollCtrl,
+                                  physics: const AlwaysScrollableScrollPhysics(),
                                   padding: const EdgeInsets.all(16),
                                   itemCount: messages.length + (_st.hasMore ? 1 : 0),
                                   itemBuilder: (_, rawIdx) {

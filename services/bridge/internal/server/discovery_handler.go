@@ -181,10 +181,15 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	if !ok {
 		return nil, false
 	}
+	proj := filepath.Base(strings.TrimRight(sess.Workdir, `/\`))
+	if proj == "" || proj == "." {
+		proj = "未分组"
+	}
 	return &discovery.SessionDetail{
 		SessionSummary: discovery.SessionSummary{
 			ID:              sess.ID,
 			ProviderID:      sess.ProviderID,
+			ProjectName:     proj,
 			Title:           sess.Title,
 			Workdir:         sess.Workdir,
 			Model:           sess.Model,
@@ -204,7 +209,7 @@ func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawID := strings.TrimPrefix(id, "agy_")
-	if strings.ContainsAny(rawID, `/\..`) {
+	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 		return
 	}

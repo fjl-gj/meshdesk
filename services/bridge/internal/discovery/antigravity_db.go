@@ -67,6 +67,39 @@ func queryAntigravitySummaries(brainDir string, limit int) []agySummaryRow {
 	return out
 }
 
+func queryAntigravitySummaryByID(brainDir, rawID string) (agySummaryRow, bool) {
+	dbPath := filepath.Join(filepath.Dir(brainDir), "conversation_summaries.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return agySummaryRow{}, false
+	}
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_pragma=busy_timeout(2000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return agySummaryRow{}, false
+	}
+	defer db.Close()
+
+	var id, title, urisJSON, status string
+	var rawTime any
+	err = db.QueryRow(`
+		SELECT conversation_id, title, workspace_uris, status, last_modified_time
+		FROM conversation_summaries
+		WHERE conversation_id = ?
+		LIMIT 1`, rawID).Scan(&id, &title, &urisJSON, &status, &rawTime)
+	if err != nil {
+		return agySummaryRow{}, false
+	}
+	workdir, proj := parseWorkspaceURIs(urisJSON)
+	return agySummaryRow{
+		ID:          id,
+		Title:       strings.TrimSpace(title),
+		ProjectName: proj,
+		Workdir:     workdir,
+		Running:     status == "CASCADE_RUN_STATUS_RUNNING",
+		UpdatedAt:   parseDBTime(rawTime),
+	}, true
+}
+
 func parseWorkspaceURIs(raw string) (workdir, projectName string) {
 	var uris []string
 	if json.Unmarshal([]byte(raw), &uris) != nil || len(uris) == 0 {

@@ -198,7 +198,7 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 }
 
 func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
-	if strings.ContainsAny(rawID, `/\..`) {
+	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
 		return nil, errors.New("invalid session id")
 	}
 	dir := filepath.Join(brainDir, rawID)
@@ -211,18 +211,15 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	proj := "未分组"
 	workdir := dir
 	running := false
-	for _, r := range queryAntigravitySummaries(brainDir, 80) {
-		if r.ID == rawID {
-			if r.Title != "" {
-				title = r.Title
-			}
-			proj = r.ProjectName
-			if r.Workdir != "" {
-				workdir = r.Workdir
-			}
-			running = r.Running
-			break
+	if r, ok := queryAntigravitySummaryByID(brainDir, rawID); ok {
+		if r.Title != "" {
+			title = r.Title
 		}
+		proj = r.ProjectName
+		if r.Workdir != "" {
+			workdir = r.Workdir
+		}
+		running = r.Running
 	}
 	running = running || time.Since(info.ModTime()) < 12*time.Second
 	if title == "" {

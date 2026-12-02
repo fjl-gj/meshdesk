@@ -104,14 +104,28 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 }
 
 func (c *codexAppServerClient) resetLocked() {
+	c.writeMu.Lock()
 	if c.stdin != nil {
 		_ = c.stdin.Close()
 		c.stdin = nil
 	}
+	c.writeMu.Unlock()
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}
 	c.cmd = nil
+}
+
+func shutdownCodexAppServer() {
+	codexServerMu.Lock()
+	c := codexServerClient
+	codexServerMu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.resetLocked()
+	c.mu.Unlock()
 }
 
 func (c *codexAppServerClient) sendJSON(v any) error {
@@ -230,6 +244,15 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 		delete(c.pending, id)
 	}
 	c.pendingMu.Unlock()
+	c.subMu.RLock()
+	subsCopy := make([]func(string, json.RawMessage), 0, len(c.subs))
+	for _, cb := range c.subs {
+		subsCopy = append(subsCopy, cb)
+	}
+	c.subMu.RUnlock()
+	for _, cb := range subsCopy {
+		cb("_closed", nil)
+	}
 }
 
 func (c *codexAppServerClient) handleServerRequest(msg codexRPCMsg) {
@@ -321,10 +344,12 @@ func (c *codexAppServerClient) runTurn(
 	}
 
 	var (
-		fullText strings.Builder
-		gotDelta bool
-		turnErr  string
-		doneOnce sync.Once
+		turnMu    sync.Mutex
+		fullText  strings.Builder
+		deltaSeen = make(map[string]bool)
+		lastItem  string
+		turnErr   string
+		doneOnce  sync.Once
 	)
 	doneCh := make(chan struct{})
 	finish := func() { doneOnce.Do(func() { close(doneCh) }) }
@@ -332,14 +357,33 @@ func (c *codexAppServerClient) runTurn(
 	c.subMu.Lock()
 	c.subs[threadID] = func(method string, params json.RawMessage) {
 		switch method {
+		case "_closed":
+			turnMu.Lock()
+			if turnErr == "" {
+				turnErr = "codex app-server 进程意外退出，请重试"
+			}
+			turnMu.Unlock()
+			finish()
 		case "item/agentMessage/delta":
 			var d struct {
-				Delta string `json:"delta"`
+				ItemID string `json:"itemId"`
+				Delta  string `json:"delta"`
 			}
 			if json.Unmarshal(params, &d) == nil && d.Delta != "" {
-				gotDelta = true
-				fullText.WriteString(d.Delta)
-				emit(StreamEvent{Type: "delta", Text: d.Delta})
+				turnMu.Lock()
+				key := d.ItemID
+				if key == "" {
+					key = "_default"
+				}
+				sep := ""
+				if lastItem != "" && lastItem != key && fullText.Len() > 0 && !strings.HasSuffix(fullText.String(), "\n") {
+					sep = "\n\n"
+				}
+				lastItem = key
+				deltaSeen[key] = true
+				fullText.WriteString(sep + d.Delta)
+				turnMu.Unlock()
+				emit(StreamEvent{Type: "delta", Text: sep + d.Delta})
 			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 			emit(StreamEvent{Type: "status", Text: "Codex 正在深度推理..."})
@@ -361,16 +405,33 @@ func (c *codexAppServerClient) runTurn(
 				}
 			}
 		case "item/completed":
-			if !gotDelta {
-				var it struct {
-					Item map[string]any `json:"item"`
-				}
-				if json.Unmarshal(params, &it) == nil && it.Item != nil {
-					typ, _ := it.Item["type"].(string)
-					if typ == "agentMessage" {
-						if txt, _ := it.Item["text"].(string); txt != "" {
-							fullText.WriteString(txt)
-							emit(StreamEvent{Type: "delta", Text: txt})
+			var it struct {
+				Item map[string]any `json:"item"`
+			}
+			if json.Unmarshal(params, &it) == nil && it.Item != nil {
+				typ, _ := it.Item["type"].(string)
+				if typ == "agentMessage" {
+					itemID, _ := it.Item["id"].(string)
+					if itemID == "" {
+						itemID = "_default"
+					}
+					if txt, _ := it.Item["text"].(string); txt != "" {
+						turnMu.Lock()
+						already := deltaSeen[itemID] || deltaSeen["_default"]
+						var outChunk string
+						if !already {
+							sep := ""
+							if fullText.Len() > 0 && !strings.HasSuffix(fullText.String(), "\n") {
+								sep = "\n\n"
+							}
+							outChunk = sep + txt
+							fullText.WriteString(outChunk)
+							lastItem = itemID
+							deltaSeen[itemID] = true
+						}
+						turnMu.Unlock()
+						if outChunk != "" {
+							emit(StreamEvent{Type: "delta", Text: outChunk})
 						}
 					}
 				}
@@ -385,11 +446,13 @@ func (c *codexAppServerClient) runTurn(
 				} `json:"turn"`
 			}
 			if json.Unmarshal(params, &tc) == nil {
+				turnMu.Lock()
 				if tc.Turn.Error != nil && tc.Turn.Error.Message != "" {
 					turnErr = tc.Turn.Error.Message
 				} else if tc.Turn.Status == "failed" {
 					turnErr = "Codex 回合执行失败"
 				}
+				turnMu.Unlock()
 			}
 			finish()
 		case "error":
@@ -397,7 +460,9 @@ func (c *codexAppServerClient) runTurn(
 				Message string `json:"message"`
 			}
 			if json.Unmarshal(params, &er) == nil && er.Message != "" {
+				turnMu.Lock()
 				turnErr = er.Message
+				turnMu.Unlock()
 			}
 		}
 	}
@@ -449,11 +514,18 @@ func (c *codexAppServerClient) runTurn(
 				"params":  map[string]any{"threadId": threadID, "turnId": turnID},
 			})
 		}
-		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: threadID}, ctx.Err()
+		turnMu.Lock()
+		out := strings.TrimSpace(fullText.String())
+		turnMu.Unlock()
+		return TurnResult{AssistantText: out, RemoteSessionID: threadID}, ctx.Err()
 	}
 
-	if turnErr != "" {
-		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: threadID}, fmt.Errorf("%s", turnErr)
+	turnMu.Lock()
+	out := strings.TrimSpace(fullText.String())
+	errText := turnErr
+	turnMu.Unlock()
+	if errText != "" {
+		return TurnResult{AssistantText: out, RemoteSessionID: threadID}, fmt.Errorf("%s", errText)
 	}
-	return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: threadID}, nil
+	return TurnResult{AssistantText: out, RemoteSessionID: threadID}, nil
 }

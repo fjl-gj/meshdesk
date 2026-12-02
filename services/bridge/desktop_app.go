@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/server"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -74,6 +75,7 @@ func (a *DesktopApp) HideToTray() {
 
 func (a *DesktopApp) QuitApp() {
 	a.quitting.Store(true)
+	provider.ShutdownAll()
 	stopSystemTray()
 	releaseSingleInstance()
 	if a.ctx != nil {
@@ -104,6 +106,7 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 		}
 	})
 	srv.SetBeforeRestartHandler(func() {
+		provider.ShutdownAll()
 		stopSystemTray()
 		releaseSingleInstance()
 		_ = httpSrv.Close()

@@ -108,14 +108,36 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 }
 
 func (c *agyACPClient) resetLocked() {
+	c.writeMu.Lock()
 	if c.stdin != nil {
 		_ = c.stdin.Close()
 		c.stdin = nil
 	}
+	c.writeMu.Unlock()
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}
 	c.cmd = nil
+}
+
+func (c *agyACPClient) shutdown() {
+	c.mu.Lock()
+	c.resetLocked()
+	c.mu.Unlock()
+}
+
+// ShutdownAll terminates all persistent ACP and Codex app-server subprocesses.
+func ShutdownAll() {
+	acpPoolMu.Lock()
+	clients := make([]*agyACPClient, 0, len(acpPool))
+	for _, c := range acpPool {
+		clients = append(clients, c)
+	}
+	acpPoolMu.Unlock()
+	for _, c := range clients {
+		c.shutdown()
+	}
+	shutdownCodexAppServer()
 }
 
 func (c *agyACPClient) sendJSON(v any) error {
@@ -341,10 +363,13 @@ func (c *agyACPClient) runTurn(
 		})
 	}
 
-	var fullText strings.Builder
+	var (
+		textMu   sync.Mutex
+		fullText strings.Builder
+	)
 	c.subMu.Lock()
 	c.subs[sessionID] = func(msg acpRPCMsg) {
-		handleACPUpdate(msg.Params, &fullText, emit)
+		handleACPUpdate(msg.Params, &textMu, &fullText, emit)
 	}
 	c.subMu.Unlock()
 	defer func() {
@@ -354,13 +379,19 @@ func (c *agyACPClient) runTurn(
 	}()
 
 	emit(StreamEvent{Type: "status", Text: "Antigravity 正在思考..."})
+	turnDone := make(chan struct{})
+	defer close(turnDone)
 	go func() {
-		<-ctx.Done()
-		_ = c.sendJSON(map[string]any{
-			"jsonrpc": "2.0",
-			"method":  "session/cancel",
-			"params":  map[string]any{"sessionId": sessionID},
-		})
+		select {
+		case <-turnDone:
+			return
+		case <-ctx.Done():
+			_ = c.sendJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/cancel",
+				"params":  map[string]any{"sessionId": sessionID},
+			})
+		}
 	}()
 
 	_, err := c.call(ctx, "session/prompt", map[string]any{
@@ -369,13 +400,16 @@ func (c *agyACPClient) runTurn(
 			{"type": "text", "text": req.Prompt},
 		},
 	})
+	textMu.Lock()
+	out := strings.TrimSpace(fullText.String())
+	textMu.Unlock()
 	if err != nil {
-		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: sessionID}, err
+		return TurnResult{AssistantText: out, RemoteSessionID: sessionID}, err
 	}
-	return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: sessionID}, nil
+	return TurnResult{AssistantText: out, RemoteSessionID: sessionID}, nil
 }
 
-func handleACPUpdate(raw json.RawMessage, fullText *strings.Builder, emit func(StreamEvent)) {
+func handleACPUpdate(raw json.RawMessage, textMu *sync.Mutex, fullText *strings.Builder, emit func(StreamEvent)) {
 	var p struct {
 		Update map[string]any `json:"update"`
 	}
@@ -387,7 +421,9 @@ func handleACPUpdate(raw json.RawMessage, fullText *strings.Builder, emit func(S
 	case "agent_message_chunk":
 		if content, ok := p.Update["content"].(map[string]any); ok {
 			if txt, _ := content["text"].(string); txt != "" {
+				textMu.Lock()
 				fullText.WriteString(txt)
+				textMu.Unlock()
 				emit(StreamEvent{Type: "delta", Text: txt})
 			}
 		}

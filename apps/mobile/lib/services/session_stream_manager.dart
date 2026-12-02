@@ -151,6 +151,9 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(sessionId, immediate: true);
   }
 
+  static bool _isOptimisticId(String id) =>
+      id.startsWith('opt_u_') || id.startsWith('opt_a_');
+
   bool mergeTailHistory(
     String sessionId,
     List<ChatMessage> tail,
@@ -163,6 +166,20 @@ class SessionStreamManager extends ChangeNotifier {
     st.artifacts
       ..clear()
       ..addAll(artifacts);
+    if (tail.isNotEmpty) {
+      final existingReal = st.messages
+          .where((m) => !_isOptimisticId(m.id))
+          .map((m) => m.id)
+          .toSet();
+      final hasNewServerMsg =
+          tail.any((m) => !existingReal.contains(m.id)) ||
+              totalMessages > st.totalMessages;
+      if (hasNewServerMsg) {
+        final beforeLen = st.messages.length;
+        st.messages.removeWhere((m) => _isOptimisticId(m.id));
+        if (st.messages.length != beforeLen) changed = true;
+      }
+    }
     for (final m in tail) {
       final idx = st.messages.indexWhere((e) => e.id == m.id);
       if (idx >= 0) {
@@ -213,12 +230,12 @@ class SessionStreamManager extends ChangeNotifier {
         ? '正在 E2EE 加密上传图片...'
         : '正在连接 ${session.providerId}...';
     st.messages.add(ChatMessage(
-      id: 'u_${now.microsecondsSinceEpoch}',
+      id: 'opt_u_${now.microsecondsSinceEpoch}',
       role: 'user',
       content: userDisplay,
       createdAt: now,
     ));
-    final assistantId = 'a_${now.microsecondsSinceEpoch}';
+    final assistantId = 'opt_a_${now.microsecondsSinceEpoch}';
     st.messages.add(ChatMessage(
       id: assistantId,
       role: 'assistant',

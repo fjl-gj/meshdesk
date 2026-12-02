@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
@@ -123,7 +124,24 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	key, aad := reqCrypto(r)
 	flusher, _ := w.(http.Flusher)
+	var (
+		sseMu     sync.Mutex
+		sseClosed bool
+	)
+	defer func() {
+		sseMu.Lock()
+		sseClosed = true
+		sseMu.Unlock()
+	}()
 	sendSSE := func(evt provider.StreamEvent) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		if sseClosed {
+			return
+		}
+		if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
+			_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
+		}
 		plain, _ := json.Marshal(evt)
 		env, err := e2ee.Encrypt(key, plain, aad)
 		if err != nil {
@@ -151,6 +169,9 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		ReasoningEffort: effort,
 	}, sendSSE)
 
+	if sess.Source == "bridge" && res.RemoteSessionID != "" {
+		_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
+	}
 	if err != nil {
 		sendSSE(provider.StreamEvent{Type: "error", Text: err.Error()})
 		return

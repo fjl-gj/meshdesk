@@ -116,6 +116,24 @@ func (s *SessionStore) AppendMessage(sessionID, role, content, remoteID string) 
 	return s.persistLocked()
 }
 
+func (s *SessionStore) SetRemoteSessionID(sessionID, remoteID string) error {
+	if remoteID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("session not found")
+	}
+	if sess.RemoteSessionID == remoteID {
+		return nil
+	}
+	sess.RemoteSessionID = remoteID
+	sess.UpdatedAt = time.Now()
+	return s.persistLocked()
+}
+
 func (s *SessionStore) Delete(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

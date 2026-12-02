@@ -65,7 +65,7 @@ class DirectBridgeClient {
       pairCode: pairCode,
       deviceId: devId,
     );
-    final resp = await http
+    final resp = await _http
         .post(
           Uri.parse('$base/api/v1/pair'),
           headers: const {'Content-Type': 'application/json'},
@@ -269,7 +269,7 @@ class DirectBridgeClient {
       },
       aad: ctx.aad,
     );
-    final resp = await http
+    final resp = await _http
         .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
         .timeout(const Duration(seconds: 25));
     final data = await E2eeHttp.decodeResponse(
@@ -286,7 +286,7 @@ class DirectBridgeClient {
   Future<List<Map<String, dynamic>>> listRelays() async {
     const path = '/api/v1/relays';
     final ctx = await _sign('GET', path);
-    final resp = await http
+    final resp = await _http
         .get(Uri.parse('$_base$path'), headers: ctx.headers)
         .timeout(const Duration(seconds: 8));
     final data = await E2eeHttp.decodeResponse(
@@ -318,7 +318,7 @@ class DirectBridgeClient {
         payload: {'path': relPath, 'offset': offset, 'limit': chunk},
         aad: ctx.aad,
       );
-      final resp = await http
+      final resp = await _http
           .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
           .timeout(const Duration(seconds: 20));
       final data = await E2eeHttp.decodeResponse(
@@ -382,8 +382,9 @@ class DirectBridgeClient {
         return;
       }
 
-      await for (final line
-          in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      await for (final line in streamed.stream
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())) {
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
         if (payload.isEmpty) continue;
