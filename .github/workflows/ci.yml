@@ -71,7 +71,16 @@ jobs:
 
       - name: Build Android arm64 APK
         working-directory: apps/mobile
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          MESHDESK_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
+          MESHDESK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MESHDESK_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/meshdesk-release.keystore
+            export MESHDESK_KEYSTORE_FILE=/tmp/meshdesk-release.keystore
+          fi
           flutter build apk --release --target-platform android-arm64
           mkdir -p ../../artifacts
           cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/meshdesk-android-arm64.apk
