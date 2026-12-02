@@ -17,7 +17,7 @@
   --amber-soft: rgba(245, 158, 11, 0.14);
   --red: #ef4444;
   --red-soft: rgba(239, 68, 68, 0.12);
-  --font-sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Source Han Sans SC", "思源黑体 CN", "Noto Sans SC", "IBM Plex Sans", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 

@@ -96,6 +96,12 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      fontFamily: 'Noto Sans SC',
+      fontFamilyFallback: const [
+        'Source Han Sans SC',
+        'Noto Sans CJK SC',
+        'sans-serif',
+      ],
       colorScheme: scheme,
       scaffoldBackgroundColor: p.bg,
       extensions: [p],
