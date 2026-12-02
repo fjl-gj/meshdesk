@@ -84,7 +84,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
                     repo: widget.deviceRepo,
                     onScanTap: _openScanner,
                   ),
-                  RelayManageScreen(repo: widget.relayRepo),
+                  RelayManageScreen(
+                    repo: widget.relayRepo,
+                    deviceRepo: widget.deviceRepo,
+                  ),
                   SettingsScreen(repo: widget.deviceRepo, embedded: true),
                 ],
               ),

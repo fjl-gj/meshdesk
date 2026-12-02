@@ -57,6 +57,8 @@ class RelayNodeItem {
 class RelayProbeResult {
   const RelayProbeResult({
     required this.online,
+    this.code = '',
+    this.diagnosis = '',
     this.latencyMs,
     this.version = '',
     this.uptimeSec = 0,
@@ -66,6 +68,8 @@ class RelayProbeResult {
   });
 
   final bool online;
+  final String code;
+  final String diagnosis;
   final int? latencyMs;
   final String version;
   final int uptimeSec;

@@ -208,6 +208,25 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
+  Future<List<Map<String, dynamic>>> listRelays() async {
+    const path = '/api/v1/relays';
+    final ctx = await _sign('GET', path);
+    final resp = await http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '同步中继失败 (HTTP ${resp.statusCode})');
+    }
+    return ((data['items'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+  }
+
   Future<List<int>> downloadArtifactBytes(
     String sessionId,
     String relPath, {

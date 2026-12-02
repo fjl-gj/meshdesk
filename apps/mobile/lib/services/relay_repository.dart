@@ -43,6 +43,38 @@ class RelayRepository extends ChangeNotifier {
     if (changed) await _persist();
   }
 
+  Future<int> mergeFromBridge(List<Map<String, dynamic>> rawItems) async {
+    var addedOrUpdated = 0;
+    for (final raw in rawItems) {
+      final url = (raw['url'] as String? ?? '').trim();
+      if (url.isEmpty) continue;
+      final norm = url.endsWith('/') ? url.substring(0, url.length - 1) : url;
+      final name = (raw['name'] as String? ?? '').trim();
+      final secret = (raw['secret'] as String? ?? '').trim();
+      final proxy = (raw['ghProxy'] as String? ?? '').trim();
+      final idx = _relays.indexWhere((r) => r.normalizedUrl.toLowerCase() == norm.toLowerCase());
+      if (idx >= 0) {
+        final cur = _relays[idx];
+        _relays[idx] = cur.copyWith(
+          name: name.isNotEmpty ? name : cur.name,
+          secret: secret.isNotEmpty ? secret : cur.secret,
+          ghProxy: proxy.isNotEmpty ? proxy : cur.ghProxy,
+        );
+      } else {
+        _relays.add(RelayServer(
+          id: 'relay_${DateTime.now().microsecondsSinceEpoch}_$addedOrUpdated',
+          name: name.isNotEmpty ? name : norm,
+          url: norm,
+          secret: secret,
+          ghProxy: proxy.isNotEmpty ? proxy : 'https://gh-proxy.org/',
+        ));
+      }
+      addedOrUpdated++;
+    }
+    if (addedOrUpdated > 0) await _persist();
+    return addedOrUpdated;
+  }
+
   Future<void> upsert(RelayServer server) async {
     final idx = _relays.indexWhere((r) => r.id == server.id);
     if (idx >= 0) {
@@ -66,7 +98,13 @@ class RelayRepository extends ChangeNotifier {
 
   static Future<RelayProbeResult> probe(RelayServer server) async {
     final base = server.normalizedUrl;
-    if (base.isEmpty) return const RelayProbeResult(online: false, error: '地址为空');
+    if (base.isEmpty) {
+      return const RelayProbeResult(online: false, code: 'empty_url', diagnosis: '中继地址不能为空');
+    }
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return const RelayProbeResult(online: false, code: 'invalid_url', diagnosis: '地址格式错误，需以 http:// 或 https:// 开头');
+    }
     final sw = Stopwatch()..start();
     try {
       final hResp = await http
@@ -74,18 +112,45 @@ class RelayRepository extends ChangeNotifier {
           .timeout(const Duration(seconds: 6));
       sw.stop();
       if (hResp.statusCode != 200) {
-        return RelayProbeResult(online: false, error: 'HTTP ${hResp.statusCode}');
+        return RelayProbeResult(
+          online: false,
+          code: 'not_relay',
+          latencyMs: sw.elapsedMilliseconds,
+          diagnosis: '目标端口响应异常 (HTTP ${hResp.statusCode})',
+        );
       }
       final h = jsonDecode(hResp.body) as Map<String, dynamic>;
+      if (h['zeroKnowledge'] != true) {
+        return RelayProbeResult(
+          online: false,
+          code: 'not_relay',
+          latencyMs: sw.elapsedMilliseconds,
+          diagnosis: '目标端口不是 MeshDesk Relay 服务',
+        );
+      }
       final ver = h['version'] as String? ?? '';
       final up = (h['uptimeSec'] as num?)?.toInt() ?? 0;
       final onlineCnt = (h['onlineNodes'] as num?)?.toInt() ?? 0;
       final nodes = <RelayNodeItem>[];
-      if (server.secret.trim().isNotEmpty) {
+      var code = 'ok';
+      var diag = '连接正常，口令校验通过';
+      var ok = true;
+
+      if (server.secret.trim().isEmpty) {
+        code = 'no_secret';
+        diag = '服务在线（未填口令，填写 Secret 可查节点并远程升级）';
+      } else {
         final nResp = await http
             .get(Uri.parse('$base/_relay/nodes'), headers: {'X-Relay-Secret': server.secret.trim()})
             .timeout(const Duration(seconds: 5));
-        if (nResp.statusCode == 200) {
+        if (nResp.statusCode == 403) {
+          ok = false;
+          code = 'bad_secret';
+          diag = '口令（Secret）错误，服务器拒绝鉴权 (HTTP 403)';
+        } else if (nResp.statusCode == 404) {
+          code = 'legacy_relay';
+          diag = '中继在线但版本偏旧（建议升级至 v0.7.0+）';
+        } else if (nResp.statusCode == 200) {
           final nd = jsonDecode(nResp.body) as Map<String, dynamic>;
           for (final raw in (nd['nodes'] as List<dynamic>? ?? const [])) {
             if (raw is Map<String, dynamic>) {
@@ -98,7 +163,9 @@ class RelayRepository extends ChangeNotifier {
         }
       }
       return RelayProbeResult(
-        online: true,
+        online: ok,
+        code: code,
+        diagnosis: diag,
         latencyMs: sw.elapsedMilliseconds,
         version: ver,
         uptimeSec: up,
@@ -106,7 +173,12 @@ class RelayRepository extends ChangeNotifier {
         nodes: nodes,
       );
     } catch (e) {
-      return RelayProbeResult(online: false, error: e.toString());
+      return RelayProbeResult(
+        online: false,
+        code: 'unreachable',
+        diagnosis: '无法连接中继（请检查 IP、端口与云服务器防火墙）',
+        error: e.toString(),
+      );
     }
   }
 

@@ -1,12 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/relay_server.dart';
+import '../models/remote_device.dart';
+import '../services/device_repository.dart';
+import '../services/direct_bridge_client.dart';
 import '../services/relay_repository.dart';
 import '../widgets/relay_edit_dialog.dart';
 
 class RelayManageScreen extends StatefulWidget {
-  const RelayManageScreen({super.key, required this.repo});
+  const RelayManageScreen({
+    super.key,
+    required this.repo,
+    this.deviceRepo,
+  });
+
   final RelayRepository repo;
+  final DeviceRepository? deviceRepo;
 
   @override
   State<RelayManageScreen> createState() => _RelayManageScreenState();
@@ -36,6 +45,32 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
       _probes[server.id] = res;
       _busy.remove(server.id);
     });
+  }
+
+  Future<void> _syncFromBridge() async {
+    final devs = (widget.deviceRepo?.devices ?? const [])
+        .where((d) =>
+            d.mode == ConnectionMode.directBridge &&
+            (d.sharedKey?.isNotEmpty ?? false))
+        .toList();
+    if (devs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先扫码配对至少一台电脑主机')),
+      );
+      return;
+    }
+    var total = 0;
+    for (final d in devs) {
+      try {
+        final items = await DirectBridgeClient(d).listRelays();
+        total += await widget.repo.mergeFromBridge(items);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(total > 0 ? '已从电脑端同步 $total 条中继配置' : '未同步到新的中继配置')),
+    );
+    _probeAll();
   }
 
   Future<void> _addOrEdit([RelayServer? existing]) async {
@@ -73,6 +108,11 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
           appBar: AppBar(
             title: const Text('云端中继'),
             actions: [
+              IconButton(
+                tooltip: '从电脑同步中继',
+                icon: const Icon(Icons.cloud_download_outlined),
+                onPressed: _syncFromBridge,
+              ),
               IconButton(
                 tooltip: '刷新状态',
                 icon: const Icon(Icons.refresh_rounded),
@@ -163,31 +203,32 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
           ),
           const SizedBox(height: 6),
           Text(server.normalizedUrl, style: TextStyle(color: p.textSecondary, fontSize: 12.5)),
-          if (pr != null && pr.online) ...[
-            const SizedBox(height: 10),
+          if (pr != null && pr.diagnosis.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              pr.diagnosis,
+              style: TextStyle(
+                color: pr.online ? (pr.code == 'ok' ? p.onlineGreen : p.textSecondary) : p.danger,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          if (pr != null && pr.online && pr.nodes.isNotEmpty) ...[
+            const SizedBox(height: 8),
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: pr.nodes.isNotEmpty
-                  ? pr.nodes
-                      .map((n) => Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: p.surfaceElevated,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Text('节点: ${n.id}', style: TextStyle(color: p.textPrimary, fontSize: 11.5)),
-                          ))
-                      .toList()
-                  : [
-                      Text(
-                        server.secret.isEmpty
-                            ? '在线节点数: ${pr.onlineCount}（填写 Secret 可查看详情并远程升级）'
-                            : '在线节点数: ${pr.onlineCount}',
-                        style: TextStyle(color: p.textSecondary, fontSize: 12),
-                      ),
-                    ],
+              children: pr.nodes
+                  .map((n) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text('节点: ${n.id}', style: TextStyle(color: p.textPrimary, fontSize: 11.5)),
+                      ))
+                  .toList(),
             ),
           ],
           const SizedBox(height: 12),

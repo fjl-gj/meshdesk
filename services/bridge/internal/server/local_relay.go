@@ -224,3 +224,18 @@ func (s *Server) handleLocalRelaysProbe(w http.ResponseWriter, r *http.Request) 
 	}
 	writePlainJSON(w, http.StatusOK, probeRelayEndpoint(targetURL, targetSec))
 }
+
+func (s *Server) handleListRelaysE2EE(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rStore := s.relayStore
+	s.mu.RUnlock()
+	if rStore == nil {
+		writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"activeId": "", "items": []any{}})
+		return
+	}
+	activeID, items := rStore.List()
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+		"activeId": activeID,
+		"items":    items,
+	})
+}
