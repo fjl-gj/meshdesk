@@ -78,7 +78,7 @@ jobs:
           MESHDESK_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/meshdesk-release.keystore
+            printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > /tmp/meshdesk-release.keystore
             export MESHDESK_KEYSTORE_FILE=/tmp/meshdesk-release.keystore
           fi
           flutter build apk --release --target-platform android-arm64
