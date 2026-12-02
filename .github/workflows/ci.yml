@@ -39,6 +39,9 @@ jobs:
             (cd services/bridge && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
               go build -ldflags="-s -w" -o "../../artifacts/meshdesk-bridge-${os}-${arch}${ext}" .)
           done
+          (cd services/bridge && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -tags "desktop,production" -ldflags="-H windowsgui -s -w" \
+            -o "../../artifacts/MeshDesk-windows-amd64.exe" .)
           for arch in amd64 arm64; do
             (cd services/relay && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
               go build -ldflags="-s -w" -o "../../artifacts/meshdesk-relay-linux-${arch}" .)

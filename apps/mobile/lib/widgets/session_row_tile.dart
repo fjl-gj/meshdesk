@@ -37,7 +37,7 @@ class SessionRowTile extends StatelessWidget {
     this.isPinned = false,
     this.selected = false,
     this.showProject = true,
-    this.indent = 0,
+    this.compact = false,
   });
 
   final AgentSession session;
@@ -47,7 +47,7 @@ class SessionRowTile extends StatelessWidget {
   final bool isPinned;
   final bool selected;
   final bool showProject;
-  final double indent;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -61,13 +61,16 @@ class SessionRowTile extends StatelessWidget {
 
     return Material(
       color: selected ? p.brandStart.withValues(alpha: 0.11) : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(9),
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(9),
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(14 + indent, 11, 14, 11),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 14,
+            vertical: compact ? 8.5 : 10,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -75,9 +78,9 @@ class SessionRowTile extends StatelessWidget {
                 children: [
                   if (running) ...[
                     Container(
-                      width: 7,
-                      height: 7,
-                      margin: const EdgeInsets.only(right: 8),
+                      width: 6.5,
+                      height: 6.5,
+                      margin: const EdgeInsets.only(right: 7),
                       decoration: BoxDecoration(
                         color: p.brandStart,
                         shape: BoxShape.circle,
@@ -85,8 +88,8 @@ class SessionRowTile extends StatelessWidget {
                     ),
                   ] else if (isPinned) ...[
                     Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Icon(Icons.push_pin_rounded, size: 13, color: p.textSecondary),
+                      padding: const EdgeInsets.only(right: 5),
+                      child: Icon(Icons.push_pin_rounded, size: 12, color: p.textSecondary),
                     ),
                   ],
                   Expanded(
@@ -96,24 +99,24 @@ class SessionRowTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: selected ? p.brandStart : p.textPrimary,
-                        fontSize: 14.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                        height: 1.25,
+                        fontSize: compact ? 13 : 13.5,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                        height: 1.3,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Text(
                     running ? '运行中' : formatRelativeTime(session.updatedAt),
                     style: TextStyle(
                       color: running ? p.brandStart : p.textSecondary,
-                      fontSize: 11.5,
+                      fontSize: 11,
                       fontWeight: running ? FontWeight.w600 : FontWeight.w400,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Row(
                 children: [
                   Expanded(
@@ -121,15 +124,19 @@ class SessionRowTile extends StatelessWidget {
                       subtitleParts.join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.textSecondary, fontSize: 12),
+                      style: TextStyle(
+                        color: p.textSecondary.withValues(alpha: 0.85),
+                        fontSize: 11.5,
+                        height: 1.25,
+                      ),
                     ),
                   ),
                   if (session.artifactCount > 0) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.attach_file_rounded, size: 12, color: p.textSecondary),
+                    const SizedBox(width: 6),
+                    Icon(Icons.attach_file_rounded, size: 11.5, color: p.textSecondary),
                     Text(
                       '${session.artifactCount}',
-                      style: TextStyle(color: p.textSecondary, fontSize: 11),
+                      style: TextStyle(color: p.textSecondary, fontSize: 10.5),
                     ),
                   ],
                 ],

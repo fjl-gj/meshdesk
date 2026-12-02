@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.9.5" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.10.0" />
 </head>
 <body>
   <div class="shell">
-    <header class="app-header">
+    <header class="app-header" ondblclick="desktopToggleMax(event)">
       <div class="hd-left">
         <button class="ghost-btn" id="btnToggleSide" onclick="toggleSidebar()" title="展开/收起侧边栏" aria-label="展开或收起侧边栏">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
@@ -39,6 +39,16 @@
         <button class="ghost-btn" id="btnOpenSettings" onclick="openSettingsModal()" title="设置" aria-label="设置">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
+        <span class="win-sep desktop-only"></span>
+        <button class="ghost-btn desktop-only" onclick="desktopMinimize()" title="最小化" aria-label="最小化">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button class="ghost-btn desktop-only" onclick="desktopToggleMax()" title="最大化/还原" aria-label="最大化或还原">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="1.5"/></svg>
+        </button>
+        <button class="ghost-btn win-close desktop-only" onclick="desktopHideToTray()" title="最小化到托盘" aria-label="最小化到托盘">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
       </div>
     </header>
     <div class="layout" id="appLayout">
@@ -65,6 +75,7 @@
           <div id="dirList" class="rows"></div>
           <div class="add-row">
             <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
+            <button class="btn desktop-only" onclick="browseDir()">浏览</button>
             <button class="btn primary" onclick="addDir()">添加</button>
           </div>
         </div>
@@ -224,10 +235,20 @@
         <label class="setting-row">
           <div>
             <div class="row-title">桌面系统通知</div>
-            <div class="muted">任务完成或异常时发送浏览器系统通知</div>
+            <div class="muted">任务完成或异常时发送系统通知</div>
           </div>
           <input type="checkbox" id="optDesktopNotif" onchange="toggleDesktopNotif(this.checked)" />
         </label>
+        <label class="setting-row desktop-only-flex">
+          <div>
+            <div class="row-title">开机自动启动</div>
+            <div class="muted">登录 Windows 时自动静默运行 MeshDesk</div>
+          </div>
+          <input type="checkbox" id="optAutoStart" onchange="toggleAutoStart(this.checked)" />
+        </label>
+      </div>
+      <div class="actions desktop-only-flex" style="margin-top:14px;justify-content:flex-end">
+        <button class="btn danger sm" onclick="desktopQuit()">彻底退出 MeshDesk</button>
       </div>
     </div>
   </div>
@@ -241,6 +262,6 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.9.5"></script>
+  <script src="/local/ui/app.js?v=0.10.0"></script>
 </body>
 </html>

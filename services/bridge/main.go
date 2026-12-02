@@ -2,11 +2,11 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,7 +21,21 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.9.2"
+const bridgeVersion = "0.10.0"
+
+func loadSavedAllowDir(cfgPath string) string {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		AllowDir string `json:"allowDir"`
+	}
+	if json.Unmarshal(raw, &cfg) != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.AllowDir)
+}
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -34,7 +48,8 @@ func main() {
 	relayURL := flag.String("relay", "", "Zero-knowledge relay URL (e.g. http://203.0.113.10:19443)")
 	relaySecret := flag.String("relay-secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Relay registration secret")
 	nodeID := flag.String("node", strings.ToLower(hostname), "Node ID on relay server")
-	allowDirs := flag.String("allow-dir", cwd, "Comma-separated allowed workspace directories")
+	allowDirs := flag.String("allow-dir", "", "Comma-separated allowed workspace directories")
+	headless := flag.Bool("headless", false, "Run without desktop GUI window")
 	listDevs := flag.Bool("list-devices", false, "List paired devices and exit")
 	revokeID := flag.String("revoke", "", "Revoke a paired device ID and exit")
 	doUpdate := flag.Bool("update", false, "Download and apply latest GitHub Release")
@@ -72,7 +87,14 @@ func main() {
 		return
 	}
 
-	allowed := parseAllowedDirs(*allowDirs, cwd)
+	rawAllow := strings.TrimSpace(*allowDirs)
+	if rawAllow == "" {
+		rawAllow = loadSavedAllowDir(filepath.Join(dataDir, "launch.json"))
+	}
+	if rawAllow == "" {
+		rawAllow = cwd
+	}
+	allowed := parseAllowedDirs(rawAllow, cwd)
 	st, err := store.NewSessionStore(filepath.Join(dataDir, "sessions.json"))
 	if err != nil {
 		log.Fatalf("init store failed: %v", err)
@@ -128,7 +150,7 @@ func main() {
 		}
 	}()
 
-	log.Fatal(http.ListenAndServe(addr, srv))
+	runBridgeHost(addr, srv, *headless)
 }
 
 func printBanner(addr string, port int, name string, allowed []string, provs []provider.ProviderInfo) {

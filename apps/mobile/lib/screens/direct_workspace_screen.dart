@@ -223,60 +223,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     );
   }
 
-  Future<void> _pickProviderFilter() async {
-    final p = context.palette;
-    const items = <(String?, String)>[
-      (null, '全部智能体'),
-      ('antigravity', 'Antigravity'),
-      ('codex', 'Codex'),
-      ('claude', 'Claude'),
-      ('dsh', 'DeepSeek (dsh)'),
-    ];
-    final chosen = await showModalBottomSheet<String?>(
-      context: context,
-      backgroundColor: p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (id, label) in items)
-                ListTile(
-                  dense: true,
-                  title: Text(label, style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
-                  trailing: _providerFilter == id
-                      ? Icon(Icons.check_rounded, size: 19, color: p.brandStart)
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop(id ?? '__ALL__'),
-                ),
-              if (WorkspacePrefs.instance.hiddenSessions.isNotEmpty) ...[
-                Divider(height: 1, color: p.border),
-                ListTile(
-                  dense: true,
-                  leading: Icon(Icons.visibility_outlined, size: 18, color: p.textSecondary),
-                  title: Text(
-                    '恢复已隐藏的 ${WorkspacePrefs.instance.hiddenSessions.length} 条会话',
-                    style: TextStyle(color: p.textSecondary, fontSize: 13.5),
-                  ),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    WorkspacePrefs.instance.restoreAllHidden();
-                  },
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-    if (chosen == null || !mounted) return;
-    setState(() => _providerFilter = chosen == '__ALL__' ? null : chosen);
-  }
-
   List<MapEntry<String, List<AgentSession>>> _groupedByProject(List<AgentSession> list) {
     final prefs = WorkspacePrefs.instance;
     final map = <String, List<AgentSession>>{};
@@ -448,91 +394,137 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     );
   }
   Widget _buildToolbar(AppPalette p, int sessionCount, int projectCount) {
-    final hasFilter = _providerFilter != null;
+    final hiddenCnt = WorkspacePrefs.instance.hiddenSessions.length;
+    final availIds = (_health?.providers ?? const <AgentProviderInfo>[])
+        .where((pr) => pr.available)
+        .map((pr) => pr.id)
+        .toSet();
+    const agents = <(String?, String)>[
+      (null, '全部'),
+      ('antigravity', 'Antigravity'),
+      ('codex', 'Codex'),
+      ('claude', 'Claude'),
+      ('dsh', 'DeepSeek'),
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               Expanded(
                 child: Container(
-                  height: 38,
+                  height: 36,
                   decoration: BoxDecoration(
                     color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _query = v),
-                    style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+                    style: TextStyle(color: p.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       hintText: '搜索项目或对话...',
-                      hintStyle: TextStyle(color: p.textSecondary, fontSize: 13),
+                      hintStyle: TextStyle(color: p.textSecondary, fontSize: 12.5),
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
                       isDense: true,
-                      prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.textSecondary),
+                      prefixIcon: Icon(Icons.search_rounded, size: 17, color: p.textSecondary),
                       suffixIcon: _query.isNotEmpty
                           ? IconButton(
-                              icon: Icon(Icons.close_rounded, size: 16, color: p.textSecondary),
+                              icon: Icon(Icons.close_rounded, size: 15, color: p.textSecondary),
                               onPressed: () {
                                 _searchCtrl.clear();
                                 setState(() => _query = '');
                               },
                             )
                           : null,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              InkWell(
-                borderRadius: BorderRadius.circular(11),
-                onTap: _pickProviderFilter,
-                child: Container(
-                  height: 38,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: hasFilter
-                        ? p.brandStart.withValues(alpha: 0.14)
-                        : p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(11),
+              if (hiddenCnt > 0) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: WorkspacePrefs.instance.restoreAllHidden,
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.visibility_outlined, size: 17, color: p.textSecondary),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.tune_rounded,
-                        size: 16,
-                        color: hasFilter ? p.brandStart : p.textSecondary,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 30,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: agents.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final (id, label) = agents[i];
+                final active = _providerFilter == id;
+                final online = id != null && availIds.contains(id);
+                return GestureDetector(
+                  onTap: () => setState(() => _providerFilter = id),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: active
+                          ? p.brandStart.withValues(alpha: 0.14)
+                          : p.surfaceElevated.withValues(alpha: 0.75),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: active ? p.brandStart.withValues(alpha: 0.5) : Colors.transparent,
                       ),
-                      if (hasFilter) ...[
-                        const SizedBox(width: 5),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (online) ...[
+                          Container(
+                            width: 5.5,
+                            height: 5.5,
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(
+                              color: p.onlineGreen,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
                         Text(
-                          providerShortLabel(_providerFilter!),
+                          label,
                           style: TextStyle(
-                            color: p.brandStart,
+                            color: active ? p.brandStart : p.textSecondary,
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                           ),
                         ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ],
+                );
+              },
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Container(
-            height: 34,
-            padding: const EdgeInsets.all(3),
+            height: 32,
+            padding: const EdgeInsets.all(2.5),
             decoration: BoxDecoration(
               color: p.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(9),
             ),
             child: Row(
               children: [

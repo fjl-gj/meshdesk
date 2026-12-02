@@ -16,6 +16,11 @@ import (
 //go:embed ui_assets/*
 var uiAssetsFS embed.FS
 
+// UIAssets exposes the embedded Web UI assets for desktop Wails shell reuse.
+func UIAssets() embed.FS {
+	return uiAssetsFS
+}
+
 func isLoopbackLocal(r *http.Request) bool {
 	if r.Host == "bridge.local" || r.Header.Get("X-Forwarded-For") != "" {
 		return false

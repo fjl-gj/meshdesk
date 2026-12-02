@@ -652,6 +652,44 @@ async function toggleDesktopNotif(val) {
   toast(val ? '已开启桌面系统通知' : '已关闭桌面系统通知');
 }
 
+function desktopApi() {
+  return window.go && window.go.main && window.go.main.DesktopApp ? window.go.main.DesktopApp : null;
+}
+
+function desktopMinimize() { const a = desktopApi(); if (a) a.Minimize(); }
+function desktopToggleMax(e) {
+  if (e && e.target && e.target.closest('button, input, a')) return;
+  const a = desktopApi();
+  if (a) a.ToggleMaximise();
+}
+function desktopHideToTray() { const a = desktopApi(); if (a) a.HideToTray(); }
+function desktopQuit() { const a = desktopApi(); if (a) a.QuitApp(); }
+
+async function browseDir() {
+  const a = desktopApi();
+  if (!a) return;
+  try {
+    const dir = await a.PickDirectory();
+    if (dir) {
+      document.getElementById('dirInput').value = dir;
+      await addDir();
+    }
+  } catch (e) { toast(e.message || '打开目录失败'); }
+}
+
+async function toggleAutoStart(val) {
+  const a = desktopApi();
+  if (!a) return;
+  try {
+    await a.SetAutoStart(val);
+    toast(val ? '已开启开机自动启动' : '已关闭开机自动启动');
+  } catch (e) {
+    toast('设置开机自启失败');
+    const cb = document.getElementById('optAutoStart');
+    if (cb) cb.checked = !val;
+  }
+}
+
 function openSettingsModal() {
   const pop = document.getElementById('notifPop');
   if (pop) pop.classList.remove('show');
@@ -661,6 +699,13 @@ function openSettingsModal() {
   const dn = document.getElementById('optDesktopNotif');
   if (ad) ad.checked = uiPrefs.autoDismiss;
   if (dn) dn.checked = uiPrefs.desktopNotif;
+  const a = desktopApi();
+  if (a) {
+    a.GetAutoStart().then(v => {
+      const cb = document.getElementById('optAutoStart');
+      if (cb) cb.checked = !!v;
+    }).catch(() => {});
+  }
 }
 
 function closeSettingsModal() {
@@ -692,6 +737,12 @@ function toggleSidebar() {
   const collapsed = el.classList.toggle('collapsed');
   localStorage.setItem('meshdesk_side_collapsed', collapsed ? '1' : '0');
 }
+
+function detectDesktopEnv() {
+  if (desktopApi()) document.body.classList.add('is-desktop');
+}
+detectDesktopEnv();
+setTimeout(detectDesktopEnv, 250);
 
 const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
 if (savedProxy !== null) syncProxyInput(savedProxy);

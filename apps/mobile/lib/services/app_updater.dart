@@ -66,7 +66,7 @@ class AppReleaseInfo {
 }
 
 class AppUpdater {
-  static const currentVersion = '0.9.2';
+  static const currentVersion = '0.10.0';
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
   static const _proxyPrefKey = 'meshdesk_gh_proxy';

@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "更新",
-      "title": "全新双语更新详情弹窗",
-      "desc": "固定高度可滚动阅读区，告别杂乱原始文档，支持一键切换中文与英文查看版本亮点与各端版本号。"
-    },
-    {
       "tag": "桌面端",
-      "title": "原生通栏顶栏与深浅色主题",
-      "desc": "新增 40px 贯穿式顶栏与侧栏折叠按钮，支持全尺寸自适应排版及跟随系统 / 深色 / 浅色主题切换。"
+      "title": "MeshDesk 原生桌面客户端上线",
+      "desc": "推出单文件原生桌面版 MeshDesk.exe：支持无边框拖拽顶栏、窗口最小化到系统托盘后台常驻、开机自启动开关与原生文件夹选择器。"
     },
     {
-      "tag": "通知",
-      "title": "通知中心与任务自动收起",
-      "desc": "升级等任务完成后 4 秒自动收起并记入右上角通知历史，可在右上角设置面板自定义代理与桌面系统通知。"
+      "tag": "移动端",
+      "title": "树形项目缩进与外露 Agent 快捷切换",
+      "desc": "重塑项目与子会话的树形缩进引导线与清晰字阶层次，主列表与对话侧滑抽屉均外露 Antigravity / Codex / Claude / DeepSeek 一键切换栏。"
+    },
+    {
+      "tag": "修复",
+      "title": "连接状态与界面对比度优化",
+      "desc": "精准区分电脑离线（HTTP 502）与鉴权失败提示；修复桌面端窄屏布局空白、选中高亮对比度及更新/回退按钮状态。"
     }
   ],
   "en": [
     {
-      "tag": "Update",
-      "title": "Redesigned Bilingual Release Dialog",
-      "desc": "Fixed-height scrollable changelog with clean structured cards, component version badges, and instant CN / EN switching."
-    },
-    {
       "tag": "Desktop",
-      "title": "Native Header Bar & Theme Switcher",
-      "desc": "New 40px full-width top bar with collapsible sidebar, responsive layout, and System / Dark / Light theme support."
+      "title": "Native Windows Desktop Client (MeshDesk.exe)",
+      "desc": "Single-binary Wails desktop app with frameless draggable titlebar, system tray background mode, launch-at-login toggle, and native folder picker."
     },
     {
-      "tag": "Notify",
-      "title": "Notification Center & Auto-Dismiss",
-      "desc": "Completed tasks auto-dismiss after 4s and log to the top-right notification center, with unified settings for proxy and desktop alerts."
+      "tag": "Mobile",
+      "title": "Indented Project Tree & Quick Agent Switcher",
+      "desc": "Added tree guide lines and refined typography between projects and sessions, plus always-visible Antigravity / Codex / Claude / DeepSeek tabs."
+    },
+    {
+      "tag": "Fix",
+      "title": "Accurate Offline Status & UI Contrast",
+      "desc": "Clearly distinguishes offline bridge (HTTP 502) from auth errors; fixed narrow-screen sidebar height, active contrast, and update/rollback states."
     }
   ]
 }
