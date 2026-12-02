@@ -36,6 +36,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := s.store.Create(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+	s.invalidateSessionsCache()
 	writeEncryptedJSON(w, r, http.StatusCreated, map[string]any{"session": sess})
 }
 
@@ -50,6 +51,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	s.store.Delete(r.PathValue("id"))
+	s.invalidateSessionsCache()
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -76,8 +78,9 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Prompt string `json:"prompt"`
-		Model  string `json:"model"`
+		Prompt          string `json:"prompt"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoningEffort"`
 	}
 	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
@@ -85,6 +88,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := strings.TrimSpace(body.Prompt)
 	model := strings.TrimSpace(body.Model)
+	effort := strings.TrimSpace(body.ReasoningEffort)
 	if model == "" {
 		model = sess.Model
 	}
@@ -113,13 +117,18 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.markRunStart(id, sess.RemoteSessionID)
-	defer s.markRunEnd(id, sess.RemoteSessionID)
+	s.invalidateSessionsCache()
+	defer func() {
+		s.markRunEnd(id, sess.RemoteSessionID)
+		s.invalidateSessionsCache()
+	}()
 
 	res, err := prov.RunTurn(r.Context(), provider.TurnRequest{
 		Prompt:          prompt,
 		Workdir:         workdir,
 		RemoteSessionID: sess.RemoteSessionID,
 		Model:           model,
+		ReasoningEffort: effort,
 	}, sendSSE)
 
 	if err != nil {

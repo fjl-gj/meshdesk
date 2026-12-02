@@ -54,12 +54,16 @@ func (p *AntigravityProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
-	args := []string{"-p", req.Prompt, "--output-format", "stream-json", "--sandbox"}
+	args := []string{"-p", req.Prompt, "--output-format", "stream-json"}
 	if req.RemoteSessionID != "" {
 		args = append(args, "--conversation", req.RemoteSessionID)
 	}
-	if req.Model != "" {
-		args = append(args, "--model", req.Model)
+	modelID, effort := resolveAntigravityModelAndEffort(req.Model, req.ReasoningEffort)
+	if modelID != "" {
+		args = append(args, "--model", modelID)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 
 	emit(StreamEvent{Type: "status", Text: "正在启动 Antigravity Agent..."})
@@ -70,6 +74,9 @@ func (p *AntigravityProvider) RunTurn(
 	err := runStreamLines(ctx, info.BinaryPath, args, req.Workdir, func(line string) {
 		var evt map[string]any
 		if json.Unmarshal([]byte(line), &evt) != nil {
+			if strings.HasPrefix(line, "warning:") {
+				return
+			}
 			fullText.WriteString(line + "\n")
 			emit(StreamEvent{Type: "delta", Text: line + "\n"})
 			return
@@ -77,6 +84,49 @@ func (p *AntigravityProvider) RunTurn(
 		if cid := firstNonEmpty(evt, "conversation_id", "conversationId", "session_id"); cid != "" {
 			remoteID = cid
 			emit(StreamEvent{Type: "session", RemoteSessionID: cid})
+		}
+
+		// Handle modern agy CLI stream-json format: init / step_update / result
+		if su, ok := evt["step_update"].(map[string]any); ok {
+			if cid := firstNonEmpty(su, "conversation_id", "conversationId"); cid != "" && remoteID == "" {
+				remoteID = cid
+				emit(StreamEvent{Type: "session", RemoteSessionID: cid})
+			}
+			if td, _ := su["text_delta"].(string); td != "" {
+				fullText.WriteString(td)
+				emit(StreamEvent{Type: "delta", Text: td})
+				return
+			}
+			stType := firstNonEmpty(su, "step_type", "stepType")
+			if stType != "" && stType != "user_input" && stType != "agent_response" {
+				summary := firstNonEmpty(su, "summary", "title", "tool_name")
+				if summary == "" {
+					summary = stType
+				}
+				emit(StreamEvent{Type: "tool", ToolName: stType, Text: summary})
+			}
+			return
+		}
+		if resObj, ok := evt["result"].(map[string]any); ok {
+			if cid := firstNonEmpty(resObj, "conversation_id", "conversationId"); cid != "" {
+				remoteID = cid
+				emit(StreamEvent{Type: "session", RemoteSessionID: cid})
+			}
+			if status, _ := resObj["status"].(string); strings.EqualFold(status, "ERROR") || strings.EqualFold(status, "FAILED") {
+				errMsg := firstNonEmpty(resObj, "error", "message", "response")
+				if errMsg == "" {
+					errMsg = "Antigravity 执行失败"
+				}
+				emit(StreamEvent{Type: "error", Text: errMsg})
+				return
+			}
+			if fullText.Len() == 0 {
+				if respTxt, _ := resObj["response"].(string); strings.TrimSpace(respTxt) != "" {
+					fullText.WriteString(respTxt)
+					emit(StreamEvent{Type: "delta", Text: respTxt})
+				}
+			}
+			return
 		}
 		if toolName := firstNonEmpty(evt, "tool_name", "toolName"); toolName != "" {
 			emit(StreamEvent{Type: "tool", ToolName: toolName, Text: firstNonEmpty(evt, "summary", "text")})

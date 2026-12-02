@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 )
@@ -45,17 +47,54 @@ func (s *Server) isSessionActive(id, remoteID string) bool {
 		(remoteID != "" && s.activeRuns[remoteID] > 0)
 }
 
+func (s *Server) invalidateSessionsCache() {
+	s.mu.Lock()
+	s.sessionsAt = time.Time{}
+	s.mu.Unlock()
+}
+
 func (s *Server) listMergedSessions() []discovery.SessionSummary {
-	var local []discovery.SessionSummary
+	s.mu.RLock()
+	if time.Since(s.sessionsAt) < 3*time.Second && s.sessionsCache != nil {
+		cached := append([]discovery.SessionSummary(nil), s.sessionsCache...)
+		s.mu.RUnlock()
+		return cached
+	}
+	s.mu.RUnlock()
+
+	var (
+		agyList []discovery.SessionSummary
+		cdxList []discovery.SessionSummary
+		cldList []discovery.SessionSummary
+		wg      sync.WaitGroup
+	)
 	if s.brainDir != "" {
-		local = append(local, discovery.ListAntigravitySessions(s.brainDir, 60)...)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			agyList = discovery.ListAntigravitySessions(s.brainDir, 60)
+		}()
 	}
 	if s.codexIdx != nil {
-		local = append(local, s.codexIdx.List(60)...)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cdxList = s.codexIdx.List(60)
+		}()
 	}
 	if s.claudeIdx != nil {
-		local = append(local, s.claudeIdx.List(60)...)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cldList = s.claudeIdx.List(60)
+		}()
 	}
+	wg.Wait()
+
+	local := make([]discovery.SessionSummary, 0, len(agyList)+len(cdxList)+len(cldList))
+	local = append(local, agyList...)
+	local = append(local, cdxList...)
+	local = append(local, cldList...)
 
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
@@ -100,6 +139,10 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 		})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	s.mu.Lock()
+	s.sessionsCache = append([]discovery.SessionSummary(nil), all...)
+	s.sessionsAt = time.Now()
+	s.mu.Unlock()
 	return all
 }
 

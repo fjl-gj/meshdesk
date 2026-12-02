@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "会话检测",
-      "title": "全源运行态精准检测、智能去重与 Claude 会话接入",
-      "desc": "Bridge 服务端新增活跃执行追踪、Codex 尾部活跃运行态检测与元数据缓存、Antigravity 写入活跃兜底及 Claude Code 本地会话发现，按远端会话 ID 自动去重并将单源上限提升至 60 条。"
+      "tag": "极速优化",
+      "title": "彻底消除 1000ms 假延迟，加载提速 10 倍以上",
+      "desc": "为 Bridge 探测 CLI、Codex 模型配置与 Antigravity 会话元数据增加内存缓存与 3 源并发扫描；APK 改为 HTTP Keep-Alive 连接复用并并行拉取健康状态与会话列表，延迟回归真实网络毫秒数。"
     },
     {
-      "tag": "实时同步",
-      "title": "10 秒自动巡检与电脑端任务 Live Follow 直播跟进",
-      "desc": "移动端新增前台自动会话巡检，电脑端智能体跑完任务自动发送完成提醒并高亮「刚完成」；点进电脑端正在运行的对话后每 3 秒自动增量同步输出，无需反复退出刷新。"
+      "tag": "发消息修复",
+      "title": "彻底修复 Antigravity 与 Codex 无法发送消息",
+      "desc": "适配新版 agy CLI stream-json 的 step_update.text_delta 与 result.response 流式解析；修复 codex exec resume 误传 --sandbox 导致续聊报错的问题，并支持透传真实错误详情。"
     },
     {
-      "tag": "通知角标",
-      "title": "重构底栏语义化事件通知，彻底告别常驻红点 1",
-      "desc": "移除主机/云端静态数量的红色数字角标；改为事件驱动微点与未读完成数——正常在线时底栏极简清爽，运行中亮绿点、刚完成亮蓝数、异常或有新版亮微点，查看即消。"
+      "tag": "模型与推理",
+      "title": "Codex 网页同款「主模型 + 推理强度」分离选择器",
+      "desc": "自动折叠 Antigravity 的 low/medium/high/xhigh 重复变体，并读取 Codex 原生推理档位；聊天栏拆分为精简「模型」与「推理（低/中/高/极高）」双胶囊，选型一目了然。"
     }
   ],
   "en": [
     {
-      "tag": "Sessions",
-      "title": "Accurate Multi-Source Running Detection, Dedup & Claude Discovery",
-      "desc": "Added active turn tracking, Codex tail running detection with mtime header caching, Antigravity transcript fallback, and Claude Code local session discovery, with RemoteSessionID dedup and 60-item limit."
+      "tag": "Speed",
+      "title": "Eliminated 1000ms+ Latency Overhead & 10x Faster Loading",
+      "desc": "Cached CLI binary probes, Codex model cache parsing, and Antigravity session metadata with concurrent 3-source scanning; enabled HTTP Keep-Alive and parallel workspace loading in mobile."
     },
     {
-      "tag": "Live Sync",
-      "title": "10s Foreground Watcher & Desktop Task Live Follow",
-      "desc": "Mobile now silently watches active hosts every 10s, notifies when desktop agent runs finish, and auto-follows live desktop conversations every 3s while open."
+      "tag": "Messaging",
+      "title": "Fixed Antigravity & Codex Message Sending Failures",
+      "desc": "Added support for modern agy CLI stream-json step_update.text_delta and result.response events; fixed invalid --sandbox argument in codex exec resume and surfaced real backend errors."
     },
     {
-      "tag": "Badges",
-      "title": "Semantic Event-Driven Dock Notifications",
-      "desc": "Removed static red count badges on Hosts/Cloud tabs in favor of clean event-driven indicators: green dot for active runs, blue count for unread completions, amber dot for host/relay issues, and blue dot for app updates."
+      "tag": "Models",
+      "title": "Codex-Style Separate Model & Reasoning Effort Pickers",
+      "desc": "Grouped Antigravity effort variants into clean base models and loaded Codex native reasoning levels; added clean Model + Reasoning Effort (Low/Medium/High/XHigh) pills above the composer."
     }
   ]
 }

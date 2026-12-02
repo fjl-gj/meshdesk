@@ -3,8 +3,10 @@ package provider
 import "context"
 
 type ModelOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	ReasoningLevels  []string `json:"reasoningLevels,omitempty"`
+	DefaultReasoning string   `json:"defaultReasoning,omitempty"`
 }
 
 // ProviderInfo describes an installed or available local AI coding agent.
@@ -32,6 +34,7 @@ type TurnRequest struct {
 	Workdir         string
 	RemoteSessionID string
 	Model           string
+	ReasoningEffort string
 }
 
 // TurnResult summarizes the completed turn.

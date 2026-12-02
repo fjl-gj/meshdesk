@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
@@ -10,6 +11,7 @@ import '../services/native_bridge.dart';
 import '../services/session_stream_manager.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
+import '../widgets/model_effort_picker.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
 import 'artifact_viewer_screen.dart';
@@ -50,7 +52,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late List<AgentSession> _allSessions = widget.allSessions.isEmpty
       ? [widget.session]
       : List<AgentSession>.from(widget.allSessions);
-  late String _selectedModel = widget.session.model;
+  late String _selectedModel = '';
+  String _selectedEffort = '';
   PickedImage? _pendingImage;
   bool _showArtifacts = false;
   bool _loading = true;
@@ -74,9 +77,57 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return _session.id == widget.session.id ? widget.availableModels : const [];
   }
 
+  ModelOption? get _activeModelOption {
+    final models = _currentModels;
+    if (models.isEmpty) return null;
+    for (final m in models) {
+      if (m.id == _selectedModel) return m;
+    }
+    return models.first;
+  }
+
+  void _applyModelString(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty || s.startsWith('MODEL_')) {
+      final first = _currentModels.isNotEmpty ? _currentModels.first : null;
+      _selectedModel = first?.id ?? '';
+      _selectedEffort = first?.defaultReasoning ?? '';
+      return;
+    }
+    var base = s;
+    var effort = '';
+    for (final suf in const ['-xhigh', '-medium', '-high', '-low', '-max']) {
+      if (base.toLowerCase().endsWith(suf)) {
+        effort = suf.substring(1);
+        base = base.substring(0, base.length - suf.length);
+        break;
+      }
+    }
+    final models = _currentModels;
+    ModelOption? matched;
+    for (final m in models) {
+      if (m.id == base || m.id == s) {
+        matched = m;
+        break;
+      }
+    }
+    _selectedModel = matched?.id ?? base;
+    final levels = matched?.reasoningLevels ?? const <String>[];
+    if (effort.isNotEmpty && (levels.isEmpty || levels.contains(effort))) {
+      _selectedEffort = effort;
+    } else if (levels.isNotEmpty) {
+      _selectedEffort = matched!.defaultReasoning.isNotEmpty
+          ? matched.defaultReasoning
+          : levels.first;
+    } else {
+      _selectedEffort = '';
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _applyModelString(widget.session.model);
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id);
@@ -180,7 +231,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
-      _selectedModel = next.model;
+      _applyModelString(next.model);
       _remoteRunning = next.running;
       _pendingImage = null;
       _showArtifacts = false;
@@ -283,8 +334,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _mgr.seedHistory(targetId, full.messages, full.artifacts);
       if (!mounted || _session.id != targetId) return;
       setState(() {
-        if (_selectedModel.isEmpty && full.model.isNotEmpty) {
-          _selectedModel = full.model;
+        if ((_selectedModel.isEmpty || _selectedModel.startsWith('MODEL_')) &&
+            full.model.isNotEmpty) {
+          _applyModelString(full.model);
         }
         _remoteRunning = full.running;
         _loading = false;
@@ -348,6 +400,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       rawText: rawText,
       image: img,
       model: _selectedModel,
+      reasoningEffort: _selectedEffort,
     );
   }
 
@@ -540,6 +593,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
   Widget _buildComposer(AppPalette p, bool streaming) {
     final models = _currentModels;
+    final activeOpt = _activeModelOption;
+    final effortLevels = activeOpt?.reasoningLevels ?? const <String>[];
+    final curEffort = _selectedEffort.isNotEmpty
+        ? _selectedEffort
+        : (activeOpt?.defaultReasoning ?? '');
     return SafeArea(
       top: false,
       child: Container(
@@ -569,7 +627,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.auto_awesome_rounded, size: 13, color: p.brandStart),
+                            Icon(LucideIcons.sparkles, size: 12.5, color: p.brandStart),
                             const SizedBox(width: 5),
                             Text(
                               _displayModelName(),
@@ -577,6 +635,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ),
                             if (models.isNotEmpty)
                               Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (effortLevels.isNotEmpty) ...[
+                    GestureDetector(
+                      onTap: _pickEffort,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.brain, size: 12.5, color: p.textSecondary),
+                            const SizedBox(width: 5),
+                            Text(
+                              '推理 ${effortShortLabel(curEffort)}',
+                              style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
+                            ),
+                            Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
                           ],
                         ),
                       ),
@@ -678,39 +762,44 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickModel() async {
-    final p = context.palette;
     final models = _currentModels;
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          children: [
-            Text(
-              '选择模型 (${_session.providerId})',
-              style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 10),
-            for (final m in models)
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                title: Text(m.name, style: TextStyle(color: p.textPrimary, fontSize: 14)),
-                subtitle: Text(m.id, style: TextStyle(color: p.textSecondary, fontSize: 11)),
-                trailing: m.id == _selectedModel
-                    ? Icon(Icons.check_circle_rounded, color: p.brandStart)
-                    : null,
-                onTap: () => Navigator.of(ctx).pop(m.id),
-              ),
-          ],
-        ),
-      ),
+    if (models.isEmpty) return;
+    final picked = await showModelPickerSheet(
+      context,
+      providerId: _session.providerId,
+      models: models,
+      selectedModel: _selectedModel,
     );
-    if (picked != null && mounted) setState(() => _selectedModel = picked);
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedModel = picked;
+        final opt = _activeModelOption;
+        final levels = opt?.reasoningLevels ?? const <String>[];
+        if (levels.isEmpty) {
+          _selectedEffort = '';
+        } else if (!levels.contains(_selectedEffort)) {
+          _selectedEffort = (opt?.defaultReasoning.isNotEmpty ?? false)
+              ? opt!.defaultReasoning
+              : levels.first;
+        }
+      });
+    }
+  }
+
+  Future<void> _pickEffort() async {
+    final levels = _activeModelOption?.reasoningLevels ?? const <String>[];
+    if (levels.isEmpty) return;
+    final picked = await showEffortPickerSheet(
+      context,
+      levels: levels,
+      selectedEffort: _selectedEffort.isNotEmpty
+          ? _selectedEffort
+          : (_activeModelOption?.defaultReasoning ?? levels.first),
+    );
+    if (picked != null && mounted) {
+      HapticFeedback.selectionClick();
+      setState(() => _selectedEffort = picked);
+    }
   }
 
   Widget _buildArtifactList(AppPalette p, List<ArtifactItem> artifacts) {

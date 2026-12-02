@@ -83,6 +83,19 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   Future<void> _loadCacheThenRefresh() async {
+    final wHealth = SessionWatchService.instance.healthOf(widget.device.id);
+    final wSessions = SessionWatchService.instance.sessionsOf(widget.device.id);
+    if (wHealth != null || (wSessions != null && wSessions.isNotEmpty)) {
+      if (mounted) {
+        setState(() {
+          if (wHealth != null) _health = wHealth;
+          if (wSessions != null) _sessions = wSessions;
+          _loading = false;
+        });
+      }
+      await _refresh(silent: true);
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cacheKey);
@@ -99,11 +112,17 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
 
   Future<void> _refresh({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
-    final health = await _client.checkHealth();
+    final healthFuture = _client.checkHealth();
+    final sessionsFuture = _client.listSessions().then<List<AgentSession>?>(
+          (v) => v,
+          onError: (_) => null,
+        );
+    final health = await healthFuture;
+    final fetched = await sessionsFuture;
     var sessions = _sessions;
-    if (health.reachable) {
+    if (fetched != null) {
+      sessions = fetched;
       try {
-        sessions = await _client.listSessions();
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(
           _cacheKey,

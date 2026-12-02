@@ -139,6 +139,7 @@ class SessionStreamManager extends ChangeNotifier {
     required String rawText,
     PickedImage? image,
     String? model,
+    String? reasoningEffort,
   }) async {
     final st = stateOf(session.id);
     if (st.streaming) return;
@@ -194,7 +195,12 @@ class SessionStreamManager extends ChangeNotifier {
     final buf = StringBuffer();
     var hadError = false;
     st._sub = client
-        .streamPrompt(session.id, promptToSend, model: model)
+        .streamPrompt(
+          session.id,
+          promptToSend,
+          model: model,
+          reasoningEffort: reasoningEffort,
+        )
         .listen(
       (evt) {
         var immediate = true;

@@ -8,10 +8,49 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
+
+type agyMetaCacheEntry struct {
+	trMtime     time.Time
+	title       string
+	model       string
+	artifactCnt int
+	scannedAt   time.Time
+}
+
+var (
+	agyMetaMu    sync.RWMutex
+	agyMetaCache = make(map[string]agyMetaCacheEntry)
+)
+
+func cachedAntigravityMeta(dir, tr string, trMtime time.Time, fallbackTitle bool) (title, model string, artCnt int) {
+	agyMetaMu.RLock()
+	if e, ok := agyMetaCache[dir]; ok && e.trMtime.Equal(trMtime) && time.Since(e.scannedAt) < 2*time.Minute {
+		agyMetaMu.RUnlock()
+		return e.title, e.model, e.artifactCnt
+	}
+	agyMetaMu.RUnlock()
+
+	if fallbackTitle {
+		title = firstAntigravityTitle(tr)
+	}
+	model = latestAntigravityModel(tr)
+	artCnt = len(ScanArtifacts(dir))
+	agyMetaMu.Lock()
+	agyMetaCache[dir] = agyMetaCacheEntry{
+		trMtime:     trMtime,
+		title:       title,
+		model:       model,
+		artifactCnt: artCnt,
+		scannedAt:   time.Now(),
+	}
+	agyMetaMu.Unlock()
+	return title, model, artCnt
+}
 
 func DefaultAntigravityBrainDir() string {
 	home, _ := os.UserHomeDir()
@@ -28,14 +67,14 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 			if err != nil {
 				continue
 			}
+			cachedTitle, model, artCnt := cachedAntigravityMeta(dir, tr, trInfo.ModTime(), r.Title == "")
 			title := r.Title
 			if title == "" {
-				title = firstAntigravityTitle(tr)
+				title = cachedTitle
 			}
 			if title == "" {
 				continue
 			}
-			arts := ScanArtifacts(dir)
 			running := r.Running || time.Since(trInfo.ModTime()) < 12*time.Second
 			updatedAt := r.UpdatedAt
 			if trInfo.ModTime().After(updatedAt) {
@@ -47,11 +86,11 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 				ProjectName:     r.ProjectName,
 				Title:           title,
 				Workdir:         r.Workdir,
-				Model:           latestAntigravityModel(tr),
+				Model:           model,
 				Running:         running,
 				RemoteSessionID: r.ID,
 				Source:          "local",
-				ArtifactCount:   len(arts),
+				ArtifactCount:   artCnt,
 				UpdatedAt:       updatedAt,
 			})
 		}

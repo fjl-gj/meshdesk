@@ -8,12 +8,35 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
 
+type binCacheEntry struct {
+	path      string
+	ver       string
+	checkedAt time.Time
+}
+
+var (
+	binCacheMu sync.RWMutex
+	binCache   = make(map[string]binCacheEntry)
+)
+
+const binCacheTTL = 5 * time.Minute
+
 func detectBinary(names ...string) (string, string) {
+	key := strings.Join(names, "|")
+	binCacheMu.RLock()
+	if e, ok := binCache[key]; ok && time.Since(e.checkedAt) < binCacheTTL {
+		binCacheMu.RUnlock()
+		return e.path, e.ver
+	}
+	binCacheMu.RUnlock()
+
+	foundPath, foundVer := "", ""
 	for _, name := range names {
 		path, err := exec.LookPath(name)
 		if err != nil {
@@ -22,10 +45,14 @@ func detectBinary(names ...string) (string, string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		out, _ := procutil.HideWindow(exec.CommandContext(ctx, path, "--version")).CombinedOutput()
 		cancel()
-		ver := strings.TrimSpace(strings.Split(string(out), "\n")[0])
-		return path, ver
+		foundPath = path
+		foundVer = strings.TrimSpace(strings.Split(string(out), "\n")[0])
+		break
 	}
-	return "", ""
+	binCacheMu.Lock()
+	binCache[key] = binCacheEntry{path: foundPath, ver: foundVer, checkedAt: time.Now()}
+	binCacheMu.Unlock()
+	return foundPath, foundVer
 }
 
 func runStreamLines(

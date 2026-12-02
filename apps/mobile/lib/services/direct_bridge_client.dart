@@ -39,6 +39,9 @@ class DirectBridgeClient {
   DirectBridgeClient(this.device);
   final RemoteDevice device;
 
+  static final http.Client _http = http.Client();
+  static final Set<String> _reportedEndpoints = {};
+
   String get _base => device.endpoint.endsWith('/')
       ? device.endpoint.substring(0, device.endpoint.length - 1)
       : device.endpoint;
@@ -112,7 +115,7 @@ class DirectBridgeClient {
     final sw = Stopwatch()..start();
     try {
       final ctx = await _sign('GET', '/health');
-      final resp = await http
+      final resp = await _http
           .get(Uri.parse('$_base/health'), headers: ctx.headers)
           .timeout(const Duration(seconds: 6));
       sw.stop();
@@ -123,7 +126,9 @@ class DirectBridgeClient {
           aad: ctx.aad,
         );
         final rawProvs = (data['providers'] as List<dynamic>?) ?? const [];
-        unawaited(reportDeviceMeta());
+        if (_reportedEndpoints.add(_base)) {
+          unawaited(reportDeviceMeta());
+        }
         return BridgeHealthResult(
           reachable: true,
           e2eeVerified: (data['e2ee'] as bool?) ?? true,
@@ -164,9 +169,9 @@ class DirectBridgeClient {
 
   Future<List<AgentSession>> listSessions() async {
     final ctx = await _sign('GET', '/api/v1/sessions');
-    final resp = await http
+    final resp = await _http
         .get(Uri.parse('$_base/api/v1/sessions'), headers: ctx.headers)
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
@@ -189,9 +194,9 @@ class DirectBridgeClient {
       payload: {'providerId': providerId, 'title': title, 'workdir': workdir},
       aad: ctx.aad,
     );
-    final resp = await http
+    final resp = await _http
         .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 10));
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
@@ -206,9 +211,9 @@ class DirectBridgeClient {
   Future<AgentSession> getSession(String id) async {
     final path = '/api/v1/sessions/$id';
     final ctx = await _sign('GET', path);
-    final resp = await http
+    final resp = await _http
         .get(Uri.parse('$_base$path'), headers: ctx.headers)
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
@@ -221,7 +226,7 @@ class DirectBridgeClient {
   Future<void> deleteSession(String id) async {
     final path = '/api/v1/sessions/$id';
     final ctx = await _sign('DELETE', path);
-    await http
+    await _http
         .delete(Uri.parse('$_base$path'), headers: ctx.headers)
         .timeout(const Duration(seconds: 8));
   }
@@ -236,7 +241,7 @@ class DirectBridgeClient {
         payload: {'name': meta.displayName, 'meta': meta.toJson()},
         aad: ctx.aad,
       );
-      await http
+      await _http
           .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
           .timeout(const Duration(seconds: 5));
     } catch (_) {}
@@ -333,6 +338,7 @@ class DirectBridgeClient {
     String sessionId,
     String prompt, {
     String? model,
+    String? reasoningEffort,
   }) async* {
     final client = http.Client();
     try {
@@ -343,6 +349,8 @@ class DirectBridgeClient {
         payload: {
           'prompt': prompt,
           if (model != null && model.isNotEmpty) 'model': model,
+          if (reasoningEffort != null && reasoningEffort.isNotEmpty)
+            'reasoningEffort': reasoningEffort,
         },
         aad: ctx.aad,
       );
@@ -350,9 +358,22 @@ class DirectBridgeClient {
       req.headers.addAll(ctx.headers);
       req.body = jsonEncode(env);
 
-      final streamed = await client.send(req);
+      final streamed = await client.send(req).timeout(const Duration(seconds: 20));
       if (streamed.statusCode != 200) {
-        yield BridgeStreamEvent(type: 'error', text: '请求被拒绝 (HTTP ${streamed.statusCode})');
+        var detail = '请求被拒绝 (HTTP ${streamed.statusCode})';
+        try {
+          final bodyBytes = await streamed.stream.toBytes();
+          final resp = http.Response.bytes(bodyBytes, streamed.statusCode);
+          final dec = await E2eeHttp.decodeResponse(
+            resp: resp,
+            sharedKey: device.sharedKey!,
+            aad: ctx.aad,
+          );
+          if (dec['error'] is String && (dec['error'] as String).trim().isNotEmpty) {
+            detail = dec['error'] as String;
+          }
+        } catch (_) {}
+        yield BridgeStreamEvent(type: 'error', text: detail);
         return;
       }
 

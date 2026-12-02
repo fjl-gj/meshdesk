@@ -36,18 +36,30 @@ func (p *CodexProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 codex CLI，请先安装并登录 Codex")
 	}
 
-	args := []string{"exec"}
+	var args []string
 	if req.RemoteSessionID != "" {
-		args = append(args, "resume", req.RemoteSessionID)
+		// codex exec resume [OPTIONS] [SESSION_ID] [PROMPT] (note: resume does NOT accept --sandbox)
+		args = []string{"exec", "resume", "--json", "--skip-git-repo-check"}
+		if req.Model != "" && !strings.HasPrefix(req.Model, "MODEL_") {
+			args = append(args, "-m", req.Model)
+		}
+		if eff := normalizeEffort(req.ReasoningEffort); eff != "" {
+			args = append(args, "-c", fmt.Sprintf(`model_reasoning_effort="%s"`, eff))
+		}
+		args = append(args, req.RemoteSessionID, req.Prompt)
+	} else {
+		args = []string{"exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write"}
+		if req.Model != "" && !strings.HasPrefix(req.Model, "MODEL_") {
+			args = append(args, "-m", req.Model)
+		}
+		if eff := normalizeEffort(req.ReasoningEffort); eff != "" {
+			args = append(args, "-c", fmt.Sprintf(`model_reasoning_effort="%s"`, eff))
+		}
+		if req.Workdir != "" {
+			args = append(args, "-C", req.Workdir)
+		}
+		args = append(args, req.Prompt)
 	}
-	args = append(args, "--json", "--skip-git-repo-check", "--sandbox", "workspace-write")
-	if req.Model != "" {
-		args = append(args, "-m", req.Model)
-	}
-	if req.Workdir != "" && req.RemoteSessionID == "" {
-		args = append(args, "-C", req.Workdir)
-	}
-	args = append(args, req.Prompt)
 
 	emit(StreamEvent{Type: "status", Text: "正在启动 Codex..."})
 

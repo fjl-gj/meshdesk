@@ -1,12 +1,24 @@
 class ModelOption {
-  const ModelOption({required this.id, required this.name});
+  const ModelOption({
+    required this.id,
+    required this.name,
+    this.reasoningLevels = const [],
+    this.defaultReasoning = '',
+  });
   final String id;
   final String name;
+  final List<String> reasoningLevels;
+  final String defaultReasoning;
 
-  factory ModelOption.fromJson(Map<String, dynamic> j) => ModelOption(
-        id: j['id'] as String? ?? '',
-        name: j['name'] as String? ?? (j['id'] as String? ?? ''),
-      );
+  factory ModelOption.fromJson(Map<String, dynamic> j) {
+    final rawLevels = (j['reasoningLevels'] as List<dynamic>?) ?? const [];
+    return ModelOption(
+      id: j['id'] as String? ?? '',
+      name: j['name'] as String? ?? (j['id'] as String? ?? ''),
+      reasoningLevels: rawLevels.whereType<String>().toList(),
+      defaultReasoning: j['defaultReasoning'] as String? ?? '',
+    );
+  }
 }
 
 class AgentProviderInfo {
