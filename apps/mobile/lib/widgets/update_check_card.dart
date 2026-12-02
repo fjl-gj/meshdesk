@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../services/app_updater.dart';
 import '../services/native_bridge.dart';
@@ -176,99 +177,95 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
   Widget build(BuildContext context) {
     final p = context.palette;
     final cached = _cachedApk;
-    return Container(
+    return ShadCard(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: p.border),
-      ),
+      radius: BorderRadius.circular(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.system_update_rounded, color: p.brandStart, size: 20),
-              const SizedBox(width: 10),
+              Icon(LucideIcons.arrowDownToLine, color: p.textPrimary, size: 18),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   '在线更新 · v${AppUpdater.currentVersion}',
-                  style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w600),
                 ),
               ),
-              TextButton(
-                onPressed: (_checking || _downloading) ? null : _check,
+              ShadButton.outline(
+                size: ShadButtonSize.sm,
+                enabled: !(_checking || _downloading),
+                onPressed: _check,
                 child: Text(_checking ? '检查中...' : (_downloading ? '下载中...' : '检查更新')),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('使用国内 GitHub 镜像加速', style: TextStyle(color: p.textPrimary, fontSize: 13)),
-                    Text('支持按版本缓存与断点续传，切后台不重下', style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                    Text('国内 GitHub 镜像加速', style: TextStyle(color: p.textPrimary, fontSize: 13)),
+                    const SizedBox(height: 2),
+                    Text('按版本缓存与断点续传，切后台不重下', style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
                   ],
                 ),
               ),
-              Switch(
+              ShadSwitch(
                 value: _useMirror,
-                onChanged: _downloading ? null : (v) => setState(() => _useMirror = v),
+                enabled: !_downloading,
+                onChanged: (v) => setState(() => _useMirror = v),
               ),
             ],
           ),
           if (_useMirror) ...[
-            const SizedBox(height: 8),
-            TextField(
+            const SizedBox(height: 10),
+            ShadInput(
               controller: _proxyCtrl,
               enabled: !_downloading,
               onChanged: AppUpdater.saveGhProxy,
-              style: TextStyle(color: p.textPrimary, fontSize: 12.5),
-              decoration: InputDecoration(
-                isDense: true,
-                labelText: '加速/代理地址',
-                hintText: AppUpdater.defaultGhProxy,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              placeholder: const Text('加速/代理地址 (https://gh-proxy.org/)'),
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 12.5,
+                fontFamily: AppTheme.monoFamily,
+                fontFamilyFallback: AppTheme.fontFallback,
               ),
             ),
           ],
           if (cached != null && !_downloading) ...[
             const SizedBox(height: 10),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
               decoration: BoxDecoration(
                 color: p.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.brandStart.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: p.border),
               ),
               child: Row(
                 children: [
-                  Icon(Icons.download_done_rounded, size: 18, color: p.onlineGreen),
+                  Icon(LucideIcons.circleCheck, size: 16, color: p.onlineGreen),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'v${cached.version} 已下载 (${(cached.sizeBytes / 1048576).toStringAsFixed(1)} MB)',
-                      style: TextStyle(color: p.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: p.textPrimary, fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
+                  ShadButton(
+                    size: ShadButtonSize.sm,
                     onPressed: () => _triggerInstall(cached.filePath),
-                    child: const Text('直接安装', style: TextStyle(fontSize: 12)),
+                    child: const Text('直接安装'),
                   ),
                   const SizedBox(width: 4),
-                  IconButton(
-                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: p.textSecondary),
-                    tooltip: '清理缓存',
-                    visualDensity: VisualDensity.compact,
+                  ShadButton.ghost(
+                    size: ShadButtonSize.sm,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     onPressed: _clearCache,
+                    child: Icon(LucideIcons.trash2, size: 15, color: p.textSecondary),
                   ),
                 ],
               ),
@@ -276,10 +273,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
           ],
           if (_downloading) ...[
             const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(value: _progress, minHeight: 5),
-            ),
+            ShadProgress(value: _progress, minHeight: 5),
           ],
           if (_status != null) ...[
             const SizedBox(height: 8),

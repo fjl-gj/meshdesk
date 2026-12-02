@@ -13,7 +13,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-//go:embed ui_assets/*
+//go:embed ui_assets
 var uiAssetsFS embed.FS
 
 // UIAssets exposes the embedded Web UI assets for desktop Wails shell reuse.
@@ -53,6 +53,14 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, "ui_assets/style.css", "text/css; charset=utf-8")
 	case p == "/local/ui/app.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, "ui_assets/app.js", "application/javascript; charset=utf-8")
+	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:
+		name := filepath.Base(p)
+		ct := "font/woff2"
+		if strings.HasSuffix(name, ".ttf") {
+			ct = "font/ttf"
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000")
+		serveEmbedded(w, "ui_assets/fonts/"+name, ct)
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
 	case p == "/local/update/check" && r.Method == http.MethodGet:

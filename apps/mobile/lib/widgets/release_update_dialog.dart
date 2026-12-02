@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../services/app_updater.dart';
 
@@ -104,12 +105,14 @@ class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton(
+                  ShadButton.ghost(
+                    size: ShadButtonSize.sm,
                     onPressed: () => Navigator.of(context).pop(false),
                     child: Text(_isEnglish ? 'Later' : '稍后'),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton(
+                  ShadButton(
+                    size: ShadButtonSize.sm,
                     onPressed: () => Navigator.of(context).pop(true),
                     child: Text(
                       widget.hasCached
@@ -166,24 +169,13 @@ class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
   }
 
   Widget _verChip(AppPalette p, String label, String val, {bool highlight = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: highlight ? p.brandStart.withValues(alpha: 0.12) : p.surfaceElevated,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(
-          color: highlight ? p.brandStart.withValues(alpha: 0.35) : p.border,
-        ),
-      ),
-      child: Text(
-        '$label $val',
-        style: TextStyle(
-          color: highlight ? p.brandStart : p.textSecondary,
-          fontSize: 11,
-          fontWeight: highlight ? FontWeight.w600 : FontWeight.w500,
-        ),
-      ),
+    final text = Text(
+      '$label $val',
+      style: const TextStyle(fontSize: 11, fontFamily: AppTheme.monoFamily),
     );
+    return highlight
+        ? ShadBadge(child: text)
+        : ShadBadge.secondary(child: text);
   }
 
   Widget _noteItem(AppPalette p, ReleaseNoteItem item) {

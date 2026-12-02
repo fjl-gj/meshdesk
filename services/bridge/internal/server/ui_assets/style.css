@@ -1,3 +1,28 @@
+@font-face {
+  font-family: "Inter";
+  src: url("/local/ui/fonts/Inter-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/local/ui/fonts/Inter-SemiBold.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "MiSans";
+  src: url("/local/ui/fonts/MiSans-Regular.ttf") format("truetype");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/local/ui/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark light;
   --bg: #141517;
@@ -24,8 +49,8 @@
   --ok: #34d399;
   --warn: #fbbf24;
   --danger: #f87171;
-  --font-sans: "Source Han Sans SC", "思源黑体 CN", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+  --font-sans: "Inter", "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Inter", "MiSans", ui-monospace, monospace;
 }
 
 @media (prefers-color-scheme: light) {

@@ -79,7 +79,12 @@ class _CopyableCodeCardState extends State<_CopyableCodeCard> {
               children: [
                 Text(
                   widget.lang.isEmpty ? 'code' : widget.lang,
-                  style: TextStyle(color: p.textSecondary, fontSize: 11, fontFamily: 'monospace'),
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11,
+                    fontFamily: AppTheme.monoFamily,
+                    fontFamilyFallback: AppTheme.fontFallback,
+                  ),
                 ),
                 const Spacer(),
                 InkWell(
@@ -117,7 +122,8 @@ class _CopyableCodeCardState extends State<_CopyableCodeCard> {
               widget.code,
               style: TextStyle(
                 color: p.textPrimary,
-                fontFamily: 'monospace',
+                fontFamily: AppTheme.monoFamily,
+                fontFamilyFallback: AppTheme.fontFallback,
                 fontSize: 12.5,
                 height: 1.45,
               ),

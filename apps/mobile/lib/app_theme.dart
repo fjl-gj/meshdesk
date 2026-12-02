@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
@@ -28,29 +29,29 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color danger;
 
   static const dark = AppPalette(
-    bg: Color(0xFF121316),
-    surface: Color(0xFF1B1D20),
-    surfaceElevated: Color(0xFF23262B),
-    border: Color(0xFF2B3038),
-    textPrimary: Color(0xFFECEEF2),
-    textSecondary: Color(0xFF8C94A3),
+    bg: Color(0xFF09090B),
+    surface: Color(0xFF121215),
+    surfaceElevated: Color(0xFF18181B),
+    border: Color(0xFF27272A),
+    textPrimary: Color(0xFFFAFAFA),
+    textSecondary: Color(0xFFA1A1AA),
     brandStart: Color(0xFF3B82F6),
     brandEnd: Color(0xFF2563EB),
-    directAccent: Color(0xFF34D399),
-    onlineGreen: Color(0xFF34D399),
-    danger: Color(0xFFF87171),
+    directAccent: Color(0xFF10B981),
+    onlineGreen: Color(0xFF22C55E),
+    danger: Color(0xFFEF4444),
   );
 
   static const light = AppPalette(
-    bg: Color(0xFFF3F6FB),
+    bg: Color(0xFFF8F8FA),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF8FAFC),
-    border: Color(0xFFE2E8F0),
-    textPrimary: Color(0xFF0F172A),
-    textSecondary: Color(0xFF64748B),
+    surfaceElevated: Color(0xFFF4F4F5),
+    border: Color(0xFFE4E4E7),
+    textPrimary: Color(0xFF09090B),
+    textSecondary: Color(0xFF71717A),
     brandStart: Color(0xFF2563EB),
-    brandEnd: Color(0xFF0891B2),
-    directAccent: Color(0xFF0D9488),
+    brandEnd: Color(0xFF1D4ED8),
+    directAccent: Color(0xFF059669),
     onlineGreen: Color(0xFF16A34A),
     danger: Color(0xFFDC2626),
   );
@@ -74,8 +75,23 @@ extension AppPaletteX on BuildContext {
 }
 
 class AppTheme {
+  static const monoFamily = 'JetBrainsMono';
+  static const fontFallback = ['MiSans', 'sans-serif'];
+
   static ThemeData dark() => _build(AppPalette.dark, Brightness.dark);
   static ThemeData light() => _build(AppPalette.light, Brightness.light);
+
+  static ShadThemeData shadDark() => ShadThemeData(
+        brightness: Brightness.dark,
+        colorScheme: const ShadZincColorScheme.dark(),
+        textTheme: ShadTextTheme(family: 'Inter'),
+      );
+
+  static ShadThemeData shadLight() => ShadThemeData(
+        brightness: Brightness.light,
+        colorScheme: const ShadZincColorScheme.light(),
+        textTheme: ShadTextTheme(family: 'Inter'),
+      );
 
   static ThemeData _build(AppPalette p, Brightness brightness) {
     final scheme = ColorScheme(
@@ -96,12 +112,8 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
-      fontFamily: 'Noto Sans SC',
-      fontFamilyFallback: const [
-        'Source Han Sans SC',
-        'Noto Sans CJK SC',
-        'sans-serif',
-      ],
+      fontFamily: 'Inter',
+      fontFamilyFallback: fontFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: p.bg,
       extensions: [p],

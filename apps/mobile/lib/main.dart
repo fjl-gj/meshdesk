@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'app_theme.dart';
 import 'screens/main_shell_screen.dart';
 import 'services/device_repository.dart';
@@ -26,13 +27,19 @@ class MeshDeskApp extends StatelessWidget {
     final relays = relayRepo ?? RelayRepository();
     return ListenableBuilder(
       listenable: repo,
-      builder: (context, _) => MaterialApp(
-        title: 'MeshDesk',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
+      builder: (context, _) => ShadApp.custom(
         themeMode: repo.themeMode,
-        home: MainShellScreen(deviceRepo: repo, relayRepo: relays),
+        theme: AppTheme.shadLight(),
+        darkTheme: AppTheme.shadDark(),
+        appBuilder: (context) => MaterialApp(
+          title: 'MeshDesk',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: repo.themeMode,
+          builder: (context, child) => ShadAppBuilder(child: child!),
+          home: MainShellScreen(deviceRepo: repo, relayRepo: relays),
+        ),
       ),
     );
   }

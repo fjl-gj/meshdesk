@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
@@ -414,59 +415,38 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           Row(
             children: [
               Expanded(
-                child: Container(
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(10),
+                child: ShadInput(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  placeholder: const Text('搜索项目或对话...'),
+                  leading: Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Icon(LucideIcons.search, size: 15, color: p.textSecondary),
                   ),
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _query = v),
-                    style: TextStyle(color: p.textPrimary, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: '搜索项目或对话...',
-                      hintStyle: TextStyle(color: p.textSecondary, fontSize: 12.5),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      prefixIcon: Icon(Icons.search_rounded, size: 17, color: p.textSecondary),
-                      suffixIcon: _query.isNotEmpty
-                          ? IconButton(
-                              icon: Icon(Icons.close_rounded, size: 15, color: p.textSecondary),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _query = '');
-                              },
-                            )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    ),
-                  ),
+                  trailing: _query.isNotEmpty
+                      ? GestureDetector(
+                          onTap: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                          child: Icon(LucideIcons.x, size: 15, color: p.textSecondary),
+                        )
+                      : null,
                 ),
               ),
               if (hiddenCnt > 0) ...[
                 const SizedBox(width: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: WorkspacePrefs.instance.restoreAllHidden,
-                  child: Container(
-                    height: 36,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(Icons.visibility_outlined, size: 17, color: p.textSecondary),
-                  ),
+                ShadButton.outline(
+                  size: ShadButtonSize.sm,
+                  onPressed: WorkspacePrefs.instance.restoreAllHidden,
+                  child: Icon(LucideIcons.eye, size: 15, color: p.textSecondary),
                 ),
               ],
             ],
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 30,
+            height: 32,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: agents.length,
@@ -475,46 +455,36 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 final (id, label) = agents[i];
                 final active = _providerFilter == id;
                 final online = id != null && availIds.contains(id);
-                return GestureDetector(
-                  onTap: () => setState(() => _providerFilter = id),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: active
-                          ? p.brandStart.withValues(alpha: 0.14)
-                          : p.surfaceElevated.withValues(alpha: 0.75),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: active ? p.brandStart.withValues(alpha: 0.5) : Colors.transparent,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (online) ...[
-                          Container(
-                            width: 5.5,
-                            height: 5.5,
-                            margin: const EdgeInsets.only(right: 5),
-                            decoration: BoxDecoration(
-                              color: p.onlineGreen,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ],
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: active ? p.brandStart : p.textSecondary,
-                            fontSize: 12,
-                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                          ),
+                final child = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (online) ...[
+                      Container(
+                        width: 5.5,
+                        height: 5.5,
+                        margin: const EdgeInsets.only(right: 5),
+                        decoration: BoxDecoration(
+                          color: p.onlineGreen,
+                          shape: BoxShape.circle,
                         ),
-                      ],
-                    ),
-                  ),
+                      ),
+                    ],
+                    Text(label, style: const TextStyle(fontSize: 12)),
+                  ],
                 );
+                return active
+                    ? ShadButton(
+                        size: ShadButtonSize.sm,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        onPressed: () => setState(() => _providerFilter = id),
+                        child: child,
+                      )
+                    : ShadButton.outline(
+                        size: ShadButtonSize.sm,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        onPressed: () => setState(() => _providerFilter = id),
+                        child: child,
+                      );
               },
             ),
           ),

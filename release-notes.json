@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "桌面端",
-      "title": "MeshDesk 原生桌面客户端上线",
-      "desc": "推出单文件原生桌面版 MeshDesk.exe：支持无边框拖拽顶栏、窗口最小化到系统托盘后台常驻、开机自启动开关与原生文件夹选择器。"
+      "tag": "字体",
+      "title": "全端内嵌 Inter + MiSans + JetBrains Mono",
+      "desc": "桌面端与手机端统一内嵌 Inter（西文与数字）、MiSans（中文）和 JetBrains Mono（代码与路径），彻底移除微软雅黑回退。"
     },
     {
-      "tag": "移动端",
-      "title": "树形项目缩进与外露 Agent 快捷切换",
-      "desc": "重塑项目与子会话的树形缩进引导线与清晰字阶层次，主列表与对话侧滑抽屉均外露 Antigravity / Codex / Claude / DeepSeek 一键切换栏。"
+      "tag": "界面",
+      "title": "移动端引入 shadcn_ui Zinc 现代组件体系",
+      "desc": "接入 Flutter shadcn_ui 与 Lucide 图标，以高对比 Zinc 极简卡片、输入框、开关、徽章与树形缩进重塑核心交互，视觉风格与桌面端高度统一。"
     },
     {
       "tag": "修复",
-      "title": "连接状态与界面对比度优化",
-      "desc": "精准区分电脑离线（HTTP 502）与鉴权失败提示；修复桌面端窄屏布局空白、选中高亮对比度及更新/回退按钮状态。"
+      "title": "彻底修复更新说明 UTF-8 中文乱码",
+      "desc": "所有 HTTP JSON 响应统一强制 UTF-8 解码，并完整启用固定高度可滚动的中英文双语更新弹窗。"
     }
   ],
   "en": [
     {
-      "tag": "Desktop",
-      "title": "Native Windows Desktop Client (MeshDesk.exe)",
-      "desc": "Single-binary Wails desktop app with frameless draggable titlebar, system tray background mode, launch-at-login toggle, and native folder picker."
+      "tag": "Fonts",
+      "title": "Embedded Inter + MiSans + JetBrains Mono",
+      "desc": "Bundled Inter, MiSans, and JetBrains Mono across both Windows desktop and Android clients, completely dropping Microsoft YaHei."
     },
     {
-      "tag": "Mobile",
-      "title": "Indented Project Tree & Quick Agent Switcher",
-      "desc": "Added tree guide lines and refined typography between projects and sessions, plus always-visible Antigravity / Codex / Claude / DeepSeek tabs."
+      "tag": "UI",
+      "title": "Flutter shadcn_ui & Zinc Design System",
+      "desc": "Adopted shadcn_ui components and Lucide icons (ShadCard, ShadInput, ShadButton, ShadSwitch, ShadBadge) for crisp, desktop-aligned mobile UX."
     },
     {
       "tag": "Fix",
-      "title": "Accurate Offline Status & UI Contrast",
-      "desc": "Clearly distinguishes offline bridge (HTTP 502) from auth errors; fixed narrow-screen sidebar height, active contrast, and update/rollback states."
+      "title": "Fixed UTF-8 Garbled Release Notes",
+      "desc": "Enforced UTF-8 decoding on all JSON HTTP responses so bilingual release notes render cleanly over mirror CDNs."
     }
   ]
 }

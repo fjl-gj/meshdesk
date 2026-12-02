@@ -92,7 +92,8 @@ class _ToolTraceCardState extends State<ToolTraceCard> {
                               style: TextStyle(
                                 color: p.textSecondary,
                                 fontSize: 11.5,
-                                fontFamily: 'monospace',
+                                fontFamily: AppTheme.monoFamily,
+                                fontFamilyFallback: AppTheme.fontFallback,
                               ),
                             ),
                             Expanded(
@@ -105,7 +106,8 @@ class _ToolTraceCardState extends State<ToolTraceCard> {
                                 style: TextStyle(
                                   color: p.textPrimary.withValues(alpha: 0.85),
                                   fontSize: 11.5,
-                                  fontFamily: 'monospace',
+                                  fontFamily: AppTheme.monoFamily,
+                                  fontFamilyFallback: AppTheme.fontFallback,
                                   height: 1.35,
                                 ),
                               ),
