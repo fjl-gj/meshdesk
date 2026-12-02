@@ -21,7 +21,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.10.1"
+const bridgeVersion = "0.10.2"
 
 func loadSavedAllowDir(cfgPath string) string {
 	raw, err := os.ReadFile(cfgPath)
@@ -63,6 +63,11 @@ func main() {
 		}
 		fmt.Printf("更新完成 (%s)！请重新启动程序。\n", tag)
 		return
+	}
+	if !*headless && !*listDevs && *revokeID == "" {
+		if !acquireSingleInstance(fmt.Sprintf("%s:%d", *host, *port)) {
+			return
+		}
 	}
 
 	home, _ := os.UserHomeDir()

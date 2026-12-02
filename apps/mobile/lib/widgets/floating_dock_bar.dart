@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 
 class DockTabItem {
@@ -146,7 +147,7 @@ class _ScanOrbButton extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.qr_code_scanner_rounded, size: 22, color: accent),
+                    Icon(LucideIcons.scanLine, size: 20, color: accent),
                     const SizedBox(height: 1),
                     Text(
                       '扫码',
@@ -181,7 +182,11 @@ class _DockTabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final color = selected ? p.brandStart : p.textSecondary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeBg = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.08);
+    final color = selected ? p.textPrimary : p.textSecondary;
     return InkWell(
       borderRadius: BorderRadius.circular(24),
       onTap: onTap,
@@ -189,7 +194,7 @@ class _DockTabButton extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
         decoration: BoxDecoration(
-          color: selected ? p.brandStart.withValues(alpha: 0.14) : Colors.transparent,
+          color: selected ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(24),
         ),
         child: Column(

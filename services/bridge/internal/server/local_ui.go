@@ -37,6 +37,20 @@ func (s *Server) SetPairURIBuilder(fn func(mode, relayURL, nodeID string) (strin
 	s.pairBuilder = fn
 }
 
+func (s *Server) SetUpdatePrefix(prefix string) {
+	if strings.TrimSpace(prefix) != "" {
+		s.mu.Lock()
+		s.updatePrefix = strings.TrimSpace(prefix)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Server) SetShowWindowHandler(fn func()) {
+	s.mu.Lock()
+	s.onShowWindow = fn
+	s.mu.Unlock()
+}
+
 func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
 	if p != "/ui" && !strings.HasPrefix(p, "/local/") {
@@ -79,6 +93,14 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalRelaysActivate(w, r)
 	case p == "/local/relays/probe" && r.Method == http.MethodPost:
 		s.handleLocalRelaysProbe(w, r)
+	case p == "/local/window/show" && r.Method == http.MethodPost:
+		s.mu.RLock()
+		fn := s.onShowWindow
+		s.mu.RUnlock()
+		if fn != nil {
+			go fn()
+		}
+		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case p == "/local/pair/refresh" && r.Method == http.MethodPost:
 		var body struct {
 			Mode string `json:"mode"`

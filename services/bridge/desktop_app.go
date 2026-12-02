@@ -85,6 +85,14 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 		log.Fatal(http.ListenAndServe(addr, srv))
 		return
 	}
+	srv.SetUpdatePrefix("MeshDesk")
+	app := &DesktopApp{}
+	srv.SetShowWindowHandler(func() {
+		if app.ctx != nil {
+			wailsRuntime.WindowShow(app.ctx)
+			wailsRuntime.WindowUnminimise(app.ctx)
+		}
+	})
 	go func() {
 		if err := http.ListenAndServe(addr, srv); err != nil {
 			log.Printf("[bridge] http listen warning: %v", err)
@@ -95,7 +103,6 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 	if err != nil {
 		log.Fatalf("load ui assets failed: %v", err)
 	}
-	app := &DesktopApp{}
 	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/local/") || r.URL.Path == "/ui" {
 			r2 := r.Clone(r.Context())

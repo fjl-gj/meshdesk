@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../models/relay_server.dart';
 import '../models/remote_device.dart';
@@ -186,35 +187,39 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
                 ? '在线 · ${pr.latencyMs ?? 0}ms${pr.version.isNotEmpty ? ' · v${pr.version}' : ''}'
                 : '离线'));
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.border),
-      ),
+    return ShadCard(
+      padding: const EdgeInsets.all(15),
+      radius: BorderRadius.circular(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Container(
-                width: 8,
-                height: 8,
+                width: 7,
+                height: 7,
                 decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   server.name,
-                  style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w600),
                 ),
               ),
-              Text(statusText, style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(statusText, style: TextStyle(color: statusColor, fontSize: 11.5, fontWeight: FontWeight.w500)),
             ],
           ),
           const SizedBox(height: 6),
-          Text(server.normalizedUrl, style: TextStyle(color: p.textSecondary, fontSize: 12.5)),
+          Text(
+            server.normalizedUrl,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 12,
+              fontFamily: AppTheme.monoFamily,
+              fontFamilyFallback: AppTheme.fontFallback,
+            ),
+          ),
           if (pr != null && pr.diagnosis.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
@@ -231,14 +236,11 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
               spacing: 6,
               runSpacing: 6,
               children: pr.nodes
-                  .map((n) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: p.surfaceElevated,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: p.border),
+                  .map((n) => ShadBadge.secondary(
+                        child: Text(
+                          '节点: ${n.id}',
+                          style: const TextStyle(fontSize: 11),
                         ),
-                        child: Text('节点: ${n.id}', style: TextStyle(color: p.textPrimary, fontSize: 11.5)),
                       ))
                   .toList(),
             ),
@@ -247,8 +249,10 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: loading ? null : () => _probeOne(server),
+                child: ShadButton.outline(
+                  size: ShadButtonSize.sm,
+                  enabled: !loading,
+                  onPressed: () => _probeOne(server),
                   child: const Text('探测'),
                 ),
               ),
@@ -256,15 +260,17 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
               Expanded(
                 child: _buildUpdateButton(server, pr, loading),
               ),
-              IconButton(
-                tooltip: '编辑',
-                icon: Icon(Icons.edit_outlined, size: 19, color: p.textSecondary),
+              ShadButton.ghost(
+                size: ShadButtonSize.sm,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 onPressed: () => _addOrEdit(server),
+                child: Icon(LucideIcons.pencil, size: 16, color: p.textSecondary),
               ),
-              IconButton(
-                tooltip: '删除',
-                icon: Icon(Icons.delete_outline_rounded, size: 19, color: p.danger),
+              ShadButton.ghost(
+                size: ShadButtonSize.sm,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 onPressed: () => widget.repo.remove(server.id),
+                child: Icon(LucideIcons.trash2, size: 16, color: p.danger),
               ),
             ],
           ),
@@ -275,9 +281,10 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
 
   Widget _buildUpdateButton(RelayServer server, RelayProbeResult? pr, bool loading) {
     if (pr != null && !pr.remoteUpdateEnabled) {
-      return OutlinedButton(
-        onPressed: null,
-        child: const Text('已禁升级'),
+      return const ShadButton.outline(
+        size: ShadButtonSize.sm,
+        enabled: false,
+        child: Text('已禁升级'),
       );
     }
     final hasUpdate = pr != null &&
@@ -286,13 +293,17 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
         _latestRelayVersion.isNotEmpty &&
         AppUpdater.isNewer(_latestRelayVersion, pr.version);
     if (hasUpdate) {
-      return FilledButton(
-        onPressed: loading ? null : () => _updateRelay(server),
+      return ShadButton(
+        size: ShadButtonSize.sm,
+        enabled: !loading,
+        onPressed: () => _updateRelay(server),
         child: Text('升级 v$_latestRelayVersion'),
       );
     }
-    return OutlinedButton(
-      onPressed: loading ? null : () => _updateRelay(server),
+    return ShadButton.outline(
+      size: ShadButtonSize.sm,
+      enabled: !loading && !(pr != null && pr.online && _latestRelayVersion.isNotEmpty),
+      onPressed: () => _updateRelay(server),
       child: Text(pr != null && pr.online && _latestRelayVersion.isNotEmpty ? '已是最新' : '远程升级'),
     );
   }

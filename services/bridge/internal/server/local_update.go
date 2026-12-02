@@ -64,7 +64,13 @@ func (s *Server) handleLocalUpdateBridge(w http.ResponseWriter, r *http.Request)
 	var body struct{ GhProxy string `json:"ghProxy"` }
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
-	tag, err := updater.SelfUpdate("meshdesk-bridge", s.version, body.GhProxy)
+	s.mu.RLock()
+	prefix := s.updatePrefix
+	s.mu.RUnlock()
+	if prefix == "" {
+		prefix = "meshdesk-bridge"
+	}
+	tag, err := updater.SelfUpdate(prefix, s.version, body.GhProxy)
 	if err != nil {
 		writePlainJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

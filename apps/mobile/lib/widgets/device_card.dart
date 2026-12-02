@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../models/remote_device.dart';
 
@@ -11,6 +12,8 @@ class DeviceCard extends StatelessWidget {
     required this.onEdit,
     required this.onCopyLink,
     required this.onDelete,
+    this.online,
+    this.latencyMs,
   });
 
   final RemoteDevice device;
@@ -19,54 +22,49 @@ class DeviceCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onCopyLink;
   final VoidCallback onDelete;
+  final bool? online;
+  final int? latencyMs;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final isOfficial = device.mode == ConnectionMode.officialTunnel;
-    final accent = isOfficial ? p.brandStart : p.directAccent;
+    final dotColor = online == null
+        ? p.textSecondary
+        : (online! ? p.onlineGreen : p.danger);
+    final statusLabel = isOfficial
+        ? '官方隧道'
+        : (online == null
+            ? '检测中'
+            : (online! ? '在线 · ${latencyMs ?? 0}ms' : '离线'));
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: device.pinned ? accent.withValues(alpha: 0.45) : p.border,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GestureDetector(
         onTap: onConnect,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+        child: ShadCard(
+          padding: const EdgeInsets.fromLTRB(14, 14, 10, 12),
+          radius: BorderRadius.circular(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Container(
-                    width: 44,
-                    height: 44,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          accent.withValues(alpha: 0.22),
-                          accent.withValues(alpha: 0.06),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: accent.withValues(alpha: 0.3)),
+                      color: p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: p.border),
                     ),
                     child: Icon(
-                      isOfficial ? Icons.cloud_done_rounded : Icons.lan_rounded,
-                      color: accent,
-                      size: 22,
+                      isOfficial ? LucideIcons.globe : LucideIcons.monitor,
+                      color: p.textPrimary,
+                      size: 18,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -80,33 +78,41 @@ class DeviceCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: p.textPrimary,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.2,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
                             if (device.pinned) ...[
-                              const SizedBox(width: 6),
-                              Icon(Icons.push_pin_rounded, size: 14, color: accent),
+                              const SizedBox(width: 5),
+                              Icon(LucideIcons.pin, size: 12.5, color: p.textSecondary),
                             ],
                           ],
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 3),
                         Row(
                           children: [
-                            _StatusPill(label: device.mode.label, color: accent),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              statusLabel,
+                              style: TextStyle(
+                                color: online == false ? p.danger : p.textSecondary,
+                                fontSize: 11.5,
+                              ),
+                            ),
                             if (device.note != null && device.note!.isNotEmpty) ...[
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  device.note!,
+                                  '· ${device.note!}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.textSecondary,
-                                    fontSize: 12,
-                                  ),
+                                  style: TextStyle(color: p.textSecondary, fontSize: 11.5),
                                 ),
                               ),
                             ],
@@ -116,7 +122,7 @@ class DeviceCard extends StatelessWidget {
                     ),
                   ),
                   PopupMenuButton<String>(
-                    icon: Icon(Icons.more_horiz_rounded, color: p.textSecondary),
+                    icon: Icon(LucideIcons.ellipsis, size: 18, color: p.textSecondary),
                     onSelected: (v) {
                       if (v == 'pin') onTogglePin();
                       if (v == 'edit') onEdit();
@@ -124,10 +130,7 @@ class DeviceCard extends StatelessWidget {
                       if (v == 'delete') onDelete();
                     },
                     itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'pin',
-                        child: Text(device.pinned ? '取消置顶' : '置顶主机'),
-                      ),
+                      PopupMenuItem(value: 'pin', child: Text(device.pinned ? '取消置顶' : '置顶主机')),
                       const PopupMenuItem(value: 'edit', child: Text('重命名 / 备注')),
                       const PopupMenuItem(value: 'copy', child: Text('复制连接地址')),
                       const PopupMenuItem(value: 'delete', child: Text('删除主机')),
@@ -135,21 +138,16 @@ class DeviceCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Divider(height: 1, color: p.border.withValues(alpha: 0.7)),
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                       decoration: BoxDecoration(
                         color: p.surfaceElevated,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: p.border.withValues(alpha: 0.6)),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: p.border),
                       ),
                       child: Text(
                         _shortEndpoint(),
@@ -157,36 +155,23 @@ class DeviceCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: p.textSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontSize: 11.5,
+                          fontFamily: AppTheme.monoFamily,
+                          fontFamilyFallback: AppTheme.fontFallback,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: accent.withValues(alpha: 0.35)),
-                    ),
-                    child: Row(
+                  const SizedBox(width: 8),
+                  ShadButton(
+                    size: ShadButtonSize.sm,
+                    onPressed: onConnect,
+                    child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          '连接',
-                          style: TextStyle(
-                            color: accent,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(Icons.arrow_forward_rounded, size: 15, color: accent),
+                        Text('进入', style: TextStyle(fontSize: 12.5)),
+                        SizedBox(width: 4),
+                        Icon(LucideIcons.arrowRight, size: 14),
                       ],
                     ),
                   ),
@@ -204,41 +189,5 @@ class DeviceCard extends StatelessWidget {
       return 'antigravity.google.com/r/${device.instanceId}';
     }
     return device.endpoint.replaceFirst(RegExp(r'^https?://'), '');
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label, required this.color});
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

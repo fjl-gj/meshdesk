@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../services/device_repository.dart';
 import '../services/relay_repository.dart';
 import '../widgets/add_device_sheet.dart';
@@ -102,25 +103,25 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   items: [
                     DockTabItem(
                       label: '主机',
-                      icon: Icons.dns_outlined,
-                      activeIcon: Icons.dns_rounded,
+                      icon: LucideIcons.monitor,
+                      activeIcon: LucideIcons.monitor,
                       badgeCount: widget.deviceRepo.devices.length,
                     ),
                     const DockTabItem(
                       label: '会话',
-                      icon: Icons.chat_bubble_outline_rounded,
-                      activeIcon: Icons.chat_bubble_rounded,
+                      icon: LucideIcons.messageSquare,
+                      activeIcon: LucideIcons.messageSquare,
                     ),
                     DockTabItem(
                       label: '云端',
-                      icon: Icons.cloud_outlined,
-                      activeIcon: Icons.cloud_rounded,
+                      icon: LucideIcons.cloud,
+                      activeIcon: LucideIcons.cloud,
                       badgeCount: widget.relayRepo.relays.length,
                     ),
                     const DockTabItem(
                       label: '我的',
-                      icon: Icons.person_outline_rounded,
-                      activeIcon: Icons.person_rounded,
+                      icon: LucideIcons.user,
+                      activeIcon: LucideIcons.user,
                     ),
                   ],
                 ),

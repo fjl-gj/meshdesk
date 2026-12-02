@@ -48,6 +48,8 @@ type Server struct {
 	launchCfgPath string
 	relayMgr      *relayclient.Manager
 	relayStore    *store.RelayStore
+	updatePrefix  string
+	onShowWindow  func()
 	mux           *http.ServeMux
 }
 

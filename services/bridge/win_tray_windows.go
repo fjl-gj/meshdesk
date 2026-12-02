@@ -180,14 +180,14 @@ func startSystemTray(onShow, onQuit func()) {
 		if hwnd == 0 {
 			return
 		}
-		hIcon, _, _ := procLoadIcon.Call(0, uintptr(32512)) // IDI_APPLICATION
+		hIcon := createMeshDeskTrayIcon()
 		nid := notifyIconData{
 			cbSize:           uint32(unsafe.Sizeof(notifyIconData{})),
 			hWnd:             syscall.Handle(hwnd),
 			uID:              1,
 			uFlags:           nifMessage | nifIcon | nifTip,
 			uCallbackMessage: wmTrayCallback,
-			hIcon:            syscall.Handle(hIcon),
+			hIcon:            hIcon,
 		}
 		tip, _ := syscall.UTF16FromString("MeshDesk — E2EE Agent 控制台")
 		copy(nid.szTip[:], tip)

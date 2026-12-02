@@ -28,28 +28,31 @@ class ChatBubble extends StatelessWidget {
             ? '${message.content} ▍'
             : message.content;
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final userBg = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF18181B);
+    final userFg = isDark ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
         onLongPress: () => _showActions(context, p),
         child: Container(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.82 : 0.92),
+            maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.82 : 0.94),
           ),
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          margin: const EdgeInsets.only(bottom: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
           decoration: BoxDecoration(
-            gradient: isUser ? p.brandGradient : null,
             color: isUser
-                ? null
+                ? userBg
                 : isError
-                    ? p.danger.withValues(alpha: 0.14)
+                    ? p.danger.withValues(alpha: 0.12)
                     : p.surface,
             borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(isUser ? 18 : 4),
-              bottomRight: Radius.circular(isUser ? 4 : 18),
+              topLeft: const Radius.circular(14),
+              topRight: const Radius.circular(14),
+              bottomLeft: Radius.circular(isUser ? 14 : 4),
+              bottomRight: Radius.circular(isUser ? 4 : 14),
             ),
             border: isUser
                 ? null
@@ -61,8 +64,8 @@ class ChatBubble extends StatelessWidget {
               ? SelectableText(
                   display,
                   style: TextStyle(
-                    color: isUser ? Colors.white : p.danger,
-                    fontSize: 14,
+                    color: isUser ? userFg : p.danger,
+                    fontSize: 13.5,
                     height: 1.5,
                   ),
                 )
@@ -133,10 +136,11 @@ MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
       border: Border(left: BorderSide(color: p.brandStart, width: 3)),
     ),
     code: TextStyle(
-      color: p.brandEnd,
+      color: p.textPrimary,
       backgroundColor: p.surfaceElevated,
-      fontFamily: 'monospace',
-      fontSize: 12.5,
+      fontFamily: AppTheme.monoFamily,
+      fontFamilyFallback: AppTheme.fontFallback,
+      fontSize: 12,
     ),
     codeblockDecoration: BoxDecoration(
       color: p.bg,
