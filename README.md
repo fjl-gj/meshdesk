@@ -118,3 +118,9 @@ Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and 
 | `scripts/` | Build scripts, Windows launcher & Ubuntu relay installer | — |
 | `docs/screenshots/` | Screenshot assets & contribution checklist | [docs/screenshots/README.md](docs/screenshots/README.md) |
 | `ROADMAP.md` | Release milestones and upcoming features | [ROADMAP.md](ROADMAP.md) |
+
+## Contact & Community
+
+- **GitHub Issues**: [fjl-gj/meshdesk/issues](https://github.com/fjl-gj/meshdesk/issues)
+- **WeChat**: `VDAITOP`
+

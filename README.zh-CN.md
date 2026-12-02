@@ -117,3 +117,9 @@ sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubu
 | `scripts/` | 全量构建脚本、Windows 启动脚本与 Ubuntu 中继安装脚本 | — |
 | `docs/screenshots/` | 界面截图存放目录与命名/脱敏说明 | [docs/screenshots/README.md](docs/screenshots/README.md) |
 | `ROADMAP.md` | 版本演进记录与后续规划 | [ROADMAP.md](ROADMAP.md) |
+
+## 交流与联系方式
+
+- **GitHub Issues**：[fjl-gj/meshdesk/issues](https://github.com/fjl-gj/meshdesk/issues)
+- **微信**：`VDAITOP`
+
