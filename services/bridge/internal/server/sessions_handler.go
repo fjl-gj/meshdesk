@@ -112,6 +112,9 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.markRunStart(id, sess.RemoteSessionID)
+	defer s.markRunEnd(id, sess.RemoteSessionID)
+
 	res, err := prov.RunTurn(r.Context(), provider.TurnRequest{
 		Prompt:          prompt,
 		Workdir:         workdir,

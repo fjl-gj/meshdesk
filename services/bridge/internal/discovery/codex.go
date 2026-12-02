@@ -15,10 +15,20 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
+type codexHeaderCache struct {
+	mtime time.Time
+	size  int64
+	id    string
+	cwd   string
+	title string
+	model string
+}
+
 type CodexIndex struct {
 	mu      sync.RWMutex
 	rootDir string
 	byID    map[string]string
+	headers map[string]codexHeaderCache
 }
 
 func NewCodexIndex(rootDir string) *CodexIndex {
@@ -26,13 +36,18 @@ func NewCodexIndex(rootDir string) *CodexIndex {
 		home, _ := os.UserHomeDir()
 		rootDir = filepath.Join(home, ".codex", "sessions")
 	}
-	return &CodexIndex{rootDir: rootDir, byID: make(map[string]string)}
+	return &CodexIndex{
+		rootDir: rootDir,
+		byID:    make(map[string]string),
+		headers: make(map[string]codexHeaderCache),
+	}
 }
 
 func (c *CodexIndex) List(limit int) []SessionSummary {
 	type fitem struct {
 		path  string
 		mtime time.Time
+		size  int64
 	}
 	var files []fitem
 	_ = filepath.WalkDir(c.rootDir, func(path string, d os.DirEntry, err error) error {
@@ -40,7 +55,7 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 			return nil
 		}
 		if info, err := d.Info(); err == nil {
-			files = append(files, fitem{path: path, mtime: info.ModTime()})
+			files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
 		}
 		return nil
 	})
@@ -54,7 +69,16 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 	out := make([]SessionSummary, 0, min(limit, scanMax))
 	c.mu.Lock()
 	for _, f := range files[:scanMax] {
-		id, cwd, title, model := peekCodexHeader(f.path)
+		hc, cached := c.headers[f.path]
+		if !cached || !hc.mtime.Equal(f.mtime) || hc.size != f.size {
+			id, cwd, title, model := peekCodexHeader(f.path)
+			hc = codexHeaderCache{
+				mtime: f.mtime, size: f.size,
+				id: id, cwd: cwd, title: title, model: model,
+			}
+			c.headers[f.path] = hc
+		}
+		id, cwd, title, model := hc.id, hc.cwd, hc.title, hc.model
 		if id == "" {
 			continue
 		}
@@ -77,6 +101,7 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 			Title:           title,
 			Workdir:         cwd,
 			Model:           model,
+			Running:         isCodexFileRunning(f.path, f.mtime),
 			RemoteSessionID: id,
 			Source:          "local",
 			UpdatedAt:       f.mtime,
@@ -121,12 +146,63 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 			Title:           title,
 			Workdir:         cwd,
 			Model:           model,
+			Running:         isCodexFileRunning(path, info.ModTime()),
 			RemoteSessionID: rawID,
 			Source:          "local",
 			UpdatedAt:       info.ModTime(),
 		},
 		Messages: msgs,
 	}, nil
+}
+
+func isCodexFileRunning(path string, mtime time.Time) bool {
+	if time.Since(mtime) > 25*time.Second {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	const tailMax = 16 * 1024
+	offset := st.Size() - tailMax
+	if offset < 0 {
+		offset = 0
+	}
+	buf := make([]byte, st.Size()-offset)
+	n, _ := f.ReadAt(buf, offset)
+	lines := strings.Split(strings.TrimSpace(string(buf[:n])), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		var row struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal([]byte(line), &row) != nil {
+			continue
+		}
+		if row.Type == "event_msg" {
+			var ev struct{ Type string `json:"type"` }
+			if json.Unmarshal(row.Payload, &ev) == nil {
+				switch ev.Type {
+				case "task_complete", "turn_aborted", "turn_complete", "agent_turn_complete":
+					return false
+				}
+			}
+		}
+		if row.Type == "turn.completed" || row.Type == "thread.completed" {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func loadCodexIndexNames(codexHome string) map[string]string {

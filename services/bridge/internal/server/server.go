@@ -38,9 +38,11 @@ type Server struct {
 	limiter       *security.RateLimiter
 	registry      *provider.Registry
 	store         *store.SessionStore
-	brainDir      string
-	codexIdx      *discovery.CodexIndex
-	pairBuilder   func(mode, relayURL, nodeID string) (string, time.Time)
+	brainDir        string
+	codexIdx        *discovery.CodexIndex
+	claudeIdx       *discovery.ClaudeIndex
+	activeRuns      map[string]int
+	pairBuilder     func(mode, relayURL, nodeID string) (string, time.Time)
 	pairMode      string
 	pairURI       string
 	pairExp       time.Time
@@ -77,6 +79,8 @@ func New(
 		store:       st,
 		brainDir:    discovery.DefaultAntigravityBrainDir(),
 		codexIdx:    discovery.NewCodexIndex(""),
+		claudeIdx:   discovery.NewClaudeIndex(""),
+		activeRuns:  make(map[string]int),
 		mux:         http.NewServeMux(),
 	}
 	s.routes()

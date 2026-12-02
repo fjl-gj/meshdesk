@@ -6,7 +6,9 @@ import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/dock_alert_center.dart';
 import '../services/session_stream_manager.dart';
+import '../services/session_watch_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
@@ -44,6 +46,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   void initState() {
     super.initState();
     WorkspacePrefs.instance.ensureLoaded();
+    SessionWatchService.instance.addListener(_onWatchUpdate);
+    SessionWatchService.instance.watchDevice(widget.device);
     _loadCacheThenRefresh();
   }
 
@@ -54,14 +58,28 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         oldWidget.device.endpoint != widget.device.endpoint ||
         oldWidget.device.sharedKey != widget.device.sharedKey) {
       _client = DirectBridgeClient(widget.device);
+      SessionWatchService.instance.watchDevice(widget.device);
       _loadCacheThenRefresh();
     }
   }
 
   @override
   void dispose() {
+    SessionWatchService.instance.removeListener(_onWatchUpdate);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onWatchUpdate() {
+    if (!mounted) return;
+    final wHealth = SessionWatchService.instance.healthOf(widget.device.id);
+    final wSessions = SessionWatchService.instance.sessionsOf(widget.device.id);
+    if (wHealth == null && wSessions == null) return;
+    setState(() {
+      if (wHealth != null) _health = wHealth;
+      if (wSessions != null) _sessions = wSessions;
+      _loading = false;
+    });
   }
 
   Future<void> _loadCacheThenRefresh() async {
@@ -139,6 +157,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   Future<void> _openChat(AgentSession sess) async {
+    DockAlertCenter.instance.markSessionRead(sess.id);
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ChatScreen(
@@ -263,18 +282,26 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final p = context.palette;
     final ok = _health?.reachable == true;
     final statusColor = _loading ? p.brandStart : (ok ? p.onlineGreen : p.danger);
-    final statusLabel = _loading
-        ? '正在同步...'
-        : (ok ? '已连接 · ${_health!.latencyMs}ms' : (_health?.message ?? '离线'));
 
     return ListenableBuilder(
       listenable: Listenable.merge([
         SessionStreamManager.instance.streamingIdsNotifier,
         WorkspacePrefs.instance,
+        DockAlertCenter.instance,
       ]),
       builder: (context, _) {
         final streamingIds = SessionStreamManager.instance.streamingIdsNotifier.value;
         final prefs = WorkspacePrefs.instance;
+        final activeRunCount = _sessions
+            .where((s) => s.running || streamingIds.contains(s.id))
+            .length;
+        final effectiveStatus = _loading
+            ? '正在同步...'
+            : (ok
+                ? (activeRunCount > 0
+                    ? '已连接 · ${_health!.latencyMs}ms · $activeRunCount 运行中'
+                    : '已连接 · ${_health!.latencyMs}ms')
+                : (_health?.message ?? '离线'));
         final q = _query.trim().toLowerCase();
         final filtered = _sessions.where((s) {
           if (prefs.isSessionHidden(s.id)) return false;
@@ -318,7 +345,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        statusLabel,
+                        effectiveStatus,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: p.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w400),

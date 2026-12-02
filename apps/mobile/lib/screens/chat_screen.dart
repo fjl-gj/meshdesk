@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
 import '../services/session_stream_manager.dart';
 import '../widgets/chat_bubble.dart';
@@ -58,6 +59,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int _lastMsgCount = 0;
   Listenable? _sessionListenable;
   Timer? _draftDebounce;
+  Timer? _liveFollowTimer;
+  bool _liveFollowInFlight = false;
+  late bool _remoteRunning = widget.session.running;
 
   SessionStreamManager get _mgr => SessionStreamManager.instance;
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
@@ -75,6 +79,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
+    DockAlertCenter.instance.markSessionRead(_session.id);
     _bindSessionListener(_session.id);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
@@ -88,9 +93,47 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _sessionListenable?.addListener(_onManagerUpdate);
   }
 
+  void _syncLiveFollow() {
+    if (_remoteRunning && !_st.streaming && !_mgr.appInBackground) {
+      _liveFollowTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+        unawaited(_pollLiveFollow());
+      });
+    } else {
+      _liveFollowTimer?.cancel();
+      _liveFollowTimer = null;
+    }
+  }
+
+  Future<void> _pollLiveFollow() async {
+    if (!mounted || _liveFollowInFlight || _st.streaming) return;
+    _liveFollowInFlight = true;
+    final targetId = _session.id;
+    try {
+      final full = await widget.client.getSession(targetId);
+      if (!mounted || _session.id != targetId) return;
+      final prevLen = _st.messages.length;
+      final prevLast = prevLen > 0 ? _st.messages.last.content : '';
+      final nextLast = full.messages.isNotEmpty ? full.messages.last.content : '';
+      final changed = full.messages.length != prevLen ||
+          nextLast != prevLast ||
+          full.artifacts.length != _st.artifacts.length;
+      if (changed) {
+        _mgr.seedHistory(targetId, full.messages, full.artifacts);
+      }
+      if (_remoteRunning != full.running) {
+        setState(() => _remoteRunning = full.running);
+        _syncLiveFollow();
+      }
+    } catch (_) {
+    } finally {
+      _liveFollowInFlight = false;
+    }
+  }
+
   @override
   void dispose() {
     _draftDebounce?.cancel();
+    _liveFollowTimer?.cancel();
     _flushDraftNow(_draftKey, _inputCtrl.text);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
@@ -107,6 +150,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
+    _syncLiveFollow();
   }
   void _onManagerUpdate() {
     if (!mounted) return;
@@ -128,12 +172,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _switchSession(AgentSession next) async {
     if (next.id == _session.id) return;
     _draftDebounce?.cancel();
+    _liveFollowTimer?.cancel();
+    _liveFollowTimer = null;
     _flushDraftNow(_draftKey, _inputCtrl.text);
     HapticFeedback.selectionClick();
+    DockAlertCenter.instance.markSessionRead(next.id);
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
       _selectedModel = next.model;
+      _remoteRunning = next.running;
       _pendingImage = null;
       _showArtifacts = false;
       _stickToBottom = true;
@@ -238,9 +286,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (_selectedModel.isEmpty && full.model.isNotEmpty) {
           _selectedModel = full.model;
         }
+        _remoteRunning = full.running;
         _loading = false;
         _lastMsgCount = _st.messages.length;
       });
+      _syncLiveFollow();
       _scrollToBottom(force: true);
     } catch (_) {
       if (mounted && _session.id == targetId) setState(() => _loading = false);
@@ -319,7 +369,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final messages = _st.messages;
     final artifacts = _st.artifacts;
     final streaming = _st.streaming;
-    final statusHint = _st.statusHint;
+    final statusHint = _st.statusHint ??
+        (_remoteRunning && !streaming ? '电脑端运行中 · 正在实时同步输出' : null);
     final otherRunning = _mgr.streamingSessionIds.where((id) => id != _session.id).length;
 
     return Scaffold(

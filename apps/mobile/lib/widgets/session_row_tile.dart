@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
+import '../services/dock_alert_center.dart';
 
 String formatRelativeTime(DateTime t) {
   final diff = DateTime.now().difference(t);
@@ -53,6 +54,7 @@ class SessionRowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final running = session.running || isStreaming;
+    final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id);
     final subtitleParts = <String>[
       if (showProject && session.projectName.isNotEmpty) session.projectName,
       providerShortLabel(session.providerId),
@@ -82,6 +84,16 @@ class SessionRowTile extends StatelessWidget {
                       height: 6.5,
                       margin: const EdgeInsets.only(right: 7),
                       decoration: BoxDecoration(
+                        color: p.onlineGreen,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ] else if (unreadDone) ...[
+                    Container(
+                      width: 6.5,
+                      height: 6.5,
+                      margin: const EdgeInsets.only(right: 7),
+                      decoration: BoxDecoration(
                         color: p.brandStart,
                         shape: BoxShape.circle,
                       ),
@@ -100,18 +112,22 @@ class SessionRowTile extends StatelessWidget {
                       style: TextStyle(
                         color: selected ? p.brandStart : p.textPrimary,
                         fontSize: compact ? 13 : 13.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                        fontWeight: (selected || unreadDone) ? FontWeight.w600 : FontWeight.w400,
                         height: 1.3,
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    running ? '运行中' : formatRelativeTime(session.updatedAt),
+                    running
+                        ? '运行中'
+                        : (unreadDone ? '刚完成' : formatRelativeTime(session.updatedAt)),
                     style: TextStyle(
-                      color: running ? p.brandStart : p.textSecondary,
+                      color: running
+                          ? p.onlineGreen
+                          : (unreadDone ? p.brandStart : p.textSecondary),
                       fontSize: 11,
-                      fontWeight: running ? FontWeight.w600 : FontWeight.w400,
+                      fontWeight: (running || unreadDone) ? FontWeight.w600 : FontWeight.w400,
                     ),
                   ),
                 ],

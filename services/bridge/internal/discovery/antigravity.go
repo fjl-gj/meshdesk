@@ -24,7 +24,8 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 		for _, r := range rows {
 			dir := filepath.Join(brainDir, r.ID)
 			tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-			if _, err := os.Stat(tr); err != nil {
+			trInfo, err := os.Stat(tr)
+			if err != nil {
 				continue
 			}
 			title := r.Title
@@ -35,6 +36,11 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 				continue
 			}
 			arts := ScanArtifacts(dir)
+			running := r.Running || time.Since(trInfo.ModTime()) < 12*time.Second
+			updatedAt := r.UpdatedAt
+			if trInfo.ModTime().After(updatedAt) {
+				updatedAt = trInfo.ModTime()
+			}
 			out = append(out, SessionSummary{
 				ID:              "agy_" + r.ID,
 				ProviderID:      "antigravity",
@@ -42,11 +48,11 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 				Title:           title,
 				Workdir:         r.Workdir,
 				Model:           latestAntigravityModel(tr),
-				Running:         r.Running,
+				Running:         running,
 				RemoteSessionID: r.ID,
 				Source:          "local",
 				ArtifactCount:   len(arts),
-				UpdatedAt:       r.UpdatedAt,
+				UpdatedAt:       updatedAt,
 			})
 		}
 		return out
@@ -95,6 +101,7 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 			ProviderID:      "antigravity",
 			Title:           title,
 			Workdir:         c.dir,
+			Running:         time.Since(c.mtime) < 12*time.Second,
 			RemoteSessionID: c.id,
 			Source:          "local",
 			ArtifactCount:   len(arts),
@@ -131,6 +138,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 			break
 		}
 	}
+	running = running || time.Since(info.ModTime()) < 12*time.Second
 	if title == "" {
 		title = "Antigravity " + rawID[:min(8, len(rawID))]
 	}

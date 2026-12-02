@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
 import 'direct_bridge_client.dart';
+import 'dock_alert_center.dart';
 import 'native_bridge.dart';
 
 class ToolTraceStep {
@@ -232,6 +233,9 @@ class SessionStreamManager extends ChangeNotifier {
         final shouldNotify = appInBackground ||
             activeVisibleSessionId != session.id ||
             elapsed >= 6;
+        if (activeVisibleSessionId != session.id) {
+          DockAlertCenter.instance.markSessionCompletedUnread(session.id);
+        }
         if (shouldNotify) {
           final summary = hadError
               ? '任务执行遇到错误，点击查看详情'

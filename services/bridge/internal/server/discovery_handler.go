@@ -12,9 +12,76 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 )
 
+func (s *Server) markRunStart(id, remoteID string) {
+	s.mu.Lock()
+	if id != "" {
+		s.activeRuns[id]++
+	}
+	if remoteID != "" {
+		s.activeRuns[remoteID]++
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) markRunEnd(id, remoteID string) {
+	s.mu.Lock()
+	for _, k := range []string{id, remoteID} {
+		if k == "" {
+			continue
+		}
+		if s.activeRuns[k] <= 1 {
+			delete(s.activeRuns, k)
+		} else {
+			s.activeRuns[k]--
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) isSessionActive(id, remoteID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return (id != "" && s.activeRuns[id] > 0) ||
+		(remoteID != "" && s.activeRuns[remoteID] > 0)
+}
+
 func (s *Server) listMergedSessions() []discovery.SessionSummary {
-	var all []discovery.SessionSummary
+	var local []discovery.SessionSummary
+	if s.brainDir != "" {
+		local = append(local, discovery.ListAntigravitySessions(s.brainDir, 60)...)
+	}
+	if s.codexIdx != nil {
+		local = append(local, s.codexIdx.List(60)...)
+	}
+	if s.claudeIdx != nil {
+		local = append(local, s.claudeIdx.List(60)...)
+	}
+
+	localByRemote := make(map[string]int, len(local))
+	for i := range local {
+		if s.isSessionActive(local[i].ID, local[i].RemoteSessionID) {
+			local[i].Running = true
+		}
+		if local[i].RemoteSessionID != "" {
+			localByRemote[local[i].ProviderID+":"+local[i].RemoteSessionID] = i
+		}
+	}
+
+	all := make([]discovery.SessionSummary, 0, len(local)+16)
+	all = append(all, local...)
 	for _, b := range s.store.List() {
+		active := s.isSessionActive(b.ID, b.RemoteSessionID)
+		if b.RemoteSessionID != "" {
+			if idx, ok := localByRemote[b.ProviderID+":"+b.RemoteSessionID]; ok {
+				if active {
+					all[idx].Running = true
+				}
+				if b.UpdatedAt.After(all[idx].UpdatedAt) {
+					all[idx].UpdatedAt = b.UpdatedAt
+				}
+				continue
+			}
+		}
 		proj := filepath.Base(strings.TrimRight(b.Workdir, `/\`))
 		if proj == "" || proj == "." {
 			proj = "未分组"
@@ -26,16 +93,11 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			Title:           b.Title,
 			Workdir:         b.Workdir,
 			Model:           b.Model,
+			Running:         active,
 			RemoteSessionID: b.RemoteSessionID,
 			Source:          "bridge",
 			UpdatedAt:       b.UpdatedAt,
 		})
-	}
-	if s.brainDir != "" {
-		all = append(all, discovery.ListAntigravitySessions(s.brainDir, 30)...)
-	}
-	if s.codexIdx != nil {
-		all = append(all, s.codexIdx.List(30)...)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
 	return all
@@ -44,11 +106,33 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	if strings.HasPrefix(id, "agy_") {
 		det, err := discovery.LoadAntigravitySession(s.brainDir, strings.TrimPrefix(id, "agy_"))
-		return det, err == nil
+		if err != nil {
+			return nil, false
+		}
+		if s.isSessionActive(det.ID, det.RemoteSessionID) {
+			det.Running = true
+		}
+		return det, true
 	}
 	if strings.HasPrefix(id, "cdx_") && s.codexIdx != nil {
 		det, err := s.codexIdx.Load(strings.TrimPrefix(id, "cdx_"))
-		return det, err == nil
+		if err != nil {
+			return nil, false
+		}
+		if s.isSessionActive(det.ID, det.RemoteSessionID) {
+			det.Running = true
+		}
+		return det, true
+	}
+	if strings.HasPrefix(id, "cld_") && s.claudeIdx != nil {
+		det, err := s.claudeIdx.Load(strings.TrimPrefix(id, "cld_"))
+		if err != nil {
+			return nil, false
+		}
+		if s.isSessionActive(det.ID, det.RemoteSessionID) {
+			det.Running = true
+		}
+		return det, true
 	}
 	sess, ok := s.store.Get(id)
 	if !ok {
@@ -60,6 +144,8 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 			ProviderID:      sess.ProviderID,
 			Title:           sess.Title,
 			Workdir:         sess.Workdir,
+			Model:           sess.Model,
+			Running:         s.isSessionActive(sess.ID, sess.RemoteSessionID),
 			RemoteSessionID: sess.RemoteSessionID,
 			Source:          "bridge",
 			UpdatedAt:       sess.UpdatedAt,

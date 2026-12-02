@@ -6,6 +6,7 @@ import '../models/remote_device.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/dock_alert_center.dart';
 import '../services/relay_repository.dart';
 import '../widgets/relay_edit_dialog.dart';
 
@@ -58,6 +59,18 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
       _probes[server.id] = res;
       _busy.remove(server.id);
     });
+    _syncRelayAlerts();
+  }
+
+  void _syncRelayAlerts() {
+    final issues = <String>{};
+    for (final r in widget.repo.relays) {
+      final pr = _probes[r.id];
+      if (pr != null && (!pr.online || (pr.code.isNotEmpty && pr.code != 'ok'))) {
+        issues.add(r.id);
+      }
+    }
+    DockAlertCenter.instance.reportRelayIssues(issues);
   }
 
   Future<void> _syncFromBridge() async {

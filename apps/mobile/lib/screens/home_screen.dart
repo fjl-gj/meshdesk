@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../models/remote_device.dart';
 import '../services/device_repository.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/dock_alert_center.dart';
 import '../services/link_parser.dart';
 import '../services/official_connector.dart';
 import '../widgets/add_device_sheet.dart';
@@ -45,11 +46,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final targets = widget.repo.devices
         .where((d) => d.mode == ConnectionMode.directBridge && d.hasE2ee)
         .toList();
+    final offline = <String>{};
     await Future.wait(targets.map((d) async {
       final res = await DirectBridgeClient(d).checkHealth();
+      if (!res.reachable) offline.add(d.id);
       if (!mounted) return;
       setState(() => _healthMap[d.id] = res);
     }));
+    DockAlertCenter.instance.reportHostOffline(offline);
   }
 
   Future<void> _connect(RemoteDevice device) async {

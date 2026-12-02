@@ -3,18 +3,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 
+enum DockBadgeTone { none, active, info, warning }
+
 class DockTabItem {
   const DockTabItem({
     required this.label,
     required this.icon,
     required this.activeIcon,
     this.badgeCount = 0,
+    this.badgeDot = false,
+    this.badgeTone = DockBadgeTone.info,
   });
 
   final String label;
   final IconData icon;
   final IconData activeIcon;
   final int badgeCount;
+  final bool badgeDot;
+  final DockBadgeTone badgeTone;
 }
 
 class FloatingDockBar extends StatelessWidget {
@@ -206,17 +212,38 @@ class _DockTabButton extends StatelessWidget {
                 Icon(selected ? item.activeIcon : item.icon, size: 21, color: color),
                 if (item.badgeCount > 0)
                   Positioned(
-                    right: -8,
+                    right: -9,
                     top: -4,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
                       decoration: BoxDecoration(
-                        color: p.danger,
+                        color: _badgeColor(p, item.badgeTone),
                         borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF181A20) : Colors.white,
+                          width: 1.2,
+                        ),
                       ),
                       child: Text(
                         item.badgeCount > 99 ? '99+' : '${item.badgeCount}',
                         style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  )
+                else if (item.badgeDot && item.badgeTone != DockBadgeTone.none)
+                  Positioned(
+                    right: -3,
+                    top: -2,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: _badgeColor(p, item.badgeTone),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF181A20) : Colors.white,
+                          width: 1.4,
+                        ),
                       ),
                     ),
                   ),
@@ -235,5 +262,17 @@ class _DockTabButton extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Color _badgeColor(AppPalette p, DockBadgeTone tone) {
+    switch (tone) {
+      case DockBadgeTone.active:
+        return p.onlineGreen;
+      case DockBadgeTone.warning:
+        return const Color(0xFFF59E0B);
+      case DockBadgeTone.info:
+      case DockBadgeTone.none:
+        return p.brandStart;
+    }
   }
 }

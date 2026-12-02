@@ -1,0 +1,135 @@
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
+import '../models/bridge_models.dart';
+import '../models/remote_device.dart';
+import 'direct_bridge_client.dart';
+import 'dock_alert_center.dart';
+import 'native_bridge.dart';
+import 'session_stream_manager.dart';
+
+/// Foreground background watcher that polls the active bridge every 10s,
+/// tracks remote running sessions, and notifies when computer-side tasks finish.
+class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
+  SessionWatchService._() {
+    WidgetsBinding.instance.addObserver(this);
+    SessionStreamManager.instance.streamingIdsNotifier
+        .addListener(_syncCombinedRunningCount);
+  }
+
+  static final SessionWatchService instance = SessionWatchService._();
+
+  RemoteDevice? _device;
+  Timer? _timer;
+  bool _inFlight = false;
+  bool _foreground = true;
+
+  final Map<String, BridgeHealthResult> _healthByDevice = {};
+  final Map<String, List<AgentSession>> _sessionsByDevice = {};
+  final Map<String, bool> _prevRunningBySession = {};
+  Set<String> _remoteRunningIds = const {};
+
+  BridgeHealthResult? healthOf(String deviceId) => _healthByDevice[deviceId];
+  List<AgentSession>? sessionsOf(String deviceId) => _sessionsByDevice[deviceId];
+  bool isRemoteRunning(String sessionId) => _remoteRunningIds.contains(sessionId);
+
+  void watchDevice(RemoteDevice? device) {
+    if (device == null ||
+        device.mode != ConnectionMode.directBridge ||
+        !device.hasE2ee) {
+      _device = null;
+      _stopTimer();
+      _remoteRunningIds = const {};
+      _syncCombinedRunningCount();
+      return;
+    }
+    final changed = _device?.id != device.id ||
+        _device?.endpoint != device.endpoint ||
+        _device?.sharedKey != device.sharedKey;
+    _device = device;
+    if (changed) {
+      _prevRunningBySession.clear();
+      _remoteRunningIds = const {};
+    }
+    _ensureTimer();
+    if (changed) {
+      unawaited(pollNow());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      _ensureTimer();
+      unawaited(pollNow());
+    } else {
+      _stopTimer();
+    }
+  }
+
+  void _ensureTimer() {
+    if (!_foreground || _device == null || _timer != null) return;
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(pollNow());
+    });
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> pollNow({RemoteDevice? overrideDevice}) async {
+    final target = overrideDevice ?? _device;
+    if (target == null || _inFlight) return;
+    _inFlight = true;
+    try {
+      final client = DirectBridgeClient(target);
+      final health = await client.checkHealth();
+      _healthByDevice[target.id] = health;
+      if (!health.reachable) {
+        DockAlertCenter.instance.reportHostOffline({target.id});
+        notifyListeners();
+        return;
+      }
+      final list = await client.listSessions();
+      _sessionsByDevice[target.id] = list;
+      _diffRunningStates(list);
+      notifyListeners();
+    } catch (_) {
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  void _diffRunningStates(List<AgentSession> list) {
+    final nextRunning = <String>{};
+    final localStreaming = SessionStreamManager.instance.streamingSessionIds;
+    final visibleId = SessionStreamManager.instance.activeVisibleSessionId;
+
+    for (final s in list) {
+      if (s.running) nextRunning.add(s.id);
+      final wasRunning = _prevRunningBySession[s.id] == true;
+      if (wasRunning && !s.running && !localStreaming.contains(s.id)) {
+        if (visibleId != s.id) {
+          DockAlertCenter.instance.markSessionCompletedUnread(s.id);
+          NativeBridge.notifyTask(
+            '${s.projectName} · ${s.title}',
+            '电脑端智能体任务已完成',
+          );
+        }
+      }
+      _prevRunningBySession[s.id] = s.running;
+    }
+    _remoteRunningIds = nextRunning;
+    _syncCombinedRunningCount();
+  }
+
+  void _syncCombinedRunningCount() {
+    final merged = <String>{
+      ..._remoteRunningIds,
+      ...SessionStreamManager.instance.streamingSessionIds,
+    };
+    DockAlertCenter.instance.updateRunningCount(merged.length);
+  }
+}

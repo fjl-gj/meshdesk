@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "桌面端",
-      "title": "彻底消除命令行黑框闪烁与在线重启自杀修复",
-      "desc": "为所有后台子进程调用统一注入 CREATE_NO_WINDOW 静默标志；修复桌面端在线升级后因单实例互斥锁未释放导致新进程退出的问题，以及跨线程托盘销毁、允许目录移除失效与持久化丢失、外链默认浏览器打开与 Esc 关弹窗。"
+      "tag": "会话检测",
+      "title": "全源运行态精准检测、智能去重与 Claude 会话接入",
+      "desc": "Bridge 服务端新增活跃执行追踪、Codex 尾部活跃运行态检测与元数据缓存、Antigravity 写入活跃兜底及 Claude Code 本地会话发现，按远端会话 ID 自动去重并将单源上限提升至 60 条。"
     },
     {
-      "tag": "性能",
-      "title": "移动端流式输出帧节流与后台工作区零惊群",
-      "desc": "聊天流式输出改为按会话 50ms 合并渲染并拆分运行态监听，避免后台会话页反复重排；新增输入草稿防抖、历史会话 LRU 缓存上限、冷启动 Tab 懒挂载，以及 Relay 连接池复用与断连释放。"
+      "tag": "实时同步",
+      "title": "10 秒自动巡检与电脑端任务 Live Follow 直播跟进",
+      "desc": "移动端新增前台自动会话巡检，电脑端智能体跑完任务自动发送完成提醒并高亮「刚完成」；点进电脑端正在运行的对话后每 3 秒自动增量同步输出，无需反复退出刷新。"
     },
     {
-      "tag": "体验",
-      "title": "重扫码即时刷新连接、MiSans 全组件回退与气泡快捷栏",
-      "desc": "修复同主机重扫码切直连/中继后会话页沿用旧连接的问题；补齐 shadcn_ui 中文 MiSans 回退与主题平滑插值；AI 气泡底部新增一键复制与引用快捷操作栏。"
+      "tag": "通知角标",
+      "title": "重构底栏语义化事件通知，彻底告别常驻红点 1",
+      "desc": "移除主机/云端静态数量的红色数字角标；改为事件驱动微点与未读完成数——正常在线时底栏极简清爽，运行中亮绿点、刚完成亮蓝数、异常或有新版亮微点，查看即消。"
     }
   ],
   "en": [
     {
-      "tag": "Desktop",
-      "title": "Zero Console Window Flashing & Smooth Self-Update Restart",
-      "desc": "Applied Windows CREATE_NO_WINDOW to all background CLI probes/runs; fixed desktop OTA restart conflict with the single-instance mutex, cross-thread tray cleanup, allow-dir removal & persistence, native external browser links, and Esc modal close."
+      "tag": "Sessions",
+      "title": "Accurate Multi-Source Running Detection, Dedup & Claude Discovery",
+      "desc": "Added active turn tracking, Codex tail running detection with mtime header caching, Antigravity transcript fallback, and Claude Code local session discovery, with RemoteSessionID dedup and 60-item limit."
     },
     {
-      "tag": "Performance",
-      "title": "Throttled Streaming, Zero Background Rebuilds & Relay Pool Reuse",
-      "desc": "Throttled per-session SSE updates to 50ms and split streaming status notifications to stop hidden workspace rebuilds; added draft debounce, session cache LRU cap, lazy tab mounting, and per-node Relay ReverseProxy/Transport reuse."
+      "tag": "Live Sync",
+      "title": "10s Foreground Watcher & Desktop Task Live Follow",
+      "desc": "Mobile now silently watches active hosts every 10s, notifies when desktop agent runs finish, and auto-follows live desktop conversations every 3s while open."
     },
     {
-      "tag": "UX",
-      "title": "Instant Re-Pair Sync, MiSans Fallback & Bubble Quick Actions",
-      "desc": "Rebuilt workspace clients immediately when re-pairing switches endpoint or key; added MiSans fallback to shadcn_ui themes, smooth palette lerp, and copy/quote quick actions below assistant bubbles."
+      "tag": "Badges",
+      "title": "Semantic Event-Driven Dock Notifications",
+      "desc": "Removed static red count badges on Hosts/Cloud tabs in favor of clean event-driven indicators: green dot for active runs, blue count for unread completions, amber dot for host/relay issues, and blue dot for app updates."
     }
   ]
 }
