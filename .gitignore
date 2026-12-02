@@ -7,6 +7,7 @@ Thumbs.db
 
 # Build Outputs & Binaries
 dist/
+.meshdesk_uploads/
 *.apk
 *.aab
 *.exe

@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "极速优化",
-      "title": "彻底消除 1000ms 假延迟，加载提速 10 倍以上",
-      "desc": "为 Bridge 探测 CLI、Codex 模型配置与 Antigravity 会话元数据增加内存缓存与 3 源并发扫描；APK 改为 HTTP Keep-Alive 连接复用并并行拉取健康状态与会话列表，延迟回归真实网络毫秒数。"
+      "tag": "续聊修复",
+      "title": "Antigravity 桌面会话手机自动接力续聊（彻底解决 trajectory not found）",
+      "desc": "当手机向桌面 IDE 创建的 Antigravity 对话发消息遇到 trajectory not found 时，Bridge 自动提取最近上下文建立持久接力通道并合并展示后续记录，手机无需重装 APK 即刻生效。"
     },
     {
-      "tag": "发消息修复",
-      "title": "彻底修复 Antigravity 与 Codex 无法发送消息",
-      "desc": "适配新版 agy CLI stream-json 的 step_update.text_delta 与 result.response 流式解析；修复 codex exec resume 误传 --sandbox 导致续聊报错的问题，并支持透传真实错误详情。"
+      "tag": "会话净化",
+      "title": "自动过滤 Codex 内部子代理、重复会话与无名系统会话",
+      "desc": "精准识别并跳过 Codex Desktop 派生的 subagent 子线程、Guardian review 及系统提示词会话，消除列表里大量重复与无名条目。"
     },
     {
-      "tag": "模型与推理",
-      "title": "Codex 网页同款「主模型 + 推理强度」分离选择器",
-      "desc": "自动折叠 Antigravity 的 low/medium/high/xhigh 重复变体，并读取 Codex 原生推理档位；聊天栏拆分为精简「模型」与「推理（低/中/高/极高）」双胶囊，选型一目了然。"
+      "tag": "性能",
+      "title": "百兆级 Codex 历史会话尾读秒开优化",
+      "desc": "对超过 4MB 的巨型 Codex JSONL 日志自动改用尾部快速读取并保留最近 120 条消息，彻底避免打开长会话卡死或超时。"
     }
   ],
   "en": [
     {
-      "tag": "Speed",
-      "title": "Eliminated 1000ms+ Latency Overhead & 10x Faster Loading",
-      "desc": "Cached CLI binary probes, Codex model cache parsing, and Antigravity session metadata with concurrent 3-source scanning; enabled HTTP Keep-Alive and parallel workspace loading in mobile."
+      "tag": "Handoff",
+      "title": "Auto-Handoff for Antigravity Desktop Sessions (Fixes trajectory not found)",
+      "desc": "Automatically hands off desktop IDE Antigravity conversations to a persistent agy CLI session with recent context when CLI reports trajectory not found, merging follow-up turns seamlessly."
     },
     {
-      "tag": "Messaging",
-      "title": "Fixed Antigravity & Codex Message Sending Failures",
-      "desc": "Added support for modern agy CLI stream-json step_update.text_delta and result.response events; fixed invalid --sandbox argument in codex exec resume and surfaced real backend errors."
+      "tag": "Sessions",
+      "title": "Filtered Codex Internal Subagent, Duplicate & Untitled Sessions",
+      "desc": "Skips internal Codex Desktop subagent threads, Guardian reviews, and system-prompt rows so the session list stays clean and deduplicated."
     },
     {
-      "tag": "Models",
-      "title": "Codex-Style Separate Model & Reasoning Effort Pickers",
-      "desc": "Grouped Antigravity effort variants into clean base models and loaded Codex native reasoning levels; added clean Model + Reasoning Effort (Low/Medium/High/XHigh) pills above the composer."
+      "tag": "Performance",
+      "title": "Fast Tail-Reading for Large Codex History Files",
+      "desc": "Reads only the latest 4MB / 120 messages for multi-hundred-megabyte Codex JSONL histories to open instantaneously without timeouts."
     }
   ]
 }

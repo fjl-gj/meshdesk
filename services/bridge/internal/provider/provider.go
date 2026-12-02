@@ -1,6 +1,10 @@
 package provider
 
-import "context"
+import (
+	"context"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+)
 
 type ModelOption struct {
 	ID               string   `json:"id"`
@@ -35,6 +39,7 @@ type TurnRequest struct {
 	RemoteSessionID string
 	Model           string
 	ReasoningEffort string
+	History         []store.Message
 }
 
 // TurnResult summarizes the completed turn.

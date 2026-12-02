@@ -40,3 +40,17 @@ func TestClaudeIndexDiscovery(t *testing.T) {
 		t.Fatalf("unexpected claude detail: err=%v msgs=%d", err, len(det.Messages))
 	}
 }
+
+func TestCodexSubagentFiltered(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub.jsonl")
+	_ = os.WriteFile(sub, []byte(`{"type":"session_meta","payload":{"id":"sub1","cwd":"E:/apps/demo","source":{"subagent":{"thread_spawn":{"depth":1}}},"agent_nickname":"Zeno"}}`+"\n"+`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"内部子任务"}]}}`+"\n"), 0o600)
+	real := filepath.Join(dir, "real.jsonl")
+	_ = os.WriteFile(real, []byte(`{"type":"session_meta","payload":{"id":"real1","cwd":"E:/apps/demo","source":"cli"}}`+"\n"+`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"修复首页加载慢"}]}}`+"\n"), 0o600)
+
+	idx := NewCodexIndex(dir)
+	list := idx.List(10)
+	if len(list) != 1 || list[0].ID != "cdx_real1" {
+		t.Fatalf("expected only real user session, got %+v", list)
+	}
+}

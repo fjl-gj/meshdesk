@@ -129,6 +129,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		RemoteSessionID: sess.RemoteSessionID,
 		Model:           model,
 		ReasoningEffort: effort,
+		History:         sess.Messages,
 	}, sendSSE)
 
 	if err != nil {

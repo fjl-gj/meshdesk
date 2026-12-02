@@ -54,9 +54,43 @@ func (p *AntigravityProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
-	args := []string{"-p", req.Prompt, "--output-format", "stream-json"}
-	if req.RemoteSessionID != "" {
-		args = append(args, "--conversation", req.RemoteSessionID)
+	origRemoteID := strings.TrimSpace(req.RemoteSessionID)
+	effectiveConvID := origRemoteID
+	if mapped := GetAgyHandoffID(origRemoteID); mapped != "" {
+		effectiveConvID = mapped
+	}
+
+	res, err := p.runOnce(ctx, info.BinaryPath, req, effectiveConvID, req.Prompt, emit)
+	if err != nil && origRemoteID != "" && isTrajectoryNotFound(err) {
+		emit(StreamEvent{Type: "status", Text: "正在为桌面会话建立手机接力上下文..."})
+		handoffPrompt := BuildHandoffPrompt(req.History, req.Prompt)
+		res, err = p.runOnce(ctx, info.BinaryPath, req, "", handoffPrompt, emit)
+		if err == nil && res.RemoteSessionID != "" {
+			SetAgyHandoffID(origRemoteID, res.RemoteSessionID)
+		}
+	}
+	return res, err
+}
+
+func isTrajectoryNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "trajectory not found") || strings.Contains(msg, "not_found")
+}
+
+func (p *AntigravityProvider) runOnce(
+	ctx context.Context,
+	bin string,
+	req TurnRequest,
+	convID string,
+	prompt string,
+	emit func(StreamEvent),
+) (TurnResult, error) {
+	args := []string{"-p", prompt, "--output-format", "stream-json"}
+	if convID != "" {
+		args = append(args, "--conversation", convID)
 	}
 	modelID, effort := resolveAntigravityModelAndEffort(req.Model, req.ReasoningEffort)
 	if modelID != "" {
@@ -69,9 +103,10 @@ func (p *AntigravityProvider) RunTurn(
 	emit(StreamEvent{Type: "status", Text: "正在启动 Antigravity Agent..."})
 
 	var fullText strings.Builder
-	remoteID := req.RemoteSessionID
+	remoteID := convID
+	var streamErrMsg string
 
-	err := runStreamLines(ctx, info.BinaryPath, args, req.Workdir, func(line string) {
+	err := runStreamLines(ctx, bin, args, req.Workdir, func(line string) {
 		var evt map[string]any
 		if json.Unmarshal([]byte(line), &evt) != nil {
 			if strings.HasPrefix(line, "warning:") {
@@ -86,7 +121,6 @@ func (p *AntigravityProvider) RunTurn(
 			emit(StreamEvent{Type: "session", RemoteSessionID: cid})
 		}
 
-		// Handle modern agy CLI stream-json format: init / step_update / result
 		if su, ok := evt["step_update"].(map[string]any); ok {
 			if cid := firstNonEmpty(su, "conversation_id", "conversationId"); cid != "" && remoteID == "" {
 				remoteID = cid
@@ -117,7 +151,7 @@ func (p *AntigravityProvider) RunTurn(
 				if errMsg == "" {
 					errMsg = "Antigravity 执行失败"
 				}
-				emit(StreamEvent{Type: "error", Text: errMsg})
+				streamErrMsg = errMsg
 				return
 			}
 			if fullText.Len() == 0 {
@@ -138,6 +172,9 @@ func (p *AntigravityProvider) RunTurn(
 		}
 	})
 
+	if err == nil && streamErrMsg != "" {
+		err = fmt.Errorf("%s", streamErrMsg)
+	}
 	if err != nil {
 		return TurnResult{AssistantText: fullText.String(), RemoteSessionID: remoteID}, err
 	}
