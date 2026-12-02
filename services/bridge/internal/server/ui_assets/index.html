@@ -24,6 +24,12 @@
     </aside>
 
     <main class="main">
+      <div class="topbar">
+        <button class="btn" id="btnOpenUpdate" onclick="openUpdateModal()">
+          <span class="upd-dot" id="updDot"></span>
+          <span>检查更新</span>
+        </button>
+      </div>
       <section class="panel active" id="panel-agents">
         <div class="sec-hd">
           <h2>智能体</h2>
@@ -77,20 +83,6 @@
               </div>
               <div id="adbList" class="rows"></div>
             </div>
-
-            <div class="box">
-              <div class="box-hd">
-                <span>Bridge 更新</span>
-                <span class="muted mono" id="updMeta"></span>
-              </div>
-              <div class="add-row" style="margin-top:0;margin-bottom:12px">
-                <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="镜像前缀（留空直连）" />
-                <button class="btn" onclick="checkUpdate()">检查</button>
-              </div>
-              <div class="actions">
-                <button class="btn primary" id="btnUpdBridge" onclick="updateBridge()">更新本机 Bridge</button>
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -139,6 +131,37 @@
         </div>
       </section>
     </main>
+  </div>
+  <div class="modal-mask" id="updateModal" onclick="if(event.target===this)closeUpdateModal()">
+    <div class="modal">
+      <div class="modal-hd">
+        <span>检查更新</span>
+        <span class="muted mono" id="updMeta"></span>
+        <button class="task-close" onclick="closeUpdateModal()" aria-label="关闭">×</button>
+      </div>
+      <div class="add-row" style="margin-top:0;margin-bottom:14px">
+        <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="GitHub 镜像前缀（留空直连）" />
+        <button class="btn" onclick="checkUpdate(true)">重新检查</button>
+      </div>
+
+      <div class="upd-sec-label">当前 Desk 版本</div>
+      <div class="box" style="margin-bottom:14px">
+        <div class="row">
+          <div>
+            <div class="row-title">MeshDesk Bridge（本机）</div>
+            <div class="muted mono" id="updDeskVer">检查中...</div>
+          </div>
+          <button class="btn primary sm" id="btnUpdBridge" onclick="closeUpdateModal();updateBridge()">更新 Desk</button>
+        </div>
+      </div>
+
+      <div class="upd-sec-label">线上云端更新</div>
+      <div class="box">
+        <div id="updRelayList" class="rows">
+          <div class="empty">加载中...</div>
+        </div>
+      </div>
+    </div>
   </div>
   <div class="task-card" id="taskCard" role="status" aria-live="polite">
     <div class="task-hd">

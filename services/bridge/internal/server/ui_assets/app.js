@@ -209,7 +209,6 @@ function renderRelays() {
               ? '<button class="btn sm" onclick="activateRelay(\'\')">断开</button>'
               : `<button class="btn primary sm" onclick="activateRelay('${esc(it.id)}')">启用</button>`}
             <button class="btn sm" onclick="probeRelay('${esc(it.id)}', true)">测速</button>
-            <button class="btn sm" onclick="updateRelay('${esc(it.id)}')">升级</button>
             <button class="btn sm" onclick="openRelayForm('${esc(it.id)}')">编辑</button>
             <button class="btn danger sm" onclick="deleteRelay('${esc(it.id)}')">删除</button>
           </div>
@@ -353,18 +352,69 @@ async function revokeDev(id) {
   toast('已吊销设备');
 }
 
-async function checkUpdate() {
+let latestTag = '';
+
+function openUpdateModal() {
+  document.getElementById('updateModal').classList.add('show');
+  checkUpdate(false);
+}
+
+function closeUpdateModal() {
+  document.getElementById('updateModal').classList.remove('show');
+}
+
+function renderUpdateRelays() {
+  const el = document.getElementById('updRelayList');
+  if (!el) return;
+  if (!relayItems.length) {
+    el.innerHTML = '<div class="empty">暂未配置云端中继（可在「云端中继」菜单添加）</div>';
+    return;
+  }
+  el.innerHTML = relayItems.map(it => {
+    const cur = it.id === activeRelayId;
+    const pr = relayProbes[it.id];
+    const ver = pr && pr.version ? `v${pr.version}` : (pr ? (pr.ok ? '旧版' : '离线') : '探测中...');
+    const target = latestTag ? ` → 最新 ${latestTag}` : '';
+    return `
+      <div class="row">
+        <div style="min-width:0">
+          <div class="row-title">${esc(it.name)} ${cur ? '<span class="tag-cur">当前</span>' : ''}</div>
+          <div class="muted mono">${esc(ver)}${esc(target)}</div>
+        </div>
+        <button class="btn primary sm" onclick="closeUpdateModal();updateRelay('${esc(it.id)}')">更新云端</button>
+      </div>`;
+  }).join('');
+}
+
+async function checkUpdate(notify = false) {
   const el = document.getElementById('updMeta');
-  el.textContent = '检查中...';
+  const deskEl = document.getElementById('updDeskVer');
+  if (el) el.textContent = '检查中...';
   try {
-    const r = await (await fetch('/local/update/check')).json();
+    const [r] = await Promise.all([
+      (await fetch('/local/update/check')).json(),
+      loadRelays(false),
+    ]);
     if (r.error) throw new Error(r.error);
-    const rv = r.relayEnabled ? ` · Relay ${r.relayVersion || '旧版'}` : '';
-    el.textContent = `${r.latest}${rv}`;
-    toast(r.hasUpdate ? `有新版本 ${r.latest}` : `已是最新 (${r.latest})`);
+    latestTag = r.latest || '';
+    if (el) el.textContent = `最新 ${latestTag}`;
+    if (deskEl) {
+      deskEl.textContent = `当前 v${r.current} · 最新 ${latestTag}${r.hasUpdate ? '（可更新）' : '（已是最新）'}`;
+    }
+    const dot = document.getElementById('updDot');
+    if (dot) dot.classList.toggle('show', Boolean(r.hasUpdate));
+    renderUpdateRelays();
+    await Promise.all(relayItems.map(async it => {
+      const pr = await (await fetch('/local/relays/probe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id }),
+      })).json();
+      relayProbes[it.id] = pr;
+      renderUpdateRelays();
+    }));
+    if (notify) toast(r.hasUpdate ? `发现新版本 ${latestTag}` : `已是最新 (${latestTag})`);
   } catch (e) {
-    el.textContent = '';
-    toast(e.message || '检查失败');
+    if (el) el.textContent = '检查失败';
+    if (notify) toast(e.message || '检查失败');
   }
 }
 
@@ -467,3 +517,7 @@ setInterval(() => {
 
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadState();
+fetch('/local/update/check').then(r => r.json()).then(r => {
+  const dot = document.getElementById('updDot');
+  if (dot && r && r.hasUpdate) dot.classList.add('show');
+}).catch(() => {});

@@ -180,3 +180,22 @@ input:focus { border-color: var(--accent); }
 .task-bar > i { display: block; height: 100%; background: var(--accent); transition: width .35s ease; }
 .task-card.ok .task-bar > i { background: var(--ok); }
 .task-card.err .task-bar > i { background: var(--danger); }
+
+.topbar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+#btnOpenUpdate { display: inline-flex; align-items: center; gap: 7px; }
+.upd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: none; }
+.upd-dot.show { display: inline-block; }
+
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+  display: none; align-items: center; justify-content: center; padding: 16px; z-index: 40;
+}
+.modal-mask.show { display: flex; }
+.modal {
+  width: 500px; max-width: 100%; background: var(--bg);
+  border: 1px solid var(--line-hi); border-radius: 10px; padding: 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+.modal-hd { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+.modal-hd > span:first-child { flex: 1; }
+.upd-sec-label { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-bottom: 8px; }
