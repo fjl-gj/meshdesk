@@ -5,6 +5,7 @@ import '../models/remote_device.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
 import '../services/dock_alert_center.dart';
+import '../services/official_connector.dart';
 import '../services/relay_repository.dart';
 import '../services/session_watch_service.dart';
 import '../widgets/add_device_sheet.dart';
@@ -32,6 +33,7 @@ class MainShellScreen extends StatefulWidget {
 class _MainShellScreenState extends State<MainShellScreen> {
   int _tab = 0;
   final Set<int> _mountedTabs = {0};
+  final ValueNotifier<int> _hostSection = ValueNotifier<int>(0);
   Timer? _updateProbeTimer;
 
   void _selectTab(int i) {
@@ -53,6 +55,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void dispose() {
     _updateProbeTimer?.cancel();
+    _hostSection.dispose();
     widget.deviceRepo.removeListener(_onDevicesChanged);
     super.dispose();
   }
@@ -103,7 +106,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       builder: (_) => AddDeviceSheet(initialRaw: code),
     );
     if (res == null || !mounted) return;
-    await widget.deviceRepo.addOrUpdateFromParsed(
+    final device = await widget.deviceRepo.addOrUpdateFromParsed(
       res.parsed,
       customName: res.name,
       note: res.note,
@@ -111,7 +114,13 @@ class _MainShellScreenState extends State<MainShellScreen> {
       sharedKey: res.sharedKey,
     );
     await widget.relayRepo.syncFromDevices(widget.deviceRepo.devices);
-    if (mounted) setState(() => _tab = 0);
+    if (!mounted) return;
+    _hostSection.value =
+        device.mode == ConnectionMode.officialTunnel ? 1 : 0;
+    setState(() => _tab = 0);
+    if (device.mode == ConnectionMode.officialTunnel) {
+      await OfficialConnector.open(context, device.endpoint);
+    }
   }
 
   @override
@@ -132,7 +141,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
               IndexedStack(
                 index: _tab,
                 children: [
-                  HomeScreen(repo: widget.deviceRepo, embedded: true),
+                  HomeScreen(
+                    repo: widget.deviceRepo,
+                    embedded: true,
+                    sectionNotifier: _hostSection,
+                  ),
                   _mountedTabs.contains(1)
                       ? SessionsHubScreen(
                           repo: widget.deviceRepo,

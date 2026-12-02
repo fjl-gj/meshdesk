@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../services/device_repository.dart';
-import '../services/link_parser.dart';
-import '../services/official_connector.dart';
 import '../widgets/update_check_card.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -59,44 +57,6 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const UpdateCheckCard(),
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => OfficialConnector.open(
-                context,
-                LinkParser.officialDashboardUrl,
-              ),
-              child: ShadCard(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                radius: BorderRadius.circular(16),
-                child: Row(
-                  children: [
-                    Icon(LucideIcons.globe, size: 18, color: p.textPrimary),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Antigravity 官方总控台',
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '查看账号下已开启远程控制的电脑实例',
-                            style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(LucideIcons.externalLink, size: 16, color: p.textSecondary),
-                  ],
-                ),
-              ),
-            ),
             const SizedBox(height: 16),
             Center(
               child: Text(

@@ -1,147 +1,89 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
-import '../models/remote_device.dart';
 import 'gradient_button.dart';
 
-class ConsoleHeroBanner extends StatelessWidget {
-  const ConsoleHeroBanner({
+class HostSectionTabs extends StatelessWidget {
+  const HostSectionTabs({
     super.key,
-    required this.totalCount,
+    required this.index,
+    required this.bridgeCount,
     required this.officialCount,
-    required this.directCount,
-    required this.onOpenDashboard,
-  });
-
-  final int totalCount;
-  final int officialCount;
-  final int directCount;
-  final VoidCallback onOpenDashboard;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            p.brandStart.withValues(alpha: 0.16),
-            p.brandEnd.withValues(alpha: 0.05),
-            p.surface,
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: p.brandStart.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '已绑定 $totalCount 台主机',
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '官方隧道 $officialCount · E2EE Bridge $directCount',
-                  style: TextStyle(color: p.textSecondary, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onOpenDashboard,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: p.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.public_rounded, size: 15, color: p.brandStart),
-                  const SizedBox(width: 6),
-                  Text(
-                    '总控台',
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class ModeFilterBar extends StatelessWidget {
-  const ModeFilterBar({
-    super.key,
-    required this.selected,
     required this.onChanged,
   });
 
-  final ConnectionMode? selected;
-  final ValueChanged<ConnectionMode?> onChanged;
+  final int index;
+  final int bridgeCount;
+  final int officialCount;
+  final ValueChanged<int> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: p.border),
       ),
       child: Row(
         children: [
-          _tab(context, '全部', null),
-          _tab(context, '官方隧道', ConnectionMode.officialTunnel),
-          _tab(context, 'E2EE Bridge', ConnectionMode.directBridge),
+          _tab(context, '自建主机', bridgeCount, 0),
+          _tab(context, '官方远控', officialCount, 1),
         ],
       ),
     );
   }
 
-  Widget _tab(BuildContext context, String label, ConnectionMode? mode) {
+  Widget _tab(BuildContext context, String label, int count, int tabIndex) {
     final p = context.palette;
-    final active = selected == mode;
+    final active = index == tabIndex;
     return Expanded(
       child: GestureDetector(
-        onTap: () => onChanged(mode),
+        onTap: () => onChanged(tabIndex),
+        behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 9),
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? p.surfaceElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
             border: active ? Border.all(color: p.border) : null,
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: active ? p.textPrimary : p.textSecondary,
-              fontSize: 13,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: active ? p.textPrimary : p.textSecondary,
+                  fontSize: 13,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? p.textPrimary.withValues(alpha: 0.12)
+                        : p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      color: active ? p.textPrimary : p.textSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: AppTheme.monoFamily,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

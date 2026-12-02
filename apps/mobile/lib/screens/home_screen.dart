@@ -5,41 +5,66 @@ import '../models/remote_device.dart';
 import '../services/device_repository.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
-import '../services/link_parser.dart';
 import '../services/official_connector.dart';
 import '../widgets/add_device_sheet.dart';
 import '../widgets/device_card.dart';
 import '../widgets/edit_device_dialog.dart';
 import '../widgets/empty_device_view.dart';
 import '../widgets/home_header_widgets.dart';
+import '../widgets/official_remote_panel.dart';
 import 'direct_workspace_screen.dart';
 import 'scanner_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.repo, this.embedded = false});
+  const HomeScreen({
+    super.key,
+    required this.repo,
+    this.embedded = false,
+    this.sectionNotifier,
+  });
   final DeviceRepository repo;
   final bool embedded;
+  final ValueNotifier<int>? sectionNotifier;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  ConnectionMode? _filter;
+  int _sectionIndex = 0;
   final Map<String, BridgeHealthResult> _healthMap = {};
 
   @override
   void initState() {
     super.initState();
+    _sectionIndex = widget.sectionNotifier?.value ?? 0;
+    widget.sectionNotifier?.addListener(_onExternalSectionChanged);
     widget.repo.addListener(_probeAllDevices);
     _probeAllDevices();
   }
 
   @override
   void dispose() {
+    widget.sectionNotifier?.removeListener(_onExternalSectionChanged);
     widget.repo.removeListener(_probeAllDevices);
     super.dispose();
+  }
+
+  void _onExternalSectionChanged() {
+    final next = widget.sectionNotifier?.value ?? 0;
+    if (mounted && next != _sectionIndex) {
+      setState(() => _sectionIndex = next);
+    }
+  }
+
+  void _setSection(int next) {
+    if (widget.sectionNotifier != null) {
+      widget.sectionNotifier!.value = next;
+    }
+    if (_sectionIndex != next) {
+      setState(() => _sectionIndex = next);
+    }
   }
 
   Future<void> _probeAllDevices() async {
@@ -105,6 +130,9 @@ class _HomeScreenState extends State<HomeScreen> {
       clientDeviceId: res.clientDeviceId,
       sharedKey: res.sharedKey,
     );
+    if (mounted) {
+      _setSection(device.mode == ConnectionMode.officialTunnel ? 1 : 0);
+    }
     if (autoConnect && mounted) await _connect(device);
   }
 
@@ -167,65 +195,86 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           body: !widget.repo.isLoaded
               ? const Center(child: CircularProgressIndicator())
-              : all.isEmpty
-                  ? EmptyDeviceView(
-                      onScan: _openScanner,
-                      onManualAdd: () => _openAddSheet(),
-                      onOpenDashboard: () =>
-                          _openOfficial(LinkParser.officialDashboardUrl),
-                    )
-                  : _buildDeviceBody(all),
+              : _buildDeviceBody(all),
         );
       },
     );
   }
 
+  Future<void> _editDevice(RemoteDevice device) async {
+    final res = await showEditDeviceDialog(context, device);
+    if (res != null) {
+      await widget.repo.rename(device.id, res.name, note: res.note);
+    }
+  }
+
+  Future<void> _copyLink(RemoteDevice device) async {
+    await Clipboard.setData(ClipboardData(text: device.endpoint));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已复制连接地址')),
+    );
+  }
+
   Widget _buildDeviceBody(List<RemoteDevice> all) {
-    final hasOfficial = all.any((d) => d.mode == ConnectionMode.officialTunnel);
-    final hasDirect = all.any((d) => d.mode == ConnectionMode.directBridge);
-    final showFilter = hasOfficial && hasDirect;
-    final filtered = (!showFilter || _filter == null)
-        ? all
-        : all.where((d) => d.mode == _filter).toList();
+    final direct =
+        all.where((d) => d.mode == ConnectionMode.directBridge).toList();
+    final official =
+        all.where((d) => d.mode == ConnectionMode.officialTunnel).toList();
 
     return Stack(
       children: [
-        RefreshIndicator(
-          onRefresh: _probeAllDevices,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
-            children: [
-              if (showFilter) ...[
-                ModeFilterBar(
-                  selected: _filter,
-                  onChanged: (m) => setState(() => _filter = m),
-                ),
-                const SizedBox(height: 12),
-              ],
-              for (final device in filtered)
-                DeviceCard(
-                  device: device,
-                  online: _healthMap[device.id]?.reachable,
-                  latencyMs: _healthMap[device.id]?.latencyMs,
-                  onConnect: () => _connect(device),
-                  onTogglePin: () => widget.repo.togglePin(device.id),
-                  onEdit: () async {
-                    final res = await showEditDeviceDialog(context, device);
-                    if (res != null) {
-                      await widget.repo.rename(device.id, res.name, note: res.note);
-                    }
-                  },
-                  onCopyLink: () async {
-                    await Clipboard.setData(ClipboardData(text: device.endpoint));
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已复制连接地址')),
-                    );
-                  },
-                  onDelete: () => widget.repo.remove(device.id),
-                ),
-            ],
-          ),
+        Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: HostSectionTabs(
+                index: _sectionIndex,
+                bridgeCount: direct.length,
+                officialCount: official.length,
+                onChanged: _setSection,
+              ),
+            ),
+            Expanded(
+              child: _sectionIndex == 0
+                  ? (direct.isEmpty
+                      ? EmptyDeviceView(
+                          onScan: _openScanner,
+                          onManualAdd: () => _openAddSheet(),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _probeAllDevices,
+                          child: ListView(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
+                            children: [
+                              for (final device in direct)
+                                DeviceCard(
+                                  device: device,
+                                  online: _healthMap[device.id]?.reachable,
+                                  latencyMs: _healthMap[device.id]?.latencyMs,
+                                  onConnect: () => _connect(device),
+                                  onTogglePin: () =>
+                                      widget.repo.togglePin(device.id),
+                                  onEdit: () => _editDevice(device),
+                                  onCopyLink: () => _copyLink(device),
+                                  onDelete: () => widget.repo.remove(device.id),
+                                ),
+                            ],
+                          ),
+                        ))
+                  : OfficialRemotePanel(
+                      devices: official,
+                      onOpenUrl: _openOfficial,
+                      onScan: _openScanner,
+                      onManualAdd: () => _openAddSheet(),
+                      onConnectDevice: _connect,
+                      onTogglePin: (d) => widget.repo.togglePin(d.id),
+                      onEdit: _editDevice,
+                      onCopyLink: _copyLink,
+                      onDelete: (d) => widget.repo.remove(d.id),
+                    ),
+            ),
+          ],
         ),
         if (!widget.embedded)
           Positioned(

@@ -29,14 +29,22 @@ class DeviceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isOfficial = device.mode == ConnectionMode.officialTunnel;
-    final dotColor = online == null
-        ? p.textSecondary
-        : (online! ? p.onlineGreen : p.danger);
+    final provider = device.officialProvider;
+    final dotColor = isOfficial
+        ? p.brandStart
+        : (online == null
+            ? p.textSecondary
+            : (online! ? p.onlineGreen : p.danger));
     final statusLabel = isOfficial
-        ? '官方隧道'
+        ? provider.label
         : (online == null
             ? '检测中'
             : (online! ? '在线 · ${latencyMs ?? 0}ms' : '离线'));
+    final leadingIcon = !isOfficial
+        ? LucideIcons.monitor
+        : (provider == OfficialProvider.codex
+            ? LucideIcons.qrCode
+            : LucideIcons.globe);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -59,7 +67,7 @@ class DeviceCard extends StatelessWidget {
                       border: Border.all(color: p.border),
                     ),
                     child: Icon(
-                      isOfficial ? LucideIcons.globe : LucideIcons.monitor,
+                      leadingIcon,
                       color: p.textPrimary,
                       size: 18,
                     ),
@@ -166,12 +174,20 @@ class DeviceCard extends StatelessWidget {
                   ShadButton(
                     size: ShadButtonSize.sm,
                     onPressed: onConnect,
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('进入', style: TextStyle(fontSize: 12.5)),
-                        SizedBox(width: 4),
-                        Icon(LucideIcons.arrowRight, size: 14),
+                        Text(
+                          isOfficial ? '打开' : '进入',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          isOfficial
+                              ? LucideIcons.externalLink
+                              : LucideIcons.arrowRight,
+                          size: 14,
+                        ),
                       ],
                     ),
                   ),
@@ -185,8 +201,17 @@ class DeviceCard extends StatelessWidget {
   }
 
   String _shortEndpoint() {
-    if (device.instanceId != null && device.instanceId!.isNotEmpty) {
-      return 'antigravity.google.com/r/${device.instanceId}';
+    if (device.mode == ConnectionMode.officialTunnel) {
+      if (device.officialProvider == OfficialProvider.antigravity &&
+          device.instanceId != null &&
+          device.instanceId!.isNotEmpty) {
+        return 'antigravity.google.com/r/${device.instanceId}';
+      }
+      final uri = Uri.tryParse(device.endpoint);
+      if (uri != null && uri.host.isNotEmpty) {
+        final path = uri.path.isEmpty ? '' : uri.path;
+        return '${uri.host}$path';
+      }
     }
     return device.endpoint.replaceFirst(RegExp(r'^https?://'), '');
   }

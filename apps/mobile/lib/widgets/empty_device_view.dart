@@ -7,12 +7,10 @@ class EmptyDeviceView extends StatelessWidget {
     super.key,
     required this.onScan,
     required this.onManualAdd,
-    required this.onOpenDashboard,
   });
 
   final VoidCallback onScan;
   final VoidCallback onManualAdd;
-  final VoidCallback onOpenDashboard;
 
   @override
   Widget build(BuildContext context) {
@@ -121,45 +119,6 @@ class EmptyDeviceView extends StatelessWidget {
               const SizedBox(height: 12),
               _StepRow(index: '3', text: '随时在手机统一调度 Antigravity / Codex / Claude 等智能体', p: p),
             ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onOpenDashboard,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: p.border),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.public_rounded, color: p.brandStart, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '直接进入官方总控台',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        '无需扫码，按 Google 账号列出所有在线电脑',
-                        style: TextStyle(color: p.textSecondary, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-              ],
-            ),
           ),
         ),
       ],

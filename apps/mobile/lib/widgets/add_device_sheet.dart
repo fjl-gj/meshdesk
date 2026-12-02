@@ -163,8 +163,9 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
             controller: _linkCtrl,
             onChanged: _onLinkChanged,
             decoration: InputDecoration(
-              labelText: 'E2EE 配对链接 / 官方链接',
-              hintText: 'meshdesk-pair://... 或 https://antigravity.google.com/r/...',
+              labelText: 'E2EE 配对链接 / 官方远控链接',
+              hintText:
+                  'meshdesk-pair://... 或 Codex / Antigravity 官方链接',
               errorText: _error,
             ),
           ),
@@ -189,7 +190,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
                     child: Text(
                       isE2ee
                           ? 'E2EE 一次性安全配对（X25519 + AES-256-GCM）'
-                          : '已识别为「${_parsed!.mode.label}」模式',
+                          : '已识别为「${_parsed!.officialProvider?.label ?? _parsed!.mode.label}」',
                       style: TextStyle(
                         color: accent,
                         fontSize: 12,

@@ -24,6 +24,26 @@ void main() {
       expect(parsed, isNotNull);
       expect(parsed!.mode, ConnectionMode.officialTunnel);
       expect(parsed.instanceId, '293c6df4-v2');
+      expect(parsed.officialProvider, OfficialProvider.antigravity);
+    });
+
+    test('parses Codex official remote QR pairing URL', () {
+      final parsed = LinkParser.parse(
+        'https://chatgpt.com/codex/pair?pairing_code=cdx_987654321&environmentId=env_win01',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.officialTunnel);
+      expect(parsed.officialProvider, OfficialProvider.codex);
+      expect(parsed.instanceId, 'env_win01');
+      expect(parsed.suggestedName, 'Codex-env_win0');
+    });
+
+    test('parses Claude official remote URL', () {
+      final parsed = LinkParser.parse('https://claude.ai/code/session_abc12345');
+      expect(parsed, isNotNull);
+      expect(parsed!.mode, ConnectionMode.officialTunnel);
+      expect(parsed.officialProvider, OfficialProvider.claude);
+      expect(parsed.instanceId, 'session_abc12345');
     });
 
     test('parses meshdesk-direct URI with tls and token', () {
@@ -70,7 +90,15 @@ void main() {
 
     expect(find.text('MeshDesk'), findsOneWidget);
     expect(find.text('主机'), findsOneWidget);
+    expect(find.text('自建主机'), findsOneWidget);
+    expect(find.text('官方远控'), findsOneWidget);
     expect(find.text('云端'), findsOneWidget);
     expect(find.text('扫码'), findsOneWidget);
+
+    await tester.tap(find.text('官方远控'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Codex 官方 Remote'), findsOneWidget);
+    expect(find.text('Antigravity 官方账号远控'), findsOneWidget);
   });
 }

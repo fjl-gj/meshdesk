@@ -3,6 +3,22 @@ enum ConnectionMode {
   directBridge,
 }
 
+enum OfficialProvider {
+  antigravity,
+  codex,
+  claude,
+  other,
+}
+
+extension OfficialProviderMeta on OfficialProvider {
+  String get label => switch (this) {
+        OfficialProvider.antigravity => 'Antigravity 官方',
+        OfficialProvider.codex => 'Codex 官方',
+        OfficialProvider.claude => 'Claude 官方',
+        OfficialProvider.other => '官方远控',
+      };
+}
+
 extension ConnectionModeMeta on ConnectionMode {
   String get id => switch (this) {
         ConnectionMode.officialTunnel => 'official_tunnel',
@@ -10,7 +26,7 @@ extension ConnectionModeMeta on ConnectionMode {
       };
 
   String get label => switch (this) {
-        ConnectionMode.officialTunnel => '官方隧道',
+        ConnectionMode.officialTunnel => '官方远控',
         ConnectionMode.directBridge => 'E2EE Bridge',
       };
 
@@ -57,6 +73,21 @@ class RemoteDevice {
       clientDeviceId!.isNotEmpty &&
       sharedKey != null &&
       sharedKey!.isNotEmpty;
+
+  OfficialProvider get officialProvider {
+    final lower = endpoint.toLowerCase();
+    if (lower.contains('antigravity.google')) {
+      return OfficialProvider.antigravity;
+    }
+    if (lower.contains('chatgpt.com/codex') ||
+        lower.contains('chat.openai.com/codex')) {
+      return OfficialProvider.codex;
+    }
+    if (lower.contains('claude.ai/code')) {
+      return OfficialProvider.claude;
+    }
+    return OfficialProvider.other;
+  }
 
   RemoteDevice copyWith({
     String? name,

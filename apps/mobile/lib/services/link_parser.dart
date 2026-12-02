@@ -10,6 +10,7 @@ class ParsedLink {
     this.bridgePub,
     this.instanceId,
     this.conversationId,
+    this.officialProvider,
   });
 
   final ConnectionMode mode;
@@ -20,6 +21,7 @@ class ParsedLink {
   final String? bridgePub;
   final String? instanceId;
   final String? conversationId;
+  final OfficialProvider? officialProvider;
 
   bool get needsE2eePairing =>
       pairCode != null &&
@@ -30,10 +32,16 @@ class ParsedLink {
 
 class LinkParser {
   static const officialDashboardUrl = 'https://antigravity.google.com';
+  static const codexRemoteUrl = 'https://chatgpt.com/codex';
 
   static const _officialHosts = {
     'antigravity.google.com',
     'antigravity.google',
+  };
+
+  static const _codexHosts = {
+    'chatgpt.com',
+    'chat.openai.com',
   };
 
   static ParsedLink? parse(String rawInput) {
@@ -67,6 +75,16 @@ class LinkParser {
 
       if (_officialHosts.contains(host)) {
         return _parseOfficialUri(uri);
+      }
+
+      if (_codexHosts.contains(host) &&
+          (uri.path == '/codex' || uri.path.startsWith('/codex/'))) {
+        return _parseCodexRemoteUri(uri);
+      }
+
+      if (host == 'claude.ai' &&
+          (uri.path == '/code' || uri.path.startsWith('/code/'))) {
+        return _parseClaudeRemoteUri(uri);
       }
 
       if (uri.host.isNotEmpty) {
@@ -108,6 +126,51 @@ class LinkParser {
       suggestedName: name,
       instanceId: instanceId,
       conversationId: conversationId,
+      officialProvider: OfficialProvider.antigravity,
+    );
+  }
+
+  static ParsedLink _parseCodexRemoteUri(Uri uri) {
+    final envId = uri.queryParameters['environmentId']?.trim();
+    final pairCode = uri.queryParameters['pairing_code']?.trim() ??
+        uri.queryParameters['code']?.trim();
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    String? instanceId = (envId != null && envId.isNotEmpty)
+        ? envId
+        : (pairCode != null && pairCode.isNotEmpty)
+            ? pairCode
+            : (segments.length >= 2 && segments[1] != 'pair'
+                ? segments[1]
+                : null);
+
+    final shortId = instanceId != null && instanceId.length > 8
+        ? instanceId.substring(0, 8)
+        : instanceId;
+    final name = shortId != null ? 'Codex-$shortId' : 'Codex Remote';
+
+    return ParsedLink(
+      mode: ConnectionMode.officialTunnel,
+      endpoint: uri.toString(),
+      suggestedName: name,
+      instanceId: instanceId,
+      officialProvider: OfficialProvider.codex,
+    );
+  }
+
+  static ParsedLink _parseClaudeRemoteUri(Uri uri) {
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final instanceId = segments.length >= 2 ? segments[1] : null;
+    final shortId = instanceId != null && instanceId.length > 8
+        ? instanceId.substring(0, 8)
+        : instanceId;
+    final name = shortId != null ? 'Claude-$shortId' : 'Claude Remote';
+
+    return ParsedLink(
+      mode: ConnectionMode.officialTunnel,
+      endpoint: uri.toString(),
+      suggestedName: name,
+      instanceId: instanceId,
+      officialProvider: OfficialProvider.claude,
     );
   }
 
