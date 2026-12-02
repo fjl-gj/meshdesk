@@ -4,30 +4,22 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.9.2" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.9.3" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="brand">
+  <div class="shell">
+    <header class="app-header">
+      <div class="hd-left">
+        <button class="ghost-btn" id="btnToggleSide" onclick="toggleSidebar()" title="展开/收起侧边栏" aria-label="展开或收起侧边栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
         <span class="brand-name">MeshDesk</span>
         <span class="brand-ver mono" id="metaVer"></span>
       </div>
-
-      <nav class="nav" aria-label="主导航">
-        <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
-        <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">设备连接</button>
-        <button class="nav-item" id="nav-relay" onclick="switchTab('relay')">云端中继</button>
-      </nav>
-
-      <div class="side-meta mono" id="metaHost"></div>
-    </aside>
-
-    <main class="main">
-      <div class="topbar">
+      <div class="hd-right">
         <div class="notif-wrap">
-          <button class="btn icon-btn" id="btnNotif" onclick="toggleNotifPanel(event)" title="通知记录" aria-label="通知记录">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <button class="ghost-btn" id="btnNotif" onclick="toggleNotifPanel(event)" title="通知信息" aria-label="通知信息">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="notif-dot" id="notifDot"></span>
           </button>
           <div class="notif-pop" id="notifPop" role="region" aria-label="通知列表">
@@ -40,14 +32,27 @@
             </div>
           </div>
         </div>
-        <button class="btn" id="btnOpenUpdate" onclick="openUpdateModal()">
+        <button class="ghost-btn" id="btnOpenUpdate" onclick="openUpdateModal()" title="检查更新" aria-label="检查更新">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span class="upd-dot" id="updDot"></span>
-          <span>检查更新</span>
         </button>
-        <button class="btn icon-btn" id="btnOpenSettings" onclick="openSettingsModal()" title="设置" aria-label="设置">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <button class="ghost-btn" id="btnOpenSettings" onclick="openSettingsModal()" title="设置" aria-label="设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
+    </header>
+    <div class="layout" id="appLayout">
+      <aside class="sidebar">
+        <nav class="nav" aria-label="主导航">
+          <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
+          <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">设备连接</button>
+          <button class="nav-item" id="nav-relay" onclick="switchTab('relay')">云端中继</button>
+        </nav>
+
+        <div class="side-meta mono" id="metaHost"></div>
+      </aside>
+
+      <main class="main">
       <section class="panel active" id="panel-agents">
         <div class="sec-hd">
           <h2>智能体</h2>
@@ -149,6 +154,7 @@
         </div>
       </section>
     </main>
+    </div>
   </div>
   <div class="modal-mask" id="updateModal" onclick="if(event.target===this)closeUpdateModal()">
     <div class="modal">
@@ -235,6 +241,6 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.9.2"></script>
+  <script src="/local/ui/app.js?v=0.9.3"></script>
 </body>
 </html>

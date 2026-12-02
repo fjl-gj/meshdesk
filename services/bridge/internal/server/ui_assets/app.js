@@ -676,8 +676,19 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function toggleSidebar() {
+  const el = document.getElementById('appLayout');
+  if (!el) return;
+  const collapsed = el.classList.toggle('collapsed');
+  localStorage.setItem('meshdesk_side_collapsed', collapsed ? '1' : '0');
+}
+
 const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
 if (savedProxy !== null) syncProxyInput(savedProxy);
+if (localStorage.getItem('meshdesk_side_collapsed') === '1') {
+  const el = document.getElementById('appLayout');
+  if (el) el.classList.add('collapsed');
+}
 setTheme(uiPrefs.theme);
 renderNotifs();
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
