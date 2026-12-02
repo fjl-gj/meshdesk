@@ -75,9 +75,18 @@ func (a *DesktopApp) HideToTray() {
 func (a *DesktopApp) QuitApp() {
 	a.quitting.Store(true)
 	stopSystemTray()
+	releaseSingleInstance()
 	if a.ctx != nil {
 		wailsRuntime.Quit(a.ctx)
 	}
+}
+
+func (a *DesktopApp) OpenExternalURL(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if a.ctx == nil || (!strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://")) {
+		return
+	}
+	wailsRuntime.BrowserOpenURL(a.ctx, u)
 }
 
 func runBridgeHost(addr string, srv *server.Server, headless bool) {
@@ -87,14 +96,20 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 	}
 	srv.SetUpdatePrefix("MeshDesk")
 	app := &DesktopApp{}
+	httpSrv := &http.Server{Addr: addr, Handler: srv}
 	srv.SetShowWindowHandler(func() {
 		if app.ctx != nil {
 			wailsRuntime.WindowShow(app.ctx)
 			wailsRuntime.WindowUnminimise(app.ctx)
 		}
 	})
+	srv.SetBeforeRestartHandler(func() {
+		stopSystemTray()
+		releaseSingleInstance()
+		_ = httpSrv.Close()
+	})
 	go func() {
-		if err := http.ListenAndServe(addr, srv); err != nil {
+		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Printf("[bridge] http listen warning: %v", err)
 		}
 	}()

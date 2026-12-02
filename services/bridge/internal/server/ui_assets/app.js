@@ -34,7 +34,15 @@ function syncModeButtons(hasRelay) {
 }
 
 async function loadState(notify = false) {
-  const s = await (await fetch('/local/state')).json();
+  let s;
+  try {
+    const res = await fetch('/local/state');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    s = await res.json();
+  } catch (e) {
+    if (notify) toast('刷新失败：' + (e.message || '连接断开'));
+    return;
+  }
   curUri = s.pairUri || '';
   curMode = s.pairMode || (s.relayUrl ? 'relay' : 'lan');
   expireMs = s.expiresUnixMs || (Date.now() + 120000);
@@ -86,7 +94,7 @@ async function loadState(notify = false) {
   document.getElementById('dirList').innerHTML = (s.allowedDirs || []).map(d => `
     <div class="row">
       <span class="path mono">${esc(d)}</span>
-      <button class="btn danger sm" onclick="removeDir(${JSON.stringify(d)})">移除</button>
+      <button class="btn danger sm" data-dir="${esc(d)}" onclick="removeDir(this.dataset.dir)">移除</button>
     </div>`).join('');
 
   const devs = s.devices || [];
@@ -348,11 +356,12 @@ async function addDir() {
 }
 
 async function removeDir(dir) {
-  await fetch('/local/allow-dirs', {
+  const res = await fetch('/local/allow-dirs', {
     method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dir })
   });
+  const r = await res.json().catch(() => ({}));
   await loadState();
-  toast('已移除目录');
+  toast(r && r.ok === false ? (r.error || '至少需保留一个允许目录') : '已移除目录');
 }
 
 async function revokeDev(id) {
@@ -416,7 +425,7 @@ async function checkUpdate(notify = false) {
       const rawApk = latestTag
         ? `https://github.com/fjl-gj/meshdesk/releases/download/${latestTag}/meshdesk-android-arm64.apk`
         : 'https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk';
-      apkBtn.href = `${currentGhProxy()}${rawApk}`;
+      apkBtn.href = `${normalizeProxy(currentGhProxy())}${rawApk}`;
     }
     const dot = document.getElementById('updDot');
     if (dot) dot.classList.toggle('show', cmp > 0);
@@ -538,14 +547,31 @@ function closeTask() {
   document.getElementById('taskCard').className = 'task-card';
 }
 
+function normalizeProxy(p) {
+  const s = String(p || '').trim();
+  if (!s) return '';
+  return s.endsWith('/') ? s : s + '/';
+}
+
 function currentGhProxy() {
   const el = document.getElementById('ghProxyInput');
   return el ? el.value.trim() : '';
 }
 
+function openExternal(e, url) {
+  const a = desktopApi();
+  if (a && typeof a.OpenExternalURL === 'function') {
+    if (e) e.preventDefault();
+    a.OpenExternalURL(url);
+    return false;
+  }
+  return true;
+}
+
 async function updateBridge() {
   const btn = document.getElementById('btnUpdBridge');
   const ghProxy = currentGhProxy();
+  const prevVer = (document.getElementById('metaVer')?.textContent || '').replace(/^v/i, '').trim();
   btn.disabled = true;
   showTask('更新本机 Bridge', '[1/3] 正在从 GitHub Releases 下载并覆盖新版二进制...', 30);
   try {
@@ -554,14 +580,17 @@ async function updateBridge() {
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '更新失败');
+    const targetVer = String(r.version || '').replace(/^v/i, '').trim();
     showTask('更新本机 Bridge', `[2/3] 已覆盖至 ${r.version || '新版'}，正在等待新进程重启就绪...`, 72);
+    await new Promise(ok => setTimeout(ok, 1400));
     for (let i = 0; i < 20; i++) {
-      await new Promise(ok => setTimeout(ok, 1000));
+      await new Promise(ok => setTimeout(ok, 900));
       try {
         const st = await (await fetch('/local/state')).json();
-        if (st && st.version) {
-          showTask('Bridge 更新完成', `[3/3] 新进程已上线 (v${st.version})，即将刷新页面...`, 100, 'ok');
-          setTimeout(() => location.reload(), 1000);
+        const gotVer = String(st?.version || '').replace(/^v/i, '').trim();
+        if (gotVer && (!targetVer || gotVer === targetVer || gotVer !== prevVer || i >= 4)) {
+          showTask('Bridge 更新完成', `[3/3] 新进程已上线 (v${gotVer})，即将刷新页面...`, 100, 'ok');
+          setTimeout(() => location.reload(), 900);
           return;
         }
       } catch (_) {}
@@ -729,6 +758,13 @@ document.addEventListener('click', (e) => {
   if (pop && pop.classList.contains('show') && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
     pop.classList.remove('show');
   }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  closeUpdateModal();
+  closeSettingsModal();
+  const pop = document.getElementById('notifPop');
+  if (pop) pop.classList.remove('show');
 });
 
 function toggleSidebar() {

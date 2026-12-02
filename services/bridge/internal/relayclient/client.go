@@ -67,9 +67,12 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 		if ctx.Err() != nil {
 			return
 		}
-		err := m.connectAndServe(ctx, relayURL, secret, nodeID)
+		connectedOnce, err := m.connectAndServe(ctx, relayURL, secret, nodeID)
 		if ctx.Err() != nil {
 			return
+		}
+		if connectedOnce {
+			backoff = 2 * time.Second
 		}
 		m.mu.Lock()
 		m.connected = false
@@ -92,10 +95,10 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 	}
 }
 
-func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID string) error {
+func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID string) (bool, error) {
 	u, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("invalid relay url: %s", relayURL)
+		return false, fmt.Errorf("invalid relay url: %s", relayURL)
 	}
 	addr := u.Host
 	if !strings.Contains(addr, ":") {
@@ -109,12 +112,13 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	var conn net.Conn
 	if u.Scheme == "https" {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: u.Hostname()})
+		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: u.Hostname()}}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer conn.Close()
 
@@ -123,16 +127,16 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 		url.QueryEscape(nodeID), u.Host, secret,
 	)
 	if _, err := io.WriteString(conn, reqStr); err != nil {
-		return err
+		return false, err
 	}
 
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		return fmt.Errorf("relay rejected handshake: HTTP %d", resp.StatusCode)
+		return false, fmt.Errorf("relay rejected handshake: HTTP %d", resp.StatusCode)
 	}
 
 	cfg := yamux.DefaultConfig()
@@ -142,7 +146,7 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 
 	sess, err := yamux.Server(conn, cfg)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer sess.Close()
 
@@ -163,5 +167,5 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	m.mu.Unlock()
 	log.Printf("[relay] connected to %s as node '%s'", u.Host, nodeID)
 	srv := &http.Server{Handler: m.handler}
-	return srv.Serve(sess)
+	return true, srv.Serve(sess)
 }

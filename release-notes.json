@@ -2,35 +2,35 @@
   "zh": [
     {
       "tag": "桌面端",
-      "title": "单实例自动唤起、专属托盘图标与自更新修复",
-      "desc": "MeshDesk.exe 新增 Windows 单实例互斥锁（重复打开直接唤起托盘中的原窗口）、内置 32×32 蓝白专属托盘图标，并修复桌面端自更新资产匹配避免误覆写为 CLI 版。"
+      "title": "彻底消除命令行黑框闪烁与在线重启自杀修复",
+      "desc": "为所有后台子进程调用统一注入 CREATE_NO_WINDOW 静默标志；修复桌面端在线升级后因单实例互斥锁未释放导致新进程退出的问题，以及跨线程托盘销毁、允许目录移除失效与持久化丢失、外链默认浏览器打开与 Esc 关弹窗。"
     },
     {
-      "tag": "界面",
-      "title": "全端统一 shadcn_ui Zinc 极简视觉与 Lucide 图标",
-      "desc": "手机端主机、云端、我的、对话气泡及底部悬浮栏全面升级为高对比 Zinc 风格与 Lucide 线性图标，内联代码统一使用 JetBrains Mono。"
+      "tag": "性能",
+      "title": "移动端流式输出帧节流与后台工作区零惊群",
+      "desc": "聊天流式输出改为按会话 50ms 合并渲染并拆分运行态监听，避免后台会话页反复重排；新增输入草稿防抖、历史会话 LRU 缓存上限、冷启动 Tab 懒挂载，以及 Relay 连接池复用与断连释放。"
     },
     {
       "tag": "体验",
-      "title": "主机列表实时在线状态与延迟探测",
-      "desc": "首页主机卡片自动后台静默探活，直观显示在线状态与延迟毫秒数，并自动隐藏单模式下的冗余筛选栏。"
+      "title": "重扫码即时刷新连接、MiSans 全组件回退与气泡快捷栏",
+      "desc": "修复同主机重扫码切直连/中继后会话页沿用旧连接的问题；补齐 shadcn_ui 中文 MiSans 回退与主题平滑插值；AI 气泡底部新增一键复制与引用快捷操作栏。"
     }
   ],
   "en": [
     {
       "tag": "Desktop",
-      "title": "Single-Instance Wake, Custom Tray Icon & Updater Fix",
-      "desc": "Added Windows named-mutex single-instance lock that wakes hidden tray windows on relaunch, built-in 32x32 MeshDesk tray icon, and desktop-specific OTA asset resolution."
+      "title": "Zero Console Window Flashing & Smooth Self-Update Restart",
+      "desc": "Applied Windows CREATE_NO_WINDOW to all background CLI probes/runs; fixed desktop OTA restart conflict with the single-instance mutex, cross-thread tray cleanup, allow-dir removal & persistence, native external browser links, and Esc modal close."
     },
     {
-      "tag": "UI",
-      "title": "Full shadcn_ui Zinc & Lucide Icon Unification",
-      "desc": "Unified Home, Relay, Profile, Chat bubbles, and Floating Dock into the crisp high-contrast Zinc aesthetic with Lucide icons and JetBrains Mono inline code."
+      "tag": "Performance",
+      "title": "Throttled Streaming, Zero Background Rebuilds & Relay Pool Reuse",
+      "desc": "Throttled per-session SSE updates to 50ms and split streaming status notifications to stop hidden workspace rebuilds; added draft debounce, session cache LRU cap, lazy tab mounting, and per-node Relay ReverseProxy/Transport reuse."
     },
     {
       "tag": "UX",
-      "title": "Live Host Online & Latency Probing",
-      "desc": "Device cards silently probe bridge reachability and latency in the background, and hide redundant mode filter bars when only one mode is configured."
+      "title": "Instant Re-Pair Sync, MiSans Fallback & Bubble Quick Actions",
+      "desc": "Rebuilt workspace clients immediately when re-pairing switches endpoint or key; added MiSans fallback to shadcn_ui themes, smooth palette lerp, and copy/quote quick actions below assistant bubbles."
     }
   ]
 }

@@ -29,7 +29,7 @@ class DirectWorkspaceScreen extends StatefulWidget {
 }
 
 class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
-  late final DirectBridgeClient _client = DirectBridgeClient(widget.device);
+  late DirectBridgeClient _client = DirectBridgeClient(widget.device);
   final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
@@ -45,6 +45,17 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     super.initState();
     WorkspacePrefs.instance.ensureLoaded();
     _loadCacheThenRefresh();
+  }
+
+  @override
+  void didUpdateWidget(covariant DirectWorkspaceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.device.id != widget.device.id ||
+        oldWidget.device.endpoint != widget.device.endpoint ||
+        oldWidget.device.sharedKey != widget.device.sharedKey) {
+      _client = DirectBridgeClient(widget.device);
+      _loadCacheThenRefresh();
+    }
   }
 
   @override
@@ -257,9 +268,12 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         : (ok ? '已连接 · ${_health!.latencyMs}ms' : (_health?.message ?? '离线'));
 
     return ListenableBuilder(
-      listenable: Listenable.merge([SessionStreamManager.instance, WorkspacePrefs.instance]),
+      listenable: Listenable.merge([
+        SessionStreamManager.instance.streamingIdsNotifier,
+        WorkspacePrefs.instance,
+      ]),
       builder: (context, _) {
-        final streamingIds = SessionStreamManager.instance.streamingSessionIds;
+        final streamingIds = SessionStreamManager.instance.streamingIdsNotifier.value;
         final prefs = WorkspacePrefs.instance;
         final q = _query.trim().toLowerCase();
         final filtered = _sessions.where((s) {

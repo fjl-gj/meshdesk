@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -48,9 +50,12 @@ type Server struct {
 	launchCfgPath string
 	relayMgr      *relayclient.Manager
 	relayStore    *store.RelayStore
-	updatePrefix  string
-	onShowWindow  func()
-	mux           *http.ServeMux
+	updatePrefix    string
+	onShowWindow    func()
+	onBeforeRestart func()
+	adbCache        []discovery.ADBDevice
+	adbCachedAt     time.Time
+	mux             *http.ServeMux
 }
 
 func New(
@@ -201,12 +206,17 @@ func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	dirs := s.getAllowedDirs()
+	defDir := ""
+	if len(dirs) > 0 {
+		defDir = dirs[0]
+	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
 		"status":         "ok",
 		"e2ee":           true,
 		"deviceName":     s.deviceName,
-		"defaultWorkdir": s.allowedDirs[0],
-		"allowedDirs":    s.allowedDirs,
+		"defaultWorkdir": defDir,
+		"allowedDirs":    dirs,
 		"version":        s.version,
 		"providers":      s.registry.ListInfo(),
 	})
@@ -279,30 +289,62 @@ func (s *Server) getAllowedDirs() []string {
 	return append([]string(nil), s.allowedDirs...)
 }
 
-func (s *Server) addAllowedDir(dir string) {
+func (s *Server) addAllowedDir(dir string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, existing := range s.allowedDirs {
 		if strings.EqualFold(existing, dir) {
-			return
+			s.mu.Unlock()
+			return false
 		}
 	}
 	s.allowedDirs = append(s.allowedDirs, dir)
+	s.mu.Unlock()
+	s.persistLaunchConfig()
+	return true
 }
 
-func (s *Server) removeAllowedDir(dir string) {
+func (s *Server) removeAllowedDir(dir string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.allowedDirs) <= 1 {
+		s.mu.Unlock()
+		return false
+	}
+	out := make([]string, 0, len(s.allowedDirs))
+	removed := false
+	for _, existing := range s.allowedDirs {
+		if strings.EqualFold(existing, dir) {
+			removed = true
+			continue
+		}
+		out = append(out, existing)
+	}
+	if !removed || len(out) == 0 {
+		s.mu.Unlock()
+		return false
+	}
+	s.allowedDirs = out
+	s.mu.Unlock()
+	s.persistLaunchConfig()
+	return true
+}
+
+func (s *Server) persistLaunchConfig() {
+	s.mu.RLock()
+	cfgPath := s.launchCfgPath
+	relayURL, relaySec, nodeID := s.relayURL, s.relaySecret, s.nodeID
+	allowJoined := strings.Join(s.allowedDirs, ",")
+	s.mu.RUnlock()
+	if cfgPath == "" {
 		return
 	}
-	out := s.allowedDirs[:0]
-	for _, existing := range s.allowedDirs {
-		if !strings.EqualFold(existing, dir) {
-			out = append(out, existing)
-		}
+	_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
+	cfg := map[string]string{
+		"relay":    relayURL,
+		"secret":   relaySec,
+		"allowDir": allowJoined,
+		"node":     nodeID,
 	}
-	if len(out) > 0 {
-		s.allowedDirs = out
+	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+		_ = os.WriteFile(cfgPath, raw, 0o600)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
 
 var (
@@ -70,7 +72,7 @@ func refreshAntigravityModelsAsync(bin string) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		raw, err := exec.CommandContext(ctx, bin, "models").Output()
+		raw, err := procutil.HideWindow(exec.CommandContext(ctx, bin, "models")).Output()
 		if err != nil {
 			return
 		}

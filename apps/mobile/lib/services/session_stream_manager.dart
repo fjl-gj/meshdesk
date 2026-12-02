@@ -22,22 +22,36 @@ class ActiveSessionState {
   final List<ChatMessage> messages = [];
   final List<ArtifactItem> artifacts = [];
   final Map<String, List<ToolTraceStep>> toolTraces = {};
+  final ValueNotifier<int> tick = ValueNotifier<int>(0);
+  DateTime lastTouched = DateTime.now();
   bool loadedOnce = false;
   bool streaming = false;
   String? statusHint;
   StreamSubscription<BridgeStreamEvent>? _sub;
+  Timer? _throttleTimer;
+  bool _dirty = false;
 }
 
 class SessionStreamManager extends ChangeNotifier {
   SessionStreamManager._();
   static final SessionStreamManager instance = SessionStreamManager._();
 
+  static const int _maxCachedSessions = 15;
+
   final Map<String, ActiveSessionState> _states = {};
+  final ValueNotifier<Set<String>> streamingIdsNotifier =
+      ValueNotifier<Set<String>>(const {});
   String? activeVisibleSessionId;
   bool appInBackground = false;
 
-  ActiveSessionState stateOf(String sessionId) =>
-      _states.putIfAbsent(sessionId, ActiveSessionState.new);
+  ActiveSessionState stateOf(String sessionId) {
+    final st = _states.putIfAbsent(sessionId, ActiveSessionState.new);
+    st.lastTouched = DateTime.now();
+    _evictIfNeeded();
+    return st;
+  }
+
+  Listenable notifierFor(String sessionId) => stateOf(sessionId).tick;
 
   bool isStreaming(String sessionId) => _states[sessionId]?.streaming == true;
 
@@ -45,6 +59,50 @@ class SessionStreamManager extends ChangeNotifier {
       .where((e) => e.value.streaming)
       .map((e) => e.key)
       .toSet();
+
+  void _syncStreamingIds() {
+    final next = streamingSessionIds;
+    final prev = streamingIdsNotifier.value;
+    if (next.length != prev.length || !next.containsAll(prev)) {
+      streamingIdsNotifier.value = next;
+    }
+  }
+
+  void _emitSession(String sessionId, {bool immediate = true}) {
+    final st = _states[sessionId];
+    if (st == null) return;
+    st.lastTouched = DateTime.now();
+    if (immediate) {
+      st._throttleTimer?.cancel();
+      st._throttleTimer = null;
+      st._dirty = false;
+      st.tick.value++;
+      notifyListeners();
+      return;
+    }
+    st._dirty = true;
+    if (st._throttleTimer != null) return;
+    st._throttleTimer = Timer(const Duration(milliseconds: 50), () {
+      st._throttleTimer = null;
+      if (!st._dirty) return;
+      st._dirty = false;
+      st.tick.value++;
+    });
+  }
+
+  void _evictIfNeeded() {
+    if (_states.length <= _maxCachedSessions) return;
+    final candidates = _states.entries
+        .where((e) => !e.value.streaming && e.key != activeVisibleSessionId)
+        .toList()
+      ..sort((a, b) => a.value.lastTouched.compareTo(b.value.lastTouched));
+    for (final e in candidates) {
+      if (_states.length <= _maxCachedSessions) break;
+      e.value._throttleTimer?.cancel();
+      e.value.tick.dispose();
+      _states.remove(e.key);
+    }
+  }
 
   void seedHistory(
     String sessionId,
@@ -61,7 +119,7 @@ class SessionStreamManager extends ChangeNotifier {
         ..clear()
         ..addAll(messages);
     }
-    notifyListeners();
+    _emitSession(sessionId, immediate: true);
   }
 
   void stop(String sessionId) {
@@ -71,7 +129,8 @@ class SessionStreamManager extends ChangeNotifier {
     st._sub = null;
     st.streaming = false;
     st.statusHint = null;
-    notifyListeners();
+    _syncStreamingIds();
+    _emitSession(sessionId, immediate: true);
   }
   Future<void> sendPrompt({
     required DirectBridgeClient client,
@@ -105,7 +164,8 @@ class SessionStreamManager extends ChangeNotifier {
       content: '',
       createdAt: now,
     ));
-    notifyListeners();
+    _syncStreamingIds();
+    _emitSession(session.id, immediate: true);
 
     var promptToSend = rawText;
     if (image != null) {
@@ -123,7 +183,8 @@ class SessionStreamManager extends ChangeNotifier {
         st.streaming = false;
         st.statusHint = null;
         _replaceLast(st, assistantId, 'error', '图片上传失败：$e', now);
-        notifyListeners();
+        _syncStreamingIds();
+        _emitSession(session.id, immediate: true);
         return;
       }
     }
@@ -135,6 +196,7 @@ class SessionStreamManager extends ChangeNotifier {
         .streamPrompt(session.id, promptToSend, model: model)
         .listen(
       (evt) {
+        var immediate = true;
         switch (evt.type) {
           case 'status':
             st.statusHint = evt.text;
@@ -150,6 +212,7 @@ class SessionStreamManager extends ChangeNotifier {
                   ),
                 );
           case 'delta':
+            immediate = false;
             buf.write(evt.text ?? '');
             _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
           case 'error':
@@ -159,7 +222,7 @@ class SessionStreamManager extends ChangeNotifier {
           case 'done':
             st.statusHint = null;
         }
-        notifyListeners();
+        _emitSession(session.id, immediate: immediate);
       },
       onDone: () {
         st._sub = null;
@@ -180,14 +243,16 @@ class SessionStreamManager extends ChangeNotifier {
             summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
           );
         }
-        notifyListeners();
+        _syncStreamingIds();
+        _emitSession(session.id, immediate: true);
       },
       onError: (e) {
         st._sub = null;
         st.streaming = false;
         st.statusHint = null;
         _replaceLast(st, assistantId, 'error', '连接中断：$e', now);
-        notifyListeners();
+        _syncStreamingIds();
+        _emitSession(session.id, immediate: true);
       },
     );
   }

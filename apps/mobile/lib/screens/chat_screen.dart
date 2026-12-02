@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -55,6 +56,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _stickToBottom = true;
   bool _restoringDraft = false;
   int _lastMsgCount = 0;
+  Listenable? _sessionListenable;
+  Timer? _draftDebounce;
 
   SessionStreamManager get _mgr => SessionStreamManager.instance;
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
@@ -72,22 +75,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
-    _mgr.addListener(_onManagerUpdate);
+    _bindSessionListener(_session.id);
     _scrollCtrl.addListener(_onScroll);
-    _inputCtrl.addListener(_saveDraft);
+    _inputCtrl.addListener(_scheduleSaveDraft);
     _restoreDraft();
     _loadHistory();
   }
 
+  void _bindSessionListener(String sessionId) {
+    _sessionListenable?.removeListener(_onManagerUpdate);
+    _sessionListenable = _mgr.notifierFor(sessionId);
+    _sessionListenable?.addListener(_onManagerUpdate);
+  }
+
   @override
   void dispose() {
+    _draftDebounce?.cancel();
+    _flushDraftNow(_draftKey, _inputCtrl.text);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
       _mgr.activeVisibleSessionId = null;
     }
-    _mgr.removeListener(_onManagerUpdate);
+    _sessionListenable?.removeListener(_onManagerUpdate);
     _scrollCtrl.removeListener(_onScroll);
-    _inputCtrl.removeListener(_saveDraft);
+    _inputCtrl.removeListener(_scheduleSaveDraft);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -116,7 +127,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _switchSession(AgentSession next) async {
     if (next.id == _session.id) return;
+    _draftDebounce?.cancel();
+    _flushDraftNow(_draftKey, _inputCtrl.text);
     HapticFeedback.selectionClick();
+    _bindSessionListener(next.id);
     setState(() {
       _session = next;
       _selectedModel = next.model;
@@ -175,14 +189,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _saveDraft() async {
+  void _scheduleSaveDraft() {
     if (_restoringDraft) return;
-    final prefs = await SharedPreferences.getInstance();
+    final key = _draftKey;
     final text = _inputCtrl.text;
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(const Duration(milliseconds: 400), () {
+      _flushDraftNow(key, text);
+    });
+  }
+
+  Future<void> _flushDraftNow(String key, String text) async {
+    final prefs = await SharedPreferences.getInstance();
     if (text.isEmpty) {
-      await prefs.remove(_draftKey);
+      await prefs.remove(key);
     } else {
-      await prefs.setString(_draftKey, text);
+      await prefs.setString(key, text);
     }
   }
 

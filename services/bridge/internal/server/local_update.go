@@ -84,9 +84,10 @@ func (s *Server) handleLocalUpdateBridge(w http.ResponseWriter, r *http.Request)
 		f.Flush()
 	}
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(350 * time.Millisecond)
+		s.runBeforeRestart()
 		_ = updater.SpawnReplacement()
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		os.Exit(0)
 	}()
 }

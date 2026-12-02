@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
 
 type ADBDevice struct {
@@ -30,7 +32,7 @@ func LookupMACByIP(ip string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "arp", "-a").Output()
+	out, err := procutil.HideWindow(exec.CommandContext(ctx, "arp", "-a")).Output()
 	if err != nil {
 		return ""
 	}
@@ -95,7 +97,7 @@ func ListADBDevices() []ADBDevice {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "devices", "-l").Output()
+	out, err := procutil.HideWindow(exec.CommandContext(ctx, bin, "devices", "-l")).Output()
 	if err != nil {
 		return nil
 	}

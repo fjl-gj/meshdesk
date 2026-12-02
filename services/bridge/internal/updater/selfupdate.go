@@ -254,6 +254,7 @@ func SpawnReplacement() error {
 		return err
 	}
 	cmd := exec.Command(exePath, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), "MESHDESK_RESTARTING=1")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Start()

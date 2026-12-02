@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const relayVersion = "0.8.1"
+const relayVersion = "0.10.3"
 
 func envBool(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))

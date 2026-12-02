@@ -19,13 +19,54 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
+type nodeConn struct {
+	sess      *yamux.Session
+	since     time.Time
+	transport *http.Transport
+	proxy     *httputil.ReverseProxy
+}
+
+func newNodeConn(sess *yamux.Session) *nodeConn {
+	tr := &http.Transport{
+		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return sess.Open()
+		},
+		MaxIdleConns:        16,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:  true,
+	}
+	proxy := &httputil.ReverseProxy{
+		FlushInterval: -1,
+		Transport:     tr,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = "bridge.local"
+			pr.Out.Host = "bridge.local"
+			rest := strings.TrimPrefix(pr.In.URL.Path, "/r/")
+			parts := strings.SplitN(rest, "/", 2)
+			if len(parts) == 2 {
+				pr.Out.URL.Path = "/" + parts[1]
+			} else {
+				pr.Out.URL.Path = "/"
+			}
+			pr.Out.URL.RawPath = ""
+		},
+	}
+	return &nodeConn{
+		sess:      sess,
+		since:     time.Now(),
+		transport: tr,
+		proxy:     proxy,
+	}
+}
+
 type RelayHub struct {
 	mu            sync.RWMutex
 	secret        string
 	disableUpdate bool
 	startedAt     time.Time
-	sessions      map[string]*yamux.Session
-	connSince     map[string]time.Time
+	nodes         map[string]*nodeConn
 }
 
 func NewRelayHub(secret string, disableUpdate bool) *RelayHub {
@@ -33,8 +74,7 @@ func NewRelayHub(secret string, disableUpdate bool) *RelayHub {
 		secret:        secret,
 		disableUpdate: disableUpdate,
 		startedAt:     time.Now(),
-		sessions:      make(map[string]*yamux.Session),
-		connSince:     make(map[string]time.Time),
+		nodes:         make(map[string]*nodeConn),
 	}
 }
 
@@ -42,8 +82,8 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/_relay/health" {
 		h.mu.RLock()
 		online := 0
-		for _, s := range h.sessions {
-			if !s.IsClosed() {
+		for _, nc := range h.nodes {
+			if !nc.sess.IsClosed() {
 				online++
 			}
 		}
@@ -115,20 +155,23 @@ func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nc := newNodeConn(sess)
+
 	h.mu.Lock()
-	if old, exists := h.sessions[nodeID]; exists {
-		_ = old.Close()
+	if old, exists := h.nodes[nodeID]; exists {
+		old.transport.CloseIdleConnections()
+		_ = old.sess.Close()
 	}
-	h.sessions[nodeID] = sess
-	h.connSince[nodeID] = time.Now()
+	h.nodes[nodeID] = nc
 	h.mu.Unlock()
 	log.Printf("[relay] node online: %s (%s)", nodeID, r.RemoteAddr)
 
 	go func() {
 		<-sess.CloseChan()
+		nc.transport.CloseIdleConnections()
 		h.mu.Lock()
-		if h.sessions[nodeID] == sess {
-			delete(h.sessions, nodeID)
+		if h.nodes[nodeID] == nc {
+			delete(h.nodes, nodeID)
 		}
 		h.mu.Unlock()
 		log.Printf("[relay] node offline: %s", nodeID)
@@ -139,15 +182,11 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/r/")
 	parts := strings.SplitN(rest, "/", 2)
 	nodeID := parts[0]
-	targetPath := "/"
-	if len(parts) == 2 {
-		targetPath = "/" + parts[1]
-	}
 
 	h.mu.RLock()
-	sess, ok := h.sessions[nodeID]
+	nc, ok := h.nodes[nodeID]
 	h.mu.RUnlock()
-	if !ok || sess.IsClosed() {
+	if !ok || nc.sess.IsClosed() {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -156,23 +195,7 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	proxy := &httputil.ReverseProxy{
-		FlushInterval: -1,
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme = "http"
-			pr.Out.URL.Host = "bridge.local"
-			pr.Out.URL.Path = targetPath
-			pr.Out.URL.RawPath = ""
-			pr.Out.Host = "bridge.local"
-		},
-		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return sess.Open()
-			},
-			DisableCompression: true,
-		},
-	}
-	proxy.ServeHTTP(w, r)
+	nc.proxy.ServeHTTP(w, r)
 }
 
 func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
@@ -224,13 +247,12 @@ func (h *RelayHub) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		ConnectedAt string `json:"connectedAt"`
 	}
 	h.mu.RLock()
-	nodes := make([]nodeInfo, 0, len(h.sessions))
-	for id, sess := range h.sessions {
-		if sess.IsClosed() {
+	nodes := make([]nodeInfo, 0, len(h.nodes))
+	for id, nc := range h.nodes {
+		if nc.sess.IsClosed() {
 			continue
 		}
-		since := h.connSince[id]
-		nodes = append(nodes, nodeInfo{ID: id, ConnectedAt: since.UTC().Format(time.RFC3339)})
+		nodes = append(nodes, nodeInfo{ID: id, ConnectedAt: nc.since.UTC().Format(time.RFC3339)})
 	}
 	h.mu.RUnlock()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })

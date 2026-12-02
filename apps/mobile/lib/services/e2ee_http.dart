@@ -41,7 +41,8 @@ class E2eeHttp {
     required String sharedKey,
     required String aad,
   }) async {
-    final raw = jsonDecode(resp.body) as Map<String, dynamic>;
+    final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    final raw = jsonDecode(text) as Map<String, dynamic>;
     if (raw.containsKey('v') && raw.containsKey('n') && raw.containsKey('c')) {
       return E2eeService.decryptJson(
         sharedKeyB64: sharedKey,

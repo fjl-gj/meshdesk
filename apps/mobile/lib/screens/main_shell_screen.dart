@@ -26,6 +26,14 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   int _tab = 0;
+  final Set<int> _mountedTabs = {0};
+
+  void _selectTab(int i) {
+    setState(() {
+      _tab = i;
+      _mountedTabs.add(i);
+    });
+  }
 
   @override
   void initState() {
@@ -81,15 +89,21 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 index: _tab,
                 children: [
                   HomeScreen(repo: widget.deviceRepo, embedded: true),
-                  SessionsHubScreen(
-                    repo: widget.deviceRepo,
-                    onScanTap: _openScanner,
-                  ),
-                  RelayManageScreen(
-                    repo: widget.relayRepo,
-                    deviceRepo: widget.deviceRepo,
-                  ),
-                  SettingsScreen(repo: widget.deviceRepo, embedded: true),
+                  _mountedTabs.contains(1)
+                      ? SessionsHubScreen(
+                          repo: widget.deviceRepo,
+                          onScanTap: _openScanner,
+                        )
+                      : const SizedBox.shrink(),
+                  _mountedTabs.contains(2)
+                      ? RelayManageScreen(
+                          repo: widget.relayRepo,
+                          deviceRepo: widget.deviceRepo,
+                        )
+                      : const SizedBox.shrink(),
+                  _mountedTabs.contains(3)
+                      ? SettingsScreen(repo: widget.deviceRepo, embedded: true)
+                      : const SizedBox.shrink(),
                 ],
               ),
               Positioned(
@@ -98,7 +112,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 bottom: 0,
                 child: FloatingDockBar(
                   currentIndex: _tab,
-                  onSelect: (i) => setState(() => _tab = i),
+                  onSelect: _selectTab,
                   onScanTap: _openScanner,
                   items: [
                     DockTabItem(

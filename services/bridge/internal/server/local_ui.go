@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
@@ -51,6 +52,21 @@ func (s *Server) SetShowWindowHandler(fn func()) {
 	s.mu.Unlock()
 }
 
+func (s *Server) SetBeforeRestartHandler(fn func()) {
+	s.mu.Lock()
+	s.onBeforeRestart = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) runBeforeRestart() {
+	s.mu.RLock()
+	fn := s.onBeforeRestart
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
 	if p != "/ui" && !strings.HasPrefix(p, "/local/") {
@@ -62,19 +78,18 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 	}
 	switch {
 	case p == "/ui" && r.Method == http.MethodGet:
-		serveEmbedded(w, "ui_assets/index.html", "text/html; charset=utf-8")
+		serveEmbedded(w, r, "ui_assets/index.html", "text/html; charset=utf-8", "no-store")
 	case p == "/local/ui/style.css" && r.Method == http.MethodGet:
-		serveEmbedded(w, "ui_assets/style.css", "text/css; charset=utf-8")
+		serveEmbedded(w, r, "ui_assets/style.css", "text/css; charset=utf-8", "no-store")
 	case p == "/local/ui/app.js" && r.Method == http.MethodGet:
-		serveEmbedded(w, "ui_assets/app.js", "application/javascript; charset=utf-8")
+		serveEmbedded(w, r, "ui_assets/app.js", "application/javascript; charset=utf-8", "no-store")
 	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:
 		name := filepath.Base(p)
 		ct := "font/woff2"
 		if strings.HasSuffix(name, ".ttf") {
 			ct = "font/ttf"
 		}
-		w.Header().Set("Cache-Control", "public, max-age=31536000")
-		serveEmbedded(w, "ui_assets/fonts/"+name, ct)
+		serveEmbedded(w, r, "ui_assets/fonts/"+name, ct, "public, max-age=31536000, immutable")
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
 	case p == "/local/update/check" && r.Method == http.MethodGet:
@@ -136,35 +151,75 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		writePlainJSON(w, http.StatusOK, map[string]any{"allowedDirs": s.getAllowedDirs()})
 	case p == "/local/allow-dirs" && r.Method == http.MethodDelete:
 		var body struct{ Dir string `json:"dir"` }
+		removed := false
 		if json.NewDecoder(r.Body).Decode(&body) == nil && strings.TrimSpace(body.Dir) != "" {
-			s.removeAllowedDir(strings.TrimSpace(body.Dir))
+			removed = s.removeAllowedDir(strings.TrimSpace(body.Dir))
 		}
-		writePlainJSON(w, http.StatusOK, map[string]any{"allowedDirs": s.getAllowedDirs()})
+		resp := map[string]any{"ok": removed, "allowedDirs": s.getAllowedDirs()}
+		if !removed {
+			resp["error"] = "至少需保留一个允许目录"
+		}
+		writePlainJSON(w, http.StatusOK, resp)
 	default:
 		http.NotFound(w, r)
 	}
 	return true
 }
 
-func serveEmbedded(w http.ResponseWriter, path, mime string) {
+func serveEmbedded(w http.ResponseWriter, r *http.Request, path, mime, cacheControl string) {
 	data, err := uiAssetsFS.ReadFile(path)
 	if err != nil {
-		http.NotFound(w, nil)
+		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "no-store")
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
 	_, _ = w.Write(data)
+}
+
+func (s *Server) cachedADBDevices() []discovery.ADBDevice {
+	s.mu.RLock()
+	if time.Since(s.adbCachedAt) < 5*time.Second {
+		out := append([]discovery.ADBDevice(nil), s.adbCache...)
+		s.mu.RUnlock()
+		return out
+	}
+	s.mu.RUnlock()
+
+	fresh := discovery.ListADBDevices()
+	s.mu.Lock()
+	s.adbCache = fresh
+	s.adbCachedAt = time.Now()
+	s.mu.Unlock()
+	return fresh
 }
 
 func (s *Server) handleLocalState(w http.ResponseWriter) {
 	uri := s.currentPairURI()
-	agyCnt := len(discovery.ListAntigravitySessions(s.brainDir, 100))
-	cdxCnt := 0
-	if s.codexIdx != nil {
-		cdxCnt = len(s.codexIdx.List(100))
-	}
-	adbList := discovery.ListADBDevices()
+	var (
+		agyCnt  int
+		cdxCnt  int
+		adbList []discovery.ADBDevice
+		wg      sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		agyCnt = len(discovery.ListAntigravitySessions(s.brainDir, 100))
+	}()
+	go func() {
+		defer wg.Done()
+		if s.codexIdx != nil {
+			cdxCnt = len(s.codexIdx.List(100))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		adbList = s.cachedADBDevices()
+	}()
+	wg.Wait()
 	devs := s.auth.ListDevices()
 	for _, d := range devs {
 		if d.Meta.ADBSerial == "" && (d.Meta.Model != "" || d.Meta.Device != "") {

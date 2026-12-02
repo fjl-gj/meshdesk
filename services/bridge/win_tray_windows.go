@@ -21,6 +21,8 @@ var (
 	procDispatchMessage  = user32.NewProc("DispatchMessageW")
 	procPostMessage      = user32.NewProc("PostMessageW")
 	procDestroyWindow    = user32.NewProc("DestroyWindow")
+	procPostQuitMessage  = user32.NewProc("PostQuitMessage")
+	procDestroyIcon      = user32.NewProc("DestroyIcon")
 	procLoadIcon         = user32.NewProc("LoadIconW")
 	procCreatePopupMenu  = user32.NewProc("CreatePopupMenu")
 	procAppendMenu       = user32.NewProc("AppendMenuW")
@@ -36,6 +38,7 @@ const (
 	wmUser          = 0x0400
 	wmTrayCallback  = wmUser + 42
 	wmCommand       = 0x0111
+	wmClose         = 0x0010
 	wmDestroy       = 0x0002
 	wmLButtonUp     = 0x0202
 	wmLButtonDblClk = 0x0203
@@ -107,7 +110,11 @@ func trayWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintpt
 			showTrayMenu(hwnd)
 		}
 		return 0
+	case wmClose:
+		procDestroyWindow.Call(uintptr(hwnd))
+		return 0
 	case wmDestroy:
+		procPostQuitMessage.Call(0)
 		return 0
 	}
 	ret, _, _ := procDefWindowProc.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
@@ -208,6 +215,9 @@ func startSystemTray(onShow, onQuit func()) {
 			procDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 		}
 		procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+		if hIcon != 0 {
+			procDestroyIcon.Call(uintptr(hIcon))
+		}
 	}()
 }
 
@@ -219,6 +229,6 @@ func stopSystemTray() {
 	trayMu.Unlock()
 	if hwnd != 0 {
 		procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
-		procDestroyWindow.Call(uintptr(hwnd))
+		procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 	}
 }

@@ -66,7 +66,22 @@ class AppPalette extends ThemeExtension<AppPalette> {
   AppPalette copyWith() => this;
 
   @override
-  AppPalette lerp(AppPalette? other, double t) => t < 0.5 ? this : (other ?? this);
+  AppPalette lerp(AppPalette? other, double t) {
+    if (other == null) return this;
+    return AppPalette(
+      bg: Color.lerp(bg, other.bg, t) ?? bg,
+      surface: Color.lerp(surface, other.surface, t) ?? surface,
+      surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t) ?? surfaceElevated,
+      border: Color.lerp(border, other.border, t) ?? border,
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t) ?? textPrimary,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t) ?? textSecondary,
+      brandStart: Color.lerp(brandStart, other.brandStart, t) ?? brandStart,
+      brandEnd: Color.lerp(brandEnd, other.brandEnd, t) ?? brandEnd,
+      directAccent: Color.lerp(directAccent, other.directAccent, t) ?? directAccent,
+      onlineGreen: Color.lerp(onlineGreen, other.onlineGreen, t) ?? onlineGreen,
+      danger: Color.lerp(danger, other.danger, t) ?? danger,
+    );
+  }
 }
 
 extension AppPaletteX on BuildContext {
@@ -81,16 +96,25 @@ class AppTheme {
   static ThemeData dark() => _build(AppPalette.dark, Brightness.dark);
   static ThemeData light() => _build(AppPalette.light, Brightness.light);
 
+  static ShadTextTheme _shadTextTheme() => ShadTextTheme(
+        family: 'Inter',
+        p: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+        small: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+        muted: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+        large: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+        h4: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+      );
+
   static ShadThemeData shadDark() => ShadThemeData(
         brightness: Brightness.dark,
         colorScheme: const ShadZincColorScheme.dark(),
-        textTheme: ShadTextTheme(family: 'Inter'),
+        textTheme: _shadTextTheme(),
       );
 
   static ShadThemeData shadLight() => ShadThemeData(
         brightness: Brightness.light,
         colorScheme: const ShadZincColorScheme.light(),
-        textTheme: ShadTextTheme(family: 'Inter'),
+        textTheme: _shadTextTheme(),
       );
 
   static ThemeData _build(AppPalette p, Brightness brightness) {
@@ -124,6 +148,8 @@ class AppTheme {
         elevation: 0,
         titleTextStyle: TextStyle(
           color: p.textPrimary,
+          fontFamily: 'Inter',
+          fontFamilyFallback: fontFallback,
           fontSize: 19,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,

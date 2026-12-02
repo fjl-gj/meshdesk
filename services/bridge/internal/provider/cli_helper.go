@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
 
 func detectBinary(names ...string) (string, string) {
@@ -18,7 +20,7 @@ func detectBinary(names ...string) (string, string) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		out, _ := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+		out, _ := procutil.HideWindow(exec.CommandContext(ctx, path, "--version")).CombinedOutput()
 		cancel()
 		ver := strings.TrimSpace(strings.Split(string(out), "\n")[0])
 		return path, ver
@@ -33,7 +35,7 @@ func runStreamLines(
 	workdir string,
 	onLine func(line string),
 ) error {
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
 	if workdir != "" {
 		if info, err := os.Stat(workdir); err == nil && info.IsDir() {
 			cmd.Dir = workdir

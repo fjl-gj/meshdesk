@@ -88,7 +88,7 @@ class _SessionsHubScreenState extends State<SessionsHubScreen> {
               ),
             Expanded(
               child: DirectWorkspaceScreen(
-                key: ValueKey(active.id),
+                key: ValueKey('${active.id}|${active.endpoint}|${active.sharedKey}'),
                 device: active,
                 embedded: true,
               ),

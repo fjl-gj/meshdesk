@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import 'code_block_builder.dart';
@@ -69,15 +70,59 @@ class ChatBubble extends StatelessWidget {
                     height: 1.5,
                   ),
                 )
-              : MarkdownBody(
-                  data: display,
-                  selectable: true,
-                  builders: {'pre': CodeBlockBuilder(p)},
-                  styleSheet: buildAppMarkdownStyle(p),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MarkdownBody(
+                      data: display,
+                      selectable: true,
+                      builders: {'pre': CodeBlockBuilder(p)},
+                      styleSheet: buildAppMarkdownStyle(p),
+                    ),
+                    if (!isStreaming && message.content.trim().isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _QuickActionChip(
+                            icon: LucideIcons.copy,
+                            label: '复制',
+                            color: p.textSecondary,
+                            onTap: () => _copyAll(context),
+                          ),
+                          if (onQuote != null) ...[
+                            const SizedBox(width: 10),
+                            _QuickActionChip(
+                              icon: LucideIcons.quote,
+                              label: '引用',
+                              color: p.textSecondary,
+                              onTap: _quoteText,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
         ),
       ),
     );
+  }
+
+  Future<void> _copyAll(BuildContext context) async {
+    HapticFeedback.selectionClick();
+    await Clipboard.setData(ClipboardData(text: message.content));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已复制消息内容')),
+    );
+  }
+
+  void _quoteText() {
+    HapticFeedback.selectionClick();
+    final snippet = message.content.trim().split('\n').take(3).join('\n');
+    onQuote?.call('> $snippet\n\n');
   }
 
   void _showActions(BuildContext context, AppPalette p) {
@@ -114,6 +159,46 @@ class ChatBubble extends StatelessWidget {
                   onQuote!('> $snippet\n\n');
                 },
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickActionChip extends StatelessWidget {
+  const _QuickActionChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12.5, color: color),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
         ),
       ),
