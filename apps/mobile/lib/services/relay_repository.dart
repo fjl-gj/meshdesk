@@ -119,7 +119,8 @@ class RelayRepository extends ChangeNotifier {
           diagnosis: '目标端口响应异常 (HTTP ${hResp.statusCode})',
         );
       }
-      final h = jsonDecode(hResp.body) as Map<String, dynamic>;
+      final h = jsonDecode(utf8.decode(hResp.bodyBytes, allowMalformed: true))
+          as Map<String, dynamic>;
       if (h['zeroKnowledge'] != true) {
         return RelayProbeResult(
           online: false,
@@ -152,7 +153,8 @@ class RelayRepository extends ChangeNotifier {
           code = 'legacy_relay';
           diag = '中继在线但版本偏旧（建议升级至 v0.7.0+）';
         } else if (nResp.statusCode == 200) {
-          final nd = jsonDecode(nResp.body) as Map<String, dynamic>;
+          final nd = jsonDecode(utf8.decode(nResp.bodyBytes, allowMalformed: true))
+              as Map<String, dynamic>;
           for (final raw in (nd['nodes'] as List<dynamic>? ?? const [])) {
             if (raw is Map<String, dynamic>) {
               nodes.add(RelayNodeItem(
@@ -201,14 +203,15 @@ class RelayRepository extends ChangeNotifier {
     if (resp.statusCode != 200) {
       String msg = '更新失败 (HTTP ${resp.statusCode})';
       try {
-        final errBody = jsonDecode(resp.body);
+        final errBody = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
         if (errBody is Map<String, dynamic> && (errBody['error'] as String? ?? '').isNotEmpty) {
           msg = errBody['error'] as String;
         }
       } catch (_) {}
       throw Exception(msg);
     }
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final data = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true))
+        as Map<String, dynamic>;
     return data['message'] as String? ?? '已指令云端中继更新并重启';
   }
 }

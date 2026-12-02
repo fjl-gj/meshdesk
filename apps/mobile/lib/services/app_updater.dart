@@ -135,7 +135,7 @@ class AppUpdater {
           .get(Uri.parse(url), headers: const {'User-Agent': 'meshdesk-android'})
           .timeout(const Duration(seconds: 8));
       if (resp.statusCode == 200) {
-        final decoded = jsonDecode(resp.body);
+        final decoded = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
         if (decoded is Map<String, dynamic>) return decoded;
       }
     } catch (_) {}
@@ -270,7 +270,8 @@ class AppUpdater {
     if (resp.statusCode != 200) {
       throw Exception('检查更新失败 (HTTP ${resp.statusCode})');
     }
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true)) as Map<String, dynamic>;
     final tag = (data['tag_name'] as String? ?? '').trim();
     final notes = cleanReleaseNotes(data['body'] as String? ?? '');
 

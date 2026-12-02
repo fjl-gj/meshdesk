@@ -79,7 +79,8 @@ class DirectBridgeClient {
     if (resp.statusCode != 200) {
       String msg = '配对失败 (HTTP ${resp.statusCode})';
       try {
-        final j = jsonDecode(resp.body) as Map<String, dynamic>;
+        final j = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true))
+            as Map<String, dynamic>;
         if (j['error'] is String) msg = j['error'] as String;
       } catch (_) {}
       throw Exception(msg);
