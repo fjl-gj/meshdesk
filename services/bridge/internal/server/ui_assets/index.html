@@ -139,9 +139,9 @@
         <span class="muted mono" id="updMeta"></span>
         <button class="task-close" onclick="closeUpdateModal()" aria-label="关闭">×</button>
       </div>
-      <div class="add-row" style="margin-top:0;margin-bottom:14px">
-        <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="GitHub 镜像前缀（留空直连）" />
-        <button class="btn" onclick="checkUpdate(true)">重新检查</button>
+      <div class="upd-repo-row">
+        <a class="repo-link mono" href="https://github.com/fjl-gj/meshdesk/releases" target="_blank" rel="noopener">github.com/fjl-gj/meshdesk/releases ↗</a>
+        <button class="btn sm" onclick="checkUpdate(true)">重新检查</button>
       </div>
 
       <div class="upd-sec-label">当前 Desk 版本</div>
@@ -161,6 +161,11 @@
           <div class="empty">加载中...</div>
         </div>
       </div>
+
+      <label class="mirror-opt">
+        <input type="checkbox" id="ghMirrorCheck" checked />
+        <span>国内镜像加速 <span class="muted mono">(gh-proxy.org)</span></span>
+      </label>
     </div>
   </div>
   <div class="task-card" id="taskCard" role="status" aria-live="polite">

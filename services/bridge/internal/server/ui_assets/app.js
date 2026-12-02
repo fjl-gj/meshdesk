@@ -466,9 +466,14 @@ function closeTask() {
   document.getElementById('taskCard').className = 'task-card';
 }
 
+function currentGhProxy() {
+  const ck = document.getElementById('ghMirrorCheck');
+  return ck && ck.checked ? 'https://gh-proxy.org/' : '';
+}
+
 async function updateBridge() {
   const btn = document.getElementById('btnUpdBridge');
-  const ghProxy = document.getElementById('ghProxyInput').value.trim();
+  const ghProxy = currentGhProxy();
   btn.disabled = true;
   showTask('更新本机 Bridge', '[1/3] 正在从 GitHub Releases 下载并覆盖新版二进制...', 30);
   try {
@@ -497,7 +502,7 @@ async function updateBridge() {
 }
 
 async function updateRelay(id = '') {
-  const ghProxy = document.getElementById('ghProxyInput').value.trim();
+  const ghProxy = currentGhProxy();
   showTask('更新云端 Relay', '[1/3] 正在下发升级指令，云端服务器下载中（约 10~30s）...', 28);
   try {
     const res = await fetch('/local/update/relay', {
