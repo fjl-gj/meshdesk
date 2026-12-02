@@ -1,0 +1,36 @@
+{
+  "zh": [
+    {
+      "tag": "更新",
+      "title": "全新双语更新详情弹窗",
+      "desc": "固定高度可滚动阅读区，告别杂乱原始文档，支持一键切换中文与英文查看版本亮点与各端版本号。"
+    },
+    {
+      "tag": "桌面端",
+      "title": "原生通栏顶栏与深浅色主题",
+      "desc": "新增 40px 贯穿式顶栏与侧栏折叠按钮，支持全尺寸自适应排版及跟随系统 / 深色 / 浅色主题切换。"
+    },
+    {
+      "tag": "通知",
+      "title": "通知中心与任务自动收起",
+      "desc": "升级等任务完成后 4 秒自动收起并记入右上角通知历史，可在右上角设置面板自定义代理与桌面系统通知。"
+    }
+  ],
+  "en": [
+    {
+      "tag": "Update",
+      "title": "Redesigned Bilingual Release Dialog",
+      "desc": "Fixed-height scrollable changelog with clean structured cards, component version badges, and instant CN / EN switching."
+    },
+    {
+      "tag": "Desktop",
+      "title": "Native Header Bar & Theme Switcher",
+      "desc": "New 40px full-width top bar with collapsible sidebar, responsive layout, and System / Dark / Light theme support."
+    },
+    {
+      "tag": "Notify",
+      "title": "Notification Center & Auto-Dismiss",
+      "desc": "Completed tasks auto-dismiss after 4s and log to the top-right notification center, with unified settings for proxy and desktop alerts."
+    }
+  ]
+}

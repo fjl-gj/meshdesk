@@ -17,14 +17,35 @@ class CachedApkInfo {
   final int sizeBytes;
 }
 
+class ReleaseNoteItem {
+  const ReleaseNoteItem({
+    required this.tag,
+    required this.title,
+    required this.desc,
+  });
+
+  final String tag;
+  final String title;
+  final String desc;
+
+  factory ReleaseNoteItem.fromJson(Map<String, dynamic> j) => ReleaseNoteItem(
+        tag: (j['tag'] as String? ?? '更新').trim(),
+        title: (j['title'] as String? ?? '').trim(),
+        desc: (j['desc'] as String? ?? '').trim(),
+      );
+}
+
 class AppReleaseInfo {
   const AppReleaseInfo({
     required this.tagName,
     required this.mobileVersion,
+    required this.bridgeVersion,
     required this.relayVersion,
     required this.notes,
     required this.apkUrl,
     required this.hasUpdate,
+    this.notesZh = const [],
+    this.notesEn = const [],
     this.expectedSize = 0,
     this.expectedSha256,
     this.cachedApkPath,
@@ -32,8 +53,11 @@ class AppReleaseInfo {
 
   final String tagName;
   final String mobileVersion;
+  final String bridgeVersion;
   final String relayVersion;
   final String notes;
+  final List<ReleaseNoteItem> notesZh;
+  final List<ReleaseNoteItem> notesEn;
   final String apkUrl;
   final bool hasUpdate;
   final int expectedSize;
@@ -42,7 +66,7 @@ class AppReleaseInfo {
 }
 
 class AppUpdater {
-  static const currentVersion = '0.9.1';
+  static const currentVersion = '0.9.2';
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
   static const _proxyPrefKey = 'meshdesk_gh_proxy';
@@ -118,6 +142,68 @@ class AppUpdater {
     return null;
   }
 
+  static List<ReleaseNoteItem> _parseStructuredList(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ReleaseNoteItem.fromJson)
+        .where((it) => it.title.isNotEmpty || it.desc.isNotEmpty)
+        .toList();
+  }
+
+  static List<ReleaseNoteItem> parseReadableNotes(String raw, {required bool english}) {
+    final out = <ReleaseNoteItem>[];
+    var skipComponentSec = false;
+    for (final line in raw.replaceAll('\r\n', '\n').split('\n')) {
+      final t = line.trim();
+      if (t.isEmpty) continue;
+      if (t.startsWith('#')) {
+        skipComponentSec = t.contains('组件版本') || t.toLowerCase().contains('component version');
+        continue;
+      }
+      if (skipComponentSec) continue;
+      if (RegExp(r'^\*{0,2}Full Changelog\*{0,2}\s*:', caseSensitive: false).hasMatch(t)) {
+        continue;
+      }
+      var clean = t
+          .replaceFirst(RegExp(r'^[-*•]\s*'), '')
+          .replaceAll('**', '')
+          .replaceAll('`', '')
+          .trim();
+      if (clean.isEmpty) continue;
+      var tag = english ? 'Update' : '更新';
+      final conv = RegExp(r'^(feat|fix|chore|refactor|perf)(\([^)]*\))?:\s*', caseSensitive: false)
+          .firstMatch(clean);
+      if (conv != null) {
+        final kind = conv.group(1)!.toLowerCase();
+        tag = kind == 'fix'
+            ? (english ? 'Fix' : '修复')
+            : (kind == 'feat' ? (english ? 'New' : '新增') : (english ? 'Improve' : '优化'));
+        clean = clean.substring(conv.end).trim();
+      }
+      final parts = clean.split(RegExp(r'[:：]'));
+      if (parts.length >= 2 && parts.first.length <= 28) {
+        out.add(ReleaseNoteItem(
+          tag: tag,
+          title: parts.first.trim(),
+          desc: parts.sublist(1).join('：').trim(),
+        ));
+      } else {
+        out.add(ReleaseNoteItem(tag: tag, title: clean, desc: ''));
+      }
+    }
+    if (out.isEmpty) {
+      out.add(ReleaseNoteItem(
+        tag: english ? 'Update' : '更新',
+        title: english ? 'Performance & Stability Improvements' : '常规体验优化与问题修复',
+        desc: english
+            ? 'Includes UI refinements, smoother session switching, and reliability fixes.'
+            : '包含交互细节打磨、稳定性提升与已知问题修复。',
+      ));
+    }
+    return out;
+  }
+
   static Future<AppReleaseInfo?> _checkViaMirrorManifest(String proxyPrefix) async {
     const latestManifest =
         'https://github.com/$repoSlug/releases/latest/download/release-manifest.json';
@@ -127,8 +213,10 @@ class AppUpdater {
 
     final comps = manifest['components'] as Map<String, dynamic>?;
     final mv = (comps?['mobile'] as Map<String, dynamic>?)?['version'] as String?;
+    final bv = (comps?['bridge'] as Map<String, dynamic>?)?['version'] as String?;
     final rv = (comps?['relay'] as Map<String, dynamic>?)?['version'] as String?;
     final mobileVer = (mv != null && mv.trim().isNotEmpty) ? _normVer(mv) : _normVer(tag);
+    final bridgeVer = (bv != null && bv.trim().isNotEmpty) ? _normVer(bv) : _normVer(tag);
     final relayVer = (rv != null && rv.trim().isNotEmpty) ? _normVer(rv) : _normVer(tag);
 
     const apkName = 'meshdesk-android-arm64.apk';
@@ -137,6 +225,9 @@ class AppUpdater {
     final expectedSha = apkMeta?['sha256'] as String?;
     final expectedSize = (apkMeta?['size'] as num?)?.toInt() ?? 0;
     final notes = cleanReleaseNotes(manifest['notes'] as String? ?? '');
+    final cl = manifest['changelog'] as Map<String, dynamic>?;
+    final zh = _parseStructuredList(cl?['zh']);
+    final en = _parseStructuredList(cl?['en']);
     final rawApkUrl =
         'https://github.com/$repoSlug/releases/download/$tag/$apkName';
     final cached =
@@ -145,8 +236,11 @@ class AppUpdater {
     return AppReleaseInfo(
       tagName: tag,
       mobileVersion: mobileVer,
+      bridgeVersion: bridgeVer,
       relayVersion: relayVer,
       notes: notes,
+      notesZh: zh.isNotEmpty ? zh : parseReadableNotes(notes, english: false),
+      notesEn: en.isNotEmpty ? en : parseReadableNotes(notes, english: true),
       apkUrl: proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl,
       hasUpdate: isNewer(mobileVer, currentVersion),
       expectedSize: expectedSize,
@@ -200,15 +294,23 @@ class AppUpdater {
     }
 
     var mobileVer = _normVer(tag);
+    var bridgeVer = _normVer(tag);
     var relayVer = _normVer(tag);
+    var zh = const <ReleaseNoteItem>[];
+    var en = const <ReleaseNoteItem>[];
     String? expectedSha;
     if (manifestUrl != null) {
       final manifest = await _fetchManifest(manifestUrl, proxyPrefix);
       final comps = manifest?['components'] as Map<String, dynamic>?;
       final mv = (comps?['mobile'] as Map<String, dynamic>?)?['version'] as String?;
+      final bv = (comps?['bridge'] as Map<String, dynamic>?)?['version'] as String?;
       final rv = (comps?['relay'] as Map<String, dynamic>?)?['version'] as String?;
       if (mv != null && mv.trim().isNotEmpty) mobileVer = _normVer(mv);
+      if (bv != null && bv.trim().isNotEmpty) bridgeVer = _normVer(bv);
       if (rv != null && rv.trim().isNotEmpty) relayVer = _normVer(rv);
+      final cl = manifest?['changelog'] as Map<String, dynamic>?;
+      zh = _parseStructuredList(cl?['zh']);
+      en = _parseStructuredList(cl?['en']);
       final mAssets = manifest?['assets'] as Map<String, dynamic>?;
       final apkMeta = mAssets?[apkAssetName] as Map<String, dynamic>?;
       expectedSha = apkMeta?['sha256'] as String?;
@@ -221,8 +323,11 @@ class AppUpdater {
     return AppReleaseInfo(
       tagName: tag,
       mobileVersion: mobileVer,
+      bridgeVersion: bridgeVer,
       relayVersion: relayVer,
       notes: notes,
+      notesZh: zh.isNotEmpty ? zh : parseReadableNotes(notes, english: false),
+      notesEn: en.isNotEmpty ? en : parseReadableNotes(notes, english: true),
       apkUrl: finalUrl,
       hasUpdate: isNewer(mobileVer, currentVersion),
       expectedSize: expectedSize,

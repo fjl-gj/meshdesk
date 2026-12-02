@@ -127,25 +127,44 @@ jobs:
                       h.update(chunk)
               assets[name] = {"sha256": h.hexdigest(), "size": os.path.getsize(p)}
 
-          prev = subprocess.run(
-              ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
-              capture_output=True, text=True
-          ).stdout.strip()
-          rev_range = f"{prev}..{tag}" if prev else tag
-          logs = subprocess.run(
-              ["git", "log", "--no-merges", "--pretty=format:- %s", rev_range],
-              capture_output=True, text=True
-          ).stdout.strip()
+          changelog = None
+          if os.path.exists("release-notes.json"):
+              with open("release-notes.json", "r", encoding="utf-8") as f:
+                  changelog = json.load(f)
 
-          body_text = "\n".join([
-              "### 组件版本",
-              f"- **Mobile (Android)**: `v{versions['mobile']}`",
-              f"- **Bridge (Desk)**: `v{versions['bridge']}`",
-              f"- **Relay (云端中继)**: `v{versions['relay']}`",
-              "",
-              "### 更新内容",
-              logs if logs else "- 常规功能优化与问题修复",
-          ])
+          if changelog and (changelog.get("zh") or changelog.get("en")):
+              zh_lines = [f"- **[{it.get('tag', '更新')}] {it.get('title', '')}**：{it.get('desc', '')}" for it in changelog.get("zh", [])]
+              en_lines = [f"- **[{it.get('tag', 'Update')}] {it.get('title', '')}**: {it.get('desc', '')}" for it in changelog.get("en", [])]
+              body_parts = [
+                  "### 组件版本 / Component Versions",
+                  f"- **Mobile (Android)**: `v{versions['mobile']}`",
+                  f"- **Bridge (Desk)**: `v{versions['bridge']}`",
+                  f"- **Relay (云端中继)**: `v{versions['relay']}`",
+              ]
+              if zh_lines:
+                  body_parts += ["", "### 更新内容", *zh_lines]
+              if en_lines:
+                  body_parts += ["", "### What's New", *en_lines]
+              body_text = "\n".join(body_parts)
+          else:
+              prev = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              rev_range = f"{prev}..{tag}" if prev else tag
+              logs = subprocess.run(
+                  ["git", "log", "--no-merges", "--pretty=format:- %s", rev_range],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              body_text = "\n".join([
+                  "### 组件版本",
+                  f"- **Mobile (Android)**: `v{versions['mobile']}`",
+                  f"- **Bridge (Desk)**: `v{versions['bridge']}`",
+                  f"- **Relay (云端中继)**: `v{versions['relay']}`",
+                  "",
+                  "### 更新内容",
+                  logs if logs else "- 常规功能优化与问题修复",
+              ])
           with open("RELEASE_NOTES.md", "w", encoding="utf-8") as f:
               f.write(body_text + "\n")
 
@@ -153,6 +172,7 @@ jobs:
               "tag": tag,
               "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "notes": body_text,
+              "changelog": changelog or {"zh": [], "en": []},
               "components": {
                   "mobile": {"version": versions["mobile"]},
                   "bridge": {"version": versions["bridge"]},

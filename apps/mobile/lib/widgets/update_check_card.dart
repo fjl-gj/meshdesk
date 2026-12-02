@@ -1,8 +1,8 @@
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../services/app_updater.dart';
 import '../services/native_bridge.dart';
+import 'release_update_dialog.dart';
 
 class UpdateCheckCard extends StatefulWidget {
   const UpdateCheckCard({super.key});
@@ -114,40 +114,9 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     }
   }
   Future<bool?> _showReleaseDialog(AppReleaseInfo info, bool hasCached) {
-    final p = context.palette;
     return showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('发现新版本 v${info.mobileVersion}'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 280),
-          child: SingleChildScrollView(
-            child: MarkdownBody(
-              data: info.notes,
-              styleSheet: MarkdownStyleSheet(
-                p: TextStyle(color: p.textPrimary, fontSize: 13.5, height: 1.5),
-                h3: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
-                listBullet: TextStyle(color: p.textSecondary, fontSize: 13.5),
-                code: TextStyle(
-                  color: p.brandStart,
-                  backgroundColor: p.surfaceElevated,
-                  fontSize: 12.5,
-                ),
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('稍后'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(hasCached ? '直接安装（已下载）' : '立即下载并安装'),
-          ),
-        ],
-      ),
+      builder: (_) => ReleaseUpdateDialog(info: info, hasCached: hasCached),
     );
   }
 
