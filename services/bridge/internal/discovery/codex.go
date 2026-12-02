@@ -118,6 +118,52 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 	return out
 }
 
+type codexDetailCacheEntry struct {
+	mtime   time.Time
+	size    int64
+	cwd     string
+	title   string
+	model   string
+	msgs    []store.Message
+	savedAt time.Time
+}
+
+var (
+	codexDetailMu    sync.RWMutex
+	codexDetailCache = make(map[string]codexDetailCacheEntry)
+)
+
+func parseCodexSessionCached(path string, mtime time.Time, size int64) (cwd, title, model string, msgs []store.Message) {
+	codexDetailMu.RLock()
+	if e, ok := codexDetailCache[path]; ok && e.mtime.Equal(mtime) && e.size == size {
+		out := append([]store.Message(nil), e.msgs...)
+		codexDetailMu.RUnlock()
+		return e.cwd, e.title, e.model, out
+	}
+	codexDetailMu.RUnlock()
+
+	cwd, title, model, msgs = parseCodexSession(path)
+	codexDetailMu.Lock()
+	if len(codexDetailCache) >= 8 {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range codexDetailCache {
+			if oldestKey == "" || v.savedAt.Before(oldestTime) {
+				oldestKey, oldestTime = k, v.savedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(codexDetailCache, oldestKey)
+		}
+	}
+	codexDetailCache[path] = codexDetailCacheEntry{
+		mtime: mtime, size: size, cwd: cwd, title: title, model: model,
+		msgs: append([]store.Message(nil), msgs...), savedAt: time.Now(),
+	}
+	codexDetailMu.Unlock()
+	return cwd, title, model, msgs
+}
+
 func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 	c.mu.RLock()
 	path := c.byID[rawID]
@@ -135,7 +181,7 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	cwd, title, model, msgs := parseCodexSession(path)
+	cwd, title, model, msgs := parseCodexSessionCached(path, info.ModTime(), info.Size())
 	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !strings.EqualFold(idxName, "Guardian review") {
 		title = cleanText(idxName)
 	}

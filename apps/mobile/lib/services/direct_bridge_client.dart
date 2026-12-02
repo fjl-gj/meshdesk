@@ -208,11 +208,16 @@ class DirectBridgeClient {
     return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
   }
 
-  Future<AgentSession> getSession(String id) async {
+  Future<AgentSession> getSession(String id, {int? limit, int? before}) async {
     final path = '/api/v1/sessions/$id';
     final ctx = await _sign('GET', path);
+    final qp = <String, String>{};
+    if (limit != null && limit > 0) qp['limit'] = '$limit';
+    if (before != null && before >= 0) qp['before'] = '$before';
+    final uri = Uri.parse('$_base$path')
+        .replace(queryParameters: qp.isEmpty ? null : qp);
     final resp = await _http
-        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .get(uri, headers: ctx.headers)
         .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(

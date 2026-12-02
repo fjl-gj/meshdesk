@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
 func (s *Server) markRunStart(id, remoteID string) {
@@ -93,28 +92,7 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	wg.Wait()
 
 	local := make([]discovery.SessionSummary, 0, len(agyList)+len(cdxList)+len(cldList))
-	handoffMeta := make(map[string]discovery.SessionSummary)
-	for _, s := range agyList {
-		if provider.IsAgyHandoffChild(s.RemoteSessionID) {
-			handoffMeta[s.RemoteSessionID] = s
-			continue
-		}
-		local = append(local, s)
-	}
-	for i := range local {
-		if local[i].ProviderID == "antigravity" {
-			if cid := provider.GetAgyHandoffID(local[i].RemoteSessionID); cid != "" {
-				if child, ok := handoffMeta[cid]; ok {
-					if child.Running {
-						local[i].Running = true
-					}
-					if child.UpdatedAt.After(local[i].UpdatedAt) {
-						local[i].UpdatedAt = child.UpdatedAt
-					}
-				}
-			}
-		}
-	}
+	local = append(local, agyList...)
 	local = append(local, cdxList...)
 	local = append(local, cldList...)
 
@@ -170,30 +148,9 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 
 func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	if strings.HasPrefix(id, "agy_") {
-		rawID := strings.TrimPrefix(id, "agy_")
-		det, err := discovery.LoadAntigravitySession(s.brainDir, rawID)
+		det, err := discovery.LoadAntigravitySession(s.brainDir, strings.TrimPrefix(id, "agy_"))
 		if err != nil {
 			return nil, false
-		}
-		if handoffID := provider.GetAgyHandoffID(rawID); handoffID != "" {
-			if child, cerr := discovery.LoadAntigravitySession(s.brainDir, handoffID); cerr == nil {
-				for _, m := range child.Messages {
-					if m.Role == "user" {
-						const marker = "【用户新请求】\n"
-						if idx := strings.Index(m.Content, marker); idx >= 0 {
-							m.Content = strings.TrimSpace(m.Content[idx+len(marker):])
-						}
-					}
-					m.ID = "ho_" + m.ID
-					det.Messages = append(det.Messages, m)
-				}
-				if child.Running {
-					det.Running = true
-				}
-				if child.UpdatedAt.After(det.UpdatedAt) {
-					det.UpdatedAt = child.UpdatedAt
-				}
-			}
 		}
 		if s.isSessionActive(det.ID, det.RemoteSessionID) {
 			det.Running = true

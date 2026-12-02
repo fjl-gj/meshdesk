@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,20 +53,14 @@ func (p *AntigravityProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
-	origRemoteID := strings.TrimSpace(req.RemoteSessionID)
-	effectiveConvID := origRemoteID
-	if mapped := GetAgyHandoffID(origRemoteID); mapped != "" {
-		effectiveConvID = mapped
-	}
-
-	res, err := p.runOnce(ctx, info.BinaryPath, req, effectiveConvID, req.Prompt, emit)
-	if err != nil && origRemoteID != "" && isTrajectoryNotFound(err) {
-		emit(StreamEvent{Type: "status", Text: "正在为桌面会话建立手机接力上下文..."})
-		handoffPrompt := BuildHandoffPrompt(req.History, req.Prompt)
-		res, err = p.runOnce(ctx, info.BinaryPath, req, "", handoffPrompt, emit)
-		if err == nil && res.RemoteSessionID != "" {
-			SetAgyHandoffID(origRemoteID, res.RemoteSessionID)
-		}
+	// Primary path: native ACP connected directly to Antigravity IDE's app-data-dir (~/.gemini/antigravity).
+	// This natively resumes desktop IDE conversations and syncs new sessions back to the desktop IDE.
+	ideClient := getAgyACPClient(info.BinaryPath, "antigravity")
+	res, err := ideClient.runTurn(ctx, req, emit)
+	if err != nil && strings.TrimSpace(req.RemoteSessionID) != "" && isTrajectoryNotFound(err) {
+		// Fallback only if the conversation was originally created in ~/.gemini/antigravity-cli
+		cliClient := getAgyACPClient(info.BinaryPath, "antigravity-cli")
+		return cliClient.runTurn(ctx, req, emit)
 	}
 	return res, err
 }
@@ -77,108 +70,9 @@ func isTrajectoryNotFound(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "trajectory not found") || strings.Contains(msg, "not_found")
-}
-
-func (p *AntigravityProvider) runOnce(
-	ctx context.Context,
-	bin string,
-	req TurnRequest,
-	convID string,
-	prompt string,
-	emit func(StreamEvent),
-) (TurnResult, error) {
-	args := []string{"-p", prompt, "--output-format", "stream-json"}
-	if convID != "" {
-		args = append(args, "--conversation", convID)
-	}
-	modelID, effort := resolveAntigravityModelAndEffort(req.Model, req.ReasoningEffort)
-	if modelID != "" {
-		args = append(args, "--model", modelID)
-	}
-	if effort != "" {
-		args = append(args, "--effort", effort)
-	}
-
-	emit(StreamEvent{Type: "status", Text: "正在启动 Antigravity Agent..."})
-
-	var fullText strings.Builder
-	remoteID := convID
-	var streamErrMsg string
-
-	err := runStreamLines(ctx, bin, args, req.Workdir, func(line string) {
-		var evt map[string]any
-		if json.Unmarshal([]byte(line), &evt) != nil {
-			if strings.HasPrefix(line, "warning:") {
-				return
-			}
-			fullText.WriteString(line + "\n")
-			emit(StreamEvent{Type: "delta", Text: line + "\n"})
-			return
-		}
-		if cid := firstNonEmpty(evt, "conversation_id", "conversationId", "session_id"); cid != "" {
-			remoteID = cid
-			emit(StreamEvent{Type: "session", RemoteSessionID: cid})
-		}
-
-		if su, ok := evt["step_update"].(map[string]any); ok {
-			if cid := firstNonEmpty(su, "conversation_id", "conversationId"); cid != "" && remoteID == "" {
-				remoteID = cid
-				emit(StreamEvent{Type: "session", RemoteSessionID: cid})
-			}
-			if td, _ := su["text_delta"].(string); td != "" {
-				fullText.WriteString(td)
-				emit(StreamEvent{Type: "delta", Text: td})
-				return
-			}
-			stType := firstNonEmpty(su, "step_type", "stepType")
-			if stType != "" && stType != "user_input" && stType != "agent_response" {
-				summary := firstNonEmpty(su, "summary", "title", "tool_name")
-				if summary == "" {
-					summary = stType
-				}
-				emit(StreamEvent{Type: "tool", ToolName: stType, Text: summary})
-			}
-			return
-		}
-		if resObj, ok := evt["result"].(map[string]any); ok {
-			if cid := firstNonEmpty(resObj, "conversation_id", "conversationId"); cid != "" {
-				remoteID = cid
-				emit(StreamEvent{Type: "session", RemoteSessionID: cid})
-			}
-			if status, _ := resObj["status"].(string); strings.EqualFold(status, "ERROR") || strings.EqualFold(status, "FAILED") {
-				errMsg := firstNonEmpty(resObj, "error", "message", "response")
-				if errMsg == "" {
-					errMsg = "Antigravity 执行失败"
-				}
-				streamErrMsg = errMsg
-				return
-			}
-			if fullText.Len() == 0 {
-				if respTxt, _ := resObj["response"].(string); strings.TrimSpace(respTxt) != "" {
-					fullText.WriteString(respTxt)
-					emit(StreamEvent{Type: "delta", Text: respTxt})
-				}
-			}
-			return
-		}
-		if toolName := firstNonEmpty(evt, "tool_name", "toolName"); toolName != "" {
-			emit(StreamEvent{Type: "tool", ToolName: toolName, Text: firstNonEmpty(evt, "summary", "text")})
-			return
-		}
-		if txt := extractText(evt); txt != "" {
-			fullText.WriteString(txt)
-			emit(StreamEvent{Type: "delta", Text: txt})
-		}
-	})
-
-	if err == nil && streamErrMsg != "" {
-		err = fmt.Errorf("%s", streamErrMsg)
-	}
-	if err != nil {
-		return TurnResult{AssistantText: fullText.String(), RemoteSessionID: remoteID}, err
-	}
-	return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: remoteID}, nil
+	return strings.Contains(msg, "trajectory not found") ||
+		strings.Contains(msg, "not_found") ||
+		strings.Contains(msg, "not found")
 }
 
 func firstNonEmpty(m map[string]any, keys ...string) string {

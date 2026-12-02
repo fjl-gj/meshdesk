@@ -1,36 +1,36 @@
 {
   "zh": [
     {
-      "tag": "续聊修复",
-      "title": "Antigravity 桌面会话手机自动接力续聊（彻底解决 trajectory not found）",
-      "desc": "当手机向桌面 IDE 创建的 Antigravity 对话发消息遇到 trajectory not found 时，Bridge 自动提取最近上下文建立持久接力通道并合并展示后续记录，手机无需重装 APK 即刻生效。"
+      "tag": "原生续聊",
+      "title": "升级 Antigravity 官方 ACP 协议，原生无缝续聊桌面 IDE 对话",
+      "desc": "采用与 T3 Code 同级的 agy acp --app-data-dir antigravity 原生 JSON-RPC 协议直接接入桌面端轨迹库；支持 session/resume 原生续聊原对话、原生切换模型与推理档位，并移除所有伪接力逻辑。"
     },
     {
-      "tag": "会话净化",
-      "title": "自动过滤 Codex 内部子代理、重复会话与无名系统会话",
-      "desc": "精准识别并跳过 Codex Desktop 派生的 subagent 子线程、Guardian review 及系统提示词会话，消除列表里大量重复与无名条目。"
+      "tag": "反向分页",
+      "title": "会话历史默认从末尾加载最近 5 条，上滑自动无感拉取更早记录",
+      "desc": "Bridge 服务端新增 /api/v1/sessions/{id}?limit=5&before=N 反向分页与详情内存缓存；手机点进长对话瞬间秒开，向上翻阅时自动每次追加 15 条并锁定当前阅读位置不跳动。"
     },
     {
-      "tag": "性能",
-      "title": "百兆级 Codex 历史会话尾读秒开优化",
-      "desc": "对超过 4MB 的巨型 Codex JSONL 日志自动改用尾部快速读取并保留最近 120 条消息，彻底避免打开长会话卡死或超时。"
+      "tag": "体验",
+      "title": "Live Follow 增量合并末尾与唯一消息 ID 修复",
+      "desc": "实时同步电脑端运行中会话时仅合并末尾增量，绝不冲掉已上滑翻出的更早历史，并修复长对话消息 ID 重复问题。"
     }
   ],
   "en": [
     {
-      "tag": "Handoff",
-      "title": "Auto-Handoff for Antigravity Desktop Sessions (Fixes trajectory not found)",
-      "desc": "Automatically hands off desktop IDE Antigravity conversations to a persistent agy CLI session with recent context when CLI reports trajectory not found, merging follow-up turns seamlessly."
+      "tag": "Native ACP",
+      "title": "Native Antigravity ACP Protocol for True Desktop Session Resumption",
+      "desc": "Switched Antigravity execution to the official agy acp --app-data-dir antigravity JSON-RPC server (same architecture as T3 Code), natively resuming desktop IDE conversations and setting model/thought_level without workarounds."
     },
     {
-      "tag": "Sessions",
-      "title": "Filtered Codex Internal Subagent, Duplicate & Untitled Sessions",
-      "desc": "Skips internal Codex Desktop subagent threads, Guardian reviews, and system-prompt rows so the session list stays clean and deduplicated."
+      "tag": "Pagination",
+      "title": "Tail-First 5-Message Loading & Smooth Scroll-Up Pagination",
+      "desc": "Added reverse pagination (?limit=5&before=N) with detail caching on Bridge; mobile now opens long sessions instantaneously with the latest 5 messages and auto-loads 15 older messages on scroll-up while preserving scroll position."
     },
     {
-      "tag": "Performance",
-      "title": "Fast Tail-Reading for Large Codex History Files",
-      "desc": "Reads only the latest 4MB / 120 messages for multi-hundred-megabyte Codex JSONL histories to open instantaneously without timeouts."
+      "tag": "UX",
+      "title": "Non-Destructive Live Follow Tail Merge & Unique Message IDs",
+      "desc": "Live Follow now merges tail updates without overwriting scrolled-up history and uses unique sequential message IDs for Antigravity transcripts."
     }
   ]
 }

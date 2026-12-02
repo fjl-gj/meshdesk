@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -150,6 +151,52 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 	return out
 }
 
+type agyTranscriptCacheEntry struct {
+	mtime   time.Time
+	size    int64
+	msgs    []store.Message
+	title   string
+	model   string
+	savedAt time.Time
+}
+
+var (
+	agyTranscriptMu    sync.RWMutex
+	agyTranscriptCache = make(map[string]agyTranscriptCacheEntry)
+)
+
+func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64) ([]store.Message, string, string) {
+	agyTranscriptMu.RLock()
+	if e, ok := agyTranscriptCache[trPath]; ok && e.mtime.Equal(mtime) && e.size == size {
+		out := append([]store.Message(nil), e.msgs...)
+		agyTranscriptMu.RUnlock()
+		return out, e.title, e.model
+	}
+	agyTranscriptMu.RUnlock()
+
+	msgs, title, model := parseAntigravityTranscript(trPath)
+	agyTranscriptMu.Lock()
+	if len(agyTranscriptCache) >= 8 {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range agyTranscriptCache {
+			if oldestKey == "" || v.savedAt.Before(oldestTime) {
+				oldestKey, oldestTime = k, v.savedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(agyTranscriptCache, oldestKey)
+		}
+	}
+	agyTranscriptCache[trPath] = agyTranscriptCacheEntry{
+		mtime: mtime, size: size,
+		msgs: append([]store.Message(nil), msgs...),
+		title: title, model: model, savedAt: time.Now(),
+	}
+	agyTranscriptMu.Unlock()
+	return msgs, title, model
+}
+
 func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	if strings.ContainsAny(rawID, `/\..`) {
 		return nil, errors.New("invalid session id")
@@ -160,7 +207,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	msgs, title, model := parseAntigravityTranscript(tr)
+	msgs, title, model := parseAntigravityTranscriptCached(tr, info.ModTime(), info.Size())
 	proj := "未分组"
 	workdir := dir
 	running := false
@@ -337,10 +384,10 @@ func parseAntigravityTranscript(trPath string) ([]store.Message, string, string)
 				title = truncateTitle(txt, 36)
 			}
 			idx++
-			msgs = append(msgs, store.Message{ID: "u_" + string(rune('0'+idx%10)), Role: "user", Content: txt, CreatedAt: ts})
+			msgs = append(msgs, store.Message{ID: fmt.Sprintf("u_%d", idx), Role: "user", Content: txt, CreatedAt: ts})
 		case "PLANNER_RESPONSE":
 			idx++
-			msgs = append(msgs, store.Message{ID: "a_" + string(rune('0'+idx%10)), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
+			msgs = append(msgs, store.Message{ID: fmt.Sprintf("a_%d", idx), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
 		}
 	}
 	return msgs, title, model

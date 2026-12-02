@@ -33,8 +33,11 @@ type SessionSummary struct {
 
 type SessionDetail struct {
 	SessionSummary
-	Messages  []store.Message `json:"messages"`
-	Artifacts []ArtifactItem  `json:"artifacts"`
+	Messages      []store.Message `json:"messages"`
+	Artifacts     []ArtifactItem  `json:"artifacts"`
+	TotalMessages int             `json:"totalMessages"`
+	StartIndex    int             `json:"startIndex"`
+	HasMore       bool            `json:"hasMore"`
 }
 
 func classifyArtifact(name string) string {

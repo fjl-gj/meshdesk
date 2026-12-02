@@ -27,6 +27,9 @@ class ActiveSessionState {
   DateTime lastTouched = DateTime.now();
   bool loadedOnce = false;
   bool streaming = false;
+  int startIndex = 0;
+  int totalMessages = 0;
+  bool hasMore = false;
   String? statusHint;
   StreamSubscription<BridgeStreamEvent>? _sub;
   Timer? _throttleTimer;
@@ -108,8 +111,11 @@ class SessionStreamManager extends ChangeNotifier {
   void seedHistory(
     String sessionId,
     List<ChatMessage> messages,
-    List<ArtifactItem> artifacts,
-  ) {
+    List<ArtifactItem> artifacts, {
+    int? startIndex,
+    int? totalMessages,
+    bool? hasMore,
+  }) {
     final st = stateOf(sessionId);
     st.loadedOnce = true;
     st.artifacts
@@ -119,8 +125,61 @@ class SessionStreamManager extends ChangeNotifier {
       st.messages
         ..clear()
         ..addAll(messages);
+      if (startIndex != null) st.startIndex = startIndex;
+      if (totalMessages != null) st.totalMessages = totalMessages;
+      if (hasMore != null) st.hasMore = hasMore;
     }
     _emitSession(sessionId, immediate: true);
+  }
+
+  void prependOlderHistory(
+    String sessionId,
+    List<ChatMessage> older, {
+    required int startIndex,
+    required int totalMessages,
+    required bool hasMore,
+  }) {
+    final st = stateOf(sessionId);
+    final existingIds = st.messages.map((m) => m.id).toSet();
+    final fresh = older.where((m) => !existingIds.contains(m.id)).toList();
+    if (fresh.isNotEmpty) {
+      st.messages.insertAll(0, fresh);
+    }
+    st.startIndex = startIndex;
+    st.totalMessages = totalMessages;
+    st.hasMore = hasMore;
+    _emitSession(sessionId, immediate: true);
+  }
+
+  bool mergeTailHistory(
+    String sessionId,
+    List<ChatMessage> tail,
+    List<ArtifactItem> artifacts, {
+    required int totalMessages,
+  }) {
+    final st = stateOf(sessionId);
+    if (st.streaming) return false;
+    var changed = artifacts.length != st.artifacts.length;
+    st.artifacts
+      ..clear()
+      ..addAll(artifacts);
+    for (final m in tail) {
+      final idx = st.messages.indexWhere((e) => e.id == m.id);
+      if (idx >= 0) {
+        if (st.messages[idx].content != m.content) {
+          st.messages[idx] = m;
+          changed = true;
+        }
+      } else {
+        st.messages.add(m);
+        changed = true;
+      }
+    }
+    if (totalMessages > st.totalMessages) {
+      st.totalMessages = totalMessages;
+    }
+    if (changed) _emitSession(sessionId, immediate: true);
+    return changed;
   }
 
   void stop(String sessionId) {

@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +48,25 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
 		return
 	}
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"session": sess})
+	total := len(sess.Messages)
+	end := total
+	if rawBefore := strings.TrimSpace(r.URL.Query().Get("before")); rawBefore != "" {
+		if b, err := strconv.Atoi(rawBefore); err == nil && b >= 0 && b < end {
+			end = b
+		}
+	}
+	start := 0
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if lim, err := strconv.Atoi(rawLimit); err == nil && lim > 0 && end-lim > 0 {
+			start = end - lim
+		}
+	}
+	sliced := *sess
+	sliced.Messages = append([]store.Message(nil), sess.Messages[start:end]...)
+	sliced.TotalMessages = total
+	sliced.StartIndex = start
+	sliced.HasMore = start > 0
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"session": sliced})
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +149,6 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		RemoteSessionID: sess.RemoteSessionID,
 		Model:           model,
 		ReasoningEffort: effort,
-		History:         sess.Messages,
 	}, sendSSE)
 
 	if err != nil {

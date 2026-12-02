@@ -57,6 +57,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   PickedImage? _pendingImage;
   bool _showArtifacts = false;
   bool _loading = true;
+  bool _loadingOlder = false;
   bool _stickToBottom = true;
   bool _restoringDraft = false;
   int _lastMsgCount = 0;
@@ -160,17 +161,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowInFlight = true;
     final targetId = _session.id;
     try {
-      final full = await widget.client.getSession(targetId);
+      final full = await widget.client.getSession(targetId, limit: 5);
       if (!mounted || _session.id != targetId) return;
-      final prevLen = _st.messages.length;
-      final prevLast = prevLen > 0 ? _st.messages.last.content : '';
-      final nextLast = full.messages.isNotEmpty ? full.messages.last.content : '';
-      final changed = full.messages.length != prevLen ||
-          nextLast != prevLast ||
-          full.artifacts.length != _st.artifacts.length;
-      if (changed) {
-        _mgr.seedHistory(targetId, full.messages, full.artifacts);
-      }
+      _mgr.mergeTailHistory(
+        targetId,
+        full.messages,
+        full.artifacts,
+        totalMessages: full.totalMessages,
+      );
       if (_remoteRunning != full.running) {
         setState(() => _remoteRunning = full.running);
         _syncLiveFollow();
@@ -215,9 +213,54 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
-    final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels;
+    final pos = _scrollCtrl.position;
+    final dist = pos.maxScrollExtent - pos.pixels;
     final near = dist < 110;
     if (near != _stickToBottom) setState(() => _stickToBottom = near);
+    if (pos.pixels <= 140 && _st.hasMore && !_loadingOlder && !_loading) {
+      unawaited(_loadOlderMessages());
+    }
+  }
+
+  Future<void> _loadOlderMessages() async {
+    if (_loadingOlder || !_st.hasMore) return;
+    final targetId = _session.id;
+    final beforeIdx = _st.startIndex;
+    if (beforeIdx <= 0) return;
+    setState(() => _loadingOlder = true);
+    final prevExtent = _scrollCtrl.hasClients ? _scrollCtrl.position.maxScrollExtent : 0.0;
+    final prevPixels = _scrollCtrl.hasClients ? _scrollCtrl.position.pixels : 0.0;
+    try {
+      final page = await widget.client.getSession(
+        targetId,
+        limit: 15,
+        before: beforeIdx,
+      );
+      if (!mounted || _session.id != targetId) return;
+      _mgr.prependOlderHistory(
+        targetId,
+        page.messages,
+        startIndex: page.startIndex,
+        totalMessages: page.totalMessages,
+        hasMore: page.hasMore,
+      );
+      _lastMsgCount = _st.messages.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollCtrl.hasClients) return;
+        final delta = _scrollCtrl.position.maxScrollExtent - prevExtent;
+        if (delta > 0) {
+          _scrollCtrl.jumpTo((prevPixels + delta).clamp(
+            0.0,
+            _scrollCtrl.position.maxScrollExtent,
+          ));
+        }
+      });
+    } catch (_) {
+    } finally {
+      if (mounted && _session.id == targetId) {
+        setState(() => _loadingOlder = false);
+      }
+    }
   }
 
   Future<void> _switchSession(AgentSession next) async {
@@ -330,8 +373,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _loadHistory() async {
     final targetId = _session.id;
     try {
-      final full = await widget.client.getSession(targetId);
-      _mgr.seedHistory(targetId, full.messages, full.artifacts);
+      final full = await widget.client.getSession(targetId, limit: 5);
+      _mgr.seedHistory(
+        targetId,
+        full.messages,
+        full.artifacts,
+        startIndex: full.startIndex,
+        totalMessages: full.totalMessages,
+        hasMore: full.hasMore,
+      );
       if (!mounted || _session.id != targetId) return;
       setState(() {
         if ((_selectedModel.isEmpty || _selectedModel.startsWith('MODEL_')) &&
@@ -537,8 +587,46 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 ListView.builder(
                                   controller: _scrollCtrl,
                                   padding: const EdgeInsets.all(16),
-                                  itemCount: messages.length,
-                                  itemBuilder: (_, i) {
+                                  itemCount: messages.length + (_st.hasMore ? 1 : 0),
+                                  itemBuilder: (_, rawIdx) {
+                                    if (_st.hasMore && rawIdx == 0) {
+                                      return Padding(
+                                        padding: const EdgeInsets.only(bottom: 12),
+                                        child: Center(
+                                          child: _loadingOlder
+                                              ? Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    SizedBox(
+                                                      width: 13,
+                                                      height: 13,
+                                                      child: CircularProgressIndicator(
+                                                        strokeWidth: 1.8,
+                                                        color: p.textSecondary,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Text(
+                                                      '加载更早消息...',
+                                                      style: TextStyle(color: p.textSecondary, fontSize: 12),
+                                                    ),
+                                                  ],
+                                                )
+                                              : InkWell(
+                                                  borderRadius: BorderRadius.circular(12),
+                                                  onTap: _loadOlderMessages,
+                                                  child: Padding(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                    child: Text(
+                                                      '向上滑动或点击加载更早消息（还有 ${_st.startIndex} 条）',
+                                                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                                                    ),
+                                                  ),
+                                                ),
+                                        ),
+                                      );
+                                    }
+                                    final i = _st.hasMore ? rawIdx - 1 : rawIdx;
                                     final msg = messages[i];
                                     final traces = _st.toolTraces[msg.id];
                                     final isLastStreaming =

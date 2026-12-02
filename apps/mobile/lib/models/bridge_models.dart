@@ -124,6 +124,9 @@ class AgentSession {
     this.remoteSessionId,
     this.messages = const [],
     this.artifacts = const [],
+    this.totalMessages = 0,
+    this.startIndex = 0,
+    this.hasMore = false,
   });
 
   final String id;
@@ -139,6 +142,9 @@ class AgentSession {
   final String? remoteSessionId;
   final List<ChatMessage> messages;
   final List<ArtifactItem> artifacts;
+  final int totalMessages;
+  final int startIndex;
+  final bool hasMore;
 
   factory AgentSession.fromJson(Map<String, dynamic> j) {
     final rawMsgs = (j['messages'] as List<dynamic>?) ?? const [];
@@ -167,6 +173,9 @@ class AgentSession {
           .map(ChatMessage.fromJson)
           .toList(),
       artifacts: arts,
+      totalMessages: (j['totalMessages'] as num?)?.toInt() ?? rawMsgs.length,
+      startIndex: (j['startIndex'] as num?)?.toInt() ?? 0,
+      hasMore: (j['hasMore'] as bool?) ?? false,
     );
   }
 
