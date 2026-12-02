@@ -137,9 +137,19 @@ class DirectBridgeClient {
               .toList(),
         );
       }
+      String errMsg;
+      if (resp.statusCode == 502) {
+        errMsg = '电脑端当前离线或正在重启重连 (HTTP 502)';
+      } else if (resp.statusCode == 503 || resp.statusCode == 504) {
+        errMsg = '云端中继响应超时，请稍后重试 (HTTP ${resp.statusCode})';
+      } else if (resp.statusCode == 401 || resp.statusCode == 403) {
+        errMsg = '鉴权失败或设备已吊销，请重新扫码配对 (HTTP ${resp.statusCode})';
+      } else {
+        errMsg = '连接异常 (HTTP ${resp.statusCode})';
+      }
       return BridgeHealthResult(
         reachable: false,
-        message: '鉴权失败或设备已吊销 (HTTP ${resp.statusCode})',
+        message: errMsg,
         latencyMs: sw.elapsedMilliseconds,
       );
     } catch (e) {
