@@ -3,92 +3,30 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
-func (s *Server) SetRelayManager(mgr *relayclient.Manager, nodeID, cfgPath string) {
+func (s *Server) SetRelayManager(mgr *relayclient.Manager, rStore *store.RelayStore, nodeID, cfgPath string) {
 	s.mu.Lock()
 	s.relayMgr = mgr
+	s.relayStore = rStore
 	s.nodeID = strings.TrimSpace(nodeID)
 	s.launchCfgPath = cfgPath
 	s.mu.Unlock()
 }
 
-func (s *Server) handleLocalRelayStatus(w http.ResponseWriter) {
-	s.mu.RLock()
-	rURL, rSec, nodeID, mgr := s.relayURL, s.relaySecret, s.nodeID, s.relayMgr
-	s.mu.RUnlock()
-
-	var tun relayclient.Status
-	if mgr != nil {
-		tun = mgr.Status()
-	}
-	res := map[string]any{
-		"relayUrl":        rURL,
-		"nodeId":          nodeID,
-		"hasSecret":       rSec != "",
-		"tunnelConnected": tun.Connected,
-		"tunnelError":     tun.LastError,
-		"online":          false,
-		"nodes":           []any{},
-	}
-	if rURL == "" {
-		writePlainJSON(w, http.StatusOK, res)
-		return
-	}
-	c := &http.Client{Timeout: 5 * time.Second}
-	t0 := time.Now()
-	if resp, err := c.Get(rURL + "/_relay/health"); err == nil {
-		var h map[string]any
-		_ = json.NewDecoder(resp.Body).Decode(&h)
-		resp.Body.Close()
-		res["latencyMs"] = time.Since(t0).Milliseconds()
-		res["online"] = resp.StatusCode == http.StatusOK
-		if v, ok := h["version"].(string); ok {
-			res["relayVersion"] = v
-		}
-		if u, ok := h["uptimeSec"]; ok {
-			res["uptimeSec"] = u
-		}
-	}
-	req, _ := http.NewRequest(http.MethodGet, rURL+"/_relay/nodes", nil)
-	req.Header.Set("X-Relay-Secret", rSec)
-	if resp, err := c.Do(req); err == nil {
-		if resp.StatusCode == http.StatusOK {
-			var nd struct {
-				Nodes []map[string]any `json:"nodes"`
-			}
-			if json.NewDecoder(resp.Body).Decode(&nd) == nil && nd.Nodes != nil {
-				res["nodes"] = nd.Nodes
-			}
-		}
-		resp.Body.Close()
-	}
-	writePlainJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) handleLocalRelayConfig(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RelayURL string `json:"relayUrl"`
-		Secret   string `json:"secret"`
-		NodeID   string `json:"nodeId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-		return
-	}
-	newURL := strings.TrimRight(strings.TrimSpace(body.RelayURL), "/")
-	newNode := strings.TrimSpace(body.NodeID)
+func (s *Server) applyRelayTarget(newURL, newSec, newNode string) {
+	newURL = strings.TrimRight(strings.TrimSpace(newURL), "/")
+	newSec = strings.TrimSpace(newSec)
+	newNode = strings.TrimSpace(newNode)
 	s.mu.Lock()
-	newSec := strings.TrimSpace(body.Secret)
-	if newSec == "" && newURL != "" {
-		newSec = s.relaySecret
-	}
 	if newNode == "" {
 		newNode = s.nodeID
 	}
@@ -113,5 +51,176 @@ func (s *Server) handleLocalRelayConfig(w http.ResponseWriter, r *http.Request) 
 	if mgr != nil {
 		mgr.Apply(newURL, newSec, newNode)
 	}
-	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "relayUrl": newURL, "nodeId": newNode})
+}
+
+func probeRelayEndpoint(rawURL, secret string) map[string]any {
+	u := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	if u == "" {
+		return map[string]any{"ok": false, "code": "empty_url", "diagnosis": "中继地址不能为空"}
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return map[string]any{"ok": false, "code": "invalid_url", "diagnosis": "地址格式错误，需以 http:// 或 https:// 开头"}
+	}
+	c := &http.Client{Timeout: 5 * time.Second}
+	t0 := time.Now()
+	resp, err := c.Get(u + "/_relay/health")
+	if err != nil {
+		return map[string]any{"ok": false, "code": "unreachable", "diagnosis": "无法连接中继（请检查 IP、端口与云服务器防火墙）"}
+	}
+	latency := time.Since(t0).Milliseconds()
+	var h map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&h)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || h["zeroKnowledge"] != true {
+		return map[string]any{"ok": false, "code": "not_relay", "latencyMs": latency, "diagnosis": "目标端口不是 MeshDesk Relay 服务"}
+	}
+	ver, _ := h["version"].(string)
+	out := map[string]any{
+		"ok":        true,
+		"code":      "ok",
+		"latencyMs": latency,
+		"version":   ver,
+		"nodes":     []any{},
+	}
+	if strings.TrimSpace(secret) == "" {
+		out["code"] = "no_secret"
+		out["diagnosis"] = "服务在线（未填口令，无法校验 Secret 与查询节点）"
+		return out
+	}
+	req, _ := http.NewRequest(http.MethodGet, u+"/_relay/nodes", nil)
+	req.Header.Set("X-Relay-Secret", strings.TrimSpace(secret))
+	nResp, err := c.Do(req)
+	if err != nil {
+		out["diagnosis"] = "健康检查通过，但节点探测超时"
+		return out
+	}
+	defer nResp.Body.Close()
+	if nResp.StatusCode == http.StatusForbidden {
+		out["ok"] = false
+		out["code"] = "bad_secret"
+		out["diagnosis"] = "口令（Secret）错误，服务器拒绝鉴权 (HTTP 403)"
+		return out
+	}
+	if nResp.StatusCode == http.StatusNotFound {
+		out["code"] = "legacy_relay"
+		out["diagnosis"] = "中继在线但版本偏旧（建议更新至 v0.7.0+ 支持节点与状态查询）"
+		return out
+	}
+	var nd struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	if json.NewDecoder(nResp.Body).Decode(&nd) == nil && nd.Nodes != nil {
+		out["nodes"] = nd.Nodes
+	}
+	out["diagnosis"] = "连接正常，口令校验通过"
+	return out
+}
+
+func (s *Server) handleLocalRelaysList(w http.ResponseWriter) {
+	s.mu.RLock()
+	rStore, mgr := s.relayStore, s.relayMgr
+	s.mu.RUnlock()
+	var tun relayclient.Status
+	if mgr != nil {
+		tun = mgr.Status()
+	}
+	if rStore == nil {
+		writePlainJSON(w, http.StatusOK, map[string]any{"activeId": "", "tunnel": tun, "items": []any{}})
+		return
+	}
+	activeID, items := rStore.List()
+	sanitized := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		sanitized = append(sanitized, map[string]any{
+			"id":        it.ID,
+			"name":      it.Name,
+			"url":       it.URL,
+			"nodeId":    it.NodeID,
+			"hasSecret": it.Secret != "",
+			"ghProxy":   it.GhProxy,
+		})
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"activeId": activeID,
+		"tunnel":   tun,
+		"items":    sanitized,
+	})
+}
+
+func (s *Server) handleLocalRelaysUpsert(w http.ResponseWriter, r *http.Request) {
+	if s.relayStore == nil {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "relay store unavailable"})
+		return
+	}
+	var in store.RelayProfile
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if strings.TrimSpace(in.URL) == "" {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "中继地址不能为空"})
+		return
+	}
+	saved, err := s.relayStore.Upsert(in)
+	if err != nil {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if active, ok := s.relayStore.Active(); ok && active.ID == saved.ID {
+		s.applyRelayTarget(saved.URL, saved.Secret, saved.NodeID)
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "id": saved.ID})
+}
+
+func (s *Server) handleLocalRelaysDelete(w http.ResponseWriter, r *http.Request) {
+	var body struct{ ID string `json:"id"` }
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	wasActive, err := s.relayStore.Delete(strings.TrimSpace(body.ID))
+	if err != nil {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if wasActive {
+		s.applyRelayTarget("", "", "")
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleLocalRelaysActivate(w http.ResponseWriter, r *http.Request) {
+	var body struct{ ID string `json:"id"` }
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	prof, ok, err := s.relayStore.SetActive(strings.TrimSpace(body.ID))
+	if err != nil {
+		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "未找到该中继配置"})
+		return
+	}
+	if !ok {
+		s.applyRelayTarget("", "", "")
+	} else {
+		s.applyRelayTarget(prof.URL, prof.Secret, prof.NodeID)
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "activeId": prof.ID})
+}
+
+func (s *Server) handleLocalRelaysProbe(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID     string `json:"id"`
+		URL    string `json:"url"`
+		Secret string `json:"secret"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	targetURL := strings.TrimSpace(body.URL)
+	targetSec := strings.TrimSpace(body.Secret)
+	if body.ID != "" && s.relayStore != nil {
+		if prof, ok := s.relayStore.Get(body.ID); ok {
+			if targetURL == "" {
+				targetURL = prof.URL
+			}
+			if targetSec == "" {
+				targetSec = prof.Secret
+			}
+		}
+	}
+	writePlainJSON(w, http.StatusOK, probeRelayEndpoint(targetURL, targetSec))
 }

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.7.0" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.7.1" />
 </head>
 <body>
   <div class="layout">
@@ -90,43 +90,49 @@
       <section class="panel" id="panel-relay">
         <div class="sec-hd">
           <h2>云端中继</h2>
-          <button class="btn" onclick="loadRelayStatus(true)">探测状态</button>
+          <div class="actions">
+            <button class="btn" onclick="probeAllRelays()">批量测速</button>
+            <button class="btn" onclick="copyRelayInstall()">安装命令</button>
+            <button class="btn primary" onclick="openRelayForm()">新增中继</button>
+          </div>
         </div>
 
-        <div class="box">
+        <div class="box" id="relayFormBox" style="display:none;margin-bottom:16px">
           <div class="box-hd">
-            <span>服务器配置</span>
-            <span class="muted mono" id="relayStateText">未探测</span>
+            <span id="relayFormTitle">新增中继</span>
+            <span class="muted mono" id="relayProbeDiag"></span>
           </div>
+          <input type="hidden" id="relayEditId" />
           <div class="form-grid">
+            <label>名称</label>
+            <input id="relayNameInput" placeholder="如 腾讯云上海 / 香港节点" />
             <label>中继地址</label>
-            <input id="relayUrlInput" class="mono" placeholder="http://服务器IP:9443（留空则仅用局域网）" />
+            <input id="relayUrlInput" class="mono" placeholder="http://服务器IP:9443" />
             <label>通道口令</label>
-            <input id="relaySecretInput" class="mono" type="password" placeholder="留空保持当前口令不变" />
+            <input id="relaySecretInput" class="mono" type="password" placeholder="编辑时留空保持原口令" />
             <label>节点名称</label>
             <input id="relayNodeInput" class="mono" placeholder="如 chrisfang" />
           </div>
           <div class="actions" style="margin-top:14px">
-            <button class="btn primary" onclick="saveRelayConfig()">保存并重连</button>
-            <button class="btn" id="btnUpdRelay" onclick="updateRelay()">更新云端 Relay</button>
-            <button class="btn" onclick="copyRelayInstall()">复制安装命令</button>
-            <button class="btn danger" onclick="disconnectRelay()">断开中继</button>
+            <button class="btn" onclick="testRelayForm()">测试连接</button>
+            <button class="btn primary" onclick="saveRelayForm()">保存</button>
+            <button class="btn" onclick="closeRelayForm()">取消</button>
           </div>
         </div>
 
-        <div class="sec-hd" style="margin-top:24px">
-          <h2>在线节点</h2>
-          <span class="muted mono" id="relayMetaText"></span>
-        </div>
         <div class="box">
-          <div id="relayNodesList" class="rows">
-            <div class="empty">点击「探测状态」查看当前中继在线节点</div>
+          <div class="box-hd">
+            <span>中继列表</span>
+            <span class="muted mono" id="relayTunnelText"></span>
+          </div>
+          <div id="relayList" class="rows">
+            <div class="empty">加载中...</div>
           </div>
         </div>
       </section>
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.7.0"></script>
+  <script src="/local/ui/app.js?v=0.7.1"></script>
 </body>
 </html>

@@ -21,7 +21,7 @@ function switchTab(tab) {
     document.getElementById('panel-' + t).classList.toggle('active', t === tab);
   });
   localStorage.setItem('meshdesk_ui_tab', tab);
-  if (tab === 'relay') loadRelayStatus(false);
+  if (tab === 'relay') loadRelays(true);
 }
 
 function syncModeButtons(hasRelay) {
@@ -39,11 +39,6 @@ async function loadState(notify = false) {
   curMode = s.pairMode || (s.relayUrl ? 'relay' : 'lan');
   expireMs = s.expiresUnixMs || (Date.now() + 120000);
   syncModeButtons(Boolean(s.relayUrl));
-
-  const ru = document.getElementById('relayUrlInput');
-  const rn = document.getElementById('relayNodeInput');
-  if (ru && !ru.value) ru.value = s.relayUrl || '';
-  if (rn && !rn.value) rn.value = s.nodeId || '';
 
   const ver = String(s.version || '').split('-')[0];
   document.getElementById('metaVer').textContent = ver ? 'v' + ver : '';
@@ -128,56 +123,155 @@ async function refreshPair() {
   toast('配对码已刷新');
 }
 
-async function loadRelayStatus(notify = false) {
-  const stEl = document.getElementById('relayStateText');
-  const mtEl = document.getElementById('relayMetaText');
-  const listEl = document.getElementById('relayNodesList');
-  if (!stEl) return;
-  stEl.textContent = '探测中...';
-  try {
-    const r = await (await fetch('/local/relay/status')).json();
-    document.getElementById('relayUrlInput').value = r.relayUrl || '';
-    document.getElementById('relayNodeInput').value = r.nodeId || '';
-    if (!r.relayUrl) {
-      stEl.textContent = '未启用（纯局域网）';
-      mtEl.textContent = '';
-      listEl.innerHTML = '<div class="empty">当前为纯局域网模式，填写中继地址并保存即可启用云端穿透</div>';
-      return;
-    }
-    const tun = r.tunnelConnected ? '隧道已连' : (r.tunnelError ? '隧道异常' : '连接中');
-    const ms = r.latencyMs != null ? ` · ${r.latencyMs}ms` : '';
-    const ver = r.relayVersion ? ` · v${r.relayVersion}` : '';
-    stEl.textContent = `${r.online ? '在线' : '不可达'} · ${tun}${ms}${ver}`;
-    const nodes = r.nodes || [];
-    mtEl.textContent = `${nodes.length} 个在线`;
-    listEl.innerHTML = nodes.length ? nodes.map(n => `
-      <div class="row">
-        <div class="row-main"><span class="dot ok"></span><span class="row-title mono">${esc(n.id)}</span></div>
-        <span class="muted mono">${esc((n.connectedAt || '').replace('T', ' ').replace('Z', ''))}</span>
-      </div>`).join('') : '<div class="empty">暂未获取到节点列表（请确认中继已升级至 v0.7.0+）</div>';
-    if (notify) toast(r.online ? '云端中继在线' : '无法连接到云端中继');
-  } catch (e) {
-    stEl.textContent = '探测失败';
+let relayItems = [];
+let activeRelayId = '';
+const relayProbes = {};
+
+async function loadRelays(autoProbe = false) {
+  const r = await (await fetch('/local/relays')).json();
+  activeRelayId = r.activeId || '';
+  relayItems = r.items || [];
+  const tun = r.tunnel || {};
+  const tEl = document.getElementById('relayTunnelText');
+  if (tEl) {
+    if (!activeRelayId) tEl.textContent = '纯局域网模式';
+    else if (tun.connected) tEl.textContent = '当前隧道已连接';
+    else tEl.textContent = tun.lastError ? `隧道异常: ${tun.lastError}` : '隧道连接中...';
   }
+  renderRelays();
+  if (autoProbe && relayItems.length) probeAllRelays(false);
 }
 
-async function saveRelayConfig() {
-  const relayUrl = document.getElementById('relayUrlInput').value.trim();
-  const secret = document.getElementById('relaySecretInput').value.trim();
-  const nodeId = document.getElementById('relayNodeInput').value.trim();
-  await fetch('/local/relay/config', {
+function renderRelays() {
+  const el = document.getElementById('relayList');
+  if (!el) return;
+  if (!relayItems.length) {
+    el.innerHTML = '<div class="empty">暂无云端中继，点击右上角「新增中继」添加（不添加则使用纯局域网模式）</div>';
+    return;
+  }
+  el.innerHTML = relayItems.map(it => {
+    const cur = it.id === activeRelayId;
+    const pr = relayProbes[it.id];
+    let dot = '', diagHtml = '<span class="muted">未测速</span>';
+    if (pr) {
+      const cls = pr.ok ? (pr.code === 'ok' ? 'diag-ok' : 'diag-warn') : 'diag-err';
+      dot = pr.ok ? (pr.code === 'ok' ? 'ok' : 'warn') : '';
+      const ms = pr.latencyMs != null ? `${pr.latencyMs}ms · ` : '';
+      const ver = pr.version ? `v${pr.version} · ` : '';
+      const nds = (pr.nodes || []).map(n => n.id).join(', ');
+      const ndStr = nds ? ` · 节点: ${esc(nds)}` : '';
+      diagHtml = `<span class="${cls}">${ms}${ver}${esc(pr.diagnosis || '')}${ndStr}</span>`;
+    }
+    return `
+      <div class="row relay-row">
+        <div class="relay-top">
+          <div class="row-main">
+            <span class="dot ${dot}"></span>
+            <span class="row-title">${esc(it.name)}</span>
+            ${cur ? '<span class="tag-cur">当前</span>' : ''}
+          </div>
+          <div class="actions">
+            ${cur
+              ? '<button class="btn sm" onclick="activateRelay(\'\')">断开</button>'
+              : `<button class="btn primary sm" onclick="activateRelay('${esc(it.id)}')">启用</button>`}
+            <button class="btn sm" onclick="probeRelay('${esc(it.id)}', true)">测速</button>
+            <button class="btn sm" onclick="updateRelay('${esc(it.id)}')">升级</button>
+            <button class="btn sm" onclick="openRelayForm('${esc(it.id)}')">编辑</button>
+            <button class="btn danger sm" onclick="deleteRelay('${esc(it.id)}')">删除</button>
+          </div>
+        </div>
+        <div class="relay-sub mono">
+          <span>${esc(it.url)}${it.nodeId ? ' · 节点名: ' + esc(it.nodeId) : ''}</span>
+          <span>${diagHtml}</span>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function probeRelay(id, notify = false) {
+  relayProbes[id] = { ok: true, code: 'checking', diagnosis: '测速中...' };
+  renderRelays();
+  const r = await (await fetch('/local/relays/probe', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  })).json();
+  relayProbes[id] = r;
+  renderRelays();
+  if (notify) toast(r.diagnosis || (r.ok ? '连接正常' : '连接异常'));
+}
+
+async function probeAllRelays(notify = true) {
+  await Promise.all(relayItems.map(it => probeRelay(it.id, false)));
+  if (notify) toast('全部中继测速完成');
+}
+
+async function activateRelay(id) {
+  await fetch('/local/relays/activate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  });
+  toast(id ? '已切换中继并热重连' : '已断开中继，切回局域网模式');
+  setTimeout(() => { loadState(); loadRelays(true); }, 900);
+}
+
+async function deleteRelay(id) {
+  await fetch('/local/relays', {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  });
+  delete relayProbes[id];
+  toast('已删除中继');
+  await loadState();
+  await loadRelays(false);
+}
+
+function openRelayForm(id = '') {
+  const it = relayItems.find(x => x.id === id);
+  document.getElementById('relayFormBox').style.display = 'block';
+  document.getElementById('relayFormTitle').textContent = it ? '编辑中继' : '新增中继';
+  document.getElementById('relayEditId').value = it ? it.id : '';
+  document.getElementById('relayNameInput').value = it ? it.name : '';
+  document.getElementById('relayUrlInput').value = it ? it.url : '';
+  document.getElementById('relaySecretInput').value = '';
+  document.getElementById('relayNodeInput').value = it ? (it.nodeId || '') : (document.getElementById('metaHost').textContent || '').toLowerCase();
+  document.getElementById('relayProbeDiag').textContent = '';
+}
+
+function closeRelayForm() {
+  document.getElementById('relayFormBox').style.display = 'none';
+}
+
+async function testRelayForm() {
+  const diag = document.getElementById('relayProbeDiag');
+  diag.className = 'muted mono';
+  diag.textContent = '正在握手诊断...';
+  const r = await (await fetch('/local/relays/probe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ relayUrl, secret, nodeId }),
-  });
-  document.getElementById('relaySecretInput').value = '';
-  toast(relayUrl ? '已保存并正在热重连中继...' : '已切换为纯局域网模式');
-  setTimeout(() => { loadState(); loadRelayStatus(false); }, 1200);
+    body: JSON.stringify({
+      id: document.getElementById('relayEditId').value.trim(),
+      url: document.getElementById('relayUrlInput').value.trim(),
+      secret: document.getElementById('relaySecretInput').value.trim(),
+    }),
+  })).json();
+  diag.className = 'mono ' + (r.ok ? (r.code === 'ok' ? 'diag-ok' : 'diag-warn') : 'diag-err');
+  diag.textContent = `${r.latencyMs != null ? r.latencyMs + 'ms · ' : ''}${r.diagnosis || ''}`;
 }
 
-async function disconnectRelay() {
-  document.getElementById('relayUrlInput').value = '';
-  await saveRelayConfig();
+async function saveRelayForm() {
+  const res = await fetch('/local/relays', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: document.getElementById('relayEditId').value.trim(),
+      name: document.getElementById('relayNameInput').value.trim(),
+      url: document.getElementById('relayUrlInput').value.trim(),
+      secret: document.getElementById('relaySecretInput').value.trim(),
+      nodeId: document.getElementById('relayNodeInput').value.trim(),
+    }),
+  });
+  const r = await res.json();
+  if (!res.ok) return toast(r.error || '保存失败');
+  closeRelayForm();
+  toast('已保存中继');
+  await loadRelays(true);
 }
 
 function copyRelayInstall() {
@@ -259,22 +353,21 @@ async function updateBridge() {
   }
 }
 
-async function updateRelay() {
-  const btn = document.getElementById('btnUpdRelay');
+async function updateRelay(id = '') {
   const ghProxy = document.getElementById('ghProxyInput').value.trim();
-  btn.disabled = true;
-  toast('正在更新云端 Relay...');
+  toast('正在指令云端 Relay 更新...');
   try {
     const res = await fetch('/local/update/relay', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ghProxy })
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, ghProxy }),
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '更新失败');
-    toast('云端 Relay 已更新');
+    toast('云端 Relay 已更新，约 3 秒自动恢复');
+    if (id) setTimeout(() => probeRelay(id, false), 3500);
   } catch (e) {
     toast(e.message || '更新失败');
-  } finally {
-    btn.disabled = false;
   }
 }
 

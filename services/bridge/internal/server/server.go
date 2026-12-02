@@ -47,6 +47,7 @@ type Server struct {
 	nodeID        string
 	launchCfgPath string
 	relayMgr      *relayclient.Manager
+	relayStore    *store.RelayStore
 	mux           *http.ServeMux
 }
 

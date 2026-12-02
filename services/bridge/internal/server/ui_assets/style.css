@@ -150,3 +150,11 @@ input:focus { border-color: var(--accent); }
   display: grid; grid-template-columns: 78px 1fr; gap: 10px 12px; align-items: center;
 }
 .form-grid label { font-size: 13px; color: var(--fg-2); }
+
+.relay-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.relay-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.relay-sub { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); }
+.tag-cur { font-size: 11px; color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.35); border-radius: 4px; padding: 1px 6px; }
+.diag-err { color: var(--danger); }
+.diag-ok { color: var(--ok); }
+.diag-warn { color: var(--warn); }

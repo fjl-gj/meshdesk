@@ -21,7 +21,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.7.0-e2ee"
+const bridgeVersion = "0.7.1-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -83,10 +83,20 @@ func main() {
 		provider.NewClaudeProvider(),
 	)
 
+	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))
+	rStore.SeedDefault(*relayURL, *relaySecret, strings.TrimSpace(*nodeID))
+	activeURL, activeSec, activeNode := strings.TrimSpace(*relayURL), strings.TrimSpace(*relaySecret), strings.TrimSpace(*nodeID)
+	if prof, ok := rStore.Active(); ok {
+		activeURL, activeSec = prof.URL, prof.Secret
+		if prof.NodeID != "" {
+			activeNode = prof.NodeID
+		}
+	}
+
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
-	srv.SetRelayConfig(*relayURL, *relaySecret)
+	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
-	srv.SetRelayManager(relayMgr, strings.TrimSpace(*nodeID), filepath.Join(dataDir, "launch.json"))
+	srv.SetRelayManager(relayMgr, rStore, activeNode, filepath.Join(dataDir, "launch.json"))
 	addr := fmt.Sprintf("%s:%d", *host, *port)
 
 	srv.SetPairURIBuilder(func(mode, rURL, nID string) (string, time.Time) {
@@ -98,13 +108,13 @@ func main() {
 		}
 		return buildPairURI(auth, pub, *port, *name)
 	})
-	if strings.TrimSpace(*relayURL) != "" {
-		relayMgr.Apply(*relayURL, *relaySecret, strings.TrimSpace(*nodeID))
+	if activeURL != "" {
+		relayMgr.Apply(activeURL, activeSec, activeNode)
 	}
 
 	effectivePub := strings.TrimSpace(*publicURL)
-	if effectivePub == "" && strings.TrimSpace(*relayURL) != "" {
-		effectivePub = strings.TrimRight(strings.TrimSpace(*relayURL), "/") + "/r/" + strings.TrimSpace(*nodeID)
+	if effectivePub == "" && activeURL != "" {
+		effectivePub = strings.TrimRight(activeURL, "/") + "/r/" + activeNode
 	}
 
 	printBanner(addr, *port, *name, allowed, reg.ListInfo())

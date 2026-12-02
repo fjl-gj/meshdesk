@@ -74,15 +74,24 @@ func (s *Server) handleLocalUpdateBridge(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalUpdateRelay(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID      string `json:"id"`
+		GhProxy string `json:"ghProxy"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
 	s.mu.RLock()
-	rURL, rSec := s.relayURL, s.relaySecret
+	rURL, rSec, rStore := s.relayURL, s.relaySecret, s.relayStore
 	s.mu.RUnlock()
+	if strings.TrimSpace(body.ID) != "" && rStore != nil {
+		if prof, ok := rStore.Get(strings.TrimSpace(body.ID)); ok {
+			rURL, rSec = prof.URL, prof.Secret
+		}
+	}
 	if rURL == "" {
-		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "当前未配置云端 Relay"})
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "未指定可用的云端 Relay"})
 		return
 	}
-	var body struct{ GhProxy string `json:"ghProxy"` }
-	_ = json.NewDecoder(r.Body).Decode(&body)
 	payload, _ := json.Marshal(map[string]string{"ghProxy": body.GhProxy})
 
 	req, _ := http.NewRequest(http.MethodPost, rURL+"/_relay/update", bytes.NewReader(payload))

@@ -56,10 +56,16 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalUpdateBridge(w, r)
 	case p == "/local/update/relay" && r.Method == http.MethodPost:
 		s.handleLocalUpdateRelay(w, r)
-	case p == "/local/relay/status" && r.Method == http.MethodGet:
-		s.handleLocalRelayStatus(w)
-	case p == "/local/relay/config" && r.Method == http.MethodPost:
-		s.handleLocalRelayConfig(w, r)
+	case p == "/local/relays" && r.Method == http.MethodGet:
+		s.handleLocalRelaysList(w)
+	case p == "/local/relays" && r.Method == http.MethodPost:
+		s.handleLocalRelaysUpsert(w, r)
+	case p == "/local/relays" && r.Method == http.MethodDelete:
+		s.handleLocalRelaysDelete(w, r)
+	case p == "/local/relays/activate" && r.Method == http.MethodPost:
+		s.handleLocalRelaysActivate(w, r)
+	case p == "/local/relays/probe" && r.Method == http.MethodPost:
+		s.handleLocalRelaysProbe(w, r)
 	case p == "/local/pair/refresh" && r.Method == http.MethodPost:
 		var body struct {
 			Mode string `json:"mode"`
