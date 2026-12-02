@@ -235,9 +235,9 @@ input:focus { border-color: var(--accent); }
 }
 
 @media (max-width: 780px) {
-  .layout, .layout.collapsed { grid-template-columns: 1fr; }
+  .layout, .layout.collapsed { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .layout.collapsed .sidebar { display: none; }
-  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; gap: 8px; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; gap: 6px; }
   .nav { flex-direction: row; gap: 6px; }
   .nav-item { flex: 1; text-align: center; padding: 7px 8px; }
   .nav-item.active::before { display: none; }

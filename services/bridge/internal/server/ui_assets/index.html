@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.9.4" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.9.5" />
 </head>
 <body>
   <div class="shell">
@@ -171,7 +171,7 @@
         <button class="btn sm" onclick="checkUpdate(true)">重新检查</button>
       </div>
 
-      <div class="upd-sec-label">当前桌面端版本</div>
+      <div class="upd-sec-label">客户端版本</div>
       <div class="box" style="margin-bottom:14px">
         <div class="row">
           <div>
@@ -179,6 +179,13 @@
             <div class="muted mono" id="updDeskVer">检查中...</div>
           </div>
           <button class="btn primary sm" id="btnUpdBridge" onclick="closeUpdateModal();updateBridge()">更新 Desk</button>
+        </div>
+        <div class="row">
+          <div>
+            <div class="row-title">MeshDesk Android（移动端）</div>
+            <div class="muted mono" id="updMobileVer">检查中...</div>
+          </div>
+          <a class="btn sm" id="btnDownloadApk" href="https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk" target="_blank" rel="noopener">下载 APK</a>
         </div>
       </div>
 
@@ -234,6 +241,6 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.9.3"></script>
+  <script src="/local/ui/app.js?v=0.9.5"></script>
 </body>
 </html>

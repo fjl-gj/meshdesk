@@ -203,7 +203,9 @@ function renderRelays() {
       ? '<button class="btn sm" disabled title="服务端已启用 RELAY_DISABLE_UPDATE=1">禁升级</button>'
       : (rCmp > 0
           ? `<button class="btn primary sm" onclick="updateRelay('${esc(it.id)}')">升级 ${esc(relayLatestVer)}</button>`
-          : `<button class="btn sm" onclick="updateRelay('${esc(it.id)}')">重装</button>`);
+          : (rCmp < 0
+              ? `<button class="btn sm" onclick="updateRelay('${esc(it.id)}')">回退 ${esc(relayLatestVer)}</button>`
+              : '<button class="btn sm" disabled>已是最新</button>'));
     return `
       <div class="row relay-row">
         <div class="relay-top">
@@ -406,7 +408,15 @@ async function checkUpdate(notify = false) {
     if (mobEl) mobEl.textContent = `最新 ${mobileLatestVer}（可在手机端内直接 OTA 更新）`;
     if (deskBtn) {
       deskBtn.className = cmp > 0 ? 'btn primary sm' : 'btn sm';
-      deskBtn.textContent = cmp > 0 ? '更新 Desk' : (cmp === 0 ? '覆盖重装' : '回退覆盖');
+      deskBtn.disabled = cmp === 0;
+      deskBtn.textContent = cmp > 0 ? '更新 Desk' : (cmp === 0 ? '已是最新' : `回退 ${bridgeLatestVer}`);
+    }
+    const apkBtn = document.getElementById('btnDownloadApk');
+    if (apkBtn) {
+      const rawApk = latestTag
+        ? `https://github.com/fjl-gj/meshdesk/releases/download/${latestTag}/meshdesk-android-arm64.apk`
+        : 'https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk';
+      apkBtn.href = `${currentGhProxy()}${rawApk}`;
     }
     const dot = document.getElementById('updDot');
     if (dot) dot.classList.toggle('show', cmp > 0);
