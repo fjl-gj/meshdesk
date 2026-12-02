@@ -85,16 +85,24 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     _inFlight = true;
     try {
       final client = DirectBridgeClient(target);
-      final health = await client.checkHealth();
+      final healthFuture = client.checkHealth();
+      final listFuture = client.listSessions().then<List<AgentSession>?>(
+            (v) => v,
+            onError: (_) => null,
+          );
+      final health = await healthFuture;
       _healthByDevice[target.id] = health;
       if (!health.reachable) {
         DockAlertCenter.instance.reportHostOffline({target.id});
         notifyListeners();
         return;
       }
-      final list = await client.listSessions();
-      _sessionsByDevice[target.id] = list;
-      _diffRunningStates(list);
+      DockAlertCenter.instance.reportHostOffline(const {});
+      final list = await listFuture;
+      if (list != null) {
+        _sessionsByDevice[target.id] = list;
+        _diffRunningStates(list);
+      }
       notifyListeners();
     } catch (_) {
     } finally {

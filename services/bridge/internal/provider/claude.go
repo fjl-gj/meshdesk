@@ -39,7 +39,13 @@ func (p *ClaudeProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 claude CLI，请在电脑端安装 Claude Code 后重试")
 	}
 
-	args := []string{"-p", req.Prompt, "--output-format", "stream-json", "--verbose"}
+	args := []string{
+		"-p", req.Prompt,
+		"--output-format", "stream-json",
+		"--verbose",
+		"--include-partial-messages",
+		"--dangerously-skip-permissions",
+	}
 	if req.RemoteSessionID != "" {
 		args = append(args, "--resume", req.RemoteSessionID)
 	}
@@ -55,7 +61,11 @@ func (p *ClaudeProvider) RunTurn(
 
 	emit(StreamEvent{Type: "status", Text: "正在启动 Claude Code..."})
 
-	var fullText strings.Builder
+	var (
+		fullText      strings.Builder
+		streamedDelta bool
+		resultErr     string
+	)
 	remoteID := req.RemoteSessionID
 
 	err := runStreamLines(ctx, info.BinaryPath, args, req.Workdir, func(line string) {
@@ -68,14 +78,37 @@ func (p *ClaudeProvider) RunTurn(
 			emit(StreamEvent{Type: "session", RemoteSessionID: sid})
 		}
 		typ, _ := evt["type"].(string)
-		if typ == "assistant" {
+		switch typ {
+		case "stream_event":
+			inner, _ := evt["event"].(map[string]any)
+			if inner == nil {
+				return
+			}
+			innerType, _ := inner["type"].(string)
+			if innerType == "content_block_delta" {
+				delta, _ := inner["delta"].(map[string]any)
+				if delta != nil && delta["type"] == "text_delta" {
+					if txt, _ := delta["text"].(string); txt != "" {
+						streamedDelta = true
+						fullText.WriteString(txt)
+						emit(StreamEvent{Type: "delta", Text: txt})
+					}
+				} else if delta != nil && delta["type"] == "thinking_delta" {
+					emit(StreamEvent{Type: "status", Text: "Claude 正在深度推理..."})
+				}
+			}
+		case "assistant":
 			if msg, ok := evt["message"].(map[string]any); ok {
 				if arr, ok := msg["content"].([]any); ok {
 					for _, raw := range arr {
 						block, _ := raw.(map[string]any)
 						bType, _ := block["type"].(string)
-						if bType == "text" {
+						if bType == "text" && !streamedDelta {
 							if txt, _ := block["text"].(string); txt != "" {
+								if fullText.Len() > 0 && !strings.HasSuffix(fullText.String(), "\n") {
+									fullText.WriteString("\n\n")
+									emit(StreamEvent{Type: "delta", Text: "\n\n"})
+								}
 								fullText.WriteString(txt)
 								emit(StreamEvent{Type: "delta", Text: txt})
 							}
@@ -86,11 +119,26 @@ func (p *ClaudeProvider) RunTurn(
 					}
 				}
 			}
+			streamedDelta = false
+		case "result":
+			if isErr, _ := evt["is_error"].(bool); isErr {
+				if msg := firstNonEmpty(evt, "result", "error"); msg != "" {
+					resultErr = msg
+				}
+			} else if fullText.Len() == 0 {
+				if txt := firstNonEmpty(evt, "result"); txt != "" {
+					fullText.WriteString(txt)
+					emit(StreamEvent{Type: "delta", Text: txt})
+				}
+			}
 		}
 	})
 
 	if err != nil {
-		return TurnResult{AssistantText: fullText.String(), RemoteSessionID: remoteID}, err
+		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: remoteID}, err
+	}
+	if resultErr != "" {
+		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: remoteID}, fmt.Errorf("%s", resultErr)
 	}
 	return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: remoteID}, nil
 }

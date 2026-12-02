@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
@@ -21,7 +23,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.10.11"
+const bridgeVersion = "0.10.12"
 
 func loadSavedAllowDir(cfgPath string) string {
 	raw, err := os.ReadFile(cfgPath)
@@ -153,6 +155,14 @@ func main() {
 		for sc.Scan() {
 			printPairURI(auth, effectivePub, *port, *name)
 		}
+	}()
+
+	go func() {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		<-sigCh
+		provider.ShutdownAll()
+		os.Exit(0)
 	}()
 
 	runBridgeHost(addr, srv, *headless)
