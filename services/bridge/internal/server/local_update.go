@@ -18,8 +18,9 @@ func (s *Server) SetRelayConfig(relayURL, relaySecret string) {
 	s.mu.Unlock()
 }
 
-func (s *Server) handleLocalUpdateCheck(w http.ResponseWriter) {
-	info, err := updater.CheckLatest(s.version)
+func (s *Server) handleLocalUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	ghProxy := strings.TrimSpace(r.URL.Query().Get("ghProxy"))
+	info, err := updater.CheckLatest(s.version, ghProxy)
 	if err != nil {
 		writePlainJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -29,22 +30,33 @@ func (s *Server) handleLocalUpdateCheck(w http.ResponseWriter) {
 	s.mu.RUnlock()
 
 	relayVer := ""
+	relayUpdateEnabled := true
 	if rURL != "" {
 		c := &http.Client{Timeout: 4 * time.Second}
 		if resp, err := c.Get(rURL + "/_relay/health"); err == nil {
-			var h struct{ Version string `json:"version"` }
+			var h struct {
+				Version             string `json:"version"`
+				RemoteUpdateEnabled *bool  `json:"remoteUpdateEnabled"`
+			}
 			_ = json.NewDecoder(resp.Body).Decode(&h)
 			resp.Body.Close()
 			relayVer = h.Version
+			if h.RemoteUpdateEnabled != nil {
+				relayUpdateEnabled = *h.RemoteUpdateEnabled
+			}
 		}
 	}
 	writePlainJSON(w, http.StatusOK, map[string]any{
-		"current":      info.Current,
-		"latest":       info.Latest,
-		"hasUpdate":    info.HasUpdate,
-		"notes":        info.Notes,
-		"relayEnabled": rURL != "",
-		"relayVersion": relayVer,
+		"current":                  info.Current,
+		"latest":                   info.Latest,
+		"bridgeLatest":             info.BridgeLatest,
+		"relayLatest":              info.RelayLatest,
+		"mobileLatest":             info.MobileLatest,
+		"hasUpdate":                info.HasUpdate,
+		"notes":                    info.Notes,
+		"relayEnabled":             rURL != "",
+		"relayVersion":             relayVer,
+		"relayRemoteUpdateEnabled": relayUpdateEnabled,
 	})
 }
 

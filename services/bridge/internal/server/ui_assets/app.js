@@ -196,6 +196,14 @@ function renderRelays() {
       const ndStr = nds ? ` · 节点: ${esc(nds)}` : '';
       diagHtml = `<span class="${cls}">${ms}${ver}${esc(pr.diagnosis || '')}${ndStr}</span>`;
     }
+    const hasVer = pr && pr.version;
+    const updDisabled = pr && pr.remoteUpdateEnabled === false;
+    const rCmp = hasVer && relayLatestVer ? cmpVer(relayLatestVer, pr.version) : 0;
+    const updBtn = updDisabled
+      ? '<button class="btn sm" disabled title="服务端已启用 RELAY_DISABLE_UPDATE=1">禁升级</button>'
+      : (rCmp > 0
+          ? `<button class="btn primary sm" onclick="updateRelay('${esc(it.id)}')">升级 ${esc(relayLatestVer)}</button>`
+          : `<button class="btn sm" onclick="updateRelay('${esc(it.id)}')">重装</button>`);
     return `
       <div class="row relay-row">
         <div class="relay-top">
@@ -208,6 +216,7 @@ function renderRelays() {
             ${cur
               ? '<button class="btn sm" onclick="activateRelay(\'\')">断开</button>'
               : `<button class="btn primary sm" onclick="activateRelay('${esc(it.id)}')">启用</button>`}
+            ${updBtn}
             <button class="btn sm" onclick="probeRelay('${esc(it.id)}', true)">测速</button>
             <button class="btn sm" onclick="openRelayForm('${esc(it.id)}')">编辑</button>
             <button class="btn danger sm" onclick="deleteRelay('${esc(it.id)}')">删除</button>
@@ -353,6 +362,9 @@ async function revokeDev(id) {
 }
 
 let latestTag = '';
+let bridgeLatestVer = '';
+let relayLatestVer = '';
+let mobileLatestVer = '';
 
 function cmpVer(a, b) {
   const pa = String(a || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
@@ -373,66 +385,33 @@ function closeUpdateModal() {
   document.getElementById('updateModal').classList.remove('show');
 }
 
-function renderUpdateRelays() {
-  const el = document.getElementById('updRelayList');
-  if (!el) return;
-  if (!relayItems.length) {
-    el.innerHTML = '<div class="empty">暂未配置云端中继（可在「云端中继」菜单添加）</div>';
-    return;
-  }
-  el.innerHTML = relayItems.map(it => {
-    const cur = it.id === activeRelayId;
-    const pr = relayProbes[it.id];
-    const hasVer = pr && pr.version;
-    const cmp = hasVer && latestTag ? cmpVer(latestTag, pr.version) : 1;
-    const ver = hasVer ? `v${pr.version}` : (pr ? (pr.ok ? '旧版' : '离线') : '探测中...');
-    const tagTxt = hasVer && latestTag
-      ? (cmp > 0 ? ` → ${latestTag}（可更新）` : (cmp === 0 ? '（已是最新）' : '（超前）'))
-      : (latestTag ? ` → ${latestTag}` : '');
-    const btnCls = cmp > 0 ? 'btn primary sm' : 'btn sm';
-    const btnTxt = cmp > 0 ? '更新云端' : '覆盖重装';
-    return `
-      <div class="row">
-        <div style="min-width:0">
-          <div class="row-title">${esc(it.name)} ${cur ? '<span class="tag-cur">当前</span>' : ''}</div>
-          <div class="muted mono">${esc(ver)}${esc(tagTxt)}</div>
-        </div>
-        <button class="${btnCls}" onclick="closeUpdateModal();updateRelay('${esc(it.id)}')">${btnTxt}</button>
-      </div>`;
-  }).join('');
-}
-
 async function checkUpdate(notify = false) {
   const el = document.getElementById('updMeta');
   const deskEl = document.getElementById('updDeskVer');
+  const mobEl = document.getElementById('updMobileVer');
   const deskBtn = document.getElementById('btnUpdBridge');
   if (el) el.textContent = '检查中...';
   try {
-    const [r] = await Promise.all([
-      (await fetch('/local/update/check')).json(),
-      loadRelays(false),
-    ]);
+    const qp = encodeURIComponent(currentGhProxy());
+    const r = await (await fetch(`/local/update/check?ghProxy=${qp}`)).json();
     if (r.error) throw new Error(r.error);
     latestTag = r.latest || '';
-    const cmp = cmpVer(latestTag, r.current);
+    bridgeLatestVer = r.bridgeLatest || latestTag;
+    relayLatestVer = r.relayLatest || latestTag;
+    mobileLatestVer = r.mobileLatest || latestTag;
+    const cmp = cmpVer(bridgeLatestVer, r.current);
     const deskState = cmp > 0 ? '（可更新）' : (cmp === 0 ? '（已是最新）' : '（本地超前）');
-    if (el) el.textContent = `最新 ${latestTag}`;
-    if (deskEl) deskEl.textContent = `当前 v${r.current} · 最新 ${latestTag}${deskState}`;
+    if (el) el.textContent = `最新 ${bridgeLatestVer}`;
+    if (deskEl) deskEl.textContent = `当前 v${r.current} · 最新 ${bridgeLatestVer}${deskState}`;
+    if (mobEl) mobEl.textContent = `最新 ${mobileLatestVer}（可在手机端内直接 OTA 更新）`;
     if (deskBtn) {
       deskBtn.className = cmp > 0 ? 'btn primary sm' : 'btn sm';
       deskBtn.textContent = cmp > 0 ? '更新 Desk' : (cmp === 0 ? '覆盖重装' : '回退覆盖');
     }
     const dot = document.getElementById('updDot');
     if (dot) dot.classList.toggle('show', cmp > 0);
-    renderUpdateRelays();
-    await Promise.all(relayItems.map(async it => {
-      const pr = await (await fetch('/local/relays/probe', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id }),
-      })).json();
-      relayProbes[it.id] = pr;
-      renderUpdateRelays();
-    }));
-    if (notify) toast(cmp > 0 ? `发现新版本 ${latestTag}` : `当前已是最新 (${r.current})`);
+    renderRelays();
+    if (notify) toast(cmp > 0 ? `发现 Desk 新版本 ${bridgeLatestVer}` : `Desk 当前已是最新 (v${r.current})`);
   } catch (e) {
     if (el) el.textContent = '检查失败';
     if (notify) toast(e.message || '检查失败');
@@ -547,7 +526,13 @@ if (savedProxy !== null && document.getElementById('ghProxyInput')) {
 }
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadState();
-fetch('/local/update/check').then(r => r.json()).then(r => {
+fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).then(r => r.json()).then(r => {
+  if (!r || r.error) return;
+  latestTag = r.latest || '';
+  bridgeLatestVer = r.bridgeLatest || latestTag;
+  relayLatestVer = r.relayLatest || latestTag;
+  mobileLatestVer = r.mobileLatest || latestTag;
   const dot = document.getElementById('updDot');
-  if (dot && r && r.hasUpdate) dot.classList.add('show');
+  if (dot && r.hasUpdate) dot.classList.add('show');
+  renderRelays();
 }).catch(() => {});

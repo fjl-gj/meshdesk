@@ -1,6 +1,8 @@
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../services/app_updater.dart';
+import '../services/native_bridge.dart';
 
 class UpdateCheckCard extends StatefulWidget {
   const UpdateCheckCard({super.key});
@@ -9,12 +11,66 @@ class UpdateCheckCard extends StatefulWidget {
   State<UpdateCheckCard> createState() => _UpdateCheckCardState();
 }
 
-class _UpdateCheckCardState extends State<UpdateCheckCard> {
+class _UpdateCheckCardState extends State<UpdateCheckCard>
+    with WidgetsBindingObserver {
   bool _useMirror = true;
   bool _checking = false;
   bool _downloading = false;
+  bool _isForeground = true;
   double? _progress;
   String? _status;
+  CachedApkInfo? _cachedApk;
+  String? _pendingInstallPath;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scanCachedApk();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    if (_isForeground && _pendingInstallPath != null) {
+      final path = _pendingInstallPath!;
+      _pendingInstallPath = null;
+      _triggerInstall(path);
+    }
+  }
+
+  Future<void> _scanCachedApk() async {
+    final cached = await AppUpdater.findCachedUpdate();
+    if (!mounted) return;
+    setState(() => _cachedApk = cached);
+  }
+
+  Future<void> _triggerInstall(String path) async {
+    try {
+      await AppUpdater.installLocalApk(path);
+      if (!mounted) return;
+      setState(() => _status = '已唤起系统安装器（如取消安装，可随时点击下方直接重装）');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _status = '拉起安装器失败：${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
+  Future<void> _clearCache() async {
+    await AppUpdater.clearCachedApks();
+    if (!mounted) return;
+    setState(() {
+      _cachedApk = null;
+      _pendingInstallPath = null;
+      _status = '已清理安装包缓存';
+    });
+  }
 
   Future<void> _check() async {
     setState(() {
@@ -29,25 +85,14 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
         setState(() => _status = '当前已是最新版本 (v${AppUpdater.currentVersion})');
         return;
       }
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('发现新版本 ${info.tagName}'),
-          content: SingleChildScrollView(child: Text(info.notes)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('稍后'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('立即下载并安装'),
-            ),
-          ],
-        ),
-      );
+      final hasCached = info.cachedApkPath != null;
+      final go = await _showReleaseDialog(info, hasCached);
       if (go == true && mounted) {
-        await _downloadAndInstall(info.apkUrl, info.tagName);
+        if (hasCached) {
+          await _triggerInstall(info.cachedApkPath!);
+        } else {
+          await _downloadAndInstall(info);
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -57,16 +102,53 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
       });
     }
   }
+  Future<bool?> _showReleaseDialog(AppReleaseInfo info, bool hasCached) {
+    final p = context.palette;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('发现新版本 v${info.mobileVersion}'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: SingleChildScrollView(
+            child: MarkdownBody(
+              data: info.notes,
+              styleSheet: MarkdownStyleSheet(
+                p: TextStyle(color: p.textPrimary, fontSize: 13.5, height: 1.5),
+                h3: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
+                listBullet: TextStyle(color: p.textSecondary, fontSize: 13.5),
+                code: TextStyle(
+                  color: p.brandStart,
+                  backgroundColor: p.surfaceElevated,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(hasCached ? '直接安装（已下载）' : '立即下载并安装'),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Future<void> _downloadAndInstall(String url, String tag) async {
+  Future<void> _downloadAndInstall(AppReleaseInfo info) async {
     setState(() {
       _downloading = true;
       _progress = 0;
-      _status = '正在连接下载 $tag...';
+      _status = '正在连接下载 v${info.mobileVersion}...';
     });
     try {
-      await AppUpdater.downloadAndInstall(
-        url,
+      final path = await AppUpdater.downloadApk(
+        info,
         onProgress: (rec, total) {
           if (!mounted) return;
           final recMb = (rec / 1048576).toStringAsFixed(1);
@@ -75,35 +157,45 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
             final pct = (rec / total).clamp(0.0, 1.0);
             setState(() {
               _progress = pct;
-              _status = '正在下载 $tag：$recMb / $totMb MB (${(pct * 100).round()}%)';
+              _status = '正在下载 v${info.mobileVersion}：$recMb / $totMb MB (${(pct * 100).round()}%)';
             });
           } else {
             setState(() {
               _progress = null;
-              _status = '正在下载 $tag：已下载 $recMb MB';
+              _status = '正在下载 v${info.mobileVersion}：已下载 $recMb MB';
             });
           }
         },
       );
+      await _scanCachedApk();
       if (!mounted) return;
       setState(() {
         _downloading = false;
         _progress = 1;
-        _status = '下载完成，已唤起系统安装器';
       });
+      if (_isForeground) {
+        await _triggerInstall(path);
+      } else {
+        _pendingInstallPath = path;
+        setState(() => _status = 'v${info.mobileVersion} 已下载完成，回到应用即可直接安装');
+        await NativeBridge.notifyTask(
+          'MeshDesk v${info.mobileVersion} 已下载完成',
+          '安装包已就绪，点回应用直接安装（无需重新下载）',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _downloading = false;
         _progress = null;
-        _status = '更新失败：${e.toString().replaceFirst('Exception: ', '')}';
+        _status = '更新中断：${e.toString().replaceFirst('Exception: ', '')}';
       });
     }
   }
-
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final cached = _cachedApk;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -138,7 +230,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('使用国内 GitHub 镜像加速', style: TextStyle(color: p.textPrimary, fontSize: 13)),
-                    Text('App 内直接流式下载并安装最新 APK', style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                    Text('支持按版本缓存与断点续传，切后台不重下', style: TextStyle(color: p.textSecondary, fontSize: 11)),
                   ],
                 ),
               ),
@@ -148,6 +240,45 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
               ),
             ],
           ),
+          if (cached != null && !_downloading) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: p.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.brandStart.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.download_done_rounded, size: 18, color: p.onlineGreen),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'v${cached.version} 已下载 (${(cached.sizeBytes / 1048576).toStringAsFixed(1)} MB)',
+                      style: TextStyle(color: p.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => _triggerInstall(cached.filePath),
+                    child: const Text('直接安装', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: p.textSecondary),
+                    tooltip: '清理缓存',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _clearCache,
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (_downloading) ...[
             const SizedBox(height: 10),
             ClipRRect(

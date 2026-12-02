@@ -96,15 +96,78 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
 
+      - name: Generate Release Manifest & Notes
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess, datetime
+
+          tag = os.environ.get("GITHUB_REF_NAME", "").strip()
+          ver_fallback = tag.lstrip("v") or "0.0.0"
+          versions = {"release": ver_fallback, "mobile": ver_fallback, "bridge": ver_fallback, "relay": ver_fallback}
+          if os.path.exists("versions.json"):
+              with open("versions.json", "r", encoding="utf-8") as f:
+                  versions.update(json.load(f))
+
+          assets = {}
+          assets_dir = "release-assets"
+          for name in sorted(os.listdir(assets_dir)):
+              p = os.path.join(assets_dir, name)
+              if not os.path.isfile(p):
+                  continue
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              assets[name] = {"sha256": h.hexdigest(), "size": os.path.getsize(p)}
+
+          manifest = {
+              "tag": tag,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "components": {
+                  "mobile": {"version": versions["mobile"]},
+                  "bridge": {"version": versions["bridge"]},
+                  "relay": {"version": versions["relay"]},
+              },
+              "assets": assets,
+          }
+          with open(os.path.join(assets_dir, "release-manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
+
+          prev = subprocess.run(
+              ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+              capture_output=True, text=True
+          ).stdout.strip()
+          rev_range = f"{prev}..{tag}" if prev else tag
+          logs = subprocess.run(
+              ["git", "log", "--no-merges", "--pretty=format:- %s", rev_range],
+              capture_output=True, text=True
+          ).stdout.strip()
+
+          body = [
+              "### 组件版本",
+              f"- **Mobile (Android)**: `v{versions['mobile']}`",
+              f"- **Bridge (Desk)**: `v{versions['bridge']}`",
+              f"- **Relay (云端中继)**: `v{versions['relay']}`",
+              "",
+              "### 更新内容",
+              logs if logs else "- 常规功能优化与问题修复",
+          ]
+          with open("RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(body) + "\n")
+          PY
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
+          append_body: false
           files: |
             release-assets/*
             scripts/install-relay-ubuntu.sh

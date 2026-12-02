@@ -51,7 +51,7 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
 	case p == "/local/update/check" && r.Method == http.MethodGet:
-		s.handleLocalUpdateCheck(w)
+		s.handleLocalUpdateCheck(w, r)
 	case p == "/local/update/bridge" && r.Method == http.MethodPost:
 		s.handleLocalUpdateBridge(w, r)
 	case p == "/local/update/relay" && r.Method == http.MethodPost:

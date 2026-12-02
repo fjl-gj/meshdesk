@@ -61,6 +61,7 @@ class RelayProbeResult {
     this.diagnosis = '',
     this.latencyMs,
     this.version = '',
+    this.remoteUpdateEnabled = true,
     this.uptimeSec = 0,
     this.onlineCount = 0,
     this.nodes = const [],
@@ -72,6 +73,7 @@ class RelayProbeResult {
   final String diagnosis;
   final int? latencyMs;
   final String version;
+  final bool remoteUpdateEnabled;
   final int uptimeSec;
   final int onlineCount;
   final List<RelayNodeItem> nodes;

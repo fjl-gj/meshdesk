@@ -1,27 +1,110 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+
+class CachedApkInfo {
+  const CachedApkInfo({
+    required this.version,
+    required this.filePath,
+    required this.sizeBytes,
+  });
+
+  final String version;
+  final String filePath;
+  final int sizeBytes;
+}
 
 class AppReleaseInfo {
   const AppReleaseInfo({
     required this.tagName,
+    required this.mobileVersion,
+    required this.relayVersion,
     required this.notes,
     required this.apkUrl,
     required this.hasUpdate,
+    this.expectedSize = 0,
+    this.expectedSha256,
+    this.cachedApkPath,
   });
 
   final String tagName;
+  final String mobileVersion;
+  final String relayVersion;
   final String notes;
   final String apkUrl;
   final bool hasUpdate;
+  final int expectedSize;
+  final String? expectedSha256;
+  final String? cachedApkPath;
 }
 
 class AppUpdater {
-  static const currentVersion = '0.8.0';
+  static const currentVersion = '0.8.1';
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
+  static const _minApkBytes = 5 * 1024 * 1024;
+
+  static Future<String?> _getCacheDir() async {
+    try {
+      return await _ch.invokeMethod<String>('getCacheDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _normVer(String raw) {
+    final s = raw.trim().replaceFirst(RegExp(r'^v'), '');
+    final idx = s.indexOf('-');
+    return idx > 0 ? s.substring(0, idx) : s;
+  }
+
+  static bool isNewer(String remoteTag, String localVer) {
+    final r = _normVer(remoteTag).split('.');
+    final l = _normVer(localVer).split('.');
+    for (var i = 0; i < 3; i++) {
+      final rv = i < r.length ? int.tryParse(r[i]) ?? 0 : 0;
+      final lv = i < l.length ? int.tryParse(l[i]) ?? 0 : 0;
+      if (rv != lv) return rv > lv;
+    }
+    return false;
+  }
+
+  static String cleanReleaseNotes(String raw) {
+    final lines = raw
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .where((line) {
+          final t = line.trim();
+          if (t.isEmpty) return true;
+          if (RegExp(r'^\*{0,2}Full Changelog\*{0,2}\s*:', caseSensitive: false)
+              .hasMatch(t)) {
+            return false;
+          }
+          return true;
+        })
+        .toList();
+    final cleaned = lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return cleaned.isEmpty ? '包含功能更新、体验优化与问题修复。' : cleaned;
+  }
+  static Future<Map<String, dynamic>?> _fetchManifest(
+    String rawUrl,
+    bool useMirror,
+  ) async {
+    final url = useMirror ? '$defaultGhProxy$rawUrl' : rawUrl;
+    try {
+      final resp = await http
+          .get(Uri.parse(url), headers: const {'User-Agent': 'meshdesk-android'})
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
 
   static Future<AppReleaseInfo> checkLatest({bool useMirror = true}) async {
     final resp = await http
@@ -35,48 +118,182 @@ class AppUpdater {
     }
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     final tag = (data['tag_name'] as String? ?? '').trim();
-    final notes = (data['body'] as String? ?? '').trim();
+    final notes = cleanReleaseNotes(data['body'] as String? ?? '');
 
-    String rawApkUrl =
+    var rawApkUrl =
         'https://github.com/$repoSlug/releases/download/$tag/meshdesk-android-arm64.apk';
+    var apkAssetName = 'meshdesk-android-arm64.apk';
+    var expectedSize = 0;
+    String? manifestUrl;
+
     final assets = (data['assets'] as List<dynamic>?) ?? const [];
     for (final raw in assets.whereType<Map<String, dynamic>>()) {
       final name = raw['name'] as String? ?? '';
-      if (name.endsWith('.apk')) {
-        rawApkUrl = raw['browser_download_url'] as String? ?? rawApkUrl;
-        break;
+      final dl = raw['browser_download_url'] as String? ?? '';
+      if (name.endsWith('.apk') && dl.isNotEmpty) {
+        rawApkUrl = dl;
+        apkAssetName = name;
+        expectedSize = (raw['size'] as num?)?.toInt() ?? 0;
+      } else if (name == 'release-manifest.json' && dl.isNotEmpty) {
+        manifestUrl = dl;
       }
     }
 
+    var mobileVer = _normVer(tag);
+    var relayVer = _normVer(tag);
+    String? expectedSha;
+    if (manifestUrl != null) {
+      final manifest = await _fetchManifest(manifestUrl, useMirror);
+      final comps = manifest?['components'] as Map<String, dynamic>?;
+      final mv = (comps?['mobile'] as Map<String, dynamic>?)?['version'] as String?;
+      final rv = (comps?['relay'] as Map<String, dynamic>?)?['version'] as String?;
+      if (mv != null && mv.trim().isNotEmpty) mobileVer = _normVer(mv);
+      if (rv != null && rv.trim().isNotEmpty) relayVer = _normVer(rv);
+      final mAssets = manifest?['assets'] as Map<String, dynamic>?;
+      final apkMeta = mAssets?[apkAssetName] as Map<String, dynamic>?;
+      expectedSha = apkMeta?['sha256'] as String?;
+      final mSize = (apkMeta?['size'] as num?)?.toInt() ?? 0;
+      if (mSize > 0) expectedSize = mSize;
+    }
+
+    final cached = await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
     final finalUrl = useMirror ? '$defaultGhProxy$rawApkUrl' : rawApkUrl;
     return AppReleaseInfo(
       tagName: tag,
-      notes: notes.isEmpty ? '包含功能更新与性能优化' : notes,
+      mobileVersion: mobileVer,
+      relayVersion: relayVer,
+      notes: notes,
       apkUrl: finalUrl,
-      hasUpdate: _isNewer(tag, currentVersion),
+      hasUpdate: isNewer(mobileVer, currentVersion),
+      expectedSize: expectedSize,
+      expectedSha256: expectedSha,
+      cachedApkPath: cached?.filePath,
     );
   }
+  static Future<CachedApkInfo?> findCachedUpdate({
+    String? targetVersion,
+    int expectedSize = 0,
+  }) async {
+    final cacheDir = await _getCacheDir();
+    if (cacheDir == null || cacheDir.isEmpty) return null;
+    final dir = Directory(cacheDir);
+    if (!await dir.exists()) return null;
 
-  static Future<void> downloadAndInstall(
-    String apkUrl, {
+    CachedApkInfo? best;
+    final pat = RegExp(r'^meshdesk-([0-9]+\.[0-9]+\.[0-9]+)\.apk$');
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
+      if (name == 'meshdesk-update.apk') {
+        try { await entity.delete(); } catch (_) {}
+        continue;
+      }
+      final m = pat.firstMatch(name);
+      if (m == null) continue;
+      final ver = m.group(1)!;
+      if (!isNewer(ver, currentVersion)) {
+        try { await entity.delete(); } catch (_) {}
+        continue;
+      }
+      final size = await entity.length();
+      if (size < _minApkBytes) continue;
+      if (targetVersion != null && _normVer(targetVersion) != ver) continue;
+      if (expectedSize > 0 && size != expectedSize) continue;
+      if (best == null || isNewer(ver, best.version)) {
+        best = CachedApkInfo(version: ver, filePath: entity.path, sizeBytes: size);
+      }
+    }
+    return best;
+  }
+
+  static Future<void> clearCachedApks() async {
+    final cacheDir = await _getCacheDir();
+    if (cacheDir == null || cacheDir.isEmpty) return;
+    final dir = Directory(cacheDir);
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
+      if (name.startsWith('meshdesk-') &&
+          (name.endsWith('.apk') || name.endsWith('.apk.part'))) {
+        try { await entity.delete(); } catch (_) {}
+      }
+    }
+  }
+
+  static Future<void> installLocalApk(String path) async {
+    await _ch.invokeMethod('installApk', {'path': path});
+  }
+
+  static Future<String> _sha256File(File file) async {
+    final sink = Sha256().newHashSink();
+    await for (final chunk in file.openRead()) {
+      sink.add(chunk);
+    }
+    sink.close();
+    final hash = await sink.hash();
+    return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static Future<String> downloadApk(
+    AppReleaseInfo info, {
     required void Function(int received, int total) onProgress,
   }) async {
-    final cacheDir = await _ch.invokeMethod<String>('getCacheDir');
+    final cacheDir = await _getCacheDir();
     if (cacheDir == null || cacheDir.isEmpty) {
       throw Exception('无法获取应用缓存目录');
     }
+    final ver = _normVer(info.mobileVersion);
+    final finalFile = File('$cacheDir/meshdesk-$ver.apk');
+    if (await finalFile.exists()) {
+      final sz = await finalFile.length();
+      final sizeOk = info.expectedSize > 0 ? sz == info.expectedSize : sz >= _minApkBytes;
+      if (sizeOk) {
+        if (info.expectedSha256 == null ||
+            await _sha256File(finalFile) == info.expectedSha256!.toLowerCase()) {
+          onProgress(sz, sz);
+          return finalFile.path;
+        }
+      }
+      try { await finalFile.delete(); } catch (_) {}
+    }
+
+    final partFile = File('$cacheDir/meshdesk-$ver.apk.part');
+    var resumeFrom = await partFile.exists() ? await partFile.length() : 0;
+    if (info.expectedSize > 0 && resumeFrom >= info.expectedSize) {
+      resumeFrom = 0;
+      try { await partFile.delete(); } catch (_) {}
+    }
+
     final client = http.Client();
-    final outFile = File('$cacheDir/meshdesk-update.apk');
     try {
-      final req = http.Request('GET', Uri.parse(apkUrl));
-      req.headers['User-Agent'] = 'meshdesk-android';
-      final resp = await client.send(req).timeout(const Duration(seconds: 25));
-      if (resp.statusCode != 200) {
+      Future<http.StreamedResponse> sendReq(int offset) {
+        final req = http.Request('GET', Uri.parse(info.apkUrl));
+        req.headers['User-Agent'] = 'meshdesk-android';
+        if (offset > 0) req.headers['Range'] = 'bytes=$offset-';
+        return client.send(req).timeout(const Duration(seconds: 25));
+      }
+
+      var resp = await sendReq(resumeFrom);
+      if (resp.statusCode == 416 && resumeFrom > 0) {
+        resumeFrom = 0;
+        try { await partFile.delete(); } catch (_) {}
+        resp = await sendReq(0);
+      }
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
         throw Exception('下载失败 (HTTP ${resp.statusCode})');
       }
-      final total = resp.contentLength ?? 0;
-      var received = 0;
-      final sink = outFile.openWrite();
+
+      final isAppend = resp.statusCode == 206 && resumeFrom > 0;
+      final startBytes = isAppend ? resumeFrom : 0;
+      final respLen = resp.contentLength ?? 0;
+      final total = respLen > 0
+          ? startBytes + respLen
+          : (info.expectedSize > 0 ? info.expectedSize : 0);
+      var received = startBytes;
+      onProgress(received, total);
+
+      final sink = partFile.openWrite(mode: isAppend ? FileMode.append : FileMode.write);
       try {
         await for (final chunk in resp.stream) {
           sink.add(chunk);
@@ -86,20 +303,24 @@ class AppUpdater {
       } finally {
         await sink.close();
       }
-      await _ch.invokeMethod('installApk', {'path': outFile.path});
+
+      if (total > 0 && received < total) {
+        throw Exception('下载中断，再次点击可继续断点续传');
+      }
+      if (info.expectedSha256 != null && info.expectedSha256!.isNotEmpty) {
+        final actual = await _sha256File(partFile);
+        if (actual != info.expectedSha256!.toLowerCase()) {
+          try { await partFile.delete(); } catch (_) {}
+          throw Exception('安装包校验失败，请重试下载');
+        }
+      }
+      if (await finalFile.exists()) {
+        try { await finalFile.delete(); } catch (_) {}
+      }
+      await partFile.rename(finalFile.path);
+      return finalFile.path;
     } finally {
       client.close();
     }
-  }
-
-  static bool _isNewer(String remoteTag, String localVer) {
-    final r = remoteTag.replaceFirst(RegExp(r'^v'), '').split('.');
-    final l = localVer.replaceFirst(RegExp(r'^v'), '').split('.');
-    for (var i = 0; i < 3; i++) {
-      final rv = i < r.length ? int.tryParse(r[i]) ?? 0 : 0;
-      final lv = i < l.length ? int.tryParse(l[i]) ?? 0 : 0;
-      if (rv != lv) return rv > lv;
-    }
-    return false;
   }
 }

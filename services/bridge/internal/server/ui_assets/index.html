@@ -147,7 +147,7 @@
         <button class="btn sm" onclick="checkUpdate(true)">重新检查</button>
       </div>
 
-      <div class="upd-sec-label">当前 Desk 版本</div>
+      <div class="upd-sec-label">客户端版本</div>
       <div class="box" style="margin-bottom:14px">
         <div class="row">
           <div>
@@ -156,12 +156,12 @@
           </div>
           <button class="btn primary sm" id="btnUpdBridge" onclick="closeUpdateModal();updateBridge()">更新 Desk</button>
         </div>
-      </div>
-
-      <div class="upd-sec-label">线上云端更新</div>
-      <div class="box">
-        <div id="updRelayList" class="rows">
-          <div class="empty">加载中...</div>
+        <div class="row">
+          <div>
+            <div class="row-title">MeshDesk Android（移动端）</div>
+            <div class="muted mono" id="updMobileVer">检查中...</div>
+          </div>
+          <a class="btn sm" href="https://github.com/fjl-gj/meshdesk/releases/latest" target="_blank" rel="noopener">下载 APK</a>
         </div>
       </div>
 

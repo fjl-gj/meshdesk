@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/relay_server.dart';
 import '../models/remote_device.dart';
+import '../services/app_updater.dart';
 import '../services/device_repository.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/relay_repository.dart';
@@ -24,14 +25,25 @@ class RelayManageScreen extends StatefulWidget {
 class _RelayManageScreenState extends State<RelayManageScreen> {
   final Map<String, RelayProbeResult> _probes = {};
   final Set<String> _busy = {};
+  String _latestRelayVersion = '';
 
   @override
   void initState() {
     super.initState();
     _probeAll();
+    _fetchRelayLatest();
+  }
+
+  Future<void> _fetchRelayLatest() async {
+    try {
+      final info = await AppUpdater.checkLatest();
+      if (!mounted) return;
+      setState(() => _latestRelayVersion = info.relayVersion);
+    } catch (_) {}
   }
 
   Future<void> _probeAll() async {
+    _fetchRelayLatest();
     for (final r in widget.repo.relays) {
       _probeOne(r);
     }
@@ -242,10 +254,7 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FilledButton(
-                  onPressed: loading ? null : () => _updateRelay(server),
-                  child: const Text('远程升级'),
-                ),
+                child: _buildUpdateButton(server, pr, loading),
               ),
               IconButton(
                 tooltip: '编辑',
@@ -261,6 +270,30 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildUpdateButton(RelayServer server, RelayProbeResult? pr, bool loading) {
+    if (pr != null && !pr.remoteUpdateEnabled) {
+      return OutlinedButton(
+        onPressed: null,
+        child: const Text('已禁升级'),
+      );
+    }
+    final hasUpdate = pr != null &&
+        pr.online &&
+        pr.version.isNotEmpty &&
+        _latestRelayVersion.isNotEmpty &&
+        AppUpdater.isNewer(_latestRelayVersion, pr.version);
+    if (hasUpdate) {
+      return FilledButton(
+        onPressed: loading ? null : () => _updateRelay(server),
+        child: Text('升级 v$_latestRelayVersion'),
+      );
+    }
+    return OutlinedButton(
+      onPressed: loading ? null : () => _updateRelay(server),
+      child: Text(pr != null && pr.online && _latestRelayVersion.isNotEmpty ? '已是最新' : '远程升级'),
     );
   }
 }

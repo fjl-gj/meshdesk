@@ -11,12 +11,18 @@ import (
 	"strings"
 )
 
-const relayVersion = "0.8.0"
+const relayVersion = "0.8.1"
+
+func envBool(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
 
 func main() {
 	port := flag.Int("port", 19443, "Relay TCP listen port (any port allowed)")
 	host := flag.String("host", "0.0.0.0", "Listen host")
 	secretFlag := flag.String("secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Shared secret for bridge registration")
+	disableUpdate := flag.Bool("disable-update", envBool("RELAY_DISABLE_UPDATE"), "Disable remote /_relay/update endpoint")
 	doUpdate := flag.Bool("update", false, "Download and apply latest GitHub Release")
 	ghProxy := flag.String("gh-proxy", os.Getenv("GH_PROXY"), "Optional GitHub mirror prefix")
 	flag.Parse()
@@ -36,13 +42,14 @@ func main() {
 	}
 
 	addr := fmt.Sprintf("%s:%d", *host, *port)
-	hub := NewRelayHub(secret)
+	hub := NewRelayHub(secret, *disableUpdate)
 
 	fmt.Println("==============================================")
 	fmt.Printf("  MeshDesk Zero-Knowledge Relay v%s\n", relayVersion)
 	fmt.Println("==============================================")
 	fmt.Printf("  Listen : %s\n", addr)
 	fmt.Printf("  Secret : %s\n", secret)
+	fmt.Printf("  Update : %v\n", !*disableUpdate)
 	fmt.Println("  Mode   : Zero-Knowledge E2EE Dumb Pipe (no keys stored)")
 	fmt.Println("==============================================")
 

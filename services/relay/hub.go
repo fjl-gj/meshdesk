@@ -20,19 +20,21 @@ import (
 )
 
 type RelayHub struct {
-	mu        sync.RWMutex
-	secret    string
-	startedAt time.Time
-	sessions  map[string]*yamux.Session
-	connSince map[string]time.Time
+	mu            sync.RWMutex
+	secret        string
+	disableUpdate bool
+	startedAt     time.Time
+	sessions      map[string]*yamux.Session
+	connSince     map[string]time.Time
 }
 
-func NewRelayHub(secret string) *RelayHub {
+func NewRelayHub(secret string, disableUpdate bool) *RelayHub {
 	return &RelayHub{
-		secret:    secret,
-		startedAt: time.Now(),
-		sessions:  make(map[string]*yamux.Session),
-		connSince: make(map[string]time.Time),
+		secret:        secret,
+		disableUpdate: disableUpdate,
+		startedAt:     time.Now(),
+		sessions:      make(map[string]*yamux.Session),
+		connSince:     make(map[string]time.Time),
 	}
 }
 
@@ -48,11 +50,12 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":        "ok",
-			"version":       relayVersion,
-			"zeroKnowledge": true,
-			"uptimeSec":     int64(time.Since(h.startedAt).Seconds()),
-			"onlineNodes":   online,
+			"status":              "ok",
+			"version":             relayVersion,
+			"zeroKnowledge":       true,
+			"remoteUpdateEnabled": !h.disableUpdate,
+			"uptimeSec":           int64(time.Since(h.startedAt).Seconds()),
+			"onlineNodes":         online,
 		})
 		return
 	}
@@ -173,6 +176,14 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
+	if h.disableUpdate {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "远程更新已由服务端禁用 (RELAY_DISABLE_UPDATE=1)",
+		})
+		return
+	}
 	got := r.Header.Get("X-Relay-Secret")
 	if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) != 1 {
 		http.Error(w, "forbidden", http.StatusForbidden)

@@ -76,12 +76,17 @@ func probeRelayEndpoint(rawURL, secret string) map[string]any {
 		return map[string]any{"ok": false, "code": "not_relay", "latencyMs": latency, "diagnosis": "目标端口不是 MeshDesk Relay 服务"}
 	}
 	ver, _ := h["version"].(string)
+	remoteUpdateEnabled := true
+	if v, ok := h["remoteUpdateEnabled"].(bool); ok {
+		remoteUpdateEnabled = v
+	}
 	out := map[string]any{
-		"ok":        true,
-		"code":      "ok",
-		"latencyMs": latency,
-		"version":   ver,
-		"nodes":     []any{},
+		"ok":                  true,
+		"code":                "ok",
+		"latencyMs":           latency,
+		"version":             ver,
+		"remoteUpdateEnabled": remoteUpdateEnabled,
+		"nodes":               []any{},
 	}
 	if strings.TrimSpace(secret) == "" {
 		out["code"] = "no_secret"

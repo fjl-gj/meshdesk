@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,13 +17,54 @@ import (
 const repoSlug = "fjl-gj/meshdesk"
 
 type ReleaseInfo struct {
-	Current   string `json:"current"`
-	Latest    string `json:"latest"`
-	HasUpdate bool   `json:"hasUpdate"`
-	Notes     string `json:"notes"`
+	Current      string            `json:"current"`
+	Latest       string            `json:"latest"`
+	BridgeLatest string            `json:"bridgeLatest"`
+	RelayLatest  string            `json:"relayLatest"`
+	MobileLatest string            `json:"mobileLatest"`
+	HasUpdate    bool              `json:"hasUpdate"`
+	Notes        string            `json:"notes"`
+	AssetSHA256  map[string]string `json:"-"`
 }
 
-func CheckLatest(currentVersion string) (ReleaseInfo, error) {
+type releaseManifest struct {
+	Components map[string]struct {
+		Version string `json:"version"`
+	} `json:"components"`
+	Assets map[string]struct {
+		SHA256 string `json:"sha256"`
+	} `json:"assets"`
+}
+
+func fetchManifest(client *http.Client, rawURL, ghProxy string) *releaseManifest {
+	if rawURL == "" {
+		return nil
+	}
+	u := strings.TrimSpace(ghProxy) + rawURL
+	resp, err := client.Get(u)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var m releaseManifest
+	if json.NewDecoder(resp.Body).Decode(&m) != nil {
+		return nil
+	}
+	return &m
+}
+
+func cleanVer(v string) string {
+	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.Index(s, "-"); idx > 0 {
+		s = s[:idx]
+	}
+	return s
+}
+
+func CheckLatest(currentVersion, ghProxy string) (ReleaseInfo, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoSlug)
 	req, _ := http.NewRequest(http.MethodGet, apiURL, nil)
@@ -34,20 +77,49 @@ func CheckLatest(currentVersion string) (ReleaseInfo, error) {
 	var rel struct {
 		TagName string `json:"tag_name"`
 		Body    string `json:"body"`
+		Assets  []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil || rel.TagName == "" {
 		return ReleaseInfo{}, fmt.Errorf("解析版本信息失败 (HTTP %d)", resp.StatusCode)
 	}
-	curClean := strings.TrimPrefix(strings.Split(currentVersion, "-")[0], "v")
-	latClean := strings.TrimPrefix(strings.Split(rel.TagName, "-")[0], "v")
+	fallbackVer := cleanVer(rel.TagName)
+	bridgeLat, relayLat, mobileLat := fallbackVer, fallbackVer, fallbackVer
+	shaMap := map[string]string{}
+	for _, a := range rel.Assets {
+		if a.Name == "release-manifest.json" && a.URL != "" {
+			if m := fetchManifest(client, a.URL, ghProxy); m != nil {
+				if v := cleanVer(m.Components["bridge"].Version); v != "" {
+					bridgeLat = v
+				}
+				if v := cleanVer(m.Components["relay"].Version); v != "" {
+					relayLat = v
+				}
+				if v := cleanVer(m.Components["mobile"].Version); v != "" {
+					mobileLat = v
+				}
+				for name, meta := range m.Assets {
+					if meta.SHA256 != "" {
+						shaMap[name] = strings.ToLower(strings.TrimSpace(meta.SHA256))
+					}
+				}
+			}
+			break
+		}
+	}
 	return ReleaseInfo{
-		Current:   currentVersion,
-		Latest:    rel.TagName,
-		HasUpdate: isNewerSemver(latClean, curClean),
-		Notes:     strings.TrimSpace(rel.Body),
+		Current:      currentVersion,
+		Latest:       rel.TagName,
+		BridgeLatest: "v" + bridgeLat,
+		RelayLatest:  "v" + relayLat,
+		MobileLatest: "v" + mobileLat,
+		HasUpdate:    isNewerSemver(bridgeLat, cleanVer(currentVersion)),
+		Notes:        strings.TrimSpace(rel.Body),
+		AssetSHA256:  shaMap,
 	}, nil
 }
-
 func isNewerSemver(latest, current string) bool {
 	if latest == "" {
 		return false
@@ -70,7 +142,7 @@ func isNewerSemver(latest, current string) bool {
 }
 
 func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
-	info, err := CheckLatest(currentVersion)
+	info, err := CheckLatest(currentVersion, ghProxy)
 	if err != nil {
 		return "", err
 	}
@@ -101,12 +173,23 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(out, dlResp.Body); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, h), dlResp.Body)
 	out.Close()
+	if copyErr != nil || n < 1024*1024 {
+		_ = os.Remove(tmpPath)
+		if copyErr != nil {
+			return "", copyErr
+		}
+		return "", fmt.Errorf("下载文件异常过小 (%d bytes)", n)
+	}
+	if expected := info.AssetSHA256[asset]; expected != "" {
+		got := hex.EncodeToString(h.Sum(nil))
+		if got != expected {
+			_ = os.Remove(tmpPath)
+			return "", fmt.Errorf("SHA-256 校验失败，已取消覆盖")
+		}
+	}
 
 	backup := exePath + ".old"
 	_ = os.Remove(backup)
@@ -118,7 +201,7 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 		_ = os.Rename(backup, exePath)
 		return "", err
 	}
-	return info.Latest, nil
+	return info.BridgeLatest, nil
 }
 
 // SpawnReplacement launches the newly replaced binary with the same arguments.

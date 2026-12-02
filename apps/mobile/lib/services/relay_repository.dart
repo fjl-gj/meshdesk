@@ -129,6 +129,7 @@ class RelayRepository extends ChangeNotifier {
         );
       }
       final ver = h['version'] as String? ?? '';
+      final updEnabled = h['remoteUpdateEnabled'] is bool ? h['remoteUpdateEnabled'] as bool : true;
       final up = (h['uptimeSec'] as num?)?.toInt() ?? 0;
       final onlineCnt = (h['onlineNodes'] as num?)?.toInt() ?? 0;
       final nodes = <RelayNodeItem>[];
@@ -168,6 +169,7 @@ class RelayRepository extends ChangeNotifier {
         diagnosis: diag,
         latencyMs: sw.elapsedMilliseconds,
         version: ver,
+        remoteUpdateEnabled: updEnabled,
         uptimeSec: up,
         onlineCount: nodes.isNotEmpty ? nodes.length : onlineCnt,
         nodes: nodes,
@@ -197,7 +199,14 @@ class RelayRepository extends ChangeNotifier {
         )
         .timeout(const Duration(seconds: 90));
     if (resp.statusCode != 200) {
-      throw Exception('更新失败 (HTTP ${resp.statusCode})');
+      String msg = '更新失败 (HTTP ${resp.statusCode})';
+      try {
+        final errBody = jsonDecode(resp.body);
+        if (errBody is Map<String, dynamic> && (errBody['error'] as String? ?? '').isNotEmpty) {
+          msg = errBody['error'] as String;
+        }
+      } catch (_) {}
+      throw Exception(msg);
     }
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     return data['message'] as String? ?? '已指令云端中继更新并重启';
