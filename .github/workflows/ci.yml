@@ -84,7 +84,8 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > /tmp/meshdesk-release.keystore
             export MESHDESK_KEYSTORE_FILE=/tmp/meshdesk-release.keystore
           fi
-          flutter build apk --release --target-platform android-arm64
+          MOBILE_VER=$(python3 -c 'import json; print(json.load(open("../../versions.json"))["mobile"])')
+          flutter build apk --release --target-platform android-arm64 --dart-define=APP_VERSION="$MOBILE_VER"
           mkdir -p ../../artifacts
           cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/meshdesk-android-arm64.apk
 

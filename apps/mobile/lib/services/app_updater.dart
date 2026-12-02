@@ -66,12 +66,30 @@ class AppReleaseInfo {
 }
 
 class AppUpdater {
-  static const currentVersion = '0.10.7';
+  static const _fallbackVersion =
+      String.fromEnvironment('APP_VERSION', defaultValue: '0.10.10');
+  static String _resolvedVersion = _fallbackVersion;
+  static bool _versionLoaded = false;
+
+  static String get currentVersion => _resolvedVersion;
+
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
   static const _proxyPrefKey = 'meshdesk_gh_proxy';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
   static const _minApkBytes = 5 * 1024 * 1024;
+
+  static Future<String> resolveCurrentVersion() async {
+    if (_versionLoaded) return _resolvedVersion;
+    try {
+      final v = await _ch.invokeMethod<String>('getAppVersion');
+      if (v != null && v.trim().isNotEmpty) {
+        _resolvedVersion = _normVer(v);
+      }
+    } catch (_) {}
+    _versionLoaded = true;
+    return _resolvedVersion;
+  }
 
   static Future<String> loadGhProxy() async {
     final prefs = await SharedPreferences.getInstance();
@@ -92,7 +110,7 @@ class AppUpdater {
   }
 
   static String _normVer(String raw) {
-    final s = raw.trim().replaceFirst(RegExp(r'^v'), '');
+    final s = raw.trim().replaceFirst(RegExp(r'^v'), '').split('+').first;
     final idx = s.indexOf('-');
     return idx > 0 ? s.substring(0, idx) : s;
   }
@@ -253,6 +271,7 @@ class AppUpdater {
     bool useMirror = true,
     String? ghProxy,
   }) async {
+    await resolveCurrentVersion();
     final savedProxy = ghProxy ?? await loadGhProxy();
     final proxyPrefix = useMirror ? savedProxy.trim() : '';
 
@@ -340,6 +359,7 @@ class AppUpdater {
     String? targetVersion,
     int expectedSize = 0,
   }) async {
+    await resolveCurrentVersion();
     final cacheDir = await _getCacheDir();
     if (cacheDir == null || cacheDir.isEmpty) return null;
     final dir = Directory(cacheDir);

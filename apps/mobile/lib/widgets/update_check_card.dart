@@ -28,8 +28,14 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _refreshVersion();
     _loadSavedProxy();
     _scanCachedApk();
+  }
+
+  Future<void> _refreshVersion() async {
+    await AppUpdater.resolveCurrentVersion();
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadSavedProxy() async {
@@ -47,10 +53,14 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _isForeground = state == AppLifecycleState.resumed;
-    if (_isForeground && _pendingInstallPath != null) {
-      final path = _pendingInstallPath!;
-      _pendingInstallPath = null;
-      _triggerInstall(path);
+    if (_isForeground) {
+      if (_pendingInstallPath != null) {
+        final path = _pendingInstallPath!;
+        _pendingInstallPath = null;
+        _triggerInstall(path);
+      } else {
+        _scanCachedApk();
+      }
     }
   }
 

@@ -11,7 +11,7 @@ class ClientDeviceMeta {
     this.androidVer = '',
     this.androidId = '',
     this.mac = '',
-    this.appVersion = AppUpdater.currentVersion,
+    this.appVersion = '',
   });
 
   final String brand;
@@ -51,9 +51,11 @@ class DeviceInfoService {
 
   static Future<ClientDeviceMeta> getMeta() async {
     if (_cached != null) return _cached!;
+    final fallbackVer = await AppUpdater.resolveCurrentVersion();
     try {
       final raw = await _ch.invokeMapMethod<String, dynamic>('getDeviceInfo');
       if (raw != null) {
+        final nativeVer = (raw['appVersion'] ?? '').toString().trim();
         _cached = ClientDeviceMeta(
           brand: (raw['brand'] ?? '').toString(),
           manufacturer: (raw['manufacturer'] ?? '').toString(),
@@ -63,11 +65,12 @@ class DeviceInfoService {
           androidVer: (raw['androidVer'] ?? '').toString(),
           androidId: (raw['androidId'] ?? '').toString(),
           mac: (raw['mac'] ?? '').toString(),
+          appVersion: nativeVer.isNotEmpty ? nativeVer : fallbackVer,
         );
         return _cached!;
       }
     } catch (_) {}
-    _cached = const ClientDeviceMeta();
+    _cached = ClientDeviceMeta(appVersion: fallbackVer);
     return _cached!;
   }
 }
