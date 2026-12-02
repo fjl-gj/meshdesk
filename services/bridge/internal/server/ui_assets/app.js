@@ -419,7 +419,85 @@ async function checkUpdate(notify = false) {
 }
 
 let taskTimer = null;
+let taskAutoClose = null;
 let taskStart = 0;
+let taskHovering = false;
+let taskFinalState = '';
+
+const uiPrefs = {
+  theme: localStorage.getItem('meshdesk_theme') || 'system',
+  autoDismiss: localStorage.getItem('meshdesk_auto_dismiss') !== '0',
+  desktopNotif: localStorage.getItem('meshdesk_desktop_notif') === '1',
+};
+
+let notifList = [];
+try { notifList = JSON.parse(localStorage.getItem('meshdesk_notifs') || '[]') || []; } catch (_) {}
+let notifUnread = Number(localStorage.getItem('meshdesk_notifs_unread') || '0') || 0;
+
+function formatNowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function renderNotifs() {
+  const dot = document.getElementById('notifDot');
+  if (dot) dot.classList.toggle('show', notifUnread > 0);
+  const el = document.getElementById('notifList');
+  if (!el) return;
+  if (!notifList.length) {
+    el.innerHTML = '<div class="empty">暂无通知记录</div>';
+    return;
+  }
+  el.innerHTML = notifList.map(n => `
+    <div class="notif-item">
+      <div class="notif-item-hd">
+        <span class="dot ${n.state === 'ok' ? 'ok' : (n.state === 'err' ? 'warn' : '')}"></span>
+        <span>${esc(n.title)}</span>
+        <span class="muted mono">${esc(n.time)}</span>
+      </div>
+      <div class="notif-item-msg">${esc(n.msg)}</div>
+    </div>`).join('');
+}
+
+function pushNotif(state, title, msg) {
+  notifList.unshift({ state, title, msg, time: formatNowTime() });
+  if (notifList.length > 30) notifList.length = 30;
+  notifUnread += 1;
+  localStorage.setItem('meshdesk_notifs', JSON.stringify(notifList));
+  localStorage.setItem('meshdesk_notifs_unread', String(notifUnread));
+  renderNotifs();
+  if (uiPrefs.desktopNotif && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification(`MeshDesk · ${title}`, { body: msg }); } catch (_) {}
+  }
+}
+
+function toggleNotifPanel(e) {
+  if (e) e.stopPropagation();
+  const pop = document.getElementById('notifPop');
+  if (!pop) return;
+  const next = !pop.classList.contains('show');
+  pop.classList.toggle('show', next);
+  if (next) {
+    notifUnread = 0;
+    localStorage.setItem('meshdesk_notifs_unread', '0');
+    renderNotifs();
+  }
+}
+
+function clearNotifs() {
+  notifList = [];
+  notifUnread = 0;
+  localStorage.removeItem('meshdesk_notifs');
+  localStorage.setItem('meshdesk_notifs_unread', '0');
+  renderNotifs();
+}
+
+function scheduleTaskAutoClose() {
+  if (taskAutoClose) { clearTimeout(taskAutoClose); taskAutoClose = null; }
+  if (taskFinalState === 'ok' && uiPrefs.autoDismiss && !taskHovering) {
+    taskAutoClose = setTimeout(() => closeTask(), 4000);
+  }
+}
 
 function showTask(title, msg, pct, state = '') {
   const card = document.getElementById('taskCard');
@@ -427,6 +505,8 @@ function showTask(title, msg, pct, state = '') {
   document.getElementById('taskTitle').textContent = title;
   document.getElementById('taskMsg').textContent = msg;
   document.getElementById('taskBar').style.width = `${pct}%`;
+  taskFinalState = state;
+  if (taskAutoClose) { clearTimeout(taskAutoClose); taskAutoClose = null; }
   if (!state && !taskTimer) {
     taskStart = Date.now();
     document.getElementById('taskElapsed').textContent = '0s';
@@ -434,14 +514,17 @@ function showTask(title, msg, pct, state = '') {
       const sec = Math.floor((Date.now() - taskStart) / 1000);
       document.getElementById('taskElapsed').textContent = `${sec}s`;
     }, 500);
-  } else if (state && taskTimer) {
-    clearInterval(taskTimer);
-    taskTimer = null;
+  } else if (state) {
+    if (taskTimer) { clearInterval(taskTimer); taskTimer = null; }
+    pushNotif(state, title, msg);
+    scheduleTaskAutoClose();
   }
 }
 
 function closeTask() {
   if (taskTimer) { clearInterval(taskTimer); taskTimer = null; }
+  if (taskAutoClose) { clearTimeout(taskAutoClose); taskAutoClose = null; }
+  taskFinalState = '';
   document.getElementById('taskCard').className = 'task-card';
 }
 
@@ -520,10 +603,83 @@ setInterval(() => {
   document.getElementById('progBar').style.width = `${Math.min(100, (left / 120) * 100)}%`;
 }, 1000);
 
-const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
-if (savedProxy !== null && document.getElementById('ghProxyInput')) {
-  document.getElementById('ghProxyInput').value = savedProxy;
+function setTheme(mode) {
+  uiPrefs.theme = mode;
+  localStorage.setItem('meshdesk_theme', mode);
+  if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', mode);
+  ['system', 'dark', 'light'].forEach(t => {
+    const b = document.getElementById('theme-' + t);
+    if (b) b.classList.toggle('active', t === mode);
+  });
 }
+
+function syncProxyInput(val) {
+  localStorage.setItem('meshdesk_gh_proxy', val);
+  const a = document.getElementById('ghProxyInput');
+  const b = document.getElementById('settingsProxyInput');
+  if (a && a.value !== val) a.value = val;
+  if (b && b.value !== val) b.value = val;
+}
+
+function saveSettingToggle(key, val) {
+  uiPrefs[key] = val;
+  localStorage.setItem(key === 'autoDismiss' ? 'meshdesk_auto_dismiss' : 'meshdesk_desktop_notif', val ? '1' : '0');
+}
+
+async function toggleDesktopNotif(val) {
+  if (val && 'Notification' in window && Notification.permission === 'default') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      const cb = document.getElementById('optDesktopNotif');
+      if (cb) cb.checked = false;
+      saveSettingToggle('desktopNotif', false);
+      toast('浏览器未授予系统通知权限');
+      return;
+    }
+  }
+  saveSettingToggle('desktopNotif', val);
+  toast(val ? '已开启桌面系统通知' : '已关闭桌面系统通知');
+}
+
+function openSettingsModal() {
+  const pop = document.getElementById('notifPop');
+  if (pop) pop.classList.remove('show');
+  document.getElementById('settingsModal').classList.add('show');
+  setTheme(uiPrefs.theme);
+  const ad = document.getElementById('optAutoDismiss');
+  const dn = document.getElementById('optDesktopNotif');
+  if (ad) ad.checked = uiPrefs.autoDismiss;
+  if (dn) dn.checked = uiPrefs.desktopNotif;
+}
+
+function closeSettingsModal() {
+  document.getElementById('settingsModal').classList.remove('show');
+}
+
+const taskCardEl = document.getElementById('taskCard');
+if (taskCardEl) {
+  taskCardEl.addEventListener('mouseenter', () => {
+    taskHovering = true;
+    if (taskAutoClose) { clearTimeout(taskAutoClose); taskAutoClose = null; }
+  });
+  taskCardEl.addEventListener('mouseleave', () => {
+    taskHovering = false;
+    scheduleTaskAutoClose();
+  });
+}
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('notifPop');
+  const btn = document.getElementById('btnNotif');
+  if (pop && pop.classList.contains('show') && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
+    pop.classList.remove('show');
+  }
+});
+
+const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
+if (savedProxy !== null) syncProxyInput(savedProxy);
+setTheme(uiPrefs.theme);
+renderNotifs();
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadState();
 fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).then(r => r.json()).then(r => {
