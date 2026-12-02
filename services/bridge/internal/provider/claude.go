@@ -22,6 +22,10 @@ func (p *ClaudeProvider) Info() ProviderInfo {
 		BinaryPath:  bin,
 		Version:     ver,
 		Description: "Anthropic Claude Code CLI（stream-json + --resume 续聊）",
+		Models: []ModelOption{
+			{ID: "claude-sonnet-4-5", Name: "Claude Sonnet 4.5", ReasoningLevels: []string{"low", "medium", "high", "max"}, DefaultReasoning: "medium"},
+			{ID: "claude-opus-4-1", Name: "Claude Opus 4.1", ReasoningLevels: []string{"low", "medium", "high", "max"}, DefaultReasoning: "high"},
+		},
 	}
 }
 
@@ -39,8 +43,14 @@ func (p *ClaudeProvider) RunTurn(
 	if req.RemoteSessionID != "" {
 		args = append(args, "--resume", req.RemoteSessionID)
 	}
-	if req.Model != "" {
+	if req.Model != "" && !strings.HasPrefix(req.Model, "MODEL_") {
 		args = append(args, "--model", req.Model)
+	}
+	if eff := normalizeEffort(req.ReasoningEffort); eff != "" {
+		if eff == "xhigh" {
+			eff = "max"
+		}
+		args = append(args, "--effort", eff)
 	}
 
 	emit(StreamEvent{Type: "status", Text: "正在启动 Claude Code..."})

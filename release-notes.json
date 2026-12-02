@@ -1,36 +1,26 @@
 {
   "zh": [
     {
-      "tag": "原生续聊",
-      "title": "升级 Antigravity 官方 ACP 协议，原生无缝续聊桌面 IDE 对话",
-      "desc": "采用与 T3 Code 同级的 agy acp --app-data-dir antigravity 原生 JSON-RPC 协议直接接入桌面端轨迹库；支持 session/resume 原生续聊原对话、原生切换模型与推理档位，并移除所有伪接力逻辑。"
+      "tag": "Codex 协议升级",
+      "title": "升级 Codex 官方常驻 app-server JSON-RPC 协议（T3 Code 同级架构）",
+      "desc": "Codex 由单次 CLI 冷启全面升级为常驻 codex app-server JSON-RPC 通道：支持 thread/resume 原生续聊桌面 Codex 会话、逐字打字机流式吐字（item/agentMessage/delta）、原生 effort 推理强度控制与 turn/interrupt 优雅中断。"
     },
     {
-      "tag": "反向分页",
-      "title": "会话历史默认从末尾加载最近 5 条，上滑自动无感拉取更早记录",
-      "desc": "Bridge 服务端新增 /api/v1/sessions/{id}?limit=5&before=N 反向分页与详情内存缓存；手机点进长对话瞬间秒开，向上翻阅时自动每次追加 15 条并锁定当前阅读位置不跳动。"
-    },
-    {
-      "tag": "体验",
-      "title": "Live Follow 增量合并末尾与唯一消息 ID 修复",
-      "desc": "实时同步电脑端运行中会话时仅合并末尾增量，绝不冲掉已上滑翻出的更早历史，并修复长对话消息 ID 重复问题。"
+      "tag": "多智能体统一",
+      "title": "Antigravity ACP + Codex app-server + Claude 推理档位全线对齐",
+      "desc": "Antigravity（agy acp）与 Codex（codex app-server）均已切换为常驻原生协议，Claude Code 同步补齐 --effort 推理强度与模型选项，三端体验彻底统一。"
     }
   ],
   "en": [
     {
-      "tag": "Native ACP",
-      "title": "Native Antigravity ACP Protocol for True Desktop Session Resumption",
-      "desc": "Switched Antigravity execution to the official agy acp --app-data-dir antigravity JSON-RPC server (same architecture as T3 Code), natively resuming desktop IDE conversations and setting model/thought_level without workarounds."
+      "tag": "Codex App-Server",
+      "title": "Upgraded Codex to Persistent app-server JSON-RPC (T3 Code Architecture)",
+      "desc": "Upgraded Codex from one-shot exec to persistent `codex app-server` JSON-RPC with native thread/resume, token-by-token streaming (item/agentMessage/delta), native effort levels, and graceful turn/interrupt."
     },
     {
-      "tag": "Pagination",
-      "title": "Tail-First 5-Message Loading & Smooth Scroll-Up Pagination",
-      "desc": "Added reverse pagination (?limit=5&before=N) with detail caching on Bridge; mobile now opens long sessions instantaneously with the latest 5 messages and auto-loads 15 older messages on scroll-up while preserving scroll position."
-    },
-    {
-      "tag": "UX",
-      "title": "Non-Destructive Live Follow Tail Merge & Unique Message IDs",
-      "desc": "Live Follow now merges tail updates without overwriting scrolled-up history and uses unique sequential message IDs for Antigravity transcripts."
+      "tag": "Unified Agents",
+      "title": "Aligned Antigravity ACP, Codex app-server & Claude Effort Controls",
+      "desc": "Both Antigravity (agy acp) and Codex (codex app-server) now run over persistent native protocols, with Claude Code --effort and model options aligned."
     }
   ]
 }
