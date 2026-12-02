@@ -368,28 +368,66 @@ async function checkUpdate() {
   }
 }
 
+let taskTimer = null;
+let taskStart = 0;
+
+function showTask(title, msg, pct, state = '') {
+  const card = document.getElementById('taskCard');
+  card.className = 'task-card show' + (state ? ' ' + state : '');
+  document.getElementById('taskTitle').textContent = title;
+  document.getElementById('taskMsg').textContent = msg;
+  document.getElementById('taskBar').style.width = `${pct}%`;
+  if (!state && !taskTimer) {
+    taskStart = Date.now();
+    document.getElementById('taskElapsed').textContent = '0s';
+    taskTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - taskStart) / 1000);
+      document.getElementById('taskElapsed').textContent = `${sec}s`;
+    }, 500);
+  } else if (state && taskTimer) {
+    clearInterval(taskTimer);
+    taskTimer = null;
+  }
+}
+
+function closeTask() {
+  if (taskTimer) { clearInterval(taskTimer); taskTimer = null; }
+  document.getElementById('taskCard').className = 'task-card';
+}
+
 async function updateBridge() {
   const btn = document.getElementById('btnUpdBridge');
   const ghProxy = document.getElementById('ghProxyInput').value.trim();
   btn.disabled = true;
-  toast('正在更新 Bridge...');
+  showTask('更新本机 Bridge', '[1/3] 正在从 GitHub Releases 下载并覆盖新版二进制...', 30);
   try {
     const res = await fetch('/local/update/bridge', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ghProxy })
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '更新失败');
-    toast('更新完成，正在重启...');
-    setTimeout(() => location.reload(), 3000);
+    showTask('更新本机 Bridge', `[2/3] 已覆盖至 ${r.version || '新版'}，正在等待新进程重启就绪...`, 72);
+    for (let i = 0; i < 20; i++) {
+      await new Promise(ok => setTimeout(ok, 1000));
+      try {
+        const st = await (await fetch('/local/state')).json();
+        if (st && st.version) {
+          showTask('Bridge 更新完成', `[3/3] 新进程已上线 (v${st.version})，即将刷新页面...`, 100, 'ok');
+          setTimeout(() => location.reload(), 1000);
+          return;
+        }
+      } catch (_) {}
+    }
+    location.reload();
   } catch (e) {
-    toast(e.message || '更新失败');
+    showTask('Bridge 更新失败', e.message || '下载或重启失败', 100, 'err');
     btn.disabled = false;
   }
 }
 
 async function updateRelay(id = '') {
   const ghProxy = document.getElementById('ghProxyInput').value.trim();
-  toast('正在指令云端 Relay 更新...');
+  showTask('更新云端 Relay', '[1/3] 正在下发升级指令，云端服务器下载中（约 10~30s）...', 28);
   try {
     const res = await fetch('/local/update/relay', {
       method: 'POST',
@@ -398,10 +436,26 @@ async function updateRelay(id = '') {
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '更新失败');
-    toast('云端 Relay 已更新，约 3 秒自动恢复');
-    if (id) setTimeout(() => probeRelay(id, false), 3500);
+    showTask('更新云端 Relay', '[2/3] 云端已覆盖完成，正在等待 systemd 自动重启恢复...', 70);
+    for (let i = 0; i < 15; i++) {
+      await new Promise(ok => setTimeout(ok, 1200));
+      try {
+        const pr = await (await fetch('/local/relays/probe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+        })).json();
+        if (pr && pr.ok) {
+          relayProbes[id] = pr;
+          renderRelays();
+          const nds = (pr.nodes || []).map(n => n.id).join(', ');
+          const extra = nds ? ` · 在线节点: ${nds}` : '';
+          showTask('云端 Relay 更新完成', `[3/3] 已重启恢复 · v${pr.version || '最新'} (${pr.latencyMs ?? 0}ms${extra})`, 100, 'ok');
+          return;
+        }
+      } catch (_) {}
+    }
+    showTask('云端 Relay 已重启', '升级指令已执行，请点击「测速」确认最新版本号', 100, 'ok');
   } catch (e) {
-    toast(e.message || '更新失败');
+    showTask('云端 Relay 更新失败', e.message || '更新失败', 100, 'err');
   }
 }
 

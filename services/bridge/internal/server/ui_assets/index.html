@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.7.1" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.7.4" />
 </head>
 <body>
   <div class="layout">
@@ -140,7 +140,16 @@
       </section>
     </main>
   </div>
+  <div class="task-card" id="taskCard" role="status" aria-live="polite">
+    <div class="task-hd">
+      <span id="taskTitle">任务执行中</span>
+      <span class="mono muted" id="taskElapsed">0s</span>
+      <button class="task-close" onclick="closeTask()" aria-label="关闭">×</button>
+    </div>
+    <div class="task-msg" id="taskMsg"></div>
+    <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.7.3"></script>
+  <script src="/local/ui/app.js?v=0.7.4"></script>
 </body>
 </html>

@@ -158,3 +158,25 @@ input:focus { border-color: var(--accent); }
 .diag-err { color: var(--danger); }
 .diag-ok { color: var(--ok); }
 .diag-warn { color: var(--warn); }
+
+.task-card {
+  position: fixed; right: 20px; bottom: 20px; width: 340px; max-width: calc(100vw - 32px);
+  background: var(--panel); border: 1px solid var(--line-hi); border-radius: 8px;
+  padding: 12px 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  display: none; z-index: 30;
+}
+.task-card.show { display: block; }
+.task-card.ok { border-color: rgba(52, 211, 153, 0.5); }
+.task-card.err { border-color: rgba(248, 113, 113, 0.55); }
+.task-hd { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.task-hd > span:first-child { flex: 1; }
+.task-close {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 16px; line-height: 1; padding: 0 2px;
+}
+.task-close:hover { color: var(--fg); }
+.task-msg { margin: 6px 0 10px; font-size: 12.5px; color: var(--fg-2); line-height: 1.45; }
+.task-bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.task-bar > i { display: block; height: 100%; background: var(--accent); transition: width .35s ease; }
+.task-card.ok .task-bar > i { background: var(--ok); }
+.task-card.err .task-bar > i { background: var(--danger); }
