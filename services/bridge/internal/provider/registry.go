@@ -1,6 +1,11 @@
 package provider
 
-import "sort"
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+)
 
 // Registry stores all registered AgentProvider implementations.
 type Registry struct {
@@ -32,4 +37,23 @@ func (r *Registry) ListInfo() []ProviderInfo {
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// WarmSession pre-resumes an existing session in the warm provider daemon
+// so the user's upcoming prompt executes without cold-resume delay.
+func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
+	if providerID != "antigravity" || strings.TrimSpace(remoteSessionID) == "" {
+		return
+	}
+	p, ok := r.Get(providerID)
+	if !ok {
+		return
+	}
+	info := p.Info()
+	if !info.Available || info.BinaryPath == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	getAgyACPClient(info.BinaryPath, "antigravity").warmSession(ctx, remoteSessionID, workdir)
 }

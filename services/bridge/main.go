@@ -23,7 +23,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.10.12"
+const bridgeVersion = "0.10.13"
 
 func loadSavedAllowDir(cfgPath string) string {
 	raw, err := os.ReadFile(cfgPath)
@@ -112,6 +112,7 @@ func main() {
 		provider.NewClaudeProvider(),
 		provider.NewDshProvider(),
 	)
+	provider.StartDaemons(reg)
 
 	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))
 	rStore.SeedDefault(*relayURL, *relaySecret, strings.TrimSpace(*nodeID))

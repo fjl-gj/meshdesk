@@ -67,6 +67,9 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
+	if sess.ProviderID == "antigravity" && sess.RemoteSessionID != "" {
+		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir)
+	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"session": sliced})
 }
 
@@ -124,6 +127,11 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	key, aad := reqCrypto(r)
 	flusher, _ := w.(http.Flusher)
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	if flusher != nil {
+		flusher.Flush()
+	}
 	var (
 		sseMu     sync.Mutex
 		sseClosed bool

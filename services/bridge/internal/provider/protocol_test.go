@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -39,4 +40,30 @@ func TestExtractThreadID(t *testing.T) {
 
 func TestShutdownAllSafeWhenIdle(t *testing.T) {
 	ShutdownAll()
+}
+
+func TestReadJSONLinesHandlesOversizedLine(t *testing.T) {
+	huge := `{"data":"` + strings.Repeat("a", 10*1024*1024) + `"}`
+	var lines []string
+	readJSONLines(strings.NewReader(huge+"\n{\"ok\":true}\n"), func(s string) {
+		lines = append(lines, s)
+	})
+	if len(lines) != 2 || len(lines[0]) != len(huge) || lines[1] != `{"ok":true}` {
+		t.Fatalf("unexpected lines count=%d len0=%d", len(lines), len(lines[0]))
+	}
+}
+
+func TestParseACPConfigState(t *testing.T) {
+	raw := json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"gemini-4-neon"},{"id":"thought_level","currentValue":"high"}]}`)
+	m, eff := parseACPConfigState(raw)
+	if m != "gemini-4-neon" || eff != "high" {
+		t.Fatalf("got model=%q effort=%q", m, eff)
+	}
+}
+
+func TestFormatCodexResumeErrActiveWriter(t *testing.T) {
+	err := formatCodexResumeErr(fmt.Errorf("codex error (-32600): thread 123 already has an active writer"))
+	if !strings.Contains(err.Error(), "Codex App") {
+		t.Fatalf("expected user-friendly active-writer message, got: %v", err)
+	}
 }

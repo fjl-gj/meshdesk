@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
@@ -25,6 +25,12 @@ type acpRPCMsg struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
+}
+
+type agyLoadedSession struct {
+	model    string
+	effort   string
+	lastUsed time.Time
 }
 
 type agyACPClient struct {
@@ -42,6 +48,10 @@ type agyACPClient struct {
 
 	subMu sync.RWMutex
 	subs  map[string]func(acpRPCMsg)
+
+	loadedMu sync.Mutex
+	loaded   map[string]*agyLoadedSession
+	warming  map[string]bool
 }
 
 var (
@@ -61,6 +71,8 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 		appDataDir: appDataDir,
 		pending:    make(map[int64]chan acpRPCMsg),
 		subs:       make(map[string]func(acpRPCMsg)),
+		loaded:     make(map[string]*agyLoadedSession),
+		warming:    make(map[string]bool),
 	}
 	acpPool[key] = c
 	return c
@@ -118,6 +130,9 @@ func (c *agyACPClient) resetLocked() {
 		_ = c.cmd.Process.Kill()
 	}
 	c.cmd = nil
+	c.loadedMu.Lock()
+	clear(c.loaded)
+	c.loadedMu.Unlock()
 }
 
 func (c *agyACPClient) shutdown() {
@@ -128,6 +143,7 @@ func (c *agyACPClient) shutdown() {
 
 // ShutdownAll terminates all persistent ACP and Codex app-server subprocesses.
 func ShutdownAll() {
+	stopDaemonSupervisors()
 	acpPoolMu.Lock()
 	clients := make([]*agyACPClient, 0, len(acpPool))
 	for _, c := range acpPool {
@@ -199,21 +215,15 @@ func (c *agyACPClient) call(ctx context.Context, method string, params any) (jso
 }
 
 func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
+	readJSONLines(r, func(line string) {
 		var msg acpRPCMsg
 		if json.Unmarshal([]byte(line), &msg) != nil {
-			continue
+			return
 		}
 		// Server-initiated request (has both id and method), e.g. session/request_permission
 		if len(msg.ID) > 0 && msg.Method != "" {
 			go c.handleServerRequest(msg)
-			continue
+			return
 		}
 		// Response to our client request
 		if len(msg.ID) > 0 && msg.Method == "" {
@@ -226,7 +236,7 @@ func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 					ch <- msg
 				}
 			}
-			continue
+			return
 		}
 		// Notification (e.g. session/update)
 		if msg.Method == "session/update" {
@@ -242,7 +252,7 @@ func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 				}
 			}
 		}
-	}
+	})
 	_ = cmd.Wait()
 	c.mu.Lock()
 	if c.cmd == cmd {
@@ -295,6 +305,111 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 	})
 }
 
+func parseACPConfigState(raw json.RawMessage) (model, effort string) {
+	var res struct {
+		ConfigOptions []struct {
+			ID           string `json:"id"`
+			CurrentValue string `json:"currentValue"`
+		} `json:"configOptions"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return "", ""
+	}
+	for _, opt := range res.ConfigOptions {
+		switch opt.ID {
+		case "model":
+			model = opt.CurrentValue
+		case "thought_level":
+			effort = opt.CurrentValue
+		}
+	}
+	return model, effort
+}
+
+func (c *agyACPClient) warmSession(ctx context.Context, sessionID, cwd string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	c.loadedMu.Lock()
+	if _, ok := c.loaded[sessionID]; ok || c.warming[sessionID] {
+		c.loadedMu.Unlock()
+		return
+	}
+	c.warming[sessionID] = true
+	c.loadedMu.Unlock()
+	defer func() {
+		c.loadedMu.Lock()
+		delete(c.warming, sessionID)
+		c.loadedMu.Unlock()
+	}()
+	if strings.TrimSpace(cwd) == "" {
+		cwd, _ = os.Getwd()
+	}
+	res, err := c.call(ctx, "session/resume", map[string]any{
+		"sessionId":  sessionID,
+		"cwd":        cwd,
+		"mcpServers": []any{},
+	})
+	if err != nil {
+		return
+	}
+	m, eff := parseACPConfigState(res)
+	c.loadedMu.Lock()
+	c.loaded[sessionID] = &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+	c.loadedMu.Unlock()
+}
+
+func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string, emit func(StreamEvent)) (string, *agyLoadedSession, error) {
+	if sessionID != "" {
+		c.loadedMu.Lock()
+		cached := c.loaded[sessionID]
+		if cached != nil {
+			cached.lastUsed = time.Now()
+		}
+		c.loadedMu.Unlock()
+		if cached != nil {
+			return sessionID, cached, nil
+		}
+		emit(StreamEvent{Type: "status", Text: "正在连接原 Antigravity 会话..."})
+		res, err := c.call(ctx, "session/resume", map[string]any{
+			"sessionId":  sessionID,
+			"cwd":        cwd,
+			"mcpServers": []any{},
+		})
+		if err != nil {
+			return "", nil, err
+		}
+		m, eff := parseACPConfigState(res)
+		st := &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+		c.loadedMu.Lock()
+		c.loaded[sessionID] = st
+		c.loadedMu.Unlock()
+		return sessionID, st, nil
+	}
+	emit(StreamEvent{Type: "status", Text: "正在创建 Antigravity 会话..."})
+	res, err := c.call(ctx, "session/new", map[string]any{
+		"cwd":        cwd,
+		"mcpServers": []any{},
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	var created struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(res, &created) != nil || created.SessionID == "" {
+		return "", nil, fmt.Errorf("acp session/new returned empty sessionId")
+	}
+	m, eff := parseACPConfigState(res)
+	st := &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+	c.loadedMu.Lock()
+	c.loaded[created.SessionID] = st
+	c.loadedMu.Unlock()
+	emit(StreamEvent{Type: "session", RemoteSessionID: created.SessionID})
+	return created.SessionID, st, nil
+}
+
 func (c *agyACPClient) runTurn(
 	ctx context.Context,
 	req TurnRequest,
@@ -305,62 +420,43 @@ func (c *agyACPClient) runTurn(
 		cwd, _ = os.Getwd()
 	}
 
-	sessionID := strings.TrimSpace(req.RemoteSessionID)
-	if sessionID != "" {
-		emit(StreamEvent{Type: "status", Text: "正在连接原 Antigravity 会话..."})
-		_, err := c.call(ctx, "session/resume", map[string]any{
-			"sessionId":  sessionID,
-			"cwd":        cwd,
-			"mcpServers": []any{},
-		})
-		if err != nil {
-			return TurnResult{}, err
-		}
-	} else {
-		emit(StreamEvent{Type: "status", Text: "正在创建 Antigravity 会话..."})
-		res, err := c.call(ctx, "session/new", map[string]any{
-			"cwd":        cwd,
-			"mcpServers": []any{},
-		})
-		if err != nil {
-			return TurnResult{}, err
-		}
-		var created struct {
-			SessionID string `json:"sessionId"`
-		}
-		if json.Unmarshal(res, &created) != nil || created.SessionID == "" {
-			return TurnResult{}, fmt.Errorf("acp session/new returned empty sessionId")
-		}
-		sessionID = created.SessionID
-		emit(StreamEvent{Type: "session", RemoteSessionID: sessionID})
+	sessionID, loaded, err := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit)
+	if err != nil {
+		return TurnResult{}, err
 	}
 
-	// Set base model and reasoning effort via native ACP configOptions
+	// Only push model / thought_level config changes when they actually differ from active session state
 	baseModel := strings.TrimSpace(req.Model)
+	wantModel := ""
+	wantEffort := normalizeEffort(req.ReasoningEffort)
 	if baseModel != "" && !strings.HasPrefix(baseModel, "MODEL_") {
 		bID, _, sufEff := splitEffortSuffix(baseModel, "")
-		_, _ = c.call(ctx, "session/set_config_option", map[string]any{
+		wantModel = bID
+		if wantEffort == "" {
+			wantEffort = sufEff
+		}
+	}
+	if wantModel != "" && wantModel != loaded.model {
+		if _, cerr := c.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
 			"configId":  "model",
-			"value":     bID,
-		})
-		eff := normalizeEffort(req.ReasoningEffort)
-		if eff == "" {
-			eff = sufEff
+			"value":     wantModel,
+		}); cerr == nil {
+			c.loadedMu.Lock()
+			loaded.model = wantModel
+			c.loadedMu.Unlock()
 		}
-		if eff != "" {
-			_, _ = c.call(ctx, "session/set_config_option", map[string]any{
-				"sessionId": sessionID,
-				"configId":  "thought_level",
-				"value":     eff,
-			})
-		}
-	} else if eff := normalizeEffort(req.ReasoningEffort); eff != "" {
-		_, _ = c.call(ctx, "session/set_config_option", map[string]any{
+	}
+	if wantEffort != "" && wantEffort != loaded.effort {
+		if _, cerr := c.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
 			"configId":  "thought_level",
-			"value":     eff,
-		})
+			"value":     wantEffort,
+		}); cerr == nil {
+			c.loadedMu.Lock()
+			loaded.effort = wantEffort
+			c.loadedMu.Unlock()
+		}
 	}
 
 	var (
@@ -394,12 +490,25 @@ func (c *agyACPClient) runTurn(
 		}
 	}()
 
-	_, err := c.call(ctx, "session/prompt", map[string]any{
+	_, err = c.call(ctx, "session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt": []map[string]any{
 			{"type": "text", "text": req.Prompt},
 		},
 	})
+	if err != nil && ctx.Err() == nil && isTrajectoryNotFound(err) {
+		c.loadedMu.Lock()
+		delete(c.loaded, sessionID)
+		c.loadedMu.Unlock()
+		if _, _, rerr := c.ensureSession(ctx, sessionID, cwd, emit); rerr == nil {
+			_, err = c.call(ctx, "session/prompt", map[string]any{
+				"sessionId": sessionID,
+				"prompt": []map[string]any{
+					{"type": "text", "text": req.Prompt},
+				},
+			})
+		}
+	}
 	textMu.Lock()
 	out := strings.TrimSpace(fullText.String())
 	textMu.Unlock()
