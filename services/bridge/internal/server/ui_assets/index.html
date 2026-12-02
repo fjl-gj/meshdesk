@@ -3,152 +3,89 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>MeshDesk Bridge · 本地控制台</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.6.1" />
+  <title>MeshDesk</title>
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.6.2" />
 </head>
 <body>
-  <div class="app">
+  <div class="layout">
     <aside class="sidebar">
       <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
-          </svg>
-        </div>
-        <div class="brand-meta">
-          <h1>MeshDesk</h1>
-          <div class="sub mono" id="meta">Loading...</div>
-        </div>
+        <span class="brand-name">MeshDesk</span>
+        <span class="brand-ver mono" id="metaVer"></span>
       </div>
 
-      <div class="nav-group-label">CONTROL PLANE</div>
-      <nav class="nav" aria-label="控制台导航">
-        <button class="nav-btn active" id="nav-agents" onclick="switchTab('agents')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6M9 13h4"/><circle cx="16.5" cy="15.5" r="1"/></svg>
-          <span>智能体管理</span>
-        </button>
-        <button class="nav-btn" id="nav-conn" onclick="switchTab('conn')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <span>连接管理维护</span>
-        </button>
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
+        <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">连接与更新</button>
       </nav>
 
-      <div class="side-foot">
-        <div class="status-line">
-          <span class="pulse" aria-hidden="true"></span>
-          <span>E2EE 加密通道在线</span>
-        </div>
-        <div class="foot-hint mono">127.0.0.1 · Loopback Only</div>
-      </div>
+      <div class="side-meta mono" id="metaHost"></div>
     </aside>
 
-    <main class="content">
+    <main class="main">
       <section class="panel active" id="panel-agents">
-        <header class="page-hd">
-          <div>
-            <h2>智能体管理</h2>
-            <p class="subtitle">统一纳管本机 AI Coding Agents、可用模型目录与远程工作区安全白名单</p>
-          </div>
-          <button class="btn ghost sm" onclick="loadState(true)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
-            <span>刷新状态</span>
-          </button>
-        </header>
-
-        <div class="kpis">
-          <div class="kpi">
-            <div class="kpi-label">Antigravity 会话</div>
-            <div class="kpi-val mono" id="kpiAgy">-</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">Codex 会话</div>
-            <div class="kpi-val mono" id="kpiCdx">-</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">在线智能体 / 模型</div>
-            <div class="kpi-val mono" id="kpiCli">-</div>
-          </div>
+        <div class="sec-hd">
+          <h2>智能体</h2>
+          <button class="btn" onclick="loadState(true)">刷新</button>
+        </div>
+        <div class="box">
+          <div id="provList" class="rows"></div>
         </div>
 
-        <div class="card">
-          <div class="card-hd">
-            <div>
-              <h3>已接入智能体 Providers</h3>
-              <div class="hint">自动探测本地 CLI、历史会话库与实时模型列表（后续扩展 dsh / 远程 Shell）</div>
-            </div>
-          </div>
-          <div id="provList" class="stack"></div>
+        <div class="sec-hd" style="margin-top:28px">
+          <h2>允许目录</h2>
         </div>
-
-        <div class="card">
-          <div class="card-hd">
-            <div>
-              <h3>新建任务目录白名单</h3>
-              <div class="hint">安全围栏：手机端发起新建会话时，仅允许访问以下已放行目录</div>
-            </div>
-          </div>
-          <div id="dirList" class="stack"></div>
-          <div class="input-row">
-            <input id="dirInput" class="mono" placeholder="输入项目根目录路径，例如 E:\apps" />
-            <button class="btn primary" onclick="addDir()">添加放行</button>
+        <div class="box">
+          <div id="dirList" class="rows"></div>
+          <div class="add-row">
+            <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
+            <button class="btn primary" onclick="addDir()">添加</button>
           </div>
         </div>
       </section>
 
       <section class="panel" id="panel-conn">
-        <header class="page-hd">
-          <div>
-            <h2>连接管理维护</h2>
-            <p class="subtitle">管理一次性 E2EE 扫码配对、已授权移动设备以及 Bridge 与云端 Relay 在线更新</p>
-          </div>
-        </header>
+        <div class="sec-hd">
+          <h2>连接与更新</h2>
+        </div>
 
         <div class="conn-grid">
-          <div class="card pair-card">
-            <div class="card-hd">
-              <h3>扫码安全配对</h3>
-              <span class="pill-timer mono" id="expText">120s</span>
+          <div class="box qr-panel">
+            <div class="box-hd">
+              <span>扫码配对</span>
+              <span class="muted mono" id="expText">120s</span>
             </div>
-            <div class="qr-frame">
-              <img id="qrImg" alt="MeshDesk E2EE 配对二维码" />
+            <div class="qr-wrap">
+              <img id="qrImg" alt="配对二维码" />
             </div>
-            <div class="prog"><i id="progBar" style="width:100%"></i></div>
-            <p class="hint" style="margin:0 0 14px">使用 MeshDesk 手机客户端扫描。基于 X25519 + AES-256-GCM 协商端到端密钥，配对码用完即焚。</p>
-            <div class="btn-row">
+            <div class="bar"><i id="progBar" style="width:100%"></i></div>
+            <div class="actions">
               <button class="btn primary" style="flex:1" onclick="refreshPair()">刷新二维码</button>
-              <button class="btn secondary" onclick="copyUri()">复制链接</button>
+              <button class="btn" onclick="copyUri()">复制链接</button>
             </div>
           </div>
 
-          <div class="col-right">
-            <div class="card">
-              <div class="card-hd">
-                <h3>已绑定移动设备 <span class="count-pill mono" id="kpiDev">0</span></h3>
-                <span class="hint">设备丢失可立即吊销密钥</span>
+          <div class="col-stack">
+            <div class="box">
+              <div class="box-hd">
+                <span>已绑定设备</span>
+                <span class="muted mono" id="kpiDev">0</span>
               </div>
-              <div id="devList" class="stack"></div>
+              <div id="devList" class="rows"></div>
             </div>
 
-            <div class="card">
-              <div class="card-hd">
-                <div>
-                  <h3>在线更新中心</h3>
-                  <div class="hint mono" id="updMeta">支持 GitHub Releases 一键覆盖更新</div>
-                </div>
+            <div class="box">
+              <div class="box-hd">
+                <span>在线更新</span>
+                <span class="muted mono" id="updMeta"></span>
               </div>
-              <div class="input-row" style="margin-top:0;margin-bottom:14px">
-                <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="GitHub 镜像加速前缀（留空直连）" />
-                <button class="btn secondary" onclick="checkUpdate()">检查版本</button>
+              <div class="add-row" style="margin-top:0;margin-bottom:12px">
+                <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="镜像前缀（留空直连）" />
+                <button class="btn" onclick="checkUpdate()">检查</button>
               </div>
-              <div class="btn-row">
-                <button class="btn primary" id="btnUpdBridge" onclick="updateBridge()">更新本机 Bridge（覆盖重启）</button>
-                <button class="btn secondary" id="btnUpdRelay" onclick="updateRelay()">一键更新云端 Relay</button>
+              <div class="actions">
+                <button class="btn primary" id="btnUpdBridge" onclick="updateBridge()">更新 Bridge</button>
+                <button class="btn" id="btnUpdRelay" onclick="updateRelay()">更新云端 Relay</button>
               </div>
             </div>
           </div>
@@ -157,6 +94,6 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.6.1"></script>
+  <script src="/local/ui/app.js?v=0.6.2"></script>
 </body>
 </html>
