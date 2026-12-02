@@ -467,8 +467,8 @@ function closeTask() {
 }
 
 function currentGhProxy() {
-  const ck = document.getElementById('ghMirrorCheck');
-  return ck && ck.checked ? 'https://gh-proxy.org/' : '';
+  const el = document.getElementById('ghProxyInput');
+  return el ? el.value.trim() : '';
 }
 
 async function updateBridge() {
@@ -541,6 +541,10 @@ setInterval(() => {
   document.getElementById('progBar').style.width = `${Math.min(100, (left / 120) * 100)}%`;
 }, 1000);
 
+const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
+if (savedProxy !== null && document.getElementById('ghProxyInput')) {
+  document.getElementById('ghProxyInput').value = savedProxy;
+}
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadState();
 fetch('/local/update/check').then(r => r.json()).then(r => {

@@ -162,10 +162,10 @@
         </div>
       </div>
 
-      <label class="mirror-opt">
-        <input type="checkbox" id="ghMirrorCheck" checked />
-        <span>国内镜像加速 <span class="muted mono">(gh-proxy.org)</span></span>
-      </label>
+      <div class="mirror-row">
+        <label for="ghProxyInput">加速/代理地址</label>
+        <input id="ghProxyInput" class="mono" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="localStorage.setItem('meshdesk_gh_proxy', this.value)" />
+      </div>
     </div>
   </div>
   <div class="task-card" id="taskCard" role="status" aria-live="polite">

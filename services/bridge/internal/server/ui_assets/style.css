@@ -203,5 +203,5 @@ input:focus { border-color: var(--accent); }
 .upd-repo-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .repo-link { color: var(--fg-2); text-decoration: none; font-size: 12.5px; }
 .repo-link:hover { color: var(--accent); text-decoration: underline; }
-.mirror-opt { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
-.mirror-opt input { width: auto; height: auto; flex: none; accent-color: var(--accent); cursor: pointer; }
+.mirror-row { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center; margin-top: 14px; }
+.mirror-row label { font-size: 12.5px; color: var(--muted); }
