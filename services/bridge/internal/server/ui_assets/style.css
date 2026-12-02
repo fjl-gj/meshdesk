@@ -134,3 +134,19 @@ input:focus { border-color: var(--accent); }
   .main { padding: 18px; }
   .conn-grid { grid-template-columns: 1fr; }
 }
+
+.seg {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 3px; margin-bottom: 12px;
+}
+.seg-btn {
+  border: 0; border-radius: 4px; height: 28px; cursor: pointer;
+  background: transparent; color: var(--muted); font: 500 12.5px/1 var(--font-sans);
+}
+.seg-btn.active { background: var(--hover); color: var(--fg); font-weight: 600; }
+.seg-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.form-grid {
+  display: grid; grid-template-columns: 78px 1fr; gap: 10px 12px; align-items: center;
+}
+.form-grid label { font-size: 13px; color: var(--fg-2); }

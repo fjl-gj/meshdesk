@@ -2,6 +2,7 @@ package relayclient
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -10,29 +11,88 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/yamux"
 )
 
-// RunForever connects outbound to the relay server and serves handler over yamux.
-func RunForever(relayURL, secret, nodeID string, handler http.Handler) {
+type Status struct {
+	Connected bool   `json:"connected"`
+	LastError string `json:"lastError,omitempty"`
+}
+
+// Manager manages a single outbound relay tunnel that can be reconfigured live.
+type Manager struct {
+	mu        sync.RWMutex
+	handler   http.Handler
+	cancel    context.CancelFunc
+	connected bool
+	lastErr   string
+}
+
+func NewManager(handler http.Handler) *Manager {
+	return &Manager{handler: handler}
+}
+
+func (m *Manager) Status() Status {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return Status{Connected: m.connected, LastError: m.lastErr}
+}
+
+func (m *Manager) Apply(relayURL, secret, nodeID string) {
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+	m.connected = false
+	m.lastErr = ""
+	u := strings.TrimSpace(relayURL)
+	if u == "" {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.mu.Unlock()
+
+	go m.runLoop(ctx, u, strings.TrimSpace(secret), strings.TrimSpace(nodeID))
+}
+
+func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) {
 	backoff := 2 * time.Second
 	for {
-		err := connectAndServe(relayURL, secret, nodeID, handler)
+		if ctx.Err() != nil {
+			return
+		}
+		err := m.connectAndServe(ctx, relayURL, secret, nodeID)
+		if ctx.Err() != nil {
+			return
+		}
+		m.mu.Lock()
+		m.connected = false
 		if err != nil {
+			m.lastErr = err.Error()
 			log.Printf("[relay] disconnected (%v), reconnecting in %s...", err, backoff)
 		} else {
+			m.lastErr = "tunnel closed"
 			log.Printf("[relay] tunnel closed, reconnecting in %s...", backoff)
 		}
-		time.Sleep(backoff)
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
 		if backoff < 15*time.Second {
 			backoff *= 2
 		}
 	}
 }
 
-func connectAndServe(relayURL, secret, nodeID string, handler http.Handler) error {
+func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID string) error {
 	u, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("invalid relay url: %s", relayURL)
@@ -46,13 +106,12 @@ func connectAndServe(relayURL, secret, nodeID string, handler http.Handler) erro
 		}
 	}
 
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	var conn net.Conn
 	if u.Scheme == "https" {
-		conn, err = tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", addr, &tls.Config{
-			ServerName: u.Hostname(),
-		})
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: u.Hostname()})
 	} else {
-		conn, err = net.DialTimeout("tcp", addr, 10*time.Second)
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return err
@@ -61,9 +120,7 @@ func connectAndServe(relayURL, secret, nodeID string, handler http.Handler) erro
 
 	reqStr := fmt.Sprintf(
 		"POST /_bridge/connect?node=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: meshdesk-relay\r\nConnection: Upgrade\r\nX-Relay-Secret: %s\r\n\r\n",
-		url.QueryEscape(nodeID),
-		u.Host,
-		secret,
+		url.QueryEscape(nodeID), u.Host, secret,
 	)
 	if _, err := io.WriteString(conn, reqStr); err != nil {
 		return err
@@ -89,7 +146,22 @@ func connectAndServe(relayURL, secret, nodeID string, handler http.Handler) erro
 	}
 	defer sess.Close()
 
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = sess.Close()
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	m.mu.Lock()
+	m.connected = true
+	m.lastErr = ""
+	m.mu.Unlock()
 	log.Printf("[relay] connected to %s as node '%s'", u.Host, nodeID)
-	srv := &http.Server{Handler: handler}
+	srv := &http.Server{Handler: m.handler}
 	return srv.Serve(sess)
 }

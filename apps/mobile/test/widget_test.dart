@@ -69,6 +69,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('MeshDesk'), findsOneWidget);
-    expect(find.text('扫码添加主机'), findsOneWidget);
+    expect(find.text('主机'), findsOneWidget);
+    expect(find.text('云端'), findsOneWidget);
+    expect(find.text('扫码'), findsOneWidget);
   });
 }

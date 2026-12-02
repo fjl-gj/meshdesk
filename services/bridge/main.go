@@ -21,7 +21,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.6.2-e2ee"
+const bridgeVersion = "0.7.0-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -85,17 +85,26 @@ func main() {
 
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
 	srv.SetRelayConfig(*relayURL, *relaySecret)
+	relayMgr := relayclient.NewManager(srv)
+	srv.SetRelayManager(relayMgr, strings.TrimSpace(*nodeID), filepath.Join(dataDir, "launch.json"))
 	addr := fmt.Sprintf("%s:%d", *host, *port)
+
+	srv.SetPairURIBuilder(func(mode, rURL, nID string) (string, time.Time) {
+		pub := strings.TrimSpace(*publicURL)
+		if mode == "lan" {
+			pub = ""
+		} else if pub == "" && strings.TrimSpace(rURL) != "" {
+			pub = strings.TrimRight(strings.TrimSpace(rURL), "/") + "/r/" + strings.TrimSpace(nID)
+		}
+		return buildPairURI(auth, pub, *port, *name)
+	})
+	if strings.TrimSpace(*relayURL) != "" {
+		relayMgr.Apply(*relayURL, *relaySecret, strings.TrimSpace(*nodeID))
+	}
 
 	effectivePub := strings.TrimSpace(*publicURL)
 	if effectivePub == "" && strings.TrimSpace(*relayURL) != "" {
 		effectivePub = strings.TrimRight(strings.TrimSpace(*relayURL), "/") + "/r/" + strings.TrimSpace(*nodeID)
-	}
-	srv.SetPairURIBuilder(func() (string, time.Time) {
-		return buildPairURI(auth, effectivePub, *port, *name)
-	})
-	if strings.TrimSpace(*relayURL) != "" {
-		go relayclient.RunForever(*relayURL, *relaySecret, strings.TrimSpace(*nodeID), srv)
 	}
 
 	printBanner(addr, *port, *name, allowed, reg.ListInfo())
@@ -179,11 +188,42 @@ func parseAllowedDirs(raw, fallback string) []string {
 }
 
 func detectLanIP() string {
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
-			return ipnet.IP.String()
+	ifaces, _ := net.Interfaces()
+	var fallback string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
 		}
+		lname := strings.ToLower(iface.Name)
+		if strings.Contains(lname, "clash") || strings.Contains(lname, "mihomo") ||
+			strings.Contains(lname, "tun") || strings.Contains(lname, "vethernet") ||
+			strings.Contains(lname, "wsl") || strings.Contains(lname, "docker") {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok || ipnet.IP.IsLoopback() {
+				continue
+			}
+			v4 := ipnet.IP.To4()
+			if v4 == nil {
+				continue
+			}
+			// Skip Clash/proxy Fake-IP (198.18.0.0/15) and link-local (169.254.0.0/16).
+			if (v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) || (v4[0] == 169 && v4[1] == 254) {
+				continue
+			}
+			if v4[0] == 192 && v4[1] == 168 {
+				return v4.String()
+			}
+			if fallback == "" && (v4[0] == 10 || (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31)) {
+				fallback = v4.String()
+			}
+		}
+	}
+	if fallback != "" {
+		return fallback
 	}
 	return "127.0.0.1"
 }

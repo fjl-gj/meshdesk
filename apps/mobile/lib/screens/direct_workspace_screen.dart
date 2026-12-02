@@ -8,8 +8,13 @@ import '../widgets/project_session_group.dart';
 import 'chat_screen.dart';
 
 class DirectWorkspaceScreen extends StatefulWidget {
-  const DirectWorkspaceScreen({super.key, required this.device});
+  const DirectWorkspaceScreen({
+    super.key,
+    required this.device,
+    this.embedded = false,
+  });
   final RemoteDevice device;
+  final bool embedded;
 
   @override
   State<DirectWorkspaceScreen> createState() => _DirectWorkspaceScreenState();
@@ -116,6 +121,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
         title: Text(widget.device.name),
         actions: [
           if (ok)
@@ -134,7 +140,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, widget.embedded ? 108 : 32),
           children: [
             Container(
               padding: const EdgeInsets.all(14),

@@ -6,18 +6,22 @@ import '../services/official_connector.dart';
 import '../widgets/update_check_card.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.repo});
+  const SettingsScreen({super.key, required this.repo, this.embedded = false});
   final DeviceRepository repo;
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Scaffold(
-      appBar: AppBar(title: const Text('设置与协议说明')),
+      appBar: AppBar(
+        automaticallyImplyLeading: !embedded,
+        title: Text(embedded ? '我的' : '设置与协议说明'),
+      ),
       body: ListenableBuilder(
         listenable: repo,
         builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, embedded ? 108 : 24),
           children: [
             Container(
               padding: const EdgeInsets.all(16),

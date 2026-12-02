@@ -13,6 +13,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
@@ -26,23 +27,27 @@ const (
 )
 
 type Server struct {
-	mu          sync.RWMutex
-	deviceName  string
-	allowedDirs []string
-	version     string
-	auth        *security.AuthManager
-	replay      *security.ReplayGuard
-	limiter     *security.RateLimiter
-	registry    *provider.Registry
-	store       *store.SessionStore
-	brainDir    string
-	codexIdx    *discovery.CodexIndex
-	pairBuilder func() (string, time.Time)
-	pairURI     string
-	pairExp     time.Time
-	relayURL    string
-	relaySecret string
-	mux         *http.ServeMux
+	mu            sync.RWMutex
+	deviceName    string
+	allowedDirs   []string
+	version       string
+	auth          *security.AuthManager
+	replay        *security.ReplayGuard
+	limiter       *security.RateLimiter
+	registry      *provider.Registry
+	store         *store.SessionStore
+	brainDir      string
+	codexIdx      *discovery.CodexIndex
+	pairBuilder   func(mode, relayURL, nodeID string) (string, time.Time)
+	pairMode      string
+	pairURI       string
+	pairExp       time.Time
+	relayURL      string
+	relaySecret   string
+	nodeID        string
+	launchCfgPath string
+	relayMgr      *relayclient.Manager
+	mux           *http.ServeMux
 }
 
 func New(
@@ -200,22 +205,38 @@ func writePlainJSON(w http.ResponseWriter, status int, payload any) {
 
 func (s *Server) currentPairURI() string {
 	s.mu.RLock()
-	uri, exp := s.pairURI, s.pairExp
+	uri, exp, mode := s.pairURI, s.pairExp, s.pairMode
 	s.mu.RUnlock()
 	if uri != "" && time.Now().Before(exp) {
 		return uri
 	}
-	u, _ := s.refreshPairURI()
+	u, _ := s.refreshPairURI(mode)
 	return u
 }
 
-func (s *Server) refreshPairURI() (string, time.Time) {
+func (s *Server) refreshPairURI(mode string) (string, time.Time) {
 	if s.pairBuilder == nil {
 		return "", time.Time{}
 	}
-	u, exp := s.pairBuilder()
+	s.mu.RLock()
+	rURL, nodeID, curMode := s.relayURL, s.nodeID, s.pairMode
+	s.mu.RUnlock()
+	if mode != "lan" && mode != "relay" {
+		mode = curMode
+	}
+	if mode == "" {
+		if rURL != "" {
+			mode = "relay"
+		} else {
+			mode = "lan"
+		}
+	}
+	if mode == "relay" && rURL == "" {
+		mode = "lan"
+	}
+	u, exp := s.pairBuilder(mode, rURL, nodeID)
 	s.mu.Lock()
-	s.pairURI, s.pairExp = u, exp
+	s.pairMode, s.pairURI, s.pairExp = mode, u, exp
 	s.mu.Unlock()
 	return u, exp
 }

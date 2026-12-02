@@ -90,18 +90,29 @@ class _UpdateCheckCardState extends State<UpdateCheckCard> {
               ),
             ],
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              '使用国内 GitHub 镜像加速',
-              style: TextStyle(color: p.textPrimary, fontSize: 13),
-            ),
-            subtitle: Text(
-              '通过 gh-proxy.org 加速下载最新 APK',
-              style: TextStyle(color: p.textSecondary, fontSize: 11),
-            ),
-            value: _useMirror,
-            onChanged: (v) => setState(() => _useMirror = v),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '使用国内 GitHub 镜像加速',
+                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+                    ),
+                    Text(
+                      '通过 gh-proxy.org 加速下载最新 APK',
+                      style: TextStyle(color: p.textSecondary, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _useMirror,
+                onChanged: (v) => setState(() => _useMirror = v),
+              ),
+            ],
           ),
           if (_status != null)
             Text(

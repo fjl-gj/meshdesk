@@ -29,11 +29,9 @@ case "$ARCH" in
   *) echo "暂不支持的架构: $ARCH"; exit 1 ;;
 esac
 
-# 若旧版 agy-relay.service 仍在运行，平滑停止并禁用以释放端口
-if systemctl list-unit-files | grep -q '^agy-relay\.service'; then
-  echo "==> 检测到旧版 agy-relay.service，正在停止并迁移至 meshdesk-relay.service..."
-  systemctl disable --now agy-relay 2>/dev/null || true
-fi
+# 若旧版 agy-relay 仍在运行，无条件停止并禁用以释放端口
+systemctl disable --now agy-relay 2>/dev/null || true
+pkill -f '/agy-relay' 2>/dev/null || true
 
 echo "==> [1/3] 准备 meshdesk-relay (linux/${ARCH})..."
 if [[ -s "$INSTALL_BIN" && "$FORCE_UPDATE" != "1" && -z "$SOURCE" ]]; then

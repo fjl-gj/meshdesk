@@ -16,8 +16,9 @@ import 'scanner_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.repo});
+  const HomeScreen({super.key, required this.repo, this.embedded = false});
   final DeviceRepository repo;
+  final bool embedded;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -118,24 +119,40 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
             actions: [
-              IconButton(
-                tooltip: '设置',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SettingsScreen(repo: widget.repo),
+              if (widget.embedded)
+                IconButton(
+                  tooltip: '手动添加主机',
+                  onPressed: () => _openAddSheet(),
+                  icon: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Icon(Icons.add_rounded, size: 20, color: p.textPrimary),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: '设置',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SettingsScreen(repo: widget.repo),
+                    ),
+                  ),
+                  icon: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Icon(Icons.tune_rounded, size: 18, color: p.textPrimary),
                   ),
                 ),
-                icon: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Icon(Icons.tune_rounded, size: 18, color: p.textPrimary),
-                ),
-              ),
               const SizedBox(width: 8),
             ],
           ),
@@ -201,17 +218,18 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 20,
-          child: Center(
-            child: FloatingActionDock(
-              onScan: _openScanner,
-              onManualAdd: () => _openAddSheet(),
+        if (!widget.embedded)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 20,
+            child: Center(
+              child: FloatingActionDock(
+                onScan: _openScanner,
+                onManualAdd: () => _openAddSheet(),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

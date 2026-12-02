@@ -1,20 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 import 'app_theme.dart';
-import 'screens/home_screen.dart';
+import 'screens/main_shell_screen.dart';
 import 'services/device_repository.dart';
+import 'services/relay_repository.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final repo = DeviceRepository()..load();
-  runApp(MeshDeskApp(repo: repo));
+  final relayRepo = RelayRepository()..load();
+  runApp(MeshDeskApp(repo: repo, relayRepo: relayRepo));
 }
 
 class MeshDeskApp extends StatelessWidget {
-  const MeshDeskApp({super.key, required this.repo});
+  const MeshDeskApp({
+    super.key,
+    required this.repo,
+    this.relayRepo,
+  });
+
   final DeviceRepository repo;
+  final RelayRepository? relayRepo;
 
   @override
   Widget build(BuildContext context) {
+    final relays = relayRepo ?? RelayRepository();
     return ListenableBuilder(
       listenable: repo,
       builder: (context, _) => MaterialApp(
@@ -23,7 +32,7 @@ class MeshDeskApp extends StatelessWidget {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: repo.themeMode,
-        home: HomeScreen(repo: repo),
+        home: MainShellScreen(deviceRepo: repo, relayRepo: relays),
       ),
     );
   }

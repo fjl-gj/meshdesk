@@ -1,0 +1,101 @@
+import 'package:material_ui/material_ui.dart';
+import '../app_theme.dart';
+import '../models/remote_device.dart';
+import '../services/device_repository.dart';
+import 'direct_workspace_screen.dart';
+
+class SessionsHubScreen extends StatefulWidget {
+  const SessionsHubScreen({
+    super.key,
+    required this.repo,
+    required this.onScanTap,
+  });
+
+  final DeviceRepository repo;
+  final VoidCallback onScanTap;
+
+  @override
+  State<SessionsHubScreen> createState() => _SessionsHubScreenState();
+}
+
+class _SessionsHubScreenState extends State<SessionsHubScreen> {
+  String? _selectedId;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ListenableBuilder(
+      listenable: widget.repo,
+      builder: (context, _) {
+        final directDevices = widget.repo.devices
+            .where((d) => d.mode == ConnectionMode.directBridge)
+            .toList();
+        if (directDevices.isEmpty) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('会话')),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 96),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.forum_outlined, size: 44, color: p.textSecondary),
+                    const SizedBox(height: 12),
+                    Text('暂未连接主机', style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Text('扫描电脑端 MeshDesk 配对二维码后，这里将直接展示全部项目与智能体会话。', textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: widget.onScanTap,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                      label: const Text('扫码连接主机'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final active = directDevices.firstWhere(
+          (d) => d.id == _selectedId,
+          orElse: () => directDevices.first,
+        );
+
+        return Column(
+          children: [
+            if (directDevices.length > 1)
+              SafeArea(
+                bottom: false,
+                child: SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    itemCount: directDevices.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final d = directDevices[i];
+                      final on = d.id == active.id;
+                      return ChoiceChip(
+                        label: Text(d.name),
+                        selected: on,
+                        onSelected: (_) => setState(() => _selectedId = d.id),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            Expanded(
+              child: DirectWorkspaceScreen(
+                key: ValueKey(active.id),
+                device: active,
+                embedded: true,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

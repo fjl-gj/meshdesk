@@ -28,7 +28,7 @@ func isLoopbackLocal(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (s *Server) SetPairURIBuilder(fn func() (string, time.Time)) {
+func (s *Server) SetPairURIBuilder(fn func(mode, relayURL, nodeID string) (string, time.Time)) {
 	s.pairBuilder = fn
 }
 
@@ -56,9 +56,20 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalUpdateBridge(w, r)
 	case p == "/local/update/relay" && r.Method == http.MethodPost:
 		s.handleLocalUpdateRelay(w, r)
+	case p == "/local/relay/status" && r.Method == http.MethodGet:
+		s.handleLocalRelayStatus(w)
+	case p == "/local/relay/config" && r.Method == http.MethodPost:
+		s.handleLocalRelayConfig(w, r)
 	case p == "/local/pair/refresh" && r.Method == http.MethodPost:
-		uri, exp := s.refreshPairURI()
-		writePlainJSON(w, http.StatusOK, map[string]any{"pairUri": uri, "expiresUnixMs": exp.UnixMilli()})
+		var body struct {
+			Mode string `json:"mode"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		uri, exp := s.refreshPairURI(body.Mode)
+		s.mu.RLock()
+		pm := s.pairMode
+		s.mu.RUnlock()
+		writePlainJSON(w, http.StatusOK, map[string]any{"pairUri": uri, "pairMode": pm, "expiresUnixMs": exp.UnixMilli()})
 	case p == "/local/qr.png" && r.Method == http.MethodGet:
 		png, err := qrcode.Encode(s.currentPairURI(), qrcode.Medium, 280)
 		if err != nil {
@@ -112,6 +123,9 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	if s.codexIdx != nil {
 		cdxCnt = len(s.codexIdx.List(100))
 	}
+	s.mu.RLock()
+	pm, rURL, nodeID, exp := s.pairMode, s.relayURL, s.nodeID, s.pairExp
+	s.mu.RUnlock()
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"deviceName":        s.deviceName,
 		"version":           s.version,
@@ -119,7 +133,10 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"allowedDirs":       s.getAllowedDirs(),
 		"devices":           s.auth.ListDevices(),
 		"pairUri":           uri,
-		"expiresUnixMs":     s.pairExp.UnixMilli(),
+		"pairMode":          pm,
+		"relayUrl":          rURL,
+		"nodeId":            nodeID,
+		"expiresUnixMs":     exp.UnixMilli(),
 		"agySessionCount":   agyCnt,
 		"codexSessionCount": cdxCnt,
 	})

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk</title>
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.6.2" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.7.0" />
 </head>
 <body>
   <div class="layout">
@@ -17,6 +17,7 @@
       <nav class="nav" aria-label="主导航">
         <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
         <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">设备连接</button>
+        <button class="nav-item" id="nav-relay" onclick="switchTab('relay')">云端中继</button>
       </nav>
 
       <div class="side-meta mono" id="metaHost"></div>
@@ -28,13 +29,9 @@
           <h2>智能体</h2>
           <button class="btn" onclick="loadState(true)">刷新</button>
         </div>
-        <div class="box">
-          <div id="provList" class="rows"></div>
-        </div>
+        <div class="box"><div id="provList" class="rows"></div></div>
 
-        <div class="sec-hd" style="margin-top:28px">
-          <h2>允许目录</h2>
-        </div>
+        <div class="sec-hd" style="margin-top:28px"><h2>允许目录</h2></div>
         <div class="box">
           <div id="dirList" class="rows"></div>
           <div class="add-row">
@@ -45,19 +42,18 @@
       </section>
 
       <section class="panel" id="panel-conn">
-        <div class="sec-hd">
-          <h2>设备连接</h2>
-        </div>
-
+        <div class="sec-hd"><h2>设备连接</h2></div>
         <div class="conn-grid">
           <div class="box qr-panel">
             <div class="box-hd">
               <span>扫码配对</span>
               <span class="muted mono" id="expText">120s</span>
             </div>
-            <div class="qr-wrap">
-              <img id="qrImg" alt="配对二维码" />
+            <div class="seg" role="tablist">
+              <button class="seg-btn active" id="mode-relay" onclick="setPairMode('relay')">云端中继</button>
+              <button class="seg-btn" id="mode-lan" onclick="setPairMode('lan')">局域网</button>
             </div>
+            <div class="qr-wrap"><img id="qrImg" alt="配对二维码" /></div>
             <div class="bar"><i id="progBar" style="width:100%"></i></div>
             <div class="actions">
               <button class="btn primary" style="flex:1" onclick="refreshPair()">刷新二维码</button>
@@ -76,7 +72,7 @@
 
             <div class="box">
               <div class="box-hd">
-                <span>在线更新</span>
+                <span>Bridge 更新</span>
                 <span class="muted mono" id="updMeta"></span>
               </div>
               <div class="add-row" style="margin-top:0;margin-bottom:12px">
@@ -84,16 +80,53 @@
                 <button class="btn" onclick="checkUpdate()">检查</button>
               </div>
               <div class="actions">
-                <button class="btn primary" id="btnUpdBridge" onclick="updateBridge()">更新 Bridge</button>
-                <button class="btn" id="btnUpdRelay" onclick="updateRelay()">更新云端 Relay</button>
+                <button class="btn primary" id="btnUpdBridge" onclick="updateBridge()">更新本机 Bridge</button>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-relay">
+        <div class="sec-hd">
+          <h2>云端中继</h2>
+          <button class="btn" onclick="loadRelayStatus(true)">探测状态</button>
+        </div>
+
+        <div class="box">
+          <div class="box-hd">
+            <span>服务器配置</span>
+            <span class="muted mono" id="relayStateText">未探测</span>
+          </div>
+          <div class="form-grid">
+            <label>中继地址</label>
+            <input id="relayUrlInput" class="mono" placeholder="http://服务器IP:9443（留空则仅用局域网）" />
+            <label>通道口令</label>
+            <input id="relaySecretInput" class="mono" type="password" placeholder="留空保持当前口令不变" />
+            <label>节点名称</label>
+            <input id="relayNodeInput" class="mono" placeholder="如 chrisfang" />
+          </div>
+          <div class="actions" style="margin-top:14px">
+            <button class="btn primary" onclick="saveRelayConfig()">保存并重连</button>
+            <button class="btn" id="btnUpdRelay" onclick="updateRelay()">更新云端 Relay</button>
+            <button class="btn" onclick="copyRelayInstall()">复制安装命令</button>
+            <button class="btn danger" onclick="disconnectRelay()">断开中继</button>
+          </div>
+        </div>
+
+        <div class="sec-hd" style="margin-top:24px">
+          <h2>在线节点</h2>
+          <span class="muted mono" id="relayMetaText"></span>
+        </div>
+        <div class="box">
+          <div id="relayNodesList" class="rows">
+            <div class="empty">点击「探测状态」查看当前中继在线节点</div>
           </div>
         </div>
       </section>
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.6.2"></script>
+  <script src="/local/ui/app.js?v=0.7.0"></script>
 </body>
 </html>

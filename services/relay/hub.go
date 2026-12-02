@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,26 +20,44 @@ import (
 )
 
 type RelayHub struct {
-	mu       sync.RWMutex
-	secret   string
-	sessions map[string]*yamux.Session
+	mu        sync.RWMutex
+	secret    string
+	startedAt time.Time
+	sessions  map[string]*yamux.Session
+	connSince map[string]time.Time
 }
 
 func NewRelayHub(secret string) *RelayHub {
 	return &RelayHub{
-		secret:   secret,
-		sessions: make(map[string]*yamux.Session),
+		secret:    secret,
+		startedAt: time.Now(),
+		sessions:  make(map[string]*yamux.Session),
+		connSince: make(map[string]time.Time),
 	}
 }
 
 func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/_relay/health" {
+		h.mu.RLock()
+		online := 0
+		for _, s := range h.sessions {
+			if !s.IsClosed() {
+				online++
+			}
+		}
+		h.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":        "ok",
 			"version":       relayVersion,
 			"zeroKnowledge": true,
+			"uptimeSec":     int64(time.Since(h.startedAt).Seconds()),
+			"onlineNodes":   online,
 		})
+		return
+	}
+	if r.URL.Path == "/_relay/nodes" && r.Method == http.MethodGet {
+		h.handleListNodes(w, r)
 		return
 	}
 	if r.URL.Path == "/_relay/update" && r.Method == http.MethodPost {
@@ -98,6 +117,7 @@ func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 		_ = old.Close()
 	}
 	h.sessions[nodeID] = sess
+	h.connSince[nodeID] = time.Now()
 	h.mu.Unlock()
 	log.Printf("[relay] node online: %s (%s)", nodeID, r.RemoteAddr)
 
@@ -180,4 +200,33 @@ func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(400 * time.Millisecond)
 		os.Exit(0)
 	}()
+}
+
+func (h *RelayHub) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	got := r.Header.Get("X-Relay-Secret")
+	if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) != 1 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	type nodeInfo struct {
+		ID          string `json:"id"`
+		ConnectedAt string `json:"connectedAt"`
+	}
+	h.mu.RLock()
+	nodes := make([]nodeInfo, 0, len(h.sessions))
+	for id, sess := range h.sessions {
+		if sess.IsClosed() {
+			continue
+		}
+		since := h.connSince[id]
+		nodes = append(nodes, nodeInfo{ID: id, ConnectedAt: since.UTC().Format(time.RFC3339)})
+	}
+	h.mu.RUnlock()
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"version":   relayVersion,
+		"uptimeSec": int64(time.Since(h.startedAt).Seconds()),
+		"nodes":     nodes,
+	})
 }
