@@ -12,26 +12,36 @@ function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function switchTab(tab) {
+  ['agents', 'conn'].forEach(t => {
+    document.getElementById('nav-' + t).classList.toggle('active', t === tab);
+    document.getElementById('panel-' + t).classList.toggle('active', t === tab);
+  });
+  localStorage.setItem('agy_ui_tab', tab);
+}
+
 async function loadState() {
   const s = await (await fetch('/local/state')).json();
   curUri = s.pairUri || '';
   expireMs = s.expiresUnixMs || (Date.now() + 120000);
 
+  const provs = s.providers || [];
   document.getElementById('meta').textContent = `${s.deviceName} · v${s.version}`;
   document.getElementById('kpiAgy').textContent = s.agySessionCount ?? 0;
   document.getElementById('kpiCdx').textContent = s.codexSessionCount ?? 0;
+  document.getElementById('kpiCli').textContent = provs.filter(p => p.available).length;
   document.getElementById('kpiDev').textContent = (s.devices || []).length;
   document.getElementById('qrImg').src = '/local/qr.png?t=' + Date.now();
 
   const agyCount = s.agySessionCount || 0;
-  document.getElementById('provList').innerHTML = (s.providers || []).map(p => {
+  document.getElementById('provList').innerHTML = provs.map(p => {
     let badge = '<span class="badge b-off">未安装 CLI</span>';
     let extra = '';
     if (p.available) {
       badge = '<span class="badge b-ok">CLI 在线</span>';
     } else if (p.id === 'antigravity' && agyCount > 0) {
       badge = `<span class="badge b-part">历史已同步 · 缺 agy CLI</span>`;
-      extra = `<button class="sec sm" onclick="copyInstallAgy()">复制安装命令</button>`;
+      extra = `<button class="btn sec sm" onclick="copyInstallAgy()">复制安装命令</button>`;
     }
     return `
       <div class="list-item">
@@ -46,7 +56,7 @@ async function loadState() {
   document.getElementById('dirList').innerHTML = (s.allowedDirs || []).map(d => `
     <div class="list-item">
       <span style="word-break:break-all;font-family:Consolas,monospace;font-size:12px">${esc(d)}</span>
-      <button class="danger sm" onclick="removeDir(${JSON.stringify(d)})">移除</button>
+      <button class="btn danger sm" onclick="removeDir(${JSON.stringify(d)})">移除</button>
     </div>`).join('');
 
   const devs = s.devices || [];
@@ -56,7 +66,7 @@ async function loadState() {
         <div style="font-weight:600">${esc(d.name || d.id)}</div>
         <div class="hint">ID: ${esc(d.id)}</div>
       </div>
-      <button class="danger sm" onclick="revokeDev('${esc(d.id)}')">吊销授权</button>
+      <button class="btn danger sm" onclick="revokeDev('${esc(d.id)}')">吊销授权</button>
     </div>`).join('') : '<div class="hint">暂未绑定手机，请用左侧二维码扫码配对。</div>';
 }
 
@@ -164,4 +174,5 @@ setInterval(() => {
   document.getElementById('progBar').style.width = `${Math.min(100, (left / 120) * 100)}%`;
 }, 1000);
 
+switchTab(localStorage.getItem('agy_ui_tab') || 'agents');
 loadState();
