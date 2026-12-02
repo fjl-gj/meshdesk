@@ -50,6 +50,12 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, "ui_assets/app.js", "application/javascript; charset=utf-8")
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
+	case p == "/local/update/check" && r.Method == http.MethodGet:
+		s.handleLocalUpdateCheck(w)
+	case p == "/local/update/bridge" && r.Method == http.MethodPost:
+		s.handleLocalUpdateBridge(w, r)
+	case p == "/local/update/relay" && r.Method == http.MethodPost:
+		s.handleLocalUpdateRelay(w, r)
 	case p == "/local/pair/refresh" && r.Method == http.MethodPost:
 		uri, exp := s.refreshPairURI()
 		writePlainJSON(w, http.StatusOK, map[string]any{"pairUri": uri, "expiresUnixMs": exp.UnixMilli()})

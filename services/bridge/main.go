@@ -21,7 +21,7 @@ import (
 	"github.com/chrisfang/antigravity-remote-bridge/internal/updater"
 )
 
-const bridgeVersion = "0.4.0-e2ee"
+const bridgeVersion = "0.4.1-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -42,9 +42,11 @@ func main() {
 	flag.Parse()
 
 	if *doUpdate {
-		if err := updater.SelfUpdate("agy-bridge", bridgeVersion, *ghProxy); err != nil {
+		tag, err := updater.SelfUpdate("agy-bridge", bridgeVersion, *ghProxy)
+		if err != nil {
 			log.Fatalf("update failed: %v", err)
 		}
+		fmt.Printf("更新完成 (%s)！请重新启动程序。\n", tag)
 		return
 	}
 
@@ -82,6 +84,7 @@ func main() {
 	)
 
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
+	srv.SetRelayConfig(*relayURL, *relaySecret)
 	addr := fmt.Sprintf("%s:%d", *host, *port)
 
 	effectivePub := strings.TrimSpace(*publicURL)

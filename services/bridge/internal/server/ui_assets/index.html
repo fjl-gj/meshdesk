@@ -63,6 +63,21 @@
 
         <section class="card">
           <div class="card-hd">
+            <h2>在线更新中心</h2>
+            <span class="hint" id="updMeta">支持一键强制覆盖更新</span>
+          </div>
+          <div class="input-row" style="margin-top:0;margin-bottom:12px">
+            <input id="ghProxyInput" value="https://gh-proxy.org/" placeholder="国内加速镜像前缀（留空直连 GitHub）" />
+            <button class="sec" onclick="checkUpdate()">检查新版本</button>
+          </div>
+          <div class="btn-row" style="flex-wrap:wrap">
+            <button id="btnUpdBridge" onclick="updateBridge()">一键更新本机 Bridge（强制覆盖并重启）</button>
+            <button class="sec" id="btnUpdRelay" onclick="updateRelay()">一键强制更新云端 Relay</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-hd">
             <h2>已绑定手机设备</h2>
             <span class="hint">丢失手机可随时一键吊销</span>
           </div>

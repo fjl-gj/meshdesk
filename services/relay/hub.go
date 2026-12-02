@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,15 @@ func NewRelayHub(secret string) *RelayHub {
 func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/_relay/health" {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "zeroKnowledge": true})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":        "ok",
+			"version":       relayVersion,
+			"zeroKnowledge": true,
+		})
+		return
+	}
+	if r.URL.Path == "/_relay/update" && r.Method == http.MethodPost {
+		h.handleRemoteUpdate(w, r)
 		return
 	}
 	if r.URL.Path == "/_bridge/connect" {
@@ -141,4 +150,34 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
+	got := r.Header.Get("X-Relay-Secret")
+	if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) != 1 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var body struct {
+		GhProxy string `json:"ghProxy"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := selfUpdateRelay(body.GhProxy); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"message": "中继已覆盖更新，正在由 systemd 自动重启...",
+	})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		os.Exit(0)
+	}()
 }

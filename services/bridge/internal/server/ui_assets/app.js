@@ -105,6 +105,59 @@ async function revokeDev(id) {
   toast('已吊销该手机授权');
 }
 
+async function checkUpdate() {
+  const el = document.getElementById('updMeta');
+  el.textContent = '正在检查 GitHub Releases...';
+  try {
+    const r = await (await fetch('/local/update/check')).json();
+    if (r.error) throw new Error(r.error);
+    const rText = r.relayEnabled ? ` · 云端中继 ${r.relayVersion || '旧版'}` : '';
+    el.textContent = `最新 ${r.latest} · 当前 ${r.current}${rText}`;
+    toast(r.hasUpdate ? `发现新版本 ${r.latest}，可一键覆盖更新` : `已是最新 (${r.latest})，仍可强制覆盖`);
+  } catch (e) {
+    el.textContent = '检查失败';
+    toast(e.message || '检查更新失败');
+  }
+}
+
+async function updateBridge() {
+  const btn = document.getElementById('btnUpdBridge');
+  const ghProxy = document.getElementById('ghProxyInput').value.trim();
+  btn.disabled = true;
+  toast('正在下载最新版 Bridge 并自动重启...');
+  try {
+    const res = await fetch('/local/update/bridge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ghProxy })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '更新失败');
+    toast(r.message || '更新成功，正在重启...');
+    setTimeout(() => location.reload(), 3000);
+  } catch (e) {
+    toast(e.message || 'Bridge 更新失败');
+    btn.disabled = false;
+  }
+}
+
+async function updateRelay() {
+  const btn = document.getElementById('btnUpdRelay');
+  const ghProxy = document.getElementById('ghProxyInput').value.trim();
+  btn.disabled = true;
+  toast('正在指令上海云端中继强制下载覆盖并重启...');
+  try {
+    const res = await fetch('/local/update/relay', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ghProxy })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '云端中继更新失败');
+    toast(r.message || '云端中继更新成功，约 3 秒自动恢复');
+  } catch (e) {
+    toast(e.message || '云端中继更新失败');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 setInterval(() => {
   const left = Math.max(0, Math.round((expireMs - Date.now()) / 1000));
   document.getElementById('expText').textContent = left > 0 ? `剩余 ${left}s` : '已过期，请刷新';

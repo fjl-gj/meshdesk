@@ -40,6 +40,8 @@ type Server struct {
 	pairBuilder func() (string, time.Time)
 	pairURI     string
 	pairExp     time.Time
+	relayURL    string
+	relaySecret string
 	mux         *http.ServeMux
 }
 
