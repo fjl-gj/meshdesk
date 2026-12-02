@@ -3,16 +3,19 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
+import 'code_block_builder.dart';
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
     super.key,
     required this.message,
     this.isStreaming = false,
+    this.onQuote,
   });
 
   final ChatMessage message;
   final bool isStreaming;
+  final ValueChanged<String>? onQuote;
 
   @override
   Widget build(BuildContext context) {
@@ -28,13 +31,7 @@ class ChatBubble extends StatelessWidget {
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
-        onLongPress: () async {
-          await Clipboard.setData(ClipboardData(text: message.content));
-          if (!context.mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已复制消息内容')),
-          );
-        },
+        onLongPress: () => _showActions(context, p),
         child: Container(
           constraints: BoxConstraints(
             maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.82 : 0.92),
@@ -72,8 +69,49 @@ class ChatBubble extends StatelessWidget {
               : MarkdownBody(
                   data: display,
                   selectable: true,
+                  builders: {'pre': CodeBlockBuilder(p)},
                   styleSheet: buildAppMarkdownStyle(p),
                 ),
+        ),
+      ),
+    );
+  }
+
+  void _showActions(BuildContext context, AppPalette p) {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.copy_rounded, color: p.textPrimary),
+              title: Text('复制全文', style: TextStyle(color: p.textPrimary)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await Clipboard.setData(ClipboardData(text: message.content));
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已复制消息内容')),
+                );
+              },
+            ),
+            if (onQuote != null && message.content.trim().isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.format_quote_rounded, color: p.brandStart),
+                title: Text('引用追问', style: TextStyle(color: p.textPrimary)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  final snippet = message.content.trim().split('\n').take(3).join('\n');
+                  onQuote!('> $snippet\n\n');
+                },
+              ),
+          ],
         ),
       ),
     );

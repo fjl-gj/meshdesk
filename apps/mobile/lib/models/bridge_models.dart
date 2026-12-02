@@ -157,6 +157,19 @@ class AgentSession {
       artifacts: arts,
     );
   }
+
+  Map<String, dynamic> toSummaryJson() => {
+        'id': id,
+        'providerId': providerId,
+        'projectName': projectName,
+        'title': title,
+        'workdir': workdir,
+        'model': model,
+        'running': running,
+        'source': source,
+        'artifactCount': artifactCount,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+      };
 }
 
 class BridgeStreamEvent {

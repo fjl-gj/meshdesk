@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const relayVersion = "0.7.5-e2ee"
+const relayVersion = "0.8.0-e2ee"
 
 func main() {
 	port := flag.Int("port", 19443, "Relay TCP listen port (any port allowed)")

@@ -9,7 +9,6 @@ import '../widgets/add_device_sheet.dart';
 import '../widgets/device_card.dart';
 import '../widgets/edit_device_dialog.dart';
 import '../widgets/empty_device_view.dart';
-import '../widgets/gradient_button.dart';
 import '../widgets/home_header_widgets.dart';
 import 'direct_workspace_screen.dart';
 import 'scanner_screen.dart';
@@ -89,34 +88,14 @@ class _HomeScreenState extends State<HomeScreen> {
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 16,
-            title: Row(
-              children: [
-                const BrandLogoMark(size: 32),
-                const SizedBox(width: 10),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'MeshDesk',
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    Text(
-                      'E2EE AGENT & SHELL CONSOLE',
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+            title: Text(
+              'MeshDesk',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
             ),
             actions: [
               if (widget.embedded)
@@ -172,9 +151,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDeviceBody(List<RemoteDevice> all) {
-    final officialCount =
-        all.where((d) => d.mode == ConnectionMode.officialTunnel).length;
-    final directCount = all.length - officialCount;
     final filtered =
         _filter == null ? all : all.where((d) => d.mode == _filter).toList();
 
@@ -183,19 +159,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
           children: [
-            ConsoleHeroBanner(
-              totalCount: all.length,
-              officialCount: officialCount,
-              directCount: directCount,
-              onOpenDashboard: () =>
-                  _openOfficial(LinkParser.officialDashboardUrl),
-            ),
-            const SizedBox(height: 14),
             ModeFilterBar(
               selected: _filter,
               onChanged: (m) => setState(() => _filter = m),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             for (final device in filtered)
               DeviceCard(
                 device: device,

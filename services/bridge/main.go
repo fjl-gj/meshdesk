@@ -21,7 +21,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.7.5-e2ee"
+const bridgeVersion = "0.8.0-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -81,6 +81,7 @@ func main() {
 		provider.NewAntigravityProvider(),
 		provider.NewCodexProvider(),
 		provider.NewClaudeProvider(),
+		provider.NewDshProvider(),
 	)
 
 	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))

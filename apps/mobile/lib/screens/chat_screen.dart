@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/native_bridge.dart';
 import '../widgets/chat_bubble.dart';
 import 'artifact_viewer_screen.dart';
 
@@ -21,28 +25,100 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
+  static const _quickPrompts = ['继续', '总结改动', '跑一下测试', 'git status'];
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final List<ChatMessage> _messages = [];
   final List<ArtifactItem> _artifacts = [];
   late String _selectedModel = widget.session.model;
+  StreamSubscription<BridgeStreamEvent>? _streamSub;
+  PickedImage? _pendingImage;
   bool _showArtifacts = false;
   bool _loading = true;
   bool _streaming = false;
+  bool _stickToBottom = true;
+  bool _inBackground = false;
   String? _statusHint;
+
+  String get _draftKey => 'meshdesk_draft_${widget.session.id}';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scrollCtrl.addListener(_onScroll);
+    _inputCtrl.addListener(_saveDraft);
+    _restoreDraft();
     _loadHistory();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _streamSub?.cancel();
+    _scrollCtrl.removeListener(_onScroll);
+    _inputCtrl.removeListener(_saveDraft);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inBackground = state != AppLifecycleState.resumed;
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels;
+    final near = dist < 110;
+    if (near != _stickToBottom) setState(() => _stickToBottom = near);
+  }
+
+  Future<void> _restoreDraft() async {
+    final prefs = await SharedPreferences.getInstance();
+    final d = prefs.getString(_draftKey);
+    if (d != null && d.isNotEmpty && mounted && _inputCtrl.text.isEmpty) {
+      _inputCtrl.text = d;
+    }
+  }
+
+  Future<void> _saveDraft() async {
+    final prefs = await SharedPreferences.getInstance();
+    final text = _inputCtrl.text;
+    if (text.isEmpty) {
+      await prefs.remove(_draftKey);
+    } else {
+      await prefs.setString(_draftKey, text);
+    }
+  }
+
+  Future<void> _pickImage() async {
+    try {
+      final img = await NativeBridge.pickImage();
+      if (img != null && mounted) {
+        HapticFeedback.selectionClick();
+        setState(() => _pendingImage = img);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
+  void _stopStreaming() {
+    _streamSub?.cancel();
+    _streamSub = null;
+    HapticFeedback.selectionClick();
+    if (mounted) {
+      setState(() {
+        _streaming = false;
+        _statusHint = null;
+      });
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -67,59 +143,124 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _send() async {
-    final text = _inputCtrl.text.trim();
-    if (text.isEmpty || _streaming) return;
-    _inputCtrl.clear();
+  Future<void> _send([String? overrideText]) async {
+    final rawText = (overrideText ?? _inputCtrl.text).trim();
+    final img = _pendingImage;
+    if ((rawText.isEmpty && img == null) || _streaming) return;
+    if (overrideText == null) _inputCtrl.clear();
 
     final now = DateTime.now();
+    final userDisplay = img != null
+        ? '[图片: ${img.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
+        : rawText;
     setState(() {
+      _pendingImage = null;
       _streaming = true;
-      _statusHint = '正在连接 ${widget.session.providerId}...';
-      _messages.add(ChatMessage(id: 'u_$now', role: 'user', content: text, createdAt: now));
+      _stickToBottom = true;
+      _statusHint = img != null ? '正在 E2EE 加密上传图片...' : '正在连接 ${widget.session.providerId}...';
+      _messages.add(ChatMessage(id: 'u_$now', role: 'user', content: userDisplay, createdAt: now));
       _messages.add(ChatMessage(id: 'a_$now', role: 'assistant', content: '', createdAt: now));
     });
-    _scrollToBottom();
+    _scrollToBottom(force: true);
 
+    var promptToSend = rawText;
+    if (img != null) {
+      try {
+        final remotePath = await widget.client.uploadImage(
+          sessionId: widget.session.id,
+          fileName: img.name,
+          bytes: img.bytes,
+          workdir: widget.session.workdir,
+        );
+        final prefix = '请查看我刚从手机上传的本地图片文件：$remotePath';
+        promptToSend = rawText.isEmpty ? '$prefix\n请分析图片内容。' : '$prefix\n\n$rawText';
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _streaming = false;
+          _statusHint = null;
+          _messages[_messages.length - 1] = ChatMessage(
+            id: _messages.last.id,
+            role: 'error',
+            content: '图片上传失败：$e',
+            createdAt: now,
+          );
+        });
+        return;
+      }
+    }
+
+    final startedAt = DateTime.now();
     final buf = StringBuffer();
-    await for (final evt in widget.client.streamPrompt(
-      widget.session.id,
-      text,
-      model: _selectedModel,
-    )) {
-      if (!mounted) break;
-      setState(() {
-        switch (evt.type) {
-          case 'status':
-            _statusHint = evt.text;
-          case 'tool':
-            _statusHint = '执行工具 ${evt.toolName ?? ''}: ${evt.text ?? ''}';
-          case 'delta':
-            buf.write(evt.text ?? '');
-            _messages[_messages.length - 1] = ChatMessage(
-              id: _messages.last.id,
-              role: 'assistant',
-              content: buf.toString(),
-              createdAt: now,
-            );
-          case 'error':
+    var hadError = false;
+    _streamSub = widget.client
+        .streamPrompt(widget.session.id, promptToSend, model: _selectedModel)
+        .listen(
+      (evt) {
+        if (!mounted) return;
+        setState(() {
+          switch (evt.type) {
+            case 'status':
+              _statusHint = evt.text;
+            case 'tool':
+              _statusHint = '执行工具 ${evt.toolName ?? ''}: ${evt.text ?? ''}';
+            case 'delta':
+              buf.write(evt.text ?? '');
+              _messages[_messages.length - 1] = ChatMessage(
+                id: _messages.last.id,
+                role: 'assistant',
+                content: buf.toString(),
+                createdAt: now,
+              );
+            case 'error':
+              hadError = true;
+              _statusHint = null;
+              _messages[_messages.length - 1] = ChatMessage(
+                id: _messages.last.id,
+                role: 'error',
+                content: evt.text ?? '执行失败',
+                createdAt: now,
+              );
+            case 'done':
+              _statusHint = null;
+          }
+        });
+        _scrollToBottom();
+      },
+      onDone: () {
+        final elapsed = DateTime.now().difference(startedAt).inSeconds;
+        if (_inBackground || elapsed >= 6) {
+          final summary = hadError
+              ? '任务执行遇到错误，点击查看详情'
+              : (buf.toString().trim().isEmpty
+                  ? '任务已执行完成'
+                  : buf.toString().trim().replaceAll('\n', ' '));
+          NativeBridge.notifyTask(
+            '${widget.session.projectName} · ${widget.session.title}',
+            summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
+          );
+        }
+        if (mounted) setState(() { _streaming = false; _statusHint = null; });
+      },
+      onError: (e) {
+        if (mounted) {
+          setState(() {
+            _streaming = false;
             _statusHint = null;
             _messages[_messages.length - 1] = ChatMessage(
               id: _messages.last.id,
               role: 'error',
-              content: evt.text ?? '执行失败',
+              content: '连接中断：$e',
               createdAt: now,
             );
-          case 'done':
-            _statusHint = null;
+          });
         }
-      });
-      _scrollToBottom();
-    }
-    if (mounted) setState(() => _streaming = false);
+      },
+    );
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool force = false}) {
+    if (!force && !_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
@@ -184,14 +325,39 @@ class _ChatScreenState extends State<ChatScreen> {
                           style: TextStyle(color: p.textSecondary),
                         ),
                       )
-                    : ListView.builder(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.all(16),
-                        itemCount: _messages.length,
-                        itemBuilder: (_, i) => ChatBubble(
-                          message: _messages[i],
-                          isStreaming: _streaming && i == _messages.length - 1,
-                        ),
+                    : Stack(
+                        children: [
+                          ListView.builder(
+                            controller: _scrollCtrl,
+                            padding: const EdgeInsets.all(16),
+                            itemCount: _messages.length,
+                            itemBuilder: (_, i) => ChatBubble(
+                              message: _messages[i],
+                              isStreaming: _streaming && i == _messages.length - 1,
+                              onQuote: (q) {
+                                _inputCtrl.text = '$q${_inputCtrl.text}';
+                                _inputCtrl.selection = TextSelection.collapsed(
+                                  offset: _inputCtrl.text.length,
+                                );
+                              },
+                            ),
+                          ),
+                          if (!_stickToBottom)
+                            Positioned(
+                              right: 16,
+                              bottom: 14,
+                              child: FloatingActionButton.small(
+                                heroTag: 'scroll_bottom',
+                                backgroundColor: p.surfaceElevated,
+                                foregroundColor: p.textPrimary,
+                                onPressed: () {
+                                  setState(() => _stickToBottom = true);
+                                  _scrollToBottom(force: true);
+                                },
+                                child: const Icon(Icons.arrow_downward_rounded, size: 18),
+                              ),
+                            ),
+                        ],
                       ),
           ),
           SafeArea(
@@ -205,11 +371,12 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (widget.availableModels.isNotEmpty || _selectedModel.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        children: [
+                  SizedBox(
+                    height: 32,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        if (widget.availableModels.isNotEmpty || _selectedModel.isNotEmpty) ...[
                           GestureDetector(
                             onTap: widget.availableModels.isEmpty ? null : _pickModel,
                             child: Container(
@@ -223,29 +390,78 @@ class _ChatScreenState extends State<ChatScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(Icons.auto_awesome_rounded, size: 13, color: p.brandStart),
-                                  const SizedBox(width: 6),
+                                  const SizedBox(width: 5),
                                   Text(
                                     _displayModelName(),
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
                                   ),
-                                  if (widget.availableModels.isNotEmpty) ...[
-                                    const SizedBox(width: 4),
-                                    Icon(Icons.keyboard_arrow_down_rounded,
-                                        size: 15, color: p.textSecondary),
-                                  ],
+                                  if (widget.availableModels.isNotEmpty)
+                                    Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
                                 ],
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                        ],
+                        for (final qp in _quickPrompts) ...[
+                          GestureDetector(
+                            onTap: _streaming ? null : () => _send(qp),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: p.bg,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Text(qp, style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (_pendingImage != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: p.surfaceElevated,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.memory(_pendingImage!.bytes, width: 36, height: 36, fit: BoxFit.cover),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _pendingImage!.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.textPrimary, fontSize: 12),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
+                            onPressed: () => setState(() => _pendingImage = null),
+                          ),
                         ],
                       ),
                     ),
+                  ],
+                  const SizedBox(height: 8),
                   Row(
                     children: [
+                      IconButton(
+                        tooltip: '发送图片',
+                        onPressed: _streaming ? null : _pickImage,
+                        icon: Icon(Icons.image_outlined, color: p.textSecondary),
+                      ),
                       Expanded(
                         child: TextField(
                           controller: _inputCtrl,
@@ -261,12 +477,12 @@ class _ChatScreenState extends State<ChatScreen> {
                       const SizedBox(width: 8),
                       IconButton.filled(
                         style: IconButton.styleFrom(
-                          backgroundColor: p.brandStart,
+                          backgroundColor: _streaming ? p.danger : p.brandStart,
                           foregroundColor: Colors.white,
                           minimumSize: const Size(46, 46),
                         ),
-                        onPressed: _streaming ? null : _send,
-                        icon: const Icon(Icons.arrow_upward_rounded),
+                        onPressed: _streaming ? _stopStreaming : () => _send(),
+                        icon: Icon(_streaming ? Icons.stop_rounded : Icons.arrow_upward_rounded),
                       ),
                     ],
                   ),

@@ -231,6 +231,37 @@ class DirectBridgeClient {
     } catch (_) {}
   }
 
+  Future<String> uploadImage({
+    required String sessionId,
+    required String fileName,
+    required List<int> bytes,
+    required String workdir,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/upload';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {
+        'fileName': fileName,
+        'dataB64': base64Encode(bytes),
+        'workdir': workdir,
+      },
+      aad: ctx.aad,
+    );
+    final resp = await http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 25));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '图片上传失败 (HTTP ${resp.statusCode})');
+    }
+    return data['path'] as String? ?? '';
+  }
+
   Future<List<Map<String, dynamic>>> listRelays() async {
     const path = '/api/v1/relays';
     final ctx = await _sign('GET', path);

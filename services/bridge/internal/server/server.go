@@ -174,6 +174,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.handleReadArtifact)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/upload", s.handleUploadAttachment)
 	s.mux.HandleFunc("GET /api/v1/relays", s.handleListRelaysE2EE)
 	s.mux.HandleFunc("POST /api/v1/device/meta", s.handleReportDeviceMeta)
 }

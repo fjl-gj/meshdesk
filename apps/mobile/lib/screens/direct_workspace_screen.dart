@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
@@ -22,24 +24,56 @@ class DirectWorkspaceScreen extends StatefulWidget {
 
 class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   late final DirectBridgeClient _client = DirectBridgeClient(widget.device);
+  final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
   String? _providerFilter;
+  String _query = '';
   bool _loading = true;
+
+  String get _cacheKey => 'meshdesk_sessions_${widget.device.id}';
 
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _loadCacheThenRefresh();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCacheThenRefresh() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cacheKey);
+      if (raw != null && raw.isNotEmpty && mounted) {
+        final list = (jsonDecode(raw) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(AgentSession.fromJson)
+            .toList();
+        if (list.isNotEmpty) {
+          setState(() => _sessions = list);
+        }
+      }
+    } catch (_) {}
+    await _refresh();
   }
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
     final health = await _client.checkHealth();
-    List<AgentSession> sessions = [];
+    List<AgentSession> sessions = _sessions;
     if (health.reachable) {
       try {
         sessions = await _client.listSessions();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _cacheKey,
+          jsonEncode(sessions.take(120).map((s) => s.toSummaryJson()).toList()),
+        );
       } catch (_) {}
     }
     if (!mounted) return;
@@ -114,9 +148,14 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         : ok
             ? p.onlineGreen
             : p.danger;
-    final filtered = _providerFilter == null
-        ? _sessions
-        : _sessions.where((s) => s.providerId == _providerFilter).toList();
+    final q = _query.trim().toLowerCase();
+    final filtered = _sessions.where((s) {
+      if (_providerFilter != null && s.providerId != _providerFilter) return false;
+      if (q.isEmpty) return true;
+      return s.title.toLowerCase().contains(q) ||
+          s.projectName.toLowerCase().contains(q) ||
+          s.model.toLowerCase().contains(q);
+    }).toList();
     final grouped = _groupByProject(filtered);
 
     return Scaffold(
@@ -174,15 +213,44 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 ],
               ),
             ),
-            if (ok) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: [
-                  _filterChip(p, '全部', null),
-                  _filterChip(p, 'Antigravity', 'antigravity'),
-                  _filterChip(p, 'Codex', 'codex'),
-                ],
+            if (ok || _sessions.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _query = v),
+                style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+                decoration: InputDecoration(
+                  hintText: '搜索项目、会话标题或模型...',
+                  isDense: true,
+                  prefixIcon: Icon(Icons.search_rounded, size: 19, color: p.textSecondary),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                        )
+                      : null,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _filterChip(p, '全部', null),
+                    const SizedBox(width: 8),
+                    _filterChip(p, 'Antigravity', 'antigravity'),
+                    const SizedBox(width: 8),
+                    _filterChip(p, 'Codex', 'codex'),
+                    const SizedBox(width: 8),
+                    _filterChip(p, 'Claude', 'claude'),
+                    const SizedBox(width: 8),
+                    _filterChip(p, 'DeepSeek (dsh)', 'dsh'),
+                  ],
+                ),
               ),
             ],
             const SizedBox(height: 14),

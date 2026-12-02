@@ -28,17 +28,17 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color danger;
 
   static const dark = AppPalette(
-    bg: Color(0xFF070B14),
-    surface: Color(0xFF101726),
-    surfaceElevated: Color(0xFF162033),
-    border: Color(0xFF22304A),
-    textPrimary: Color(0xFFF8FAFC),
-    textSecondary: Color(0xFF94A3B8),
+    bg: Color(0xFF121316),
+    surface: Color(0xFF1B1D20),
+    surfaceElevated: Color(0xFF23262B),
+    border: Color(0xFF2B3038),
+    textPrimary: Color(0xFFECEEF2),
+    textSecondary: Color(0xFF8C94A3),
     brandStart: Color(0xFF3B82F6),
-    brandEnd: Color(0xFF06B6D4),
-    directAccent: Color(0xFF10B981),
-    onlineGreen: Color(0xFF22C55E),
-    danger: Color(0xFFEF4444),
+    brandEnd: Color(0xFF2563EB),
+    directAccent: Color(0xFF34D399),
+    onlineGreen: Color(0xFF34D399),
+    danger: Color(0xFFF87171),
   );
 
   static const light = AppPalette(
