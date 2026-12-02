@@ -21,7 +21,7 @@ import (
 	"github.com/chrisfang/antigravity-remote-bridge/internal/updater"
 )
 
-const bridgeVersion = "0.4.1-e2ee"
+const bridgeVersion = "0.5.0-e2ee"
 
 func main() {
 	hostname, _ := os.Hostname()

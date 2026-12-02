@@ -45,30 +45,45 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].mtime.After(files[j].mtime) })
-	if limit > 0 && len(files) > limit {
-		files = files[:limit]
+	scanMax := len(files)
+	if limit > 0 && scanMax > limit*4 {
+		scanMax = limit * 4
 	}
+	indexNames := loadCodexIndexNames(filepath.Dir(c.rootDir))
 
-	out := make([]SessionSummary, 0, len(files))
+	out := make([]SessionSummary, 0, min(limit, scanMax))
 	c.mu.Lock()
-	for _, f := range files {
-		id, cwd, title := peekCodexHeader(f.path)
+	for _, f := range files[:scanMax] {
+		id, cwd, title, model := peekCodexHeader(f.path)
 		if id == "" {
 			continue
 		}
-		c.byID[id] = f.path
-		if title == "" {
-			title = "Codex " + id[:min(8, len(id))]
+		if idxName, ok := indexNames[id]; ok {
+			if strings.EqualFold(idxName, "Guardian review") {
+				continue
+			}
+			if idxName != "" {
+				title = cleanText(idxName)
+			}
 		}
+		if title == "" {
+			continue
+		}
+		c.byID[id] = f.path
 		out = append(out, SessionSummary{
 			ID:              "cdx_" + id,
 			ProviderID:      "codex",
+			ProjectName:     projectNameFromPath(cwd),
 			Title:           title,
 			Workdir:         cwd,
+			Model:           model,
 			RemoteSessionID: id,
 			Source:          "local",
 			UpdatedAt:       f.mtime,
 		})
+		if limit > 0 && len(out) >= limit {
+			break
+		}
 	}
 	c.mu.Unlock()
 	return out
@@ -91,7 +106,10 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	cwd, title, msgs := parseCodexSession(path)
+	cwd, title, model, msgs := parseCodexSession(path)
+	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !strings.EqualFold(idxName, "Guardian review") {
+		title = cleanText(idxName)
+	}
 	if title == "" {
 		title = "Codex " + rawID[:min(8, len(rawID))]
 	}
@@ -99,8 +117,10 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 		SessionSummary: SessionSummary{
 			ID:              "cdx_" + rawID,
 			ProviderID:      "codex",
+			ProjectName:     projectNameFromPath(cwd),
 			Title:           title,
 			Workdir:         cwd,
+			Model:           model,
 			RemoteSessionID: rawID,
 			Source:          "local",
 			UpdatedAt:       info.ModTime(),
@@ -109,10 +129,31 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 	}, nil
 }
 
-func peekCodexHeader(path string) (id, cwd, title string) {
+func loadCodexIndexNames(codexHome string) map[string]string {
+	out := make(map[string]string)
+	f, err := os.Open(filepath.Join(codexHome, "session_index.jsonl"))
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		var row struct {
+			ID         string `json:"id"`
+			ThreadName string `json:"thread_name"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) == nil && row.ID != "" {
+			out[row.ID] = strings.TrimSpace(row.ThreadName)
+		}
+	}
+	return out
+}
+
+func peekCodexHeader(path string) (id, cwd, title, model string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -125,30 +166,48 @@ func peekCodexHeader(path string) (id, cwd, title string) {
 		if json.Unmarshal(sc.Bytes(), &row) != nil {
 			continue
 		}
-		if row.Type == "session_meta" && id == "" {
-			var meta struct {
-				ID  string `json:"id"`
-				CWD string `json:"cwd"`
+		switch row.Type {
+		case "session_meta":
+			if id == "" {
+				var meta struct {
+					ID  string `json:"id"`
+					CWD string `json:"cwd"`
+				}
+				if json.Unmarshal(row.Payload, &meta) == nil {
+					id, cwd = meta.ID, meta.CWD
+				}
 			}
-			if json.Unmarshal(row.Payload, &meta) == nil {
-				id, cwd = meta.ID, meta.CWD
+		case "turn_context":
+			var tc struct {
+				Model string `json:"model"`
+				CWD   string `json:"cwd"`
 			}
-		} else if row.Type == "response_item" && title == "" {
-			if role, txt := extractCodexMsg(row.Payload); role == "user" && txt != "" {
-				title = truncateTitle(txt, 36)
+			if json.Unmarshal(row.Payload, &tc) == nil {
+				if tc.Model != "" {
+					model = tc.Model
+				}
+				if cwd == "" && tc.CWD != "" {
+					cwd = tc.CWD
+				}
+			}
+		case "response_item":
+			if title == "" {
+				if role, txt := extractCodexMsg(row.Payload); role == "user" && txt != "" {
+					title = truncateTitle(txt, 36)
+				}
 			}
 		}
-		if id != "" && title != "" {
+		if id != "" && title != "" && model != "" {
 			break
 		}
 	}
-	return id, cwd, title
+	return id, cwd, title, model
 }
 
-func parseCodexSession(path string) (cwd, title string, msgs []store.Message) {
+func parseCodexSession(path string) (cwd, title, model string, msgs []store.Message) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -167,6 +226,11 @@ func parseCodexSession(path string) (cwd, title string, msgs []store.Message) {
 			var meta struct{ CWD string `json:"cwd"` }
 			if json.Unmarshal(row.Payload, &meta) == nil {
 				cwd = meta.CWD
+			}
+		} else if row.Type == "turn_context" {
+			var tc struct{ Model string `json:"model"` }
+			if json.Unmarshal(row.Payload, &tc) == nil && tc.Model != "" {
+				model = tc.Model
 			}
 		} else if row.Type == "response_item" {
 			role, txt := extractCodexMsg(row.Payload)
@@ -189,7 +253,7 @@ func parseCodexSession(path string) (cwd, title string, msgs []store.Message) {
 			})
 		}
 	}
-	return cwd, title, msgs
+	return cwd, title, model, msgs
 }
 
 func extractCodexMsg(raw json.RawMessage) (string, string) {
@@ -215,7 +279,7 @@ func extractCodexMsg(raw json.RawMessage) (string, string) {
 		if sb.Len() > 0 {
 			sb.WriteString("\n")
 		}
-		sb.WriteString(t)
+		sb.WriteString(cleanText(t))
 	}
 	return item.Role, strings.TrimSpace(sb.String())
 }

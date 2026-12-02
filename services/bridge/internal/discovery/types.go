@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"html"
 	"path/filepath"
 	"strings"
 	"time"
@@ -9,7 +10,7 @@ import (
 )
 
 type ArtifactItem struct {
-	Path      string    `json:"path"` // relative path inside session dir
+	Path      string    `json:"path"`
 	Name      string    `json:"name"`
 	Kind      string    `json:"kind"` // doc | image | video | file
 	Size      int64     `json:"size"`
@@ -19,8 +20,11 @@ type ArtifactItem struct {
 type SessionSummary struct {
 	ID              string    `json:"id"`
 	ProviderID      string    `json:"providerId"`
+	ProjectName     string    `json:"projectName"`
 	Title           string    `json:"title"`
 	Workdir         string    `json:"workdir"`
+	Model           string    `json:"model,omitempty"`
+	Running         bool      `json:"running,omitempty"`
 	RemoteSessionID string    `json:"remoteSessionId,omitempty"`
 	Source          string    `json:"source"` // local | bridge
 	ArtifactCount   int       `json:"artifactCount"`
@@ -46,8 +50,12 @@ func classifyArtifact(name string) string {
 	}
 }
 
+func cleanText(s string) string {
+	return strings.TrimSpace(html.UnescapeString(strings.ReplaceAll(s, "\r", "")))
+}
+
 func truncateTitle(s string, maxRunes int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\r", ""))
+	s = cleanText(s)
 	if idx := strings.Index(s, "\n"); idx >= 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
@@ -56,4 +64,16 @@ func truncateTitle(s string, maxRunes int) string {
 		return s
 	}
 	return string(runes[:maxRunes]) + "..."
+}
+
+func projectNameFromPath(dir string) string {
+	dir = strings.TrimRight(strings.TrimSpace(dir), `/\`)
+	if dir == "" {
+		return "未分组"
+	}
+	base := filepath.Base(dir)
+	if base == "" || base == "." || base == "/" || base == `\` {
+		return "未分组"
+	}
+	return base
 }

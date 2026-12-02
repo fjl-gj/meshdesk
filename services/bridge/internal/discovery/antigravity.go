@@ -19,6 +19,42 @@ func DefaultAntigravityBrainDir() string {
 }
 
 func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
+	if rows := queryAntigravitySummaries(brainDir, limit); len(rows) > 0 {
+		out := make([]SessionSummary, 0, len(rows))
+		for _, r := range rows {
+			dir := filepath.Join(brainDir, r.ID)
+			tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+			if _, err := os.Stat(tr); err != nil {
+				continue
+			}
+			title := r.Title
+			if title == "" {
+				title = firstAntigravityTitle(tr)
+			}
+			if title == "" {
+				continue
+			}
+			arts := ScanArtifacts(dir)
+			out = append(out, SessionSummary{
+				ID:              "agy_" + r.ID,
+				ProviderID:      "antigravity",
+				ProjectName:     r.ProjectName,
+				Title:           title,
+				Workdir:         r.Workdir,
+				Model:           latestAntigravityModel(tr),
+				Running:         r.Running,
+				RemoteSessionID: r.ID,
+				Source:          "local",
+				ArtifactCount:   len(arts),
+				UpdatedAt:       r.UpdatedAt,
+			})
+		}
+		return out
+	}
+	return listAntigravityFallback(brainDir, limit)
+}
+
+func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
 		return nil
@@ -78,7 +114,23 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	msgs, title := parseAntigravityTranscript(tr)
+	msgs, title, model := parseAntigravityTranscript(tr)
+	proj := "未分组"
+	workdir := dir
+	running := false
+	for _, r := range queryAntigravitySummaries(brainDir, 80) {
+		if r.ID == rawID {
+			if r.Title != "" {
+				title = r.Title
+			}
+			proj = r.ProjectName
+			if r.Workdir != "" {
+				workdir = r.Workdir
+			}
+			running = r.Running
+			break
+		}
+	}
 	if title == "" {
 		title = "Antigravity " + rawID[:min(8, len(rawID))]
 	}
@@ -87,8 +139,11 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 		SessionSummary: SessionSummary{
 			ID:              "agy_" + rawID,
 			ProviderID:      "antigravity",
+			ProjectName:     proj,
 			Title:           title,
-			Workdir:         dir,
+			Workdir:         workdir,
+			Model:           model,
+			Running:         running,
 			RemoteSessionID: rawID,
 			Source:          "local",
 			ArtifactCount:   len(arts),
@@ -174,24 +229,51 @@ func firstAntigravityTitle(trPath string) string {
 	return ""
 }
 
-func parseAntigravityTranscript(trPath string) ([]store.Message, string) {
+func latestAntigravityModel(trPath string) string {
 	f, err := os.Open(trPath)
 	if err != nil {
-		return nil, ""
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	var model string
+	for i := 0; i < 60 && sc.Scan(); i++ {
+		var row struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) == nil && row.Model != "" {
+			model = row.Model
+		}
+	}
+	return model
+}
+
+func parseAntigravityTranscript(trPath string) ([]store.Message, string, string) {
+	f, err := os.Open(trPath)
+	if err != nil {
+		return nil, "", ""
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var msgs []store.Message
-	var title string
+	var title, model string
 	idx := 0
 	for sc.Scan() {
 		var row struct {
 			Type      string `json:"type"`
 			Content   string `json:"content"`
+			Model     string `json:"model"`
 			CreatedAt string `json:"created_at"`
 		}
-		if json.Unmarshal(sc.Bytes(), &row) != nil || strings.TrimSpace(row.Content) == "" {
+		if json.Unmarshal(sc.Bytes(), &row) != nil {
+			continue
+		}
+		if row.Model != "" {
+			model = row.Model
+		}
+		if strings.TrimSpace(row.Content) == "" {
 			continue
 		}
 		ts, _ := time.Parse(time.RFC3339, row.CreatedAt)
@@ -214,7 +296,7 @@ func parseAntigravityTranscript(trPath string) ([]store.Message, string) {
 			msgs = append(msgs, store.Message{ID: "a_" + string(rune('0'+idx%10)), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
 		}
 	}
-	return msgs, title
+	return msgs, title, model
 }
 
 func extractUserRequest(raw string) string {

@@ -10,10 +10,12 @@ class ChatScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.session,
+    this.availableModels = const [],
   });
 
   final DirectBridgeClient client;
   final AgentSession session;
+  final List<ModelOption> availableModels;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -24,6 +26,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scrollCtrl = ScrollController();
   final List<ChatMessage> _messages = [];
   final List<ArtifactItem> _artifacts = [];
+  late String _selectedModel = widget.session.model;
   bool _showArtifacts = false;
   bool _loading = true;
   bool _streaming = false;
@@ -53,6 +56,9 @@ class _ChatScreenState extends State<ChatScreen> {
         _artifacts
           ..clear()
           ..addAll(full.artifacts);
+        if (_selectedModel.isEmpty && full.model.isNotEmpty) {
+          _selectedModel = full.model;
+        }
         _loading = false;
       });
       _scrollToBottom();
@@ -76,7 +82,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToBottom();
 
     final buf = StringBuffer();
-    await for (final evt in widget.client.streamPrompt(widget.session.id, text)) {
+    await for (final evt in widget.client.streamPrompt(
+      widget.session.id,
+      text,
+      model: _selectedModel,
+    )) {
       if (!mounted) break;
       setState(() {
         switch (evt.type) {
@@ -131,7 +141,7 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             Text(widget.session.title, style: const TextStyle(fontSize: 16)),
             Text(
-              '${widget.session.providerId.toUpperCase()} · ${widget.session.workdir}',
+              '${widget.session.projectName}${_selectedModel.isNotEmpty ? ' · $_selectedModel' : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.textSecondary, fontSize: 11),
@@ -192,29 +202,73 @@ class _ChatScreenState extends State<ChatScreen> {
                 color: p.surface,
                 border: Border(top: BorderSide(color: p.border)),
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _inputCtrl,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: const InputDecoration(
-                        hintText: '向 Agent 下发任务指令...',
+                  if (widget.availableModels.isNotEmpty || _selectedModel.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            onTap: widget.availableModels.isEmpty ? null : _pickModel,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: p.surfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.auto_awesome_rounded, size: 13, color: p.brandStart),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _displayModelName(),
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (widget.availableModels.isNotEmpty) ...[
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.keyboard_arrow_down_rounded,
+                                        size: 15, color: p.textSecondary),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    style: IconButton.styleFrom(
-                      backgroundColor: p.brandStart,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(46, 46),
-                    ),
-                    onPressed: _streaming ? null : _send,
-                    icon: const Icon(Icons.arrow_upward_rounded),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _inputCtrl,
+                          minLines: 1,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                          decoration: const InputDecoration(
+                            hintText: '向 Agent 下发任务指令...',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: p.brandStart,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(46, 46),
+                        ),
+                        onPressed: _streaming ? null : _send,
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -223,6 +277,55 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
     );
+  }
+
+  String _displayModelName() {
+    if (_selectedModel.isEmpty) return '默认模型';
+    for (final m in widget.availableModels) {
+      if (m.id == _selectedModel) return m.name;
+    }
+    return _selectedModel;
+  }
+
+  Future<void> _pickModel() async {
+    final p = context.palette;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          children: [
+            Text(
+              '选择模型 (${widget.session.providerId})',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final m in widget.availableModels)
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                title: Text(m.name, style: TextStyle(color: p.textPrimary, fontSize: 14)),
+                subtitle: Text(m.id, style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                trailing: m.id == _selectedModel
+                    ? Icon(Icons.check_circle_rounded, color: p.brandStart)
+                    : null,
+                onTap: () => Navigator.of(ctx).pop(m.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) setState(() => _selectedModel = picked);
   }
 
   Widget _buildArtifactList(AppPalette p) {

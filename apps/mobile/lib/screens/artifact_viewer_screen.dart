@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
+import '../widgets/chat_bubble.dart';
 import '../widgets/gradient_button.dart';
 
 class ArtifactViewerScreen extends StatefulWidget {
@@ -148,11 +150,19 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
     }
     if (widget.item.kind == 'doc' && _bytes != null) {
       final text = utf8.decode(_bytes!, allowMalformed: true);
+      if (widget.item.name.toLowerCase().endsWith('.md')) {
+        return Markdown(
+          data: text,
+          selectable: true,
+          padding: const EdgeInsets.all(16),
+          styleSheet: buildAppMarkdownStyle(p),
+        );
+      }
       return SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: SelectableText(
           text,
-          style: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.6),
+          style: TextStyle(color: p.textPrimary, fontSize: 13.5, height: 1.55),
         ),
       );
     }

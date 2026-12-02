@@ -2,14 +2,20 @@ package provider
 
 import "context"
 
+type ModelOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // ProviderInfo describes an installed or available local AI coding agent.
 type ProviderInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Available   bool   `json:"available"`
-	BinaryPath  string `json:"binaryPath,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Description string `json:"description"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Available   bool          `json:"available"`
+	BinaryPath  string        `json:"binaryPath,omitempty"`
+	Version     string        `json:"version,omitempty"`
+	Description string        `json:"description"`
+	Models      []ModelOption `json:"models,omitempty"`
 }
 
 // StreamEvent is emitted over SSE while an agent executes a turn.

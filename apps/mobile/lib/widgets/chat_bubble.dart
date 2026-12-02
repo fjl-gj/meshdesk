@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../models/bridge_models.dart';
@@ -18,6 +19,11 @@ class ChatBubble extends StatelessWidget {
     final p = context.palette;
     final isUser = message.role == 'user';
     final isError = message.role == 'error';
+    final display = isStreaming && message.content.isEmpty
+        ? '思考中...'
+        : isStreaming
+            ? '${message.content} ▍'
+            : message.content;
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -31,7 +37,7 @@ class ChatBubble extends StatelessWidget {
         },
         child: Container(
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.84,
+            maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.82 : 0.92),
           ),
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -54,24 +60,51 @@ class ChatBubble extends StatelessWidget {
                     color: isError ? p.danger.withValues(alpha: 0.45) : p.border,
                   ),
           ),
-          child: SelectableText(
-            isStreaming && message.content.isEmpty
-                ? '思考中...'
-                : isStreaming
-                    ? '${message.content} ▍'
-                    : message.content,
-            style: TextStyle(
-              color: isUser
-                  ? Colors.white
-                  : isError
-                      ? p.danger
-                      : p.textPrimary,
-              fontSize: 14,
-              height: 1.5,
-            ),
-          ),
+          child: isUser || isError
+              ? SelectableText(
+                  display,
+                  style: TextStyle(
+                    color: isUser ? Colors.white : p.danger,
+                    fontSize: 14,
+                    height: 1.5,
+                  ),
+                )
+              : MarkdownBody(
+                  data: display,
+                  selectable: true,
+                  styleSheet: buildAppMarkdownStyle(p),
+                ),
         ),
       ),
     );
   }
+}
+
+MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
+  return MarkdownStyleSheet(
+    p: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
+    h1: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
+    h2: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+    h3: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+    strong: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
+    listBullet: TextStyle(color: p.brandStart, fontSize: 14),
+    blockquote: TextStyle(color: p.textSecondary, fontSize: 13),
+    blockquoteDecoration: BoxDecoration(
+      color: p.surfaceElevated,
+      borderRadius: BorderRadius.circular(8),
+      border: Border(left: BorderSide(color: p.brandStart, width: 3)),
+    ),
+    code: TextStyle(
+      color: p.brandEnd,
+      backgroundColor: p.surfaceElevated,
+      fontFamily: 'monospace',
+      fontSize: 12.5,
+    ),
+    codeblockDecoration: BoxDecoration(
+      color: p.bg,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: p.border),
+    ),
+    codeblockPadding: const EdgeInsets.all(12),
+  );
 }

@@ -4,6 +4,7 @@ import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/create_session_sheet.dart';
+import '../widgets/project_session_group.dart';
 import 'chat_screen.dart';
 
 class DirectWorkspaceScreen extends StatefulWidget {
@@ -44,6 +45,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     });
   }
 
+  List<ModelOption> _modelsFor(String providerId) {
+    for (final p in _health?.providers ?? const <AgentProviderInfo>[]) {
+      if (p.id == providerId) return p.models;
+    }
+    return const [];
+  }
+
   Future<void> _createSession() async {
     final providers = _health?.providers ?? const [];
     if (providers.isEmpty) return;
@@ -74,10 +82,22 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   Future<void> _openChat(AgentSession sess) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ChatScreen(client: _client, session: sess),
+        builder: (_) => ChatScreen(
+          client: _client,
+          session: sess,
+          availableModels: _modelsFor(sess.providerId),
+        ),
       ),
     );
     _refresh();
+  }
+
+  Map<String, List<AgentSession>> _groupByProject(List<AgentSession> list) {
+    final map = <String, List<AgentSession>>{};
+    for (final s in list) {
+      map.putIfAbsent(s.projectName, () => []).add(s);
+    }
+    return map;
   }
 
   @override
@@ -92,6 +112,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final filtered = _providerFilter == null
         ? _sessions
         : _sessions.where((s) => s.providerId == _providerFilter).toList();
+    final grouped = _groupByProject(filtered);
 
     return Scaffold(
       appBar: AppBar(
@@ -133,11 +154,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   Expanded(
                     child: Text(
                       _loading
-                          ? '正在同步电脑端会话...'
+                          ? '正在同步电脑端项目与会话...'
                           : ok
-                              ? 'E2EE 已加密 · 已发现 ${_sessions.length} 条会话 (${_health!.latencyMs}ms)'
+                              ? 'E2EE 已加密 · ${grouped.length} 个项目 / ${filtered.length} 条会话 (${_health!.latencyMs}ms)'
                               : _health?.message ?? '无法连接',
-                      style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -154,8 +179,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
-            for (final s in filtered) _sessionTile(p, s),
+            const SizedBox(height: 14),
+            for (final entry in grouped.entries)
+              ProjectSessionGroup(
+                projectName: entry.key,
+                sessions: entry.value,
+                onOpenSession: _openChat,
+              ),
           ],
         ),
       ),
@@ -181,58 +211,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             fontWeight: active ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _sessionTile(AppPalette p, AgentSession s) {
-    final isAgy = s.providerId == 'antigravity';
-    final accent = isAgy ? p.brandStart : p.directAccent;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: p.border),
-      ),
-      child: ListTile(
-        title: Text(
-          s.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  isAgy ? 'Antigravity' : s.providerId.toUpperCase(),
-                  style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
-                ),
-              ),
-              if (s.artifactCount > 0) ...[
-                const SizedBox(width: 8),
-                Text(
-                  '📎 ${s.artifactCount} 产物',
-                  style: TextStyle(color: p.brandEnd, fontSize: 11, fontWeight: FontWeight.w600),
-                ),
-              ],
-              const Spacer(),
-              Text(
-                '${s.updatedAt.month}-${s.updatedAt.day} ${s.updatedAt.hour.toString().padLeft(2, '0')}:${s.updatedAt.minute.toString().padLeft(2, '0')}',
-                style: TextStyle(color: p.textSecondary, fontSize: 11),
-              ),
-            ],
-          ),
-        ),
-        onTap: () => _openChat(s),
       ),
     );
   }

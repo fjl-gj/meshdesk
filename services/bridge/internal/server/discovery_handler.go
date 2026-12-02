@@ -15,11 +15,17 @@ import (
 func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	var all []discovery.SessionSummary
 	for _, b := range s.store.List() {
+		proj := filepath.Base(strings.TrimRight(b.Workdir, `/\`))
+		if proj == "" || proj == "." {
+			proj = "未分组"
+		}
 		all = append(all, discovery.SessionSummary{
 			ID:              b.ID,
 			ProviderID:      b.ProviderID,
+			ProjectName:     proj,
 			Title:           b.Title,
 			Workdir:         b.Workdir,
+			Model:           b.Model,
 			RemoteSessionID: b.RemoteSessionID,
 			Source:          "bridge",
 			UpdatedAt:       b.UpdatedAt,

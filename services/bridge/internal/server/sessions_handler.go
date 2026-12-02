@@ -77,12 +77,17 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	var body struct {
 		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
 	}
 	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
+	model := strings.TrimSpace(body.Model)
+	if model == "" {
+		model = sess.Model
+	}
 	if sess.Source == "bridge" {
 		_ = s.store.AppendMessage(id, "user", prompt, "")
 	}
@@ -111,6 +116,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Prompt:          prompt,
 		Workdir:         workdir,
 		RemoteSessionID: sess.RemoteSessionID,
+		Model:           model,
 	}, sendSSE)
 
 	if err != nil {

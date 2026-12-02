@@ -245,14 +245,21 @@ class DirectBridgeClient {
     return out;
   }
 
-  Stream<BridgeStreamEvent> streamPrompt(String sessionId, String prompt) async* {
+  Stream<BridgeStreamEvent> streamPrompt(
+    String sessionId,
+    String prompt, {
+    String? model,
+  }) async* {
     final client = http.Client();
     try {
       final path = '/api/v1/sessions/$sessionId/messages';
       final ctx = await _sign('POST', path, body: true, sse: true);
       final env = await E2eeService.encryptJson(
         sharedKeyB64: device.sharedKey!,
-        payload: {'prompt': prompt},
+        payload: {
+          'prompt': prompt,
+          if (model != null && model.isNotEmpty) 'model': model,
+        },
         aad: ctx.aad,
       );
       final req = http.Request('POST', Uri.parse('$_base$path'));

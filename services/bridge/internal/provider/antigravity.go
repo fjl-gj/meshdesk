@@ -40,6 +40,7 @@ func (p *AntigravityProvider) Info() ProviderInfo {
 		BinaryPath:  bin,
 		Version:     ver,
 		Description: "桌面历史会话已支持同步；安装 agy CLI 可启用远程派活与续聊",
+		Models:      fetchAntigravityModels(bin),
 	}
 }
 

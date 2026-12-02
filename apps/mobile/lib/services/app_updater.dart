@@ -16,7 +16,7 @@ class AppReleaseInfo {
 }
 
 class AppUpdater {
-  static const currentVersion = '0.4.1';
+  static const currentVersion = '0.5.0';
   static const repoSlug = 'fjl-gj/antigravity-remote-app';
   static const defaultGhProxy = 'https://gh-proxy.org/';
 

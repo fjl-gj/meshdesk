@@ -1,3 +1,14 @@
+class ModelOption {
+  const ModelOption({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  factory ModelOption.fromJson(Map<String, dynamic> j) => ModelOption(
+        id: j['id'] as String? ?? '',
+        name: j['name'] as String? ?? (j['id'] as String? ?? ''),
+      );
+}
+
 class AgentProviderInfo {
   const AgentProviderInfo({
     required this.id,
@@ -5,6 +16,7 @@ class AgentProviderInfo {
     required this.available,
     this.version,
     this.description = '',
+    this.models = const [],
   });
 
   final String id;
@@ -12,15 +24,22 @@ class AgentProviderInfo {
   final bool available;
   final String? version;
   final String description;
+  final List<ModelOption> models;
 
-  factory AgentProviderInfo.fromJson(Map<String, dynamic> j) =>
-      AgentProviderInfo(
-        id: j['id'] as String? ?? '',
-        name: j['name'] as String? ?? '',
-        available: (j['available'] as bool?) ?? false,
-        version: j['version'] as String?,
-        description: j['description'] as String? ?? '',
-      );
+  factory AgentProviderInfo.fromJson(Map<String, dynamic> j) {
+    final rawModels = (j['models'] as List<dynamic>?) ?? const [];
+    return AgentProviderInfo(
+      id: j['id'] as String? ?? '',
+      name: j['name'] as String? ?? '',
+      available: (j['available'] as bool?) ?? false,
+      version: j['version'] as String?,
+      description: j['description'] as String? ?? '',
+      models: rawModels
+          .whereType<Map<String, dynamic>>()
+          .map(ModelOption.fromJson)
+          .toList(),
+    );
+  }
 }
 
 class ArtifactItem {
@@ -34,7 +53,7 @@ class ArtifactItem {
 
   final String path;
   final String name;
-  final String kind; // doc | image | video | file
+  final String kind;
   final int size;
   final DateTime updatedAt;
 
@@ -43,8 +62,9 @@ class ArtifactItem {
         name: j['name'] as String? ?? '',
         kind: j['kind'] as String? ?? 'file',
         size: (j['size'] as num?)?.toInt() ?? 0,
-        updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
-            DateTime.now(),
+        updatedAt: (DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
+                DateTime.now())
+            .toLocal(),
       );
 
   String get sizeLabel {
@@ -71,8 +91,9 @@ class ChatMessage {
         id: j['id'] as String? ?? '',
         role: j['role'] as String? ?? 'assistant',
         content: j['content'] as String? ?? '',
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ??
-            DateTime.now(),
+        createdAt: (DateTime.tryParse(j['createdAt'] as String? ?? '') ??
+                DateTime.now())
+            .toLocal(),
       );
 }
 
@@ -83,6 +104,9 @@ class AgentSession {
     required this.title,
     required this.workdir,
     required this.updatedAt,
+    this.projectName = '未分组',
+    this.model = '',
+    this.running = false,
     this.source = 'local',
     this.artifactCount = 0,
     this.remoteSessionId,
@@ -92,8 +116,11 @@ class AgentSession {
 
   final String id;
   final String providerId;
+  final String projectName;
   final String title;
   final String workdir;
+  final String model;
+  final bool running;
   final DateTime updatedAt;
   final String source;
   final int artifactCount;
@@ -108,15 +135,20 @@ class AgentSession {
         .whereType<Map<String, dynamic>>()
         .map(ArtifactItem.fromJson)
         .toList();
+    final proj = (j['projectName'] as String? ?? '').trim();
     return AgentSession(
       id: j['id'] as String? ?? '',
       providerId: j['providerId'] as String? ?? 'codex',
+      projectName: proj.isEmpty ? '未分组' : proj,
       title: j['title'] as String? ?? '未命名会话',
       workdir: j['workdir'] as String? ?? '',
+      model: j['model'] as String? ?? '',
+      running: (j['running'] as bool?) ?? false,
       source: j['source'] as String? ?? 'local',
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
-      updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
-          DateTime.now(),
+      updatedAt: (DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
+              DateTime.now())
+          .toLocal(),
       remoteSessionId: j['remoteSessionId'] as String?,
       messages: rawMsgs
           .whereType<Map<String, dynamic>>()

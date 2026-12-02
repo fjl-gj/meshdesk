@@ -22,6 +22,7 @@ func (p *CodexProvider) Info() ProviderInfo {
 		BinaryPath:  bin,
 		Version:     ver,
 		Description: "OpenAI Codex CLI（流式 JSONL + 原生多轮续聊）",
+		Models:      fetchCodexModels(),
 	}
 }
 
