@@ -234,3 +234,20 @@ func (s *Server) addAllowedDir(dir string) {
 	}
 	s.allowedDirs = append(s.allowedDirs, dir)
 }
+
+func (s *Server) removeAllowedDir(dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.allowedDirs) <= 1 {
+		return
+	}
+	out := s.allowedDirs[:0]
+	for _, existing := range s.allowedDirs {
+		if !strings.EqualFold(existing, dir) {
+			out = append(out, existing)
+		}
+	}
+	if len(out) > 0 {
+		s.allowedDirs = out
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,13 +17,29 @@ func (p *AntigravityProvider) ID() string { return "antigravity" }
 
 func (p *AntigravityProvider) Info() ProviderInfo {
 	bin, ver := detectBinary("agy", "agy.exe")
+	if bin == "" {
+		localApp := os.Getenv("LOCALAPPDATA")
+		home, _ := os.UserHomeDir()
+		fallbacks := []string{
+			filepath.Join(localApp, "agy", "bin", "agy.exe"),
+			filepath.Join(home, ".local", "bin", "agy"),
+			`D:\sys_install\agy\agy.exe`,
+			`D:\sys_install\agy\bin\agy.exe`,
+		}
+		for _, cand := range fallbacks {
+			if _, err := os.Stat(cand); err == nil {
+				bin, ver = detectBinary(cand)
+				break
+			}
+		}
+	}
 	return ProviderInfo{
 		ID:          p.ID(),
 		Name:        "Antigravity",
 		Available:   bin != "",
 		BinaryPath:  bin,
 		Version:     ver,
-		Description: "Google Antigravity CLI（agy -p stream-json + 会话续聊）",
+		Description: "桌面历史会话已支持同步；安装 agy CLI 可启用远程派活与续聊",
 	}
 }
 

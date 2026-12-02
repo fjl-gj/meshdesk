@@ -1,7 +1,7 @@
 package server
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chrisfang/antigravity-remote-bridge/internal/discovery"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-//go:embed ui.html
-var embeddedUIHTML []byte
+//go:embed ui_assets/*
+var uiAssetsFS embed.FS
 
 func isLoopbackLocal(r *http.Request) bool {
 	if r.Host == "bridge.local" || r.Header.Get("X-Forwarded-For") != "" {
@@ -42,16 +43,18 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 	}
 	switch {
 	case p == "/ui" && r.Method == http.MethodGet:
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(embeddedUIHTML)
+		serveEmbedded(w, "ui_assets/index.html", "text/html; charset=utf-8")
+	case p == "/local/ui/style.css" && r.Method == http.MethodGet:
+		serveEmbedded(w, "ui_assets/style.css", "text/css; charset=utf-8")
+	case p == "/local/ui/app.js" && r.Method == http.MethodGet:
+		serveEmbedded(w, "ui_assets/app.js", "application/javascript; charset=utf-8")
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
 	case p == "/local/pair/refresh" && r.Method == http.MethodPost:
 		uri, exp := s.refreshPairURI()
-		writePlainJSON(w, http.StatusOK, map[string]any{"pairUri": uri, "expiresAt": exp.Format("15:04:05")})
+		writePlainJSON(w, http.StatusOK, map[string]any{"pairUri": uri, "expiresUnixMs": exp.UnixMilli()})
 	case p == "/local/qr.png" && r.Method == http.MethodGet:
-		uri := s.currentPairURI()
-		png, err := qrcode.Encode(uri, qrcode.Medium, 280)
+		png, err := qrcode.Encode(s.currentPairURI(), qrcode.Medium, 280)
 		if err != nil {
 			http.Error(w, "qr error", http.StatusInternalServerError)
 			return true
@@ -73,22 +76,45 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 			}
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"allowedDirs": s.getAllowedDirs()})
+	case p == "/local/allow-dirs" && r.Method == http.MethodDelete:
+		var body struct{ Dir string `json:"dir"` }
+		if json.NewDecoder(r.Body).Decode(&body) == nil && strings.TrimSpace(body.Dir) != "" {
+			s.removeAllowedDir(strings.TrimSpace(body.Dir))
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"allowedDirs": s.getAllowedDirs()})
 	default:
 		http.NotFound(w, r)
 	}
 	return true
 }
 
+func serveEmbedded(w http.ResponseWriter, path, mime string) {
+	data, err := uiAssetsFS.ReadFile(path)
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
 func (s *Server) handleLocalState(w http.ResponseWriter) {
 	uri := s.currentPairURI()
-	exp := s.pairExp.Format("15:04:05")
+	agyCnt := len(discovery.ListAntigravitySessions(s.brainDir, 100))
+	cdxCnt := 0
+	if s.codexIdx != nil {
+		cdxCnt = len(s.codexIdx.List(100))
+	}
 	writePlainJSON(w, http.StatusOK, map[string]any{
-		"deviceName":  s.deviceName,
-		"version":     s.version,
-		"providers":   s.registry.ListInfo(),
-		"allowedDirs": s.getAllowedDirs(),
-		"devices":     s.auth.ListDevices(),
-		"pairUri":     uri,
-		"expiresAt":   exp,
+		"deviceName":        s.deviceName,
+		"version":           s.version,
+		"providers":         s.registry.ListInfo(),
+		"allowedDirs":       s.getAllowedDirs(),
+		"devices":           s.auth.ListDevices(),
+		"pairUri":           uri,
+		"expiresUnixMs":     s.pairExp.UnixMilli(),
+		"agySessionCount":   agyCnt,
+		"codexSessionCount": cdxCnt,
 	})
 }
