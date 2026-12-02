@@ -20,10 +20,12 @@ class CreateSessionSheet extends StatefulWidget {
     super.key,
     required this.providers,
     this.defaultWorkdir = '',
+    this.lockedProjectName,
   });
 
   final List<AgentProviderInfo> providers;
   final String defaultWorkdir;
+  final String? lockedProjectName;
 
   @override
   State<CreateSessionSheet> createState() => _CreateSessionSheetState();
@@ -55,6 +57,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     final p = context.palette;
     final bottom = MediaQuery.of(context).viewInsets.bottom;
 
+    final locked = (widget.lockedProjectName ?? '').trim().isNotEmpty;
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
@@ -66,11 +69,11 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '新建远程智能体会话',
+            locked ? '在 ${widget.lockedProjectName} 新建对话' : '新建会话',
             style: TextStyle(
               color: p.textPrimary,
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 14),
@@ -81,27 +84,29 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
               for (final prov in widget.providers) _providerChip(p, prov),
             ],
           ),
-          const SizedBox(height: 14),
+          if (!locked) ...[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _workdirCtrl,
+              decoration: const InputDecoration(
+                labelText: '电脑项目目录',
+                hintText: r'如：E:\apps\my-project',
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
           TextField(
             controller: _titleCtrl,
             decoration: const InputDecoration(
-              labelText: '会话标题（可选）',
-              hintText: '如：修复登录模块 Bug',
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _workdirCtrl,
-            decoration: const InputDecoration(
-              labelText: '电脑项目目录（Workdir）',
-              hintText: r'如：E:\apps\my-project',
+              labelText: '会话标题（可留空）',
+              hintText: '留空将自动使用首条消息作为标题',
             ),
           ),
           const SizedBox(height: 18),
           GradientActionButton(
-            label: '开启会话',
+            label: '开始对话',
             icon: Icons.bolt_rounded,
-            height: 48,
+            height: 46,
             onTap: () => Navigator.of(context).pop(
               CreateSessionInput(
                 providerId: _selectedId,

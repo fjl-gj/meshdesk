@@ -5,9 +5,13 @@ import '../app_theme.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/session_stream_manager.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
+import '../widgets/session_row_tile.dart';
 import 'chat_screen.dart';
+
+enum _WorkspaceView { recent, projects }
 
 class DirectWorkspaceScreen extends StatefulWidget {
   const DirectWorkspaceScreen({
@@ -27,6 +31,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
+  _WorkspaceView _view = _WorkspaceView.recent;
   String? _providerFilter;
   String _query = '';
   bool _loading = true;
@@ -54,9 +59,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             .whereType<Map<String, dynamic>>()
             .map(AgentSession.fromJson)
             .toList();
-        if (list.isNotEmpty) {
-          setState(() => _sessions = list);
-        }
+        if (list.isNotEmpty) setState(() => _sessions = list);
       }
     } catch (_) {}
     await _refresh();
@@ -65,7 +68,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   Future<void> _refresh() async {
     setState(() => _loading = true);
     final health = await _client.checkHealth();
-    List<AgentSession> sessions = _sessions;
+    var sessions = _sessions;
     if (health.reachable) {
       try {
         sessions = await _client.listSessions();
@@ -90,8 +93,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     }
     return const [];
   }
-
-  Future<void> _createSession() async {
+  Future<void> _createSession({String? workdir, String? projectName}) async {
     final providers = _health?.providers ?? const [];
     if (providers.isEmpty) return;
     final input = await showModalBottomSheet<CreateSessionInput>(
@@ -100,7 +102,10 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => CreateSessionSheet(
         providers: providers,
-        defaultWorkdir: _health?.defaultWorkdir ?? '',
+        defaultWorkdir: (workdir != null && workdir.isNotEmpty)
+            ? workdir
+            : (_health?.defaultWorkdir ?? ''),
+        lockedProjectName: projectName,
       ),
     );
     if (input == null || !mounted) return;
@@ -111,6 +116,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         workdir: input.workdir,
       );
       if (!mounted) return;
+      setState(() => _sessions = [sess, ..._sessions]);
       await _openChat(sess);
     } catch (e) {
       if (!mounted) return;
@@ -125,165 +131,333 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           client: _client,
           session: sess,
           availableModels: _modelsFor(sess.providerId),
+          allSessions: _sessions,
+          providers: _health?.providers ?? const [],
+          defaultWorkdir: _health?.defaultWorkdir ?? '',
+          onSessionCreated: (created) {
+            if (mounted) setState(() => _sessions = [created, ..._sessions]);
+          },
         ),
       ),
     );
-    _refresh();
+    if (mounted) _refresh();
   }
 
-  Map<String, List<AgentSession>> _groupByProject(List<AgentSession> list) {
+  Future<void> _pickProviderFilter() async {
+    final p = context.palette;
+    const items = <(String?, String)>[
+      (null, '全部智能体'),
+      ('antigravity', 'Antigravity'),
+      ('codex', 'Codex'),
+      ('claude', 'Claude'),
+      ('dsh', 'DeepSeek (dsh)'),
+    ];
+    final chosen = await showModalBottomSheet<String?>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (id, label) in items)
+                ListTile(
+                  dense: true,
+                  title: Text(label, style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
+                  trailing: _providerFilter == id
+                      ? Icon(Icons.check_rounded, size: 19, color: p.brandStart)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(id ?? '__ALL__'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _providerFilter = chosen == '__ALL__' ? null : chosen);
+  }
+
+  List<MapEntry<String, List<AgentSession>>> _groupedByProject(List<AgentSession> list) {
     final map = <String, List<AgentSession>>{};
     for (final s in list) {
       map.putIfAbsent(s.projectName, () => []).add(s);
     }
-    return map;
+    final entries = map.entries.toList();
+    for (final e in entries) {
+      e.value.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
+    entries.sort((a, b) => b.value.first.updatedAt.compareTo(a.value.first.updatedAt));
+    return entries;
   }
-
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final ok = _health?.reachable == true;
-    final statusColor = _loading
-        ? p.brandStart
-        : ok
-            ? p.onlineGreen
-            : p.danger;
-    final q = _query.trim().toLowerCase();
-    final filtered = _sessions.where((s) {
-      if (_providerFilter != null && s.providerId != _providerFilter) return false;
-      if (q.isEmpty) return true;
-      return s.title.toLowerCase().contains(q) ||
-          s.projectName.toLowerCase().contains(q) ||
-          s.model.toLowerCase().contains(q);
-    }).toList();
-    final grouped = _groupByProject(filtered);
+    final statusColor = _loading ? p.brandStart : (ok ? p.onlineGreen : p.danger);
+    final statusLabel = _loading
+        ? '正在同步...'
+        : (ok ? '已连接 · ${_health!.latencyMs}ms' : (_health?.message ?? '离线'));
 
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: !widget.embedded,
-        title: Text(widget.device.name),
-        actions: [
-          if (ok)
-            IconButton(
-              tooltip: '新建会话',
-              onPressed: _createSession,
-              icon: Icon(Icons.add_comment_outlined, color: p.textPrimary),
-            ),
-          IconButton(
-            tooltip: '刷新会话',
-            onPressed: _loading ? null : _refresh,
-            icon: Icon(Icons.refresh_rounded, color: p.textPrimary),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, widget.embedded ? 108 : 32),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _loading
-                          ? '正在同步电脑端项目与会话...'
-                          : ok
-                              ? 'E2EE 已加密 · ${grouped.length} 个项目 / ${filtered.length} 条会话 (${_health!.latencyMs}ms)'
-                              : _health?.message ?? '无法连接',
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+    return ListenableBuilder(
+      listenable: SessionStreamManager.instance,
+      builder: (context, _) {
+        final streamingIds = SessionStreamManager.instance.streamingSessionIds;
+        final q = _query.trim().toLowerCase();
+        final filtered = _sessions.where((s) {
+          if (_providerFilter != null && s.providerId != _providerFilter) return false;
+          if (q.isEmpty) return true;
+          return s.title.toLowerCase().contains(q) ||
+              s.projectName.toLowerCase().contains(q) ||
+              s.model.toLowerCase().contains(q);
+        }).toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+        final runningList = filtered
+            .where((s) => s.running || streamingIds.contains(s.id))
+            .toList();
+        final normalList = filtered
+            .where((s) => !s.running && !streamingIds.contains(s.id))
+            .toList();
+        final projects = _groupedByProject(filtered);
+
+        return Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: !widget.embedded,
+            titleSpacing: widget.embedded ? 18 : 0,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.device.name, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 1),
+                Row(
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w400),
                       ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ),
-            if (ok || _sessions.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _searchCtrl,
-                onChanged: (v) => setState(() => _query = v),
-                style: TextStyle(color: p.textPrimary, fontSize: 13.5),
-                decoration: InputDecoration(
-                  hintText: '搜索项目、会话标题或模型...',
-                  isDense: true,
-                  prefixIcon: Icon(Icons.search_rounded, size: 19, color: p.textSecondary),
-                  suffixIcon: _query.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                        )
-                      : null,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            actions: [
+              if (ok)
+                IconButton(
+                  tooltip: '新建会话',
+                  onPressed: () => _createSession(),
+                  icon: Icon(Icons.edit_square, size: 20, color: p.textPrimary),
+                ),
+              IconButton(
+                tooltip: '刷新',
+                onPressed: _loading ? null : _refresh,
+                icon: Icon(Icons.refresh_rounded, size: 21, color: p.textSecondary),
+              ),
+            ],
+          ),
+          body: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(6, 4, 6, widget.embedded ? 108 : 28),
+              children: [
+                _buildToolbar(p, filtered.length, projects.length),
+                if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 64),
+                    child: Center(
+                      child: Text(
+                        _loading ? '正在加载会话...' : '暂无匹配的会话',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13.5),
+                      ),
+                    ),
+                  )
+                else if (_view == _WorkspaceView.recent) ...[
+                  if (runningList.isNotEmpty) ...[
+                    _sectionLabel(p, '进行中 (${runningList.length})'),
+                    for (final s in runningList)
+                      SessionRowTile(
+                        session: s,
+                        isStreaming: streamingIds.contains(s.id),
+                        onTap: () => _openChat(s),
+                      ),
+                    _sectionLabel(p, '最近对话'),
+                  ],
+                  for (var i = 0; i < normalList.length; i++) ...[
+                    SessionRowTile(
+                      session: normalList[i],
+                      onTap: () => _openChat(normalList[i]),
+                    ),
+                    if (i < normalList.length - 1)
+                      Divider(height: 1, indent: 14, endIndent: 14, color: p.border.withValues(alpha: 0.45)),
+                  ],
+                ] else
+                  for (var i = 0; i < projects.length; i++)
+                    ProjectSessionGroup(
+                      key: ValueKey('proj_${projects[i].key}'),
+                      projectName: projects[i].key,
+                      sessions: projects[i].value,
+                      streamingIds: streamingIds,
+                      initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
+                      onOpenSession: _openChat,
+                      onCreateInProject: ok
+                          ? () => _createSession(
+                                workdir: projects[i].value.first.workdir,
+                                projectName: projects[i].key,
+                              )
+                          : null,
+                    ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+  Widget _buildToolbar(AppPalette p, int sessionCount, int projectCount) {
+    final hasFilter = _providerFilter != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _query = v),
+                    style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+                    decoration: InputDecoration(
+                      hintText: '搜索项目或对话...',
+                      hintStyle: TextStyle(color: p.textSecondary, fontSize: 13),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      isDense: true,
+                      prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.textSecondary),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: Icon(Icons.close_rounded, size: 16, color: p.textSecondary),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _filterChip(p, '全部', null),
-                    const SizedBox(width: 8),
-                    _filterChip(p, 'Antigravity', 'antigravity'),
-                    const SizedBox(width: 8),
-                    _filterChip(p, 'Codex', 'codex'),
-                    const SizedBox(width: 8),
-                    _filterChip(p, 'Claude', 'claude'),
-                    const SizedBox(width: 8),
-                    _filterChip(p, 'DeepSeek (dsh)', 'dsh'),
-                  ],
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(11),
+                onTap: _pickProviderFilter,
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: hasFilter
+                        ? p.brandStart.withValues(alpha: 0.14)
+                        : p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.tune_rounded,
+                        size: 16,
+                        color: hasFilter ? p.brandStart : p.textSecondary,
+                      ),
+                      if (hasFilter) ...[
+                        const SizedBox(width: 5),
+                        Text(
+                          providerShortLabel(_providerFilter!),
+                          style: TextStyle(
+                            color: p.brandStart,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            for (final entry in grouped.entries)
-              ProjectSessionGroup(
-                projectName: entry.key,
-                sessions: entry.value,
-                onOpenSession: _openChat,
-              ),
-          ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            height: 34,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: p.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                _segBtn(p, _WorkspaceView.recent, '最近 ($sessionCount)'),
+                _segBtn(p, _WorkspaceView.projects, '项目 ($projectCount)'),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segBtn(AppPalette p, _WorkspaceView target, String label) {
+    final active = _view == target;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _view = target),
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? p.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? p.textPrimary : p.textSecondary,
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _filterChip(AppPalette p, String label, String? id) {
-    final active = _providerFilter == id;
-    return GestureDetector(
-      onTap: () => setState(() => _providerFilter = id),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? p.brandStart.withValues(alpha: 0.16) : p.surface,
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: active ? p.brandStart : p.border),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? p.brandStart : p.textSecondary,
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-          ),
+  Widget _sectionLabel(AppPalette p, String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: p.textSecondary,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
