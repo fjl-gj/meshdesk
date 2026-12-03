@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/device_repository.dart';
 import '../widgets/update_check_card.dart';
+import '../widgets/voice_settings_card.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.repo, this.embedded = false});
@@ -90,6 +91,8 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            const VoiceSettingsCard(),
             const SizedBox(height: 12),
             const UpdateCheckCard(),
             const SizedBox(height: 16),

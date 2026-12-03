@@ -25,7 +25,10 @@ import java.net.NetworkInterface
 class MainActivity : FlutterActivity() {
     private val reqPickImage = 4102
     private val reqNotifyPerm = 4103
+    private val reqAudioPerm = 4104
     private var pendingPickResult: MethodChannel.Result? = null
+    private var pendingAudioPermResult: MethodChannel.Result? = null
+    private val voice by lazy { VoiceController(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -52,9 +55,72 @@ class MainActivity : FlutterActivity() {
                         showTaskNotification(title, body)
                         result.success(true)
                     }
+                    "requestAudioPermission" -> requestAudioPermission(result)
+                    "startRecording" -> {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            result.error("NO_PERMISSION", "Microphone permission required", null)
+                        } else {
+                            try {
+                                result.success(voice.startRecording())
+                            } catch (e: Exception) {
+                                result.error("REC_ERR", e.message, null)
+                            }
+                        }
+                    }
+                    "stopRecording" -> {
+                        try {
+                            result.success(voice.stopRecording())
+                        } catch (e: Exception) {
+                            result.error("REC_ERR", e.message, null)
+                        }
+                    }
+                    "cancelRecording" -> {
+                        voice.cancelRecording()
+                        result.success(true)
+                    }
+                    "speakText" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val lang = call.argument<String>("lang") ?: "zh"
+                        voice.speakText(text, lang)
+                        result.success(true)
+                    }
+                    "stopSpeaking" -> {
+                        voice.stopSpeaking()
+                        result.success(true)
+                    }
+                    "isHeadsetAudioConnected" -> result.success(voice.isHeadsetAudioConnected())
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun requestAudioPermission(result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        pendingAudioPermResult?.success(false)
+        pendingAudioPermResult = result
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqAudioPerm) {
+            val cb = pendingAudioPermResult
+            pendingAudioPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            cb?.success(granted)
+        }
+    }
+
+    override fun onDestroy() {
+        voice.dispose()
+        super.onDestroy()
     }
 
     private fun startPickImage(result: MethodChannel.Result) {

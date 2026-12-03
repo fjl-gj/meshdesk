@@ -10,11 +10,13 @@ import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
 import '../services/session_stream_manager.dart';
+import '../services/voice_service.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
+import '../widgets/voice_record_button.dart';
 import 'artifact_viewer_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -56,6 +58,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late String _selectedModel = '';
   String _selectedEffort = '';
   PickedImage? _pendingImage;
+  bool _voiceInputMode = false;
   bool _showArtifacts = false;
   bool _loading = true;
   bool _loadingOlder = false;
@@ -182,6 +185,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    unawaited(NativeBridge.stopSpeaking());
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _flushDraftNow(_draftKey, _inputCtrl.text);
@@ -818,19 +822,54 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             Row(
               children: [
                 IconButton(
-                  tooltip: '发送图片',
-                  onPressed: streaming ? null : _pickImage,
-                  icon: Icon(Icons.image_outlined, color: p.textSecondary),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _inputCtrl,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _send(),
-                    decoration: InputDecoration(hintText: S.t('输入任务指令...', 'Enter prompt...')),
+                  tooltip: _voiceInputMode
+                      ? S.t('切换键盘输入', 'Switch to keyboard')
+                      : S.t('切换语音输入', 'Switch to voice'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: streaming
+                      ? null
+                      : () async {
+                          if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
+                            final ok = await showQuickVoiceKeySheet(context);
+                            if (!ok || !mounted) return;
+                          }
+                          setState(() => _voiceInputMode = !_voiceInputMode);
+                        },
+                  icon: Icon(
+                    _voiceInputMode ? Icons.keyboard_alt_outlined : LucideIcons.mic,
+                    size: 20,
+                    color: _voiceInputMode ? p.brandStart : p.textSecondary,
                   ),
+                ),
+                IconButton(
+                  tooltip: S.t('发送图片', 'Attach image'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: streaming ? null : _pickImage,
+                  icon: Icon(Icons.image_outlined, size: 21, color: p.textSecondary),
+                ),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: _voiceInputMode
+                      ? VoiceHoldToTalkBar(
+                          disabled: streaming,
+                          onTranscribed: _onVoiceTranscribed,
+                          onError: (msg) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(msg)),
+                            );
+                          },
+                        )
+                      : TextField(
+                          controller: _inputCtrl,
+                          minLines: 1,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                          decoration: InputDecoration(
+                            hintText: S.t('输入任务指令...', 'Enter prompt...'),
+                          ),
+                        ),
                 ),
                 const SizedBox(width: 8),
                 IconButton.filled(
@@ -849,6 +888,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
   }
+  void _onVoiceTranscribed(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    if (VoiceService.instance.autoSend) {
+      unawaited(_send(clean));
+      return;
+    }
+    final existing = _inputCtrl.text.trim();
+    final combined = existing.isEmpty ? clean : '$existing $clean';
+    _inputCtrl.text = combined;
+    _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
+    setState(() => _voiceInputMode = false);
+  }
+
   String _displayModelName() {
     if (_selectedModel.isEmpty) return '默认模型';
     for (final m in _currentModels) {

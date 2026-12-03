@@ -6,12 +6,14 @@ import 'screens/main_shell_screen.dart';
 import 'services/app_updater.dart';
 import 'services/device_repository.dart';
 import 'services/relay_repository.dart';
+import 'services/voice_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Future.wait([
     AppUpdater.resolveCurrentVersion(),
     AppStrings.instance.load(),
+    VoiceService.instance.load(),
   ]);
   final repo = DeviceRepository()..load();
   final relayRepo = RelayRepository()..load();

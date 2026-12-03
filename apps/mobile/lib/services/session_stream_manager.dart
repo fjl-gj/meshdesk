@@ -4,6 +4,7 @@ import '../models/bridge_models.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
+import 'voice_service.dart';
 
 class ToolTraceStep {
   const ToolTraceStep({
@@ -332,6 +333,12 @@ class SessionStreamManager extends ChangeNotifier {
             summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
           );
         }
+        unawaited(
+          VoiceService.instance.speakReplyIfEligible(
+            buf.toString(),
+            hadError: hadError,
+          ),
+        );
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
       },
