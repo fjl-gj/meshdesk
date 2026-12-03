@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 
 class DeviceCard extends StatelessWidget {
@@ -38,8 +39,10 @@ class DeviceCard extends StatelessWidget {
     final statusLabel = isOfficial
         ? provider.label
         : (online == null
-            ? '检测中'
-            : (online! ? '在线 · ${latencyMs ?? 0}ms' : '离线'));
+            ? S.t('检测中', 'Checking')
+            : (online!
+                ? S.t('在线 · ${latencyMs ?? 0}ms', 'Online · ${latencyMs ?? 0}ms')
+                : S.t('离线', 'Offline')));
     final leadingIcon = !isOfficial
         ? LucideIcons.monitor
         : (provider == OfficialProvider.codex
@@ -138,10 +141,24 @@ class DeviceCard extends StatelessWidget {
                       if (v == 'delete') onDelete();
                     },
                     itemBuilder: (_) => [
-                      PopupMenuItem(value: 'pin', child: Text(device.pinned ? '取消置顶' : '置顶主机')),
-                      const PopupMenuItem(value: 'edit', child: Text('重命名 / 备注')),
-                      const PopupMenuItem(value: 'copy', child: Text('复制连接地址')),
-                      const PopupMenuItem(value: 'delete', child: Text('删除主机')),
+                      PopupMenuItem(
+                        value: 'pin',
+                        child: Text(device.pinned
+                            ? S.t('取消置顶', 'Unpin')
+                            : S.t('置顶主机', 'Pin Host')),
+                      ),
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Text(S.t('重命名 / 备注', 'Rename / Note')),
+                      ),
+                      PopupMenuItem(
+                        value: 'copy',
+                        child: Text(S.t('复制连接地址', 'Copy Endpoint')),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(S.t('删除主机', 'Delete Host')),
+                      ),
                     ],
                   ),
                 ],
@@ -178,7 +195,9 @@ class DeviceCard extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          isOfficial ? '打开' : '进入',
+                          isOfficial
+                              ? S.t('打开', 'Open')
+                              : S.t('进入', 'Enter'),
                           style: const TextStyle(fontSize: 12.5),
                         ),
                         const SizedBox(width: 4),

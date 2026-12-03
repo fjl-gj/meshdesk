@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
@@ -533,7 +534,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 _showArtifacts ? Icons.chat_bubble_outline_rounded : Icons.folder_open_rounded,
                 size: 16,
               ),
-              label: Text(_showArtifacts ? '对话' : '产物(${artifacts.length})'),
+              label: Text(_showArtifacts
+                  ? S.t('对话', 'Chat')
+                  : S.t('产物(${artifacts.length})', 'Files(${artifacts.length})')),
             ),
           IconButton(
             tooltip: '切换会话',
@@ -609,7 +612,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Text(
-                                                      '加载更早消息...',
+                                                      S.t('加载更早消息...', 'Loading earlier messages...'),
                                                       style: TextStyle(color: p.textSecondary, fontSize: 12),
                                                     ),
                                                   ],
@@ -620,7 +623,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                   child: Padding(
                                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                                     child: Text(
-                                                      '向上滑动或点击加载更早消息（还有 ${_st.startIndex} 条）',
+                                                      S.t(
+                                                        '向上滑动或点击加载更早消息（还有 ${_st.startIndex} 条）',
+                                                        'Scroll up or tap to load earlier (${_st.startIndex} more)',
+                                                      ),
                                                       style: TextStyle(color: p.textSecondary, fontSize: 11.5),
                                                     ),
                                                   ),
@@ -747,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             Icon(LucideIcons.brain, size: 12.5, color: p.textSecondary),
                             const SizedBox(width: 5),
                             Text(
-                              '推理 ${effortShortLabel(curEffort)}',
+                              S.t('推理 ${effortShortLabel(curEffort)}', 'Effort ${curEffort.toUpperCase()}'),
                               style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
                             ),
                             Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
@@ -823,7 +829,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
-                    decoration: const InputDecoration(hintText: '输入任务指令...'),
+                    decoration: InputDecoration(hintText: S.t('输入任务指令...', 'Enter prompt...')),
                   ),
                 ),
                 const SizedBox(width: 8),

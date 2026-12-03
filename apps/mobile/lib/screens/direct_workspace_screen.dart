@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
@@ -315,12 +316,18 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             .where((s) => s.running || streamingIds.contains(s.id))
             .length;
         final effectiveStatus = _loading
-            ? '正在同步...'
+            ? S.t('正在同步...', 'Syncing...')
             : (ok
                 ? (activeRunCount > 0
-                    ? '已连接 · ${_health!.latencyMs}ms · $activeRunCount 运行中'
-                    : '已连接 · ${_health!.latencyMs}ms')
-                : (_health?.message ?? '离线'));
+                    ? S.t(
+                        '已连接 · ${_health!.latencyMs}ms · $activeRunCount 运行中',
+                        'Connected · ${_health!.latencyMs}ms · $activeRunCount running',
+                      )
+                    : S.t(
+                        '已连接 · ${_health!.latencyMs}ms',
+                        'Connected · ${_health!.latencyMs}ms',
+                      ))
+                : (_health?.message ?? S.t('离线', 'Offline')));
         final q = _query.trim().toLowerCase();
         final filtered = _sessions.where((s) {
           if (prefs.isSessionHidden(s.id)) return false;
@@ -460,8 +467,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         .where((pr) => pr.available)
         .map((pr) => pr.id)
         .toSet();
-    const agents = <(String?, String)>[
-      (null, '全部'),
+    final agents = <(String?, String)>[
+      (null, S.t('全部', 'All')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
       ('claude', 'Claude'),
@@ -478,7 +485,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 child: ShadInput(
                   controller: _searchCtrl,
                   onChanged: (v) => setState(() => _query = v),
-                  placeholder: const Text('搜索项目或对话...'),
+                  placeholder: Text(S.t('搜索项目或对话...', 'Search projects or sessions...')),
                   leading: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Icon(LucideIcons.search, size: 15, color: p.textSecondary),
@@ -558,8 +565,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             ),
             child: Row(
               children: [
-                _segBtn(p, _WorkspaceView.recent, '最近 ($sessionCount)'),
-                _segBtn(p, _WorkspaceView.projects, '项目 ($projectCount)'),
+                _segBtn(p, _WorkspaceView.recent, S.t('最近 ($sessionCount)', 'Recent ($sessionCount)')),
+                _segBtn(p, _WorkspaceView.projects, S.t('项目 ($projectCount)', 'Projects ($projectCount)')),
               ],
             ),
           ),

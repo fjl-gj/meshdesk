@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 
 enum DockBadgeTone { none, active, info, warning }
 
@@ -156,7 +157,7 @@ class _ScanOrbButton extends StatelessWidget {
                     Icon(LucideIcons.scanLine, size: 20, color: accent),
                     const SizedBox(height: 1),
                     Text(
-                      '扫码',
+                      S.t('扫码', 'Scan'),
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,

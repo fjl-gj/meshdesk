@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../services/app_updater.dart';
 
 class ReleaseUpdateDialog extends StatefulWidget {
@@ -19,7 +20,7 @@ class ReleaseUpdateDialog extends StatefulWidget {
 
 class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
   final _scrollCtrl = ScrollController();
-  bool _isEnglish = false;
+  late bool _isEnglish = S.isEn;
 
   @override
   void dispose() {

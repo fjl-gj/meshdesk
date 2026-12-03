@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import 'gradient_button.dart';
 
 class HostSectionTabs extends StatelessWidget {
@@ -28,8 +29,8 @@ class HostSectionTabs extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _tab(context, '自建主机', bridgeCount, 0),
-          _tab(context, '官方远控', officialCount, 1),
+          _tab(context, S.t('自建主机', 'Self-Hosted'), bridgeCount, 0),
+          _tab(context, S.t('官方远控', 'Official'), officialCount, 1),
         ],
       ),
     );

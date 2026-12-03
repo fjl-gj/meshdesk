@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import 'gradient_button.dart';
 
 class EmptyDeviceView extends StatelessWidget {
@@ -45,7 +46,7 @@ class EmptyDeviceView extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '远程掌控你的 Agent',
+                          S.t('远程掌控你的 Agent', 'Control Your Agents Remotely'),
                           style: TextStyle(
                             color: p.textPrimary,
                             fontSize: 19,
@@ -55,7 +56,7 @@ class EmptyDeviceView extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '扫码即连官方隧道，同时支持局域网直连',
+                          S.t('扫码安全配对自建 Bridge，支持局域网与云端中继', 'Pair via one-time E2EE QR over LAN or Cloud Relay'),
                           style: TextStyle(color: p.textSecondary, fontSize: 13),
                         ),
                       ],
@@ -67,7 +68,7 @@ class EmptyDeviceView extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: GradientActionButton(
-                  label: '扫码添加主机',
+                  label: S.t('扫码添加主机', 'Scan QR to Add Host'),
                   icon: Icons.qr_code_scanner_rounded,
                   height: 50,
                   onTap: onScan,
@@ -87,7 +88,7 @@ class EmptyDeviceView extends StatelessWidget {
                   ),
                   onPressed: onManualAdd,
                   icon: const Icon(Icons.link_rounded, size: 18),
-                  label: const Text('粘贴链接或配置直连地址'),
+                  label: Text(S.t('粘贴链接或配置直连地址', 'Paste Pairing Link or URL')),
                 ),
               ),
             ],

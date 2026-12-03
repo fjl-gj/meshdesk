@@ -1,3 +1,4 @@
+import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/main.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
@@ -80,25 +81,37 @@ void main() {
     });
   });
 
-  testWidgets('renders empty state on launch', (tester) async {
+  testWidgets('follows system locale and switches cleanly between EN and ZH', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    await AppStrings.instance.load();
     final repo = DeviceRepository();
     await repo.load();
 
     await tester.pumpWidget(MeshDeskApp(repo: repo));
     await tester.pumpAndSettle();
 
+    // Flutter test runner defaults to en_US, so AppLanguage.system renders English.
     expect(find.text('MeshDesk'), findsOneWidget);
+    expect(find.text('Hosts'), findsOneWidget);
+    expect(find.text('Self-Hosted'), findsOneWidget);
+    expect(find.text('Official'), findsOneWidget);
+    expect(find.text('Cloud'), findsOneWidget);
+    expect(find.text('Scan'), findsOneWidget);
+
+    await tester.tap(find.text('Official'));
+    await tester.pumpAndSettle();
+    expect(find.text('Codex Official Remote'), findsOneWidget);
+    expect(find.text('Antigravity Account Remote'), findsOneWidget);
+
+    // Switching to Chinese updates UI immediately.
+    await AppStrings.instance.setLanguage(AppLanguage.zh);
+    await tester.pumpAndSettle();
     expect(find.text('主机'), findsOneWidget);
     expect(find.text('自建主机'), findsOneWidget);
     expect(find.text('官方远控'), findsOneWidget);
-    expect(find.text('云端'), findsOneWidget);
-    expect(find.text('扫码'), findsOneWidget);
-
-    await tester.tap(find.text('官方远控'));
-    await tester.pumpAndSettle();
-
     expect(find.text('Codex 官方 Remote'), findsOneWidget);
     expect(find.text('Antigravity 官方账号远控'), findsOneWidget);
+
+    await AppStrings.instance.setLanguage(AppLanguage.system);
   });
 }

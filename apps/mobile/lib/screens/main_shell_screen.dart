@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
@@ -173,14 +174,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   onScanTap: _openScanner,
                   items: [
                     DockTabItem(
-                      label: '主机',
+                      label: S.t('主机', 'Hosts'),
                       icon: LucideIcons.monitor,
                       activeIcon: LucideIcons.monitor,
                       badgeDot: alerts.hasHostWarning,
                       badgeTone: DockBadgeTone.warning,
                     ),
                     DockTabItem(
-                      label: '会话',
+                      label: S.t('会话', 'Sessions'),
                       icon: LucideIcons.messageSquare,
                       activeIcon: LucideIcons.messageSquare,
                       badgeCount: unreadDone,
@@ -190,14 +191,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
                           : DockBadgeTone.active,
                     ),
                     DockTabItem(
-                      label: '云端',
+                      label: S.t('云端', 'Cloud'),
                       icon: LucideIcons.cloud,
                       activeIcon: LucideIcons.cloud,
                       badgeDot: alerts.hasRelayWarning,
                       badgeTone: DockBadgeTone.warning,
                     ),
                     DockTabItem(
-                      label: '我的',
+                      label: S.t('我的', 'Me'),
                       icon: LucideIcons.user,
                       activeIcon: LucideIcons.user,
                       badgeDot: alerts.hasUpdateNotice,

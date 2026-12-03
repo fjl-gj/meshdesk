@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/device_repository.dart';
 import 'direct_workspace_screen.dart';
@@ -32,7 +33,7 @@ class _SessionsHubScreenState extends State<SessionsHubScreen> {
             .toList();
         if (directDevices.isEmpty) {
           return Scaffold(
-            appBar: AppBar(title: const Text('会话')),
+            appBar: AppBar(title: Text(S.t('会话', 'Sessions'))),
             body: Center(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(32, 0, 32, 96),
@@ -41,14 +42,14 @@ class _SessionsHubScreenState extends State<SessionsHubScreen> {
                   children: [
                     Icon(Icons.forum_outlined, size: 44, color: p.textSecondary),
                     const SizedBox(height: 12),
-                    Text('暂未连接主机', style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                    Text(S.t('暂未连接主机', 'No Host Connected'), style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 6),
-                    Text('扫描电脑端 MeshDesk 配对二维码后，这里将直接展示全部项目与智能体会话。', textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                    Text(S.t('扫描电脑端 MeshDesk 配对二维码后，这里将直接展示全部项目与智能体会话。', 'Scan the MeshDesk pairing QR on your computer to sync all agent sessions here.'), textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary, fontSize: 13)),
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: widget.onScanTap,
                       icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                      label: const Text('扫码连接主机'),
+                      label: Text(S.t('扫码连接主机', 'Scan QR to Connect')),
                     ),
                   ],
                 ),

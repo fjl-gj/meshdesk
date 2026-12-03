@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../services/app_updater.dart';
 import '../services/native_bridge.dart';
 import 'release_update_dialog.dart';
@@ -199,7 +200,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  '在线更新 · v${AppUpdater.currentVersion}',
+                  S.t(
+                    '在线更新 · v${AppUpdater.currentVersion}',
+                    'Updates · v${AppUpdater.currentVersion}',
+                  ),
                   style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -207,7 +211,13 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                 size: ShadButtonSize.sm,
                 enabled: !(_checking || _downloading),
                 onPressed: _check,
-                child: Text(_checking ? '检查中...' : (_downloading ? '下载中...' : '检查更新')),
+                child: Text(
+                  _checking
+                      ? S.t('检查中...', 'Checking...')
+                      : (_downloading
+                          ? S.t('下载中...', 'Downloading...')
+                          : S.t('检查更新', 'Check')),
+                ),
               ),
             ],
           ),
@@ -218,9 +228,15 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('国内 GitHub 镜像加速', style: TextStyle(color: p.textPrimary, fontSize: 13)),
+                    Text(
+                      S.t('国内 GitHub 镜像加速', 'GitHub Mirror Acceleration'),
+                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+                    ),
                     const SizedBox(height: 2),
-                    Text('按版本缓存与断点续传，切后台不重下', style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                    Text(
+                      S.t('按版本缓存与断点续传，切后台不重下', 'Versioned cache & resumable downloads'),
+                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                    ),
                   ],
                 ),
               ),

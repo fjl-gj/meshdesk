@@ -221,6 +221,14 @@
         </div>
       </div>
       <div class="setting-group">
+        <div class="upd-sec-label">显示语言</div>
+        <div class="seg seg-3" role="tablist">
+          <button class="seg-btn" id="lang-system" onclick="setLanguage('system')">跟随系统</button>
+          <button class="seg-btn" id="lang-zh" onclick="setLanguage('zh')">简体中文</button>
+          <button class="seg-btn" id="lang-en" onclick="setLanguage('en')">English</button>
+        </div>
+      </div>
+      <div class="setting-group">
         <div class="upd-sec-label">下载加速 / 代理地址</div>
         <input id="settingsProxyInput" class="mono" style="width:100%" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
       </div>
@@ -262,6 +270,7 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.10.8"></script>
+  <script src="/local/ui/app.js?v=0.10.15"></script>
+  <script src="/local/ui/i18n.js?v=0.10.15"></script>
 </body>
 </html>

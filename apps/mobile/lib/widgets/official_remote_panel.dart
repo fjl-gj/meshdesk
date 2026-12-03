@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/link_parser.dart';
 import 'device_card.dart';
@@ -37,30 +38,36 @@ class OfficialRemotePanel extends StatelessWidget {
       children: [
         _OfficialEntryCard(
           icon: LucideIcons.qrCode,
-          title: 'Codex 官方 Remote',
-          subtitle: '扫描桌面端官方配对二维码直连，或打开 Codex 网页总控台',
-          primaryLabel: '扫码官方 Remote',
+          title: S.t('Codex 官方 Remote', 'Codex Official Remote'),
+          subtitle: S.t(
+            '扫描桌面端官方配对二维码直连，或打开 Codex 网页总控台',
+            'Scan official desktop pairing QR or open Codex web console',
+          ),
+          primaryLabel: S.t('扫码官方 Remote', 'Scan Official QR'),
           primaryIcon: LucideIcons.scanLine,
           onPrimary: onScan,
-          secondaryLabel: '网页总控',
+          secondaryLabel: S.t('网页总控', 'Web'),
           onSecondary: () => onOpenUrl(LinkParser.codexRemoteUrl),
         ),
         const SizedBox(height: 10),
         _OfficialEntryCard(
           icon: LucideIcons.globe,
-          title: 'Antigravity 官方账号远控',
-          subtitle: '登录 Google 账号查看全部在线电脑实例与远程会话列表',
-          primaryLabel: '账号登录总控台',
+          title: S.t('Antigravity 官方账号远控', 'Antigravity Account Remote'),
+          subtitle: S.t(
+            '登录 Google 账号查看全部在线电脑实例与远程会话列表',
+            'Sign in with Google to view all online computers & sessions',
+          ),
+          primaryLabel: S.t('账号登录总控台', 'Account Console'),
           primaryIcon: LucideIcons.externalLink,
           onPrimary: () => onOpenUrl(LinkParser.officialDashboardUrl),
-          secondaryLabel: '扫码添加',
+          secondaryLabel: S.t('扫码添加', 'Scan QR'),
           onSecondary: onScan,
         ),
         const SizedBox(height: 18),
         Row(
           children: [
             Text(
-              '已保存的官方远控 (${devices.length})',
+              S.t('已保存的官方远控 (${devices.length})', 'Saved Remotes (${devices.length})'),
               style: TextStyle(
                 color: p.textSecondary,
                 fontSize: 12.5,
@@ -76,7 +83,7 @@ class OfficialRemotePanel extends StatelessWidget {
                   Icon(LucideIcons.link2, size: 13.5, color: p.brandStart),
                   const SizedBox(width: 4),
                   Text(
-                    '粘贴链接',
+                    S.t('粘贴链接', 'Paste Link'),
                     style: TextStyle(
                       color: p.brandStart,
                       fontSize: 12.5,
@@ -222,7 +229,7 @@ class _EmptyOfficialListCard extends StatelessWidget {
           Icon(LucideIcons.radar, size: 22, color: p.textSecondary),
           const SizedBox(height: 8),
           Text(
-            '暂无已保存的官方远控实例',
+            S.t('暂无已保存的官方远控实例', 'No saved official remotes yet'),
             style: TextStyle(
               color: p.textPrimary,
               fontSize: 13.5,
@@ -231,7 +238,10 @@ class _EmptyOfficialListCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '扫描 Codex / Antigravity 官方 Remote 二维码或粘贴链接后，将自动保存在这里方便一键直达',
+            S.t(
+              '扫描 Codex / Antigravity 官方 Remote 二维码或粘贴链接后，将自动保存在这里方便一键直达',
+              'Scan a Codex / Antigravity official QR code or paste a link to save it here for 1-tap access',
+            ),
             textAlign: TextAlign.center,
             style: TextStyle(color: p.textSecondary, fontSize: 12, height: 1.45),
           ),

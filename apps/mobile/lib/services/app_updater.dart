@@ -67,7 +67,7 @@ class AppReleaseInfo {
 
 class AppUpdater {
   static const _fallbackVersion =
-      String.fromEnvironment('APP_VERSION', defaultValue: '0.10.14');
+      String.fromEnvironment('APP_VERSION', defaultValue: '0.10.15');
   static String _resolvedVersion = _fallbackVersion;
   static bool _versionLoaded = false;
 
