@@ -46,6 +46,38 @@ func NewCodexIndex(rootDir string) *CodexIndex {
 	}
 }
 
+// walkJSONLFiles recursively collects *.jsonl files using os.ReadDir so
+// Windows directory junctions (e.g. ~/.codex/sessions -> D:\...) are followed
+// reliably (filepath.WalkDir stops at junction roots because Lstat !IsDir).
+func walkJSONLFiles(root string, maxDepth int, visit func(path string, info os.FileInfo)) {
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > maxDepth {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			full := filepath.Join(dir, e.Name())
+			if e.IsDir() || (e.Type()&os.ModeSymlink != 0) {
+				if fi, err := os.Stat(full); err == nil && fi.IsDir() {
+					walk(full, depth+1)
+					continue
+				}
+			}
+			if !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			if info, err := e.Info(); err == nil {
+				visit(full, info)
+			}
+		}
+	}
+	walk(root, 0)
+}
+
 func (c *CodexIndex) List(limit int) []SessionSummary {
 	type fitem struct {
 		path  string
@@ -53,14 +85,8 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 		size  int64
 	}
 	var files []fitem
-	_ = filepath.WalkDir(c.rootDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
-			return nil
-		}
-		if info, err := d.Info(); err == nil {
-			files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
-		}
-		return nil
+	walkJSONLFiles(c.rootDir, 6, func(path string, info os.FileInfo) {
+		files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].mtime.After(files[j].mtime) })
 	scanMax := len(files)

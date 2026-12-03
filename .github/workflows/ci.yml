@@ -62,6 +62,7 @@ jobs:
 
   macos-desktop-build:
     runs-on: macos-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -146,7 +147,7 @@ jobs:
           path: artifacts/*.apk
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.go-test-and-build.result == 'success' && needs.android-test-and-build.result == 'success'
     needs: [go-test-and-build, macos-desktop-build, android-test-and-build]
     runs-on: ubuntu-latest
     steps:

@@ -31,7 +31,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('ChatGPT · Codex'), findsOneWidget);
     expect(find.text('修复登录'), findsOneWidget);
   });
 
@@ -53,11 +53,11 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('ChatGPT · Codex'), findsOneWidget);
     expect(find.text('Antigravity'), findsOneWidget);
     expect(find.text('Codex 任务'), findsNothing);
 
-    await tester.tap(find.text('Codex'));
+    await tester.tap(find.text('ChatGPT · Codex'));
     await tester.pump();
     expect(find.text('Codex 任务'), findsOneWidget);
     expect(find.text('AGY 任务'), findsNothing);

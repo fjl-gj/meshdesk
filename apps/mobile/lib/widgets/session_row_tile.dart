@@ -19,7 +19,24 @@ String providerShortLabel(String id) {
     case 'antigravity':
       return 'Antigravity';
     case 'codex':
-      return 'Codex';
+      return 'ChatGPT · Codex';
+    case 'gemini':
+      return 'Gemini';
+    case 'claude':
+      return 'Claude';
+    case 'dsh':
+      return 'DeepSeek';
+    default:
+      return id;
+  }
+}
+
+String providerCompactTag(String id) {
+  switch (id) {
+    case 'antigravity':
+      return 'AGY';
+    case 'codex':
+      return 'ChatGPT';
     case 'gemini':
       return 'Gemini';
     case 'claude':
@@ -58,6 +75,7 @@ class SessionRowTile extends StatelessWidget {
     this.isPinned = false,
     this.selected = false,
     this.showProject = true,
+    this.showProvider = true,
     this.compact = false,
   });
 
@@ -68,6 +86,7 @@ class SessionRowTile extends StatelessWidget {
   final bool isPinned;
   final bool selected;
   final bool showProject;
+  final bool showProvider;
   final bool compact;
 
   @override
@@ -77,7 +96,7 @@ class SessionRowTile extends StatelessWidget {
     final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id);
     final subtitleParts = <String>[
       if (showProject && session.projectName.isNotEmpty) session.projectName,
-      providerShortLabel(session.providerId),
+      if (showProvider) providerShortLabel(session.providerId),
       if (!showProject && session.model.isNotEmpty) session.model,
     ];
 

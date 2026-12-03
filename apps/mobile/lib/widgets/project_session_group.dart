@@ -81,7 +81,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
     final p = context.palette;
     final groups = _groupedByProvider();
     _ensureProviderInit(groups);
-    final providerSummary = groups.map((g) => providerShortLabel(g.key)).join(' · ');
+    final providerSummary = groups.map((g) => providerCompactTag(g.key)).join(' / ');
     final latest = widget.sessions.isNotEmpty ? widget.sessions.first.updatedAt : null;
     final hasRunning = widget.sessions.any(
       (s) => s.running || widget.streamingIds.contains(s.id),
@@ -133,7 +133,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                               ),
                             ),
                           ),
-                          if (hasRunning) ...[
+                          if (hasRunning && !_expanded) ...[
                             const SizedBox(width: 7),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
@@ -242,91 +242,75 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
       (s) => s.running || widget.streamingIds.contains(s.id),
     );
     final accent = providerAccentColor(providerId, p);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => setState(() {
-          if (open) {
-            _expandedProviders.remove(providerId);
-          } else {
-            _expandedProviders.add(providerId);
-          }
-        }),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
-          decoration: BoxDecoration(
-            color: p.surfaceElevated.withValues(alpha: open ? 0.95 : 0.65),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: open ? accent.withValues(alpha: 0.32) : p.border.withValues(alpha: 0.65),
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() {
+        if (open) {
+          _expandedProviders.remove(providerId);
+        } else {
+          _expandedProviders.add(providerId);
+        }
+      }),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 7, 6, 4),
+        child: Row(
+          children: [
+            Icon(
+              open
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_right_rounded,
+              size: 16,
+              color: p.textSecondary,
             ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                open
-                    ? Icons.keyboard_arrow_down_rounded
-                    : Icons.keyboard_arrow_right_rounded,
-                size: 16,
-                color: p.textSecondary,
+            const SizedBox(width: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
               ),
-              const SizedBox(width: 4),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  providerShortLabel(providerId),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
                   ),
-                ),
-              ),
-              if (hasRunning) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: BoxDecoration(
-                    color: p.onlineGreen.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    S.t('运行中', 'Live'),
+                  const SizedBox(width: 5),
+                  Text(
+                    providerShortLabel(providerId),
                     style: TextStyle(
-                      color: p.onlineGreen,
-                      fontSize: 10,
+                      color: accent,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${list.length}',
+              style: TextStyle(
+                color: p.textSecondary.withValues(alpha: 0.78),
+                fontSize: 11,
+                fontFamily: AppTheme.monoFamily,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (hasRunning && !open) ...[
+              const SizedBox(width: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                width: 6,
+                height: 6,
                 decoration: BoxDecoration(
-                  color: p.bg,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: p.border.withValues(alpha: 0.7)),
-                ),
-                child: Text(
-                  '${list.length}',
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 11,
-                    fontFamily: AppTheme.monoFamily,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  color: p.onlineGreen,
+                  shape: BoxShape.circle,
                 ),
               ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -335,6 +319,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
   Widget _buildTile(AgentSession s) => SessionRowTile(
         session: s,
         showProject: false,
+        showProvider: false,
         compact: true,
         isStreaming: widget.streamingIds.contains(s.id),
         isPinned: widget.pinnedSessionIds.contains(s.id),

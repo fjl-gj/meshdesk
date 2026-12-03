@@ -50,17 +50,11 @@ func (c *ClaudeIndex) List(limit int) []SessionSummary {
 		size  int64
 	}
 	var files []fitem
-	_ = filepath.WalkDir(c.rootDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
-			return nil
+	walkJSONLFiles(c.rootDir, 6, func(path string, info os.FileInfo) {
+		if strings.HasPrefix(filepath.Base(path), "agent-") || info.Size() == 0 {
+			return
 		}
-		if strings.HasPrefix(d.Name(), "agent-") {
-			return nil
-		}
-		if info, err := d.Info(); err == nil && info.Size() > 0 {
-			files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
-		}
-		return nil
+		files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].mtime.After(files[j].mtime) })
 	scanMax := len(files)

@@ -200,6 +200,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                       session: s,
                       selected: s.id == widget.currentSession.id,
                       showProject: false,
+                      showProvider: false,
                       compact: true,
                       isStreaming: streamingIds.contains(s.id),
                       onTap: () {
@@ -222,63 +223,63 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
   ) {
     final open = _expandedProviders.contains(providerId);
     final accent = providerAccentColor(providerId, p);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => setState(() {
-          if (open) {
-            _expandedProviders.remove(providerId);
-          } else {
-            _expandedProviders.add(providerId);
-          }
-        }),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
-          decoration: BoxDecoration(
-            color: p.surfaceElevated,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: open ? accent.withValues(alpha: 0.35) : p.border.withValues(alpha: 0.65),
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => setState(() {
+        if (open) {
+          _expandedProviders.remove(providerId);
+        } else {
+          _expandedProviders.add(providerId);
+        }
+      }),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 7, 6, 4),
+        child: Row(
+          children: [
+            Icon(
+              open
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_right_rounded,
+              size: 16,
+              color: p.textSecondary,
             ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                open
-                    ? Icons.keyboard_arrow_down_rounded
-                    : Icons.keyboard_arrow_right_rounded,
-                size: 16,
-                color: p.textSecondary,
+            const SizedBox(width: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
               ),
-              const SizedBox(width: 4),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  providerShortLabel(providerId),
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
                   ),
-                ),
+                  const SizedBox(width: 5),
+                  Text(
+                    providerShortLabel(providerId),
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                '${items.length}',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 11,
-                  fontFamily: AppTheme.monoFamily,
-                  fontWeight: FontWeight.w600,
-                ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${items.length}',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11,
+                fontFamily: AppTheme.monoFamily,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
