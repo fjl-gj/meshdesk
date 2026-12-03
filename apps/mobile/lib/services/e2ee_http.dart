@@ -41,15 +41,34 @@ class E2eeHttp {
     required String sharedKey,
     required String aad,
   }) async {
-    final text = utf8.decode(resp.bodyBytes, allowMalformed: true);
-    final raw = jsonDecode(text) as Map<String, dynamic>;
-    if (raw.containsKey('v') && raw.containsKey('n') && raw.containsKey('c')) {
+    final text = utf8.decode(resp.bodyBytes, allowMalformed: true).trim();
+    if (text.isEmpty) {
+      return {'error': '服务端返回空响应 (HTTP ${resp.statusCode})'};
+    }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(text);
+    } catch (_) {
+      if (resp.statusCode == 404) {
+        return {'error': '电脑端 Bridge 版本过旧或不支持此接口，请更新桌面端后再试 (HTTP 404)'};
+      }
+      if (resp.statusCode == 502) {
+        return {'error': '电脑端当前离线或正在重启重连 (HTTP 502)'};
+      }
+      return {'error': '服务端返回异常响应 (HTTP ${resp.statusCode})'};
+    }
+    if (decoded is! Map<String, dynamic>) {
+      return {'error': '服务端响应格式异常 (HTTP ${resp.statusCode})'};
+    }
+    if (decoded.containsKey('v') &&
+        decoded.containsKey('n') &&
+        decoded.containsKey('c')) {
       return E2eeService.decryptJson(
         sharedKeyB64: sharedKey,
-        envelope: raw,
+        envelope: decoded,
         aad: aad,
       );
     }
-    return raw;
+    return decoded;
   }
 }

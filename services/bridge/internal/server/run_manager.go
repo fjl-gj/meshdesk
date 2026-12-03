@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
@@ -141,4 +143,103 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 		}
 	}
 	return nil
+}
+
+// tryRegisterRunOrEnqueue atomically checks whether a session already has an
+// active run. If idle, it registers run and emits session_started. If busy and
+// qItem is non-nil, it appends qItem to the server queue under the same lock
+// and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
+func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (registered bool, queueSnap []QueuedTurn) {
+	s.mu.Lock()
+	busy := s.runs[run.id] != nil || (run.remoteID != "" && s.runs[run.remoteID] != nil)
+	if busy {
+		if qItem != nil {
+			item := *qItem
+			if item.ID == "" {
+				item.ID = fmt.Sprintf("sq_%d_%d", time.Now().UnixMilli(), queueSeq.Add(1))
+			}
+			if item.CreatedAt.IsZero() {
+				item.CreatedAt = time.Now()
+			}
+			if s.queues == nil {
+				s.queues = make(map[string][]QueuedTurn)
+			}
+			s.queues[run.id] = append(s.queues[run.id], item)
+			queueSnap = append([]QueuedTurn(nil), s.queues[run.id]...)
+			s.mu.Unlock()
+			s.emitHubEvent(HubEvent{
+				Type:       "queue_changed",
+				SessionID:  run.id,
+				QueueCount: len(queueSnap),
+				Source:     item.Source,
+			})
+			return false, queueSnap
+		}
+		s.mu.Unlock()
+		return false, nil
+	}
+	if s.runs == nil {
+		s.runs = make(map[string]*detachedRun)
+	}
+	if run.id != "" {
+		s.runs[run.id] = run
+	}
+	if run.remoteID != "" {
+		s.runs[run.remoteID] = run
+	}
+	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:      "session_started",
+		SessionID: run.id,
+		Running:   true,
+	})
+	return true, nil
+}
+
+// tryPopQueueAndRegisterRun atomically verifies the session is idle, pops the
+// next queued turn, and registers its detachedRun in one critical section.
+func (s *Server) tryPopQueueAndRegisterRun(
+	id, remoteID string,
+	makeRun func(QueuedTurn) *detachedRun,
+) (*detachedRun, QueuedTurn, bool) {
+	s.mu.Lock()
+	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) {
+		s.mu.Unlock()
+		return nil, QueuedTurn{}, false
+	}
+	q := s.queues[id]
+	if len(q) == 0 {
+		s.mu.Unlock()
+		return nil, QueuedTurn{}, false
+	}
+	head := q[0]
+	remCount := len(q) - 1
+	if len(q) == 1 {
+		delete(s.queues, id)
+	} else {
+		s.queues[id] = append([]QueuedTurn(nil), q[1:]...)
+	}
+	run := makeRun(head)
+	if s.runs == nil {
+		s.runs = make(map[string]*detachedRun)
+	}
+	if run.id != "" {
+		s.runs[run.id] = run
+	}
+	if run.remoteID != "" {
+		s.runs[run.remoteID] = run
+	}
+	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:       "queue_changed",
+		SessionID:  id,
+		QueueCount: remCount,
+		Source:     head.Source,
+	})
+	s.emitHubEvent(HubEvent{
+		Type:      "session_started",
+		SessionID: run.id,
+		Running:   true,
+	})
+	return run, head, true
 }

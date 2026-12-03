@@ -121,17 +121,11 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 	if model == "" {
 		model = sess.Model
 	}
-	if s.getRun(id, sess.RemoteSessionID) != nil {
-		q := s.enqueueTurn(id, QueuedTurn{
-			Prompt:          prompt,
-			Model:           model,
-			ReasoningEffort: strings.TrimSpace(body.ReasoningEffort),
-			Source:          "desktop",
-		})
+	run, queued, q := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
+	if queued {
 		writePlainJSON(w, http.StatusAccepted, map[string]any{"queued": true, "queue": q})
 		return
 	}
-	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort))
 	s.pipeRunToPlainSSE(w, r, run)
 }
 

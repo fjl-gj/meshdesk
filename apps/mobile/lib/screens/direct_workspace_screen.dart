@@ -401,13 +401,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   icon: Icon(LucideIcons.activity, size: 19, color: p.textSecondary),
                 ),
                 IconButton(
-                  tooltip: '新建会话',
+                  tooltip: S.t('新建会话', 'New Session'),
                   onPressed: () => _createSession(),
                   icon: Icon(Icons.edit_square, size: 20, color: p.textPrimary),
                 ),
               ],
               IconButton(
-                tooltip: '刷新',
+                tooltip: S.t('刷新', 'Refresh'),
                 onPressed: _loading ? null : _refresh,
                 icon: Icon(Icons.refresh_rounded, size: 21, color: p.textSecondary),
               ),
@@ -425,14 +425,16 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     padding: const EdgeInsets.only(top: 64),
                     child: Center(
                       child: Text(
-                        _loading ? '正在加载会话...' : '暂无匹配的会话',
+                        _loading
+                            ? S.t('正在加载会话...', 'Loading sessions...')
+                            : S.t('暂无匹配的会话', 'No matching sessions'),
                         style: TextStyle(color: p.textSecondary, fontSize: 13.5),
                       ),
                     ),
                   )
                 else if (_view == _WorkspaceView.recent) ...[
                   if (runningList.isNotEmpty) ...[
-                    _sectionLabel(p, '进行中 (${runningList.length})'),
+                    _sectionLabel(p, S.t('进行中 (${runningList.length})', 'Running (${runningList.length})')),
                     for (final s in runningList)
                       SessionRowTile(
                         session: s,

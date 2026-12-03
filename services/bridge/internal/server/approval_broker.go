@@ -68,9 +68,15 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 	if title == "" {
 		title = "高风险操作审批"
 	}
+	sessID := strings.TrimSpace(req.SessionID)
+	if sessID != "" {
+		if active := s.getRun(sessID, sessID); active != nil && active.id != "" {
+			sessID = active.id
+		}
+	}
 	item := PendingApproval{
 		ID:         id,
-		SessionID:  req.SessionID,
+		SessionID:  sessID,
 		ProviderID: req.ProviderID,
 		Title:      title,
 		Reason:     req.Reason,

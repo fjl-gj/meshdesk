@@ -413,8 +413,9 @@ class SessionStreamManager extends ChangeNotifier {
     st.statusHint = image != null
         ? '正在 E2EE 加密上传图片...'
         : '正在连接 ${session.providerId}...';
+    final userId = 'opt_u_${now.microsecondsSinceEpoch}';
     st.messages.add(ChatMessage(
-      id: 'opt_u_${now.microsecondsSinceEpoch}',
+      id: userId,
       role: 'user',
       content: userDisplay,
       createdAt: now,
@@ -454,6 +455,7 @@ class SessionStreamManager extends ChangeNotifier {
     final startedAt = DateTime.now();
     final buf = StringBuffer();
     var hadError = false;
+    var wasQueued = false;
     st._sub = client
         .streamPrompt(
           session.id,
@@ -465,6 +467,10 @@ class SessionStreamManager extends ChangeNotifier {
       (evt) {
         var immediate = true;
         switch (evt.type) {
+          case 'queued':
+            wasQueued = true;
+            st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
+            st.statusHint = evt.text ?? '已加入电脑端发送队列';
           case 'status':
             st.statusHint = evt.text;
           case 'tool':
@@ -495,6 +501,18 @@ class SessionStreamManager extends ChangeNotifier {
         st._sub = null;
         st.streaming = false;
         st.statusHint = null;
+        if (wasQueued) {
+          _syncStreamingIds();
+          _emitSession(session.id, immediate: true);
+          unawaited(() async {
+            try {
+              final full = await client.getSession(session.id, limit: 1);
+              syncServerQueue(session.id, full.serverQueue);
+            } catch (_) {}
+            attachLiveStream(client: client, session: session);
+          }());
+          return;
+        }
         final elapsed = DateTime.now().difference(startedAt).inSeconds;
         final shouldNotify = appInBackground ||
             activeVisibleSessionId != session.id ||
@@ -618,9 +636,23 @@ class SessionStreamManager extends ChangeNotifier {
         if (attachedLive) {
           st.streaming = false;
           st.statusHint = null;
+          unawaited(
+            VoiceService.instance.speakReplyIfEligible(
+              buf.toString(),
+              hadError: hadError,
+            ),
+          );
           _syncStreamingIds();
           _emitSession(session.id, immediate: true);
-          if (!hadError && st.queue.isNotEmpty) {
+          if (!hadError && st.serverQueue.isNotEmpty) {
+            Future.delayed(const Duration(milliseconds: 350), () {
+              attachLiveStream(
+                client: client,
+                session: session,
+                onSettled: onSettled,
+              );
+            });
+          } else if (!hadError && st.queue.isNotEmpty) {
             Future.delayed(const Duration(milliseconds: 180), () {
               unawaited(flushNextQueued(session.id));
             });

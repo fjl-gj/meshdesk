@@ -92,18 +92,40 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-func (s *Server) startDetachedTurn(
+func (s *Server) dispatchOrEnqueueTurn(
+	id string,
+	sess *discovery.SessionDetail,
+	prov provider.AgentProvider,
+	workdir, prompt, model, effort, source string,
+) (*detachedRun, bool, []QueuedTurn) {
+	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	run := newDetachedRun(id, sess.RemoteSessionID, prompt, cancel)
+	registered, qSnap := s.tryRegisterRunOrEnqueue(run, &QueuedTurn{
+		Prompt:          prompt,
+		Model:           model,
+		ReasoningEffort: effort,
+		Source:          source,
+	})
+	if !registered {
+		cancel()
+		return nil, true, qSnap
+	}
+	s.launchDetachedTurn(runCtx, cancel, run, id, sess, prov, workdir, prompt, model, effort)
+	return run, false, nil
+}
+
+func (s *Server) launchDetachedTurn(
+	runCtx context.Context,
+	cancel context.CancelFunc,
+	run *detachedRun,
 	id string,
 	sess *discovery.SessionDetail,
 	prov provider.AgentProvider,
 	workdir, prompt, model, effort string,
-) *detachedRun {
+) {
 	if sess.Source == "bridge" {
 		_ = s.store.AppendMessage(id, "user", prompt, "")
 	}
-	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	run := newDetachedRun(id, sess.RemoteSessionID, prompt, cancel)
-	s.registerRun(run)
 	s.markRunStart(id, sess.RemoteSessionID)
 	s.invalidateSessionsCache()
 
@@ -176,19 +198,11 @@ func (s *Server) startDetachedTurn(
 		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
 		go s.tryAdvanceQueue(id)
 	}()
-	return run
 }
 
 func (s *Server) tryAdvanceQueue(id string) {
 	time.Sleep(180 * time.Millisecond)
 	sess, ok := s.loadAnySession(id)
-	if !ok {
-		return
-	}
-	if s.getRun(id, sess.RemoteSessionID) != nil {
-		return
-	}
-	next, ok := s.popQueue(id)
 	if !ok {
 		return
 	}
@@ -204,11 +218,20 @@ func (s *Server) tryAdvanceQueue(id string) {
 		}
 		workdir = safeDir
 	}
+	var runCtx context.Context
+	var cancel context.CancelFunc
+	run, next, acquired := s.tryPopQueueAndRegisterRun(id, sess.RemoteSessionID, func(q QueuedTurn) *detachedRun {
+		runCtx, cancel = context.WithTimeout(context.Background(), 30*time.Minute)
+		return newDetachedRun(id, sess.RemoteSessionID, q.Prompt, cancel)
+	})
+	if !acquired {
+		return
+	}
 	model := next.Model
 	if model == "" {
 		model = sess.Model
 	}
-	s.startDetachedTurn(id, sess, prov, workdir, next.Prompt, model, next.ReasoningEffort)
+	s.launchDetachedTurn(runCtx, cancel, run, id, sess, prov, workdir, next.Prompt, model, next.ReasoningEffort)
 }
 
 func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
@@ -312,17 +335,11 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = sess.Model
 	}
-	if s.getRun(id, sess.RemoteSessionID) != nil {
-		s.enqueueTurn(id, QueuedTurn{
-			Prompt:          prompt,
-			Model:           model,
-			ReasoningEffort: effort,
-			Source:          "mobile",
-		})
+	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, effort, "mobile")
+	if queued {
 		s.writeSingleEncryptedSSE(w, r, provider.StreamEvent{Type: "queued", Text: "已加入电脑端发送队列"})
 		return
 	}
-	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, effort)
 	s.pipeRunToEncryptedSSE(w, r, run)
 }
 

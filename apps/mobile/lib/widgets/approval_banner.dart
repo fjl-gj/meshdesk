@@ -7,10 +7,15 @@ import '../services/app_preferences.dart';
 import '../services/approval_center.dart';
 
 class ApprovalBanner extends StatelessWidget {
-  const ApprovalBanner({super.key, this.sessionId});
+  const ApprovalBanner({
+    super.key,
+    this.sessionId,
+    this.remoteSessionId,
+  });
 
-  /// Optional session ID to prioritize/filter; when null shows all pending items.
+  /// Optional session ID (and remoteSessionId) to filter; when null shows all pending items.
   final String? sessionId;
+  final String? remoteSessionId;
 
   @override
   Widget build(BuildContext context) {
@@ -19,9 +24,15 @@ class ApprovalBanner extends StatelessWidget {
       listenable: ApprovalCenter.instance,
       builder: (context, _) {
         final all = ApprovalCenter.instance.items;
+        final rid = remoteSessionId ?? '';
         final visible = sessionId == null
             ? all
-            : all.where((e) => e.sessionId == sessionId || e.sessionId.isEmpty).toList();
+            : all
+                .where((e) =>
+                    e.sessionId == sessionId ||
+                    (rid.isNotEmpty && e.sessionId == rid) ||
+                    e.sessionId.isEmpty)
+                .toList();
         if (visible.isEmpty) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),

@@ -567,7 +567,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final artifacts = _st.artifacts;
     final streaming = _st.streaming;
     final statusHint = _st.statusHint ??
-        (_remoteRunning && !streaming ? '电脑端运行中 · 正在实时同步输出' : null);
+        (_remoteRunning && !streaming
+            ? S.t('电脑端运行中 · 正在实时同步输出', 'Running on desktop · syncing live')
+            : null);
     final otherRunning = _mgr.streamingSessionIds.where((id) => id != _session.id).length;
 
     return Scaffold(
@@ -580,7 +582,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
       appBar: AppBar(
         leading: IconButton(
-          tooltip: '返回',
+          tooltip: S.t('返回', 'Back'),
           icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -636,7 +638,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             icon: Icon(LucideIcons.gitBranch, size: 19, color: p.textPrimary),
           ),
           IconButton(
-            tooltip: '切换会话',
+            tooltip: S.t('切换会话', 'Switch Session'),
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             icon: Stack(
               clipBehavior: Clip.none,
@@ -661,7 +663,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ? _buildArtifactList(p, artifacts)
           : Column(
               children: [
-                ApprovalBanner(sessionId: _session.id),
+                ApprovalBanner(
+                  sessionId: _session.id,
+                  remoteSessionId: _session.remoteSessionId,
+                ),
                 if (statusHint != null)
                   Container(
                     width: double.infinity,
