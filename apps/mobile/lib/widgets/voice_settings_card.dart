@@ -19,6 +19,9 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
   bool _obscureKey = true;
   bool _showAdvanced = false;
   bool _savedHint = false;
+  bool _testingTts = false;
+  String? _ttsFeedback;
+  bool _ttsIsError = false;
 
   VoiceService get _svc => VoiceService.instance;
 
@@ -58,11 +61,36 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
   }
 
   Future<void> _testTts() async {
+    if (_testingTts) return;
+    setState(() {
+      _testingTts = true;
+      _ttsFeedback = null;
+      _ttsIsError = false;
+    });
     final sample = S.t(
       '语音播报已就绪，AI 完成任务后会自动为你播报摘要。',
       'Voice playback is ready. Completed replies will be read aloud.',
     );
-    await NativeBridge.speakText(sample, lang: S.isEn ? 'en' : 'zh');
+    final res = await NativeBridge.speakText(sample, lang: S.isEn ? 'en' : 'zh');
+    if (!mounted) return;
+    setState(() {
+      _testingTts = false;
+      if (res.ok) {
+        _ttsIsError = res.muted;
+        if (res.warning.isNotEmpty) {
+          _ttsFeedback = res.warning;
+        } else {
+          final eng = res.engine.isNotEmpty ? ' (${res.engine})' : '';
+          _ttsFeedback = S.t('已开始试听播报$eng', 'Playing sample audio$eng');
+        }
+      } else {
+        _ttsIsError = true;
+        _ttsFeedback = res.error.isNotEmpty
+            ? res.error
+            : S.t('系统语音引擎不可用，请检查手机「文字转语音」设置',
+                'System TTS engine unavailable. Check Android Text-to-Speech settings.');
+      }
+    });
   }
 
   @override
@@ -149,9 +177,11 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
                 const SizedBox(width: 8),
                 ShadButton.outline(
                   size: ShadButtonSize.sm,
-                  onPressed: _testTts,
+                  onPressed: _testingTts ? null : _testTts,
                   child: Text(
-                    S.t('试听播报', 'Test TTS'),
+                    _testingTts
+                        ? S.t('试听中...', 'Testing...')
+                        : S.t('试听播报', 'Test TTS'),
                     style: const TextStyle(fontSize: 12.5),
                   ),
                 ),
@@ -165,6 +195,52 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
                 ),
               ],
             ),
+            if (_ttsFeedback != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: (_ttsIsError ? p.danger : p.onlineGreen).withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: (_ttsIsError ? p.danger : p.onlineGreen).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _ttsIsError ? LucideIcons.circleAlert : LucideIcons.volume2,
+                      size: 15,
+                      color: _ttsIsError ? p.danger : p.onlineGreen,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _ttsFeedback!,
+                        style: TextStyle(
+                          color: _ttsIsError ? p.danger : p.onlineGreen,
+                          fontSize: 11.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    if (_ttsIsError)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => NativeBridge.openTtsSettings(),
+                        child: Text(
+                          S.t('系统语音设置', 'TTS Settings'),
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             if (_showAdvanced) ...[
               const SizedBox(height: 8),
               TextField(

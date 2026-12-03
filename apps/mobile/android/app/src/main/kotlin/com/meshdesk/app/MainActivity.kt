@@ -81,8 +81,20 @@ class MainActivity : FlutterActivity() {
                     "speakText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val lang = call.argument<String>("lang") ?: "zh"
-                        voice.speakText(text, lang)
-                        result.success(true)
+                        voice.speakText(text, lang) { res ->
+                            result.success(res)
+                        }
+                    }
+                    "openTtsSettings" -> {
+                        try {
+                            val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
                     "stopSpeaking" -> {
                         voice.stopSpeaking()

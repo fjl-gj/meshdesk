@@ -18,6 +18,22 @@ class RecordedAudio {
   final int size;
 }
 
+class TtsSpeakResult {
+  const TtsSpeakResult({
+    required this.ok,
+    this.muted = false,
+    this.engine = '',
+    this.warning = '',
+    this.error = '',
+  });
+
+  final bool ok;
+  final bool muted;
+  final String engine;
+  final String warning;
+  final String error;
+}
+
 class NativeBridge {
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
 
@@ -68,10 +84,33 @@ class NativeBridge {
     } catch (_) {}
   }
 
-  static Future<void> speakText(String text, {String lang = 'zh'}) async {
+  static Future<TtsSpeakResult> speakText(String text, {String lang = 'zh'}) async {
     try {
-      await _ch.invokeMethod('speakText', {'text': text, 'lang': lang});
-    } catch (_) {}
+      final raw = await _ch.invokeMethod<dynamic>(
+        'speakText',
+        {'text': text, 'lang': lang},
+      );
+      if (raw is Map) {
+        return TtsSpeakResult(
+          ok: raw['ok'] == true,
+          muted: raw['muted'] == true,
+          engine: (raw['engine'] as String?) ?? '',
+          warning: (raw['warning'] as String?) ?? '',
+          error: (raw['error'] as String?) ?? '',
+        );
+      }
+      return TtsSpeakResult(ok: raw == true);
+    } catch (e) {
+      return TtsSpeakResult(ok: false, error: '语音通道调用失败：$e');
+    }
+  }
+
+  static Future<bool> openTtsSettings() async {
+    try {
+      return (await _ch.invokeMethod<bool>('openTtsSettings')) == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> stopSpeaking() async {

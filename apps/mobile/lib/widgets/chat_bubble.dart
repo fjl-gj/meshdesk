@@ -120,7 +120,7 @@ class ChatBubble extends StatelessWidget {
                             icon: LucideIcons.volume2,
                             label: S.t('朗读', 'Speak'),
                             color: p.textSecondary,
-                            onTap: _speakMessage,
+                            onTap: () => _speakMessage(context),
                           ),
                           if (onQuote != null) ...[
                             const SizedBox(width: 10),
@@ -141,11 +141,32 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  void _speakMessage() {
+  Future<void> _speakMessage(BuildContext context) async {
     AppPreferences.instance.hapticSelection();
     final summary = VoiceService.extractSpokenSummary(message.content, maxChars: 240);
     if (summary.isEmpty) return;
-    NativeBridge.speakText(summary, lang: VoiceService.detectSpeechLang(summary));
+    final res = await NativeBridge.speakText(
+      summary,
+      lang: VoiceService.detectSpeechLang(summary),
+    );
+    if (!context.mounted) return;
+    if (!res.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.error.isNotEmpty
+              ? res.error
+              : S.t('语音播报失败，请检查系统文字转语音设置', 'TTS playback failed')),
+          action: SnackBarAction(
+            label: S.t('去设置', 'Settings'),
+            onPressed: () => NativeBridge.openTtsSettings(),
+          ),
+        ),
+      );
+    } else if (res.muted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.t('当前手机媒体音量为 0，请调大音量', 'Media volume is 0'))),
+      );
+    }
   }
 
   Future<void> _copyAll(BuildContext context) async {
