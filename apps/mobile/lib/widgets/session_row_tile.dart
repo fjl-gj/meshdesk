@@ -19,7 +19,7 @@ String providerShortLabel(String id) {
     case 'antigravity':
       return 'Antigravity';
     case 'codex':
-      return 'ChatGPT · Codex';
+      return 'Codex';
     case 'gemini':
       return 'Gemini';
     case 'claude':
@@ -36,7 +36,7 @@ String providerCompactTag(String id) {
     case 'antigravity':
       return 'AGY';
     case 'codex':
-      return 'ChatGPT';
+      return 'Codex';
     case 'gemini':
       return 'Gemini';
     case 'claude':
@@ -96,9 +96,9 @@ class SessionRowTile extends StatelessWidget {
     final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id);
     final subtitleParts = <String>[
       if (showProject && session.projectName.isNotEmpty) session.projectName,
-      if (showProvider) providerShortLabel(session.providerId),
       if (!showProject && session.model.isNotEmpty) session.model,
     ];
+    final provColor = providerAccentColor(session.providerId, p);
 
     return Material(
       color: selected ? p.brandStart.withValues(alpha: 0.11) : Colors.transparent,
@@ -210,6 +210,35 @@ class SessionRowTile extends StatelessWidget {
               const SizedBox(height: 3),
               Row(
                 children: [
+                  if (showProvider) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(right: 5),
+                      decoration: BoxDecoration(
+                        color: provColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    Text(
+                      providerShortLabel(session.providerId),
+                      style: TextStyle(
+                        color: provColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (subtitleParts.isNotEmpty)
+                      Text(
+                        ' · ',
+                        style: TextStyle(
+                          color: p.textSecondary.withValues(alpha: 0.7),
+                          fontSize: 11.5,
+                          height: 1.25,
+                        ),
+                      ),
+                  ],
                   Expanded(
                     child: Text(
                       subtitleParts.join(' · '),

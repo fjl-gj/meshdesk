@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/session_stream_manager.dart';
 import '../services/workspace_prefs.dart';
@@ -25,8 +27,8 @@ class SessionSwitcherDrawer extends StatefulWidget {
 
 class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
   bool _onlyCurrentProject = true;
+  String? _providerFilter;
   String _query = '';
-  late final Set<String> _expandedProviders = {widget.currentSession.providerId};
 
   @override
   Widget build(BuildContext context) {
@@ -42,12 +44,18 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
             final streamingIds = SessionStreamManager.instance.streamingSessionIds;
             final prefs = WorkspacePrefs.instance;
             final q = _query.trim().toLowerCase();
-            final list = widget.allSessions.where((s) {
+            final scoped = widget.allSessions.where((s) {
               if (prefs.isSessionHidden(s.id) && s.id != widget.currentSession.id) {
                 return false;
               }
               if (_onlyCurrentProject &&
                   s.projectName != widget.currentSession.projectName) {
+                return false;
+              }
+              return true;
+            }).toList();
+            final list = scoped.where((s) {
+              if (_providerFilter != null && s.providerId != _providerFilter) {
                 return false;
               }
               if (q.isEmpty) return true;
@@ -137,34 +145,41 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                     ),
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                  child: SizedBox(
+                    height: 30,
+                    child: _buildProviderChips(p, scoped),
+                  ),
+                ),
                 Divider(height: 1, color: p.border.withValues(alpha: 0.6)),
                 Expanded(
                   child: list.isEmpty
                       ? Center(
                           child: Text(
-                            '无匹配会话',
+                            S.t('无匹配会话', 'No matching sessions'),
                             style: TextStyle(color: p.textSecondary, fontSize: 13),
                           ),
                         )
-                      : _onlyCurrentProject && q.isEmpty
-                          ? _buildGroupedDrawerList(p, list, streamingIds)
-                          : ListView.builder(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                              itemCount: list.length,
-                              itemBuilder: (_, i) {
-                                final s = list[i];
-                                return SessionRowTile(
-                                  session: s,
-                                  selected: s.id == widget.currentSession.id,
-                                  showProject: !_onlyCurrentProject,
-                                  isStreaming: streamingIds.contains(s.id),
-                                  onTap: () {
-                                    Navigator.of(context).pop();
-                                    widget.onSelect(s);
-                                  },
-                                );
+                      : ListView.builder(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                          itemCount: list.length,
+                          itemBuilder: (_, i) {
+                            final s = list[i];
+                            return SessionRowTile(
+                              session: s,
+                              selected: s.id == widget.currentSession.id,
+                              showProject: !_onlyCurrentProject,
+                              showProvider: _providerFilter == null,
+                              compact: true,
+                              isStreaming: streamingIds.contains(s.id),
+                              onTap: () {
+                                Navigator.of(context).pop();
+                                widget.onSelect(s);
                               },
-                            ),
+                            );
+                          },
+                        ),
                 ),
               ],
             );
@@ -174,114 +189,45 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
     );
   }
 
-  Widget _buildGroupedDrawerList(
-    AppPalette p,
-    List<AgentSession> list,
-    Set<String> streamingIds,
-  ) {
-    final byProv = <String, List<AgentSession>>{};
-    for (final s in list) {
-      byProv.putIfAbsent(s.providerId, () => []).add(s);
+  Widget _buildProviderChips(AppPalette p, List<AgentSession> scoped) {
+    final counts = <String, int>{};
+    for (final s in scoped) {
+      counts[s.providerId] = (counts[s.providerId] ?? 0) + 1;
     }
-    final groups = byProv.entries.toList()
-      ..sort((a, b) => b.value.first.updatedAt.compareTo(a.value.first.updatedAt));
-    return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      children: [
-        for (final g in groups) ...[
-          _drawerProviderHeader(p, g.key, g.value),
-          if (_expandedProviders.contains(g.key))
-            Padding(
-              padding: const EdgeInsets.only(left: 8, bottom: 6),
-              child: Column(
-                children: [
-                  for (final s in g.value)
-                    SessionRowTile(
-                      session: s,
-                      selected: s.id == widget.currentSession.id,
-                      showProject: false,
-                      showProvider: false,
-                      compact: true,
-                      isStreaming: streamingIds.contains(s.id),
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        widget.onSelect(s);
-                      },
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-
-  Widget _drawerProviderHeader(
-    AppPalette p,
-    String providerId,
-    List<AgentSession> items,
-  ) {
-    final open = _expandedProviders.contains(providerId);
-    final accent = providerAccentColor(providerId, p);
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() {
-        if (open) {
-          _expandedProviders.remove(providerId);
-        } else {
-          _expandedProviders.add(providerId);
-        }
-      }),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 7, 6, 4),
-        child: Row(
-          children: [
-            Icon(
-              open
-                  ? Icons.keyboard_arrow_down_rounded
-                  : Icons.keyboard_arrow_right_rounded,
-              size: 16,
-              color: p.textSecondary,
-            ),
-            const SizedBox(width: 3),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    providerShortLabel(providerId),
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${items.length}',
-              style: TextStyle(
-                color: p.textSecondary,
-                fontSize: 11,
-                fontFamily: AppTheme.monoFamily,
-              ),
-            ),
-          ],
-        ),
-      ),
+    final agents = <(String?, String)>[
+      (null, S.t('全部', 'All')),
+      ('antigravity', 'Antigravity'),
+      ('codex', 'Codex'),
+      ('gemini', 'Gemini'),
+      ('dsh', 'DeepSeek'),
+      ('claude', 'Claude'),
+    ];
+    return ListView.separated(
+      scrollDirection: Axis.horizontal,
+      itemCount: agents.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 6),
+      itemBuilder: (_, i) {
+        final (id, label) = agents[i];
+        final active = _providerFilter == id;
+        final cnt = id == null ? scoped.length : (counts[id] ?? 0);
+        final text = Text(
+          cnt > 0 ? '$label $cnt' : label,
+          style: const TextStyle(fontSize: 11.5),
+        );
+        return active
+            ? ShadButton(
+                size: ShadButtonSize.sm,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                onPressed: () => setState(() => _providerFilter = id),
+                child: text,
+              )
+            : ShadButton.outline(
+                size: ShadButtonSize.sm,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                onPressed: () => setState(() => _providerFilter = id),
+                child: text,
+              );
+      },
     );
   }
 

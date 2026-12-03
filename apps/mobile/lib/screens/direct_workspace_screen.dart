@@ -42,6 +42,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   late _WorkspaceView _view = AppPreferences.instance.defaultProjectsView
       ? _WorkspaceView.projects
       : _WorkspaceView.recent;
+  String? _providerFilter;
   String _query = '';
   bool _loading = true;
 
@@ -333,8 +334,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                       ))
                 : (_health?.message ?? S.t('离线', 'Offline')));
         final q = _query.trim().toLowerCase();
-        final filtered = _sessions.where((s) {
-          if (prefs.isSessionHidden(s.id)) return false;
+        final visibleSessions = _sessions
+            .where((s) => !prefs.isSessionHidden(s.id))
+            .toList();
+        final providerCounts = <String, int>{};
+        for (final s in visibleSessions) {
+          providerCounts[s.providerId] = (providerCounts[s.providerId] ?? 0) + 1;
+        }
+        final filtered = visibleSessions.where((s) {
+          if (_providerFilter != null && s.providerId != _providerFilter) return false;
           if (q.isEmpty) return true;
           return s.title.toLowerCase().contains(q) ||
               s.projectName.toLowerCase().contains(q) ||
@@ -419,7 +427,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               padding: EdgeInsets.fromLTRB(6, 4, 6, widget.embedded ? 108 : 28),
               children: [
                 const ApprovalBanner(),
-                _buildToolbar(p, filtered.length, projects.length),
+                _buildToolbar(
+                  p,
+                  filtered.length,
+                  projects.length,
+                  visibleSessions.length,
+                  providerCounts,
+                ),
                 if (filtered.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 64),
@@ -438,6 +452,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     for (final s in runningList)
                       SessionRowTile(
                         session: s,
+                        showProvider: _providerFilter == null,
                         isStreaming: streamingIds.contains(s.id),
                         isPinned: prefs.isSessionPinned(s.id),
                         onTap: () => _openChat(s),
@@ -448,6 +463,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   for (var i = 0; i < normalList.length; i++) ...[
                     SessionRowTile(
                       session: normalList[i],
+                      showProvider: _providerFilter == null,
                       isPinned: prefs.isSessionPinned(normalList[i].id),
                       onTap: () => _openChat(normalList[i]),
                       onLongPress: () => _showSessionActions(normalList[i]),
@@ -457,14 +473,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   ],
                 ] else
                   for (var i = 0; i < projects.length; i++)
-                    ProjectSessionGroup(
-                      key: ValueKey('proj_${projects[i].key}'),
-                      projectName: projects[i].key,
-                      sessions: projects[i].value,
-                      isPinned: prefs.isProjectPinned(projects[i].key),
-                      pinnedSessionIds: prefs.pinnedSessions,
-                      streamingIds: streamingIds,
-                      initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
+                      ProjectSessionGroup(
+                        key: ValueKey('proj_${_providerFilter ?? 'all'}_${projects[i].key}'),
+                        projectName: projects[i].key,
+                        sessions: projects[i].value,
+                        isPinned: prefs.isProjectPinned(projects[i].key),
+                        pinnedSessionIds: prefs.pinnedSessions,
+                        streamingIds: streamingIds,
+                        showProviderBadge: _providerFilter == null,
+                        initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
                       onOpenSession: _openChat,
                       onLongPressProject: () => _showProjectActions(projects[i].key),
                       onLongPressSession: _showSessionActions,
@@ -482,8 +499,26 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       },
     );
   }
-  Widget _buildToolbar(AppPalette p, int sessionCount, int projectCount) {
+  Widget _buildToolbar(
+    AppPalette p,
+    int sessionCount,
+    int projectCount,
+    int totalCount,
+    Map<String, int> providerCounts,
+  ) {
     final hiddenCnt = WorkspacePrefs.instance.hiddenSessions.length;
+    final availIds = (_health?.providers ?? const <AgentProviderInfo>[])
+        .where((pr) => pr.available)
+        .map((pr) => pr.id)
+        .toSet();
+    final agents = <(String?, String)>[
+      (null, S.t('全部', 'All')),
+      ('antigravity', 'Antigravity'),
+      ('codex', 'Codex'),
+      ('gemini', 'Gemini'),
+      ('dsh', 'DeepSeek'),
+      ('claude', 'Claude'),
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Column(
@@ -520,6 +555,54 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 ),
               ],
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: agents.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final (id, label) = agents[i];
+                final active = _providerFilter == id;
+                final online = id != null && availIds.contains(id);
+                final count = id == null ? totalCount : (providerCounts[id] ?? 0);
+                final child = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (online) ...[
+                      Container(
+                        width: 5.5,
+                        height: 5.5,
+                        margin: const EdgeInsets.only(right: 5),
+                        decoration: BoxDecoration(
+                          color: p.onlineGreen,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                    Text(
+                      count > 0 ? '$label $count' : label,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                );
+                return active
+                    ? ShadButton(
+                        size: ShadButtonSize.sm,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        onPressed: () => setState(() => _providerFilter = id),
+                        child: child,
+                      )
+                    : ShadButton.outline(
+                        size: ShadButtonSize.sm,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        onPressed: () => setState(() => _providerFilter = id),
+                        child: child,
+                      );
+              },
+            ),
           ),
           const SizedBox(height: 8),
           Container(

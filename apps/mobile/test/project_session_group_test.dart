@@ -16,7 +16,7 @@ AgentSession _mkSession(String id, String provider, String title) => AgentSessio
     );
 
 void main() {
-  testWidgets('ProjectSessionGroup always shows provider sub-header even for 1 provider',
+  testWidgets('ProjectSessionGroup shows flat two-level list with provider badges in All view',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -25,25 +25,7 @@ void main() {
           body: ProjectSessionGroup(
             projectName: 'DemoProj',
             initiallyExpanded: true,
-            sessions: [_mkSession('s1', 'codex', '修复登录')],
-            onOpenSession: (_) {},
-          ),
-        ),
-      ),
-    );
-    expect(find.text('ChatGPT · Codex'), findsOneWidget);
-    expect(find.text('修复登录'), findsOneWidget);
-  });
-
-  testWidgets('ProjectSessionGroup shows all providers collapsed cleanly when >=2 providers',
-      (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
-        home: Scaffold(
-          body: ProjectSessionGroup(
-            projectName: 'DemoProj',
-            initiallyExpanded: true,
+            showProviderBadge: true,
             sessions: [
               _mkSession('s1', 'codex', 'Codex 任务'),
               _mkSession('s2', 'antigravity', 'AGY 任务'),
@@ -53,13 +35,29 @@ void main() {
         ),
       ),
     );
-    expect(find.text('ChatGPT · Codex'), findsOneWidget);
-    expect(find.text('Antigravity'), findsOneWidget);
-    expect(find.text('Codex 任务'), findsNothing);
-
-    await tester.tap(find.text('ChatGPT · Codex'));
-    await tester.pump();
     expect(find.text('Codex 任务'), findsOneWidget);
-    expect(find.text('AGY 任务'), findsNothing);
+    expect(find.text('AGY 任务'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('Antigravity'), findsOneWidget);
+  });
+
+  testWidgets('ProjectSessionGroup hides redundant provider badge when single provider filtered',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
+        home: Scaffold(
+          body: ProjectSessionGroup(
+            projectName: 'DemoProj',
+            initiallyExpanded: true,
+            showProviderBadge: false,
+            sessions: [_mkSession('s1', 'codex', '修复登录')],
+            onOpenSession: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('修复登录'), findsOneWidget);
+    expect(find.text('Codex'), findsNothing);
   });
 }
