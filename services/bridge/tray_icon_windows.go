@@ -11,9 +11,19 @@ import (
 	"unsafe"
 )
 
-var procCreateIconFromResourceEx = user32.NewProc("CreateIconFromResourceEx")
+var (
+	procCreateIconFromResourceEx = user32.NewProc("CreateIconFromResourceEx")
+	procLoadImageW               = user32.NewProc("LoadImageW")
+)
 
 func createMeshDeskTrayIcon() syscall.Handle {
+	// Prefer the embedded brand icon resource (ID 1 from rsrc_windows_*.syso).
+	if hInst, _, _ := procGetModuleHandle.Call(0); hInst != 0 {
+		// IMAGE_ICON = 1, LR_DEFAULTCOLOR = 0
+		if h, _, _ := procLoadImageW.Call(hInst, 1, 1, 32, 32, 0); h != 0 {
+			return syscall.Handle(h)
+		}
+	}
 	const sz = 32
 	img := image.NewNRGBA(image.Rect(0, 0, sz, sz))
 	bg := color.NRGBA{R: 37, G: 99, B: 235, A: 255}

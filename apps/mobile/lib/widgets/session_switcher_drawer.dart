@@ -32,8 +32,9 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
     (null, '全部'),
     ('antigravity', 'AGY'),
     ('codex', 'Codex'),
-    ('claude', 'Claude'),
+    ('gemini', 'Gemini'),
     ('dsh', 'DSH'),
+    ('claude', 'Claude'),
   ];
 
   @override

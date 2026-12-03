@@ -19,6 +19,8 @@ String providerShortLabel(String id) {
       return 'Antigravity';
     case 'codex':
       return 'Codex';
+    case 'gemini':
+      return 'Gemini';
     case 'claude':
       return 'Claude';
     case 'dsh':

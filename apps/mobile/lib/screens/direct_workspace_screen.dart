@@ -471,8 +471,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       (null, S.t('全部', 'All')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
-      ('claude', 'Claude'),
+      ('gemini', 'Gemini'),
       ('dsh', 'DeepSeek'),
+      ('claude', 'Claude'),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
