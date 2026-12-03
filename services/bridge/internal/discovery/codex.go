@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -86,10 +87,10 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 		}
 		id, cwd, title, model := hc.id, hc.cwd, hc.title, hc.model
 		if idxName, ok := indexNames[id]; ok {
-			if isInternalCodexTitle(idxName) {
+			if strings.EqualFold(strings.TrimSpace(idxName), "guardian review") {
 				continue
 			}
-			if idxName != "" {
+			if idxName != "" && !isInternalCodexTitle(idxName) {
 				title = cleanText(idxName)
 			}
 		}
@@ -182,7 +183,7 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 		return nil, err
 	}
 	cwd, title, model, msgs := parseCodexSessionCached(path, info.ModTime(), info.Size())
-	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !strings.EqualFold(idxName, "Guardian review") {
+	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !isInternalCodexTitle(idxName) {
 		title = cleanText(idxName)
 	}
 	if title == "" {
@@ -276,15 +277,43 @@ func loadCodexIndexNames(codexHome string) map[string]string {
 	return out
 }
 
+var codexXMLTagStartRe = regexp.MustCompile(`^<([a-zA-Z][a-zA-Z0-9_:-]{1,64})(?:\s[^>]*)?>`)
+
+func isCodexSystemBlock(t string) bool {
+	s := strings.TrimSpace(t)
+	if s == "" {
+		return true
+	}
+	low := strings.ToLower(s)
+	for _, pfx := range []string{"# agents.md", "you are a ", "system:", "<turn_aborted"} {
+		if strings.HasPrefix(low, pfx) {
+			return true
+		}
+	}
+	if m := codexXMLTagStartRe.FindStringSubmatch(s); len(m) == 2 {
+		closeTag := "</" + m[1] + ">"
+		if strings.HasSuffix(s, closeTag) {
+			return true
+		}
+		// Even if truncated, known Codex wrapper tags start with <snake_case_tag> on line 1.
+		firstLine := s
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			firstLine = strings.TrimSpace(s[:nl])
+		}
+		if firstLine == m[0] && (strings.Contains(m[1], "_") || strings.EqualFold(m[1], "INSTRUCTIONS") || strings.EqualFold(m[1], "permissions") || strings.EqualFold(m[1], "skill")) {
+			return true
+		}
+	}
+	return false
+}
+
 func isInternalCodexTitle(t string) bool {
 	s := strings.ToLower(strings.TrimSpace(t))
 	if s == "" || s == "guardian review" {
 		return true
 	}
-	for _, pfx := range []string{"<environment_context", "<instructions", "# agents.md", "you are a ", "system:"} {
-		if strings.HasPrefix(s, pfx) {
-			return true
-		}
+	if isCodexSystemBlock(t) {
+		return true
 	}
 	return false
 }
@@ -297,7 +326,7 @@ func peekCodexHeader(path string) (id, cwd, title, model string, skip bool) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for i := 0; i < 60 && sc.Scan(); i++ {
+	for i := 0; i < 200 && sc.Scan(); i++ {
 		var row struct {
 			Type    string          `json:"type"`
 			Payload json.RawMessage `json:"payload"`
@@ -336,6 +365,18 @@ func peekCodexHeader(path string) (id, cwd, title, model string, skip bool) {
 				}
 				if cwd == "" && tc.CWD != "" {
 					cwd = tc.CWD
+				}
+			}
+		case "event_msg":
+			if title == "" {
+				var ev struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(row.Payload, &ev) == nil && ev.Type == "user_message" {
+					if txt := cleanText(ev.Message); txt != "" && !isInternalCodexTitle(txt) {
+						title = truncateTitle(txt, 36)
+					}
 				}
 			}
 		case "response_item":
@@ -445,7 +486,7 @@ func extractCodexMsg(raw json.RawMessage) (string, string) {
 	var sb strings.Builder
 	for _, c := range item.Content {
 		t := strings.TrimSpace(c.Text)
-		if t == "" || strings.HasPrefix(t, "# AGENTS.md") || strings.HasPrefix(t, "<environment_context>") || strings.HasPrefix(t, "<INSTRUCTIONS>") {
+		if isCodexSystemBlock(t) {
 			continue
 		}
 		if sb.Len() > 0 {
