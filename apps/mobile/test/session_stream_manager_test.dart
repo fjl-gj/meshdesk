@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 
 void main() {
@@ -77,6 +79,45 @@ void main() {
       expect(st.messages.map((m) => m.id).toList(), ['u_1', 'a_2', 'u_3', 'a_4']);
       expect(st.startIndex, 0);
       expect(st.hasMore, isFalse);
+    });
+
+    test('enqueueOrSend queues prompts while streaming and supports remove/clear', () async {
+      final mgr = SessionStreamManager.instance;
+      const sid = 'test_queue_fifo_1';
+      final st = mgr.stateOf(sid);
+      st.streaming = true;
+      st.queue.clear();
+
+      final client = DirectBridgeClient(RemoteDevice(
+        id: 'dev_test',
+        name: 'Test Host',
+        mode: ConnectionMode.directBridge,
+        endpoint: 'http://127.0.0.1:1',
+        createdAt: DateTime.now(),
+      ));
+      final session = AgentSession(
+        id: sid,
+        providerId: 'codex',
+        projectName: 'demo',
+        title: 'Queue Test',
+        workdir: '/tmp',
+        model: 'gpt-5',
+        running: true,
+        updatedAt: DateTime.now(),
+      );
+
+      final q1 = await mgr.enqueueOrSend(client: client, session: session, rawText: 'first queued');
+      final q2 = await mgr.enqueueOrSend(client: client, session: session, rawText: 'second queued');
+      expect(q1, isTrue);
+      expect(q2, isTrue);
+      expect(st.queue.map((e) => e.rawText).toList(), ['first queued', 'second queued']);
+
+      mgr.removeQueued(sid, st.queue.first.id);
+      expect(st.queue.map((e) => e.rawText).toList(), ['second queued']);
+
+      mgr.clearQueue(sid);
+      expect(st.queue, isEmpty);
+      st.streaming = false;
     });
   });
 }

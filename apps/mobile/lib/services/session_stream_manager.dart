@@ -18,12 +18,38 @@ class ToolTraceStep {
   final DateTime timestamp;
 }
 
+class QueuedPrompt {
+  const QueuedPrompt({
+    required this.id,
+    required this.rawText,
+    this.image,
+    this.model,
+    this.reasoningEffort,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String rawText;
+  final PickedImage? image;
+  final String? model;
+  final String? reasoningEffort;
+  final DateTime createdAt;
+
+  String get preview {
+    final t = rawText.trim().replaceAll('\n', ' ');
+    if (image != null && t.isEmpty) return '[图片: ${image!.name}]';
+    if (image != null) return '[图片] $t';
+    return t;
+  }
+}
+
 class ActiveSessionState {
   ActiveSessionState();
 
   final List<ChatMessage> messages = [];
   final List<ArtifactItem> artifacts = [];
   final Map<String, List<ToolTraceStep>> toolTraces = {};
+  final List<QueuedPrompt> queue = [];
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
   DateTime lastTouched = DateTime.now();
   bool loadedOnce = false;
@@ -32,6 +58,8 @@ class ActiveSessionState {
   int totalMessages = 0;
   bool hasMore = false;
   String? statusHint;
+  DirectBridgeClient? _lastClient;
+  AgentSession? _lastSession;
   StreamSubscription<BridgeStreamEvent>? _sub;
   Timer? _throttleTimer;
   bool _dirty = false;
@@ -98,7 +126,10 @@ class SessionStreamManager extends ChangeNotifier {
   void _evictIfNeeded() {
     if (_states.length <= _maxCachedSessions) return;
     final candidates = _states.entries
-        .where((e) => !e.value.streaming && e.key != activeVisibleSessionId)
+        .where((e) =>
+            !e.value.streaming &&
+            e.value.queue.isEmpty &&
+            e.key != activeVisibleSessionId)
         .toList()
       ..sort((a, b) => a.value.lastTouched.compareTo(b.value.lastTouched));
     for (final e in candidates) {
@@ -213,6 +244,75 @@ class SessionStreamManager extends ChangeNotifier {
     _syncStreamingIds();
     _emitSession(sessionId, immediate: true);
   }
+  void removeQueued(String sessionId, String queueId) {
+    final st = _states[sessionId];
+    if (st == null) return;
+    st.queue.removeWhere((q) => q.id == queueId);
+    _emitSession(sessionId, immediate: true);
+  }
+
+  void clearQueue(String sessionId) {
+    final st = _states[sessionId];
+    if (st == null || st.queue.isEmpty) return;
+    st.queue.clear();
+    _emitSession(sessionId, immediate: true);
+  }
+
+  Future<void> flushNextQueued(String sessionId) async {
+    final st = _states[sessionId];
+    if (st == null || st.streaming || st.queue.isEmpty) return;
+    final client = st._lastClient;
+    final session = st._lastSession;
+    if (client == null || session == null) return;
+    final next = st.queue.removeAt(0);
+    _emitSession(sessionId, immediate: true);
+    await sendPrompt(
+      client: client,
+      session: session,
+      rawText: next.rawText,
+      image: next.image,
+      model: next.model,
+      reasoningEffort: next.reasoningEffort,
+    );
+  }
+
+  /// Sends immediately when idle, or appends to the per-session FIFO send queue when streaming.
+  /// Returns true if queued instead of sent immediately.
+  Future<bool> enqueueOrSend({
+    required DirectBridgeClient client,
+    required AgentSession session,
+    required String rawText,
+    PickedImage? image,
+    String? model,
+    String? reasoningEffort,
+  }) async {
+    final st = stateOf(session.id);
+    st._lastClient = client;
+    st._lastSession = session;
+    if (st.streaming) {
+      final now = DateTime.now();
+      st.queue.add(QueuedPrompt(
+        id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
+        rawText: rawText,
+        image: image,
+        model: model,
+        reasoningEffort: reasoningEffort,
+        createdAt: now,
+      ));
+      _emitSession(session.id, immediate: true);
+      return true;
+    }
+    await sendPrompt(
+      client: client,
+      session: session,
+      rawText: rawText,
+      image: image,
+      model: model,
+      reasoningEffort: reasoningEffort,
+    );
+    return false;
+  }
+
   Future<void> sendPrompt({
     required DirectBridgeClient client,
     required AgentSession session,
@@ -222,6 +322,8 @@ class SessionStreamManager extends ChangeNotifier {
     String? reasoningEffort,
   }) async {
     final st = stateOf(session.id);
+    st._lastClient = client;
+    st._lastSession = session;
     if (st.streaming) return;
     final now = DateTime.now();
     final userDisplay = image != null
@@ -341,6 +443,11 @@ class SessionStreamManager extends ChangeNotifier {
         );
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
+        if (!hadError && st.queue.isNotEmpty) {
+          Future.delayed(const Duration(milliseconds: 180), () {
+            unawaited(flushNextQueued(session.id));
+          });
+        }
       },
       onError: (e) {
         st._sub = null;

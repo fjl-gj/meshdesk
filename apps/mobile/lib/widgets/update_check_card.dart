@@ -17,6 +17,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     with WidgetsBindingObserver {
   final _proxyCtrl = TextEditingController(text: AppUpdater.defaultGhProxy);
   bool _useMirror = true;
+  bool _showMirrorConfig = false;
   bool _checking = false;
   bool _downloading = false;
   bool _isForeground = true;
@@ -221,46 +222,79 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      S.t('国内 GitHub 镜像加速', 'GitHub Mirror Acceleration'),
-                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+          const SizedBox(height: 10),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _showMirrorConfig = !_showMirrorConfig),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.globe, size: 14.5, color: p.textSecondary),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      _useMirror
+                          ? S.t('国内镜像加速已开启', 'GitHub Mirror: ON')
+                          : S.t('直连 GitHub 官方源', 'GitHub Direct'),
+                      style: TextStyle(color: p.textSecondary, fontSize: 12.5),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      S.t('按版本缓存与断点续传，切后台不重下', 'Versioned cache & resumable downloads'),
-                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                    ),
-                  ],
-                ),
-              ),
-              ShadSwitch(
-                value: _useMirror,
-                enabled: !_downloading,
-                onChanged: (v) => setState(() => _useMirror = v),
-              ),
-            ],
-          ),
-          if (_useMirror) ...[
-            const SizedBox(height: 10),
-            ShadInput(
-              controller: _proxyCtrl,
-              enabled: !_downloading,
-              onChanged: AppUpdater.saveGhProxy,
-              placeholder: const Text('加速/代理地址 (https://gh-proxy.org/)'),
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 12.5,
-                fontFamily: AppTheme.monoFamily,
-                fontFamilyFallback: AppTheme.fontFallback,
+                  ),
+                  Text(
+                    _showMirrorConfig ? S.t('收起', 'Hide') : S.t('镜像设置', 'Mirror'),
+                    style: TextStyle(color: p.brandStart, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                  Icon(
+                    _showMirrorConfig ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 16,
+                    color: p.brandStart,
+                  ),
+                ],
               ),
             ),
+          ),
+          if (_showMirrorConfig) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        S.t('启用国内 GitHub 镜像加速', 'GitHub Mirror Acceleration'),
+                        style: TextStyle(color: p.textPrimary, fontSize: 13),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        S.t('按版本缓存与断点续传，切后台不重下', 'Versioned cache & resumable downloads'),
+                        style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                ShadSwitch(
+                  value: _useMirror,
+                  enabled: !_downloading,
+                  onChanged: (v) => setState(() => _useMirror = v),
+                ),
+              ],
+            ),
+            if (_useMirror) ...[
+              const SizedBox(height: 10),
+              ShadInput(
+                controller: _proxyCtrl,
+                enabled: !_downloading,
+                onChanged: AppUpdater.saveGhProxy,
+                placeholder: const Text('加速/代理地址 (https://gh-proxy.org/)'),
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12.5,
+                  fontFamily: AppTheme.monoFamily,
+                  fontFamilyFallback: AppTheme.fontFallback,
+                ),
+              ),
+            ],
           ],
           if (cached != null && !_downloading) ...[
             const SizedBox(height: 10),

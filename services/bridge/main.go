@@ -23,7 +23,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.10.18"
+const bridgeVersion = "0.10.19"
 
 func loadSavedAllowDir(cfgPath string) string {
 	raw, err := os.ReadFile(cfgPath)

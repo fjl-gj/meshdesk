@@ -14,6 +14,7 @@ import '../services/voice_service.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
+import '../widgets/prompt_queue_banner.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
 import '../widgets/voice_record_button.dart';
@@ -418,7 +419,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _send([String? overrideText]) async {
     final rawText = (overrideText ?? _inputCtrl.text).trim();
     final img = _pendingImage;
-    if ((rawText.isEmpty && img == null) || _st.streaming) return;
+    if (rawText.isEmpty && img == null) return;
     if (overrideText == null) _inputCtrl.clear();
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
@@ -450,7 +451,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _pendingImage = null;
       _stickToBottom = true;
     });
-    await _mgr.sendPrompt(
+    final queued = await _mgr.enqueueOrSend(
       client: widget.client,
       session: _session,
       rawText: rawText,
@@ -458,6 +459,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       model: _selectedModel,
       reasoningEffort: _selectedEffort,
     );
+    if (queued) {
+      HapticFeedback.lightImpact();
+    }
   }
 
   void _scrollToBottom({bool force = false}) {
@@ -769,7 +773,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ],
                   for (final qp in _quickPrompts) ...[
                     GestureDetector(
-                      onTap: streaming ? null : () => _send(qp),
+                      onTap: () => _send(qp),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
@@ -784,6 +788,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ],
                 ],
               ),
+            ),
+            PromptQueueBanner(
+              queue: _st.queue,
+              streaming: streaming,
+              onRemove: (qid) => _mgr.removeQueued(_session.id, qid),
+              onClear: () => _mgr.clearQueue(_session.id),
+              onResumeSend: () => _mgr.flushNextQueued(_session.id),
             ),
             if (_pendingImage != null) ...[
               const SizedBox(height: 8),
@@ -819,69 +830,100 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ),
             ],
             const SizedBox(height: 8),
-            Row(
-              children: [
-                IconButton(
-                  tooltip: _voiceInputMode
-                      ? S.t('切换键盘输入', 'Switch to keyboard')
-                      : S.t('切换语音输入', 'Switch to voice'),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: streaming
-                      ? null
-                      : () async {
-                          if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
-                            final ok = await showQuickVoiceKeySheet(context);
-                            if (!ok || !mounted) return;
-                          }
-                          setState(() => _voiceInputMode = !_voiceInputMode);
-                        },
-                  icon: Icon(
-                    _voiceInputMode ? Icons.keyboard_alt_outlined : LucideIcons.mic,
-                    size: 20,
-                    color: _voiceInputMode ? p.brandStart : p.textSecondary,
-                  ),
-                ),
-                IconButton(
-                  tooltip: S.t('发送图片', 'Attach image'),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: streaming ? null : _pickImage,
-                  icon: Icon(Icons.image_outlined, size: 21, color: p.textSecondary),
-                ),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: _voiceInputMode
-                      ? VoiceHoldToTalkBar(
-                          disabled: streaming,
-                          onTranscribed: _onVoiceTranscribed,
-                          onError: (msg) {
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(msg)),
-                            );
-                          },
-                        )
-                      : TextField(
-                          controller: _inputCtrl,
-                          minLines: 1,
-                          maxLines: 4,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _send(),
-                          decoration: InputDecoration(
-                            hintText: S.t('输入任务指令...', 'Enter prompt...'),
-                          ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _inputCtrl,
+              builder: (context, val, _) {
+                final hasDraft = val.text.trim().isNotEmpty || _pendingImage != null;
+                return Row(
+                  children: [
+                    IconButton(
+                      tooltip: _voiceInputMode
+                          ? S.t('切换键盘输入', 'Switch to keyboard')
+                          : S.t('切换语音输入', 'Switch to voice'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () async {
+                        if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
+                          final ok = await showQuickVoiceKeySheet(context);
+                          if (!ok || !mounted) return;
+                        }
+                        setState(() => _voiceInputMode = !_voiceInputMode);
+                      },
+                      icon: Icon(
+                        _voiceInputMode ? Icons.keyboard_alt_outlined : LucideIcons.mic,
+                        size: 20,
+                        color: _voiceInputMode ? p.brandStart : p.textSecondary,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: S.t('发送图片', 'Attach image'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _pickImage,
+                      icon: Icon(Icons.image_outlined, size: 21, color: p.textSecondary),
+                    ),
+                    const SizedBox(width: 2),
+                    Expanded(
+                      child: _voiceInputMode
+                          ? VoiceHoldToTalkBar(
+                              disabled: false,
+                              onTranscribed: _onVoiceTranscribed,
+                              onError: (msg) {
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(msg)),
+                                );
+                              },
+                            )
+                          : TextField(
+                              controller: _inputCtrl,
+                              minLines: 1,
+                              maxLines: 4,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _send(),
+                              decoration: InputDecoration(
+                                hintText: streaming
+                                    ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
+                                    : S.t('输入任务指令...', 'Enter prompt...'),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (streaming) ...[
+                      IconButton.filled(
+                        tooltip: S.t('停止生成', 'Stop'),
+                        style: IconButton.styleFrom(
+                          backgroundColor: p.danger,
+                          foregroundColor: Colors.white,
+                          minimumSize: Size(hasDraft ? 38 : 44, 44),
                         ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  style: IconButton.styleFrom(
-                    backgroundColor: streaming ? p.danger : p.brandStart,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(44, 44),
-                  ),
-                  onPressed: streaming ? _stopStreaming : () => _send(),
-                  icon: Icon(streaming ? Icons.stop_rounded : Icons.arrow_upward_rounded),
-                ),
-              ],
+                        onPressed: _stopStreaming,
+                        icon: const Icon(Icons.stop_rounded, size: 20),
+                      ),
+                      if (hasDraft) ...[
+                        const SizedBox(width: 6),
+                        IconButton.filled(
+                          tooltip: S.t('加入发送队列', 'Add to queue'),
+                          style: IconButton.styleFrom(
+                            backgroundColor: p.brandStart,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(42, 44),
+                          ),
+                          onPressed: () => _send(),
+                          icon: const Icon(Icons.schedule_send_rounded, size: 19),
+                        ),
+                      ],
+                    ] else
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: p.brandStart,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(44, 44),
+                        ),
+                        onPressed: () => _send(),
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                      ),
+                  ],
+                );
+              },
             ),
           ],
         ),
