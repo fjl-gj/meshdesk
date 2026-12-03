@@ -80,27 +80,7 @@ class SessionRowTile extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  if (running) ...[
-                    Container(
-                      width: 6.5,
-                      height: 6.5,
-                      margin: const EdgeInsets.only(right: 7),
-                      decoration: BoxDecoration(
-                        color: p.onlineGreen,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ] else if (unreadDone) ...[
-                    Container(
-                      width: 6.5,
-                      height: 6.5,
-                      margin: const EdgeInsets.only(right: 7),
-                      decoration: BoxDecoration(
-                        color: p.brandStart,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ] else if (isPinned) ...[
+                  if (isPinned) ...[
                     Padding(
                       padding: const EdgeInsets.only(right: 5),
                       child: Icon(Icons.push_pin_rounded, size: 12, color: p.textSecondary),
@@ -120,18 +100,74 @@ class SessionRowTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    running
-                        ? '运行中'
-                        : (unreadDone ? '刚完成' : formatRelativeTime(session.updatedAt)),
-                    style: TextStyle(
-                      color: running
-                          ? p.onlineGreen
-                          : (unreadDone ? p.brandStart : p.textSecondary),
-                      fontSize: 11,
-                      fontWeight: (running || unreadDone) ? FontWeight.w600 : FontWeight.w400,
+                  if (running)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: p.onlineGreen.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(
+                              color: p.onlineGreen,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Text(
+                            '运行中',
+                            style: TextStyle(
+                              color: p.onlineGreen,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (unreadDone)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: p.brandStart.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(
+                              color: p.brandStart,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Text(
+                            '刚完成',
+                            style: TextStyle(
+                              color: p.brandStart,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Text(
+                      formatRelativeTime(session.updatedAt),
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11,
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 3),

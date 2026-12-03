@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
+import 'app_preferences.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
@@ -424,7 +425,7 @@ class SessionStreamManager extends ChangeNotifier {
         if (activeVisibleSessionId != session.id) {
           DockAlertCenter.instance.markSessionCompletedUnread(session.id);
         }
-        if (shouldNotify) {
+        if (shouldNotify && AppPreferences.instance.taskNotificationsEnabled) {
           final summary = hadError
               ? '任务执行遇到错误，点击查看详情'
               : (buf.toString().trim().isEmpty

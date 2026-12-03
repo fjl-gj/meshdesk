@@ -6,6 +6,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
+import '../services/app_preferences.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/session_stream_manager.dart';
@@ -16,7 +17,7 @@ import '../widgets/project_session_group.dart';
 import '../widgets/session_row_tile.dart';
 import 'chat_screen.dart';
 
-enum _WorkspaceView { recent, projects }
+enum _WorkspaceView { projects, recent }
 
 class DirectWorkspaceScreen extends StatefulWidget {
   const DirectWorkspaceScreen({
@@ -36,7 +37,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
-  _WorkspaceView _view = _WorkspaceView.recent;
+  late _WorkspaceView _view = AppPreferences.instance.defaultProjectsView
+      ? _WorkspaceView.projects
+      : _WorkspaceView.recent;
   String? _providerFilter;
   String _query = '';
   bool _loading = true;
@@ -566,8 +569,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             ),
             child: Row(
               children: [
-                _segBtn(p, _WorkspaceView.recent, S.t('最近 ($sessionCount)', 'Recent ($sessionCount)')),
                 _segBtn(p, _WorkspaceView.projects, S.t('项目 ($projectCount)', 'Projects ($projectCount)')),
+                _segBtn(p, _WorkspaceView.recent, S.t('最近 ($sessionCount)', 'Recent ($sessionCount)')),
               ],
             ),
           ),

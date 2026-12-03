@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
+import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
 import '../services/dock_alert_center.dart';
@@ -35,9 +36,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
   int _tab = 0;
   final Set<int> _mountedTabs = {0};
   final ValueNotifier<int> _hostSection = ValueNotifier<int>(0);
+  bool _initialTabResolved = false;
   Timer? _updateProbeTimer;
 
   void _selectTab(int i) {
+    _initialTabResolved = true;
     setState(() {
       _tab = i;
       _mountedTabs.add(i);
@@ -48,6 +51,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void initState() {
     super.initState();
+    final pref = AppPreferences.instance.startTab;
+    if (pref == StartTabPref.hosts) {
+      _tab = 1;
+      _mountedTabs.add(1);
+      _initialTabResolved = true;
+    } else if (pref == StartTabPref.sessions) {
+      _tab = 0;
+      _mountedTabs.add(0);
+      _initialTabResolved = true;
+    }
     widget.deviceRepo.addListener(_onDevicesChanged);
     _onDevicesChanged();
     _scheduleSilentUpdateProbe();
@@ -74,6 +87,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
       }
     }
     SessionWatchService.instance.watchDevice(primary);
+    if (!_initialTabResolved && widget.deviceRepo.isLoaded) {
+      _initialTabResolved = true;
+      final target = primary != null ? 0 : 1;
+      if (target != _tab && mounted) {
+        setState(() {
+          _tab = target;
+          _mountedTabs.add(target);
+        });
+      }
+    }
   }
 
   void _scheduleSilentUpdateProbe() {
@@ -118,7 +141,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
     if (!mounted) return;
     _hostSection.value =
         device.mode == ConnectionMode.officialTunnel ? 1 : 0;
-    setState(() => _tab = 0);
+    final nextTab = device.mode == ConnectionMode.directBridge ? 0 : 1;
+    setState(() {
+      _tab = nextTab;
+      _mountedTabs.add(nextTab);
+    });
     if (device.mode == ConnectionMode.officialTunnel) {
       await OfficialConnector.open(context, device.endpoint);
     }
@@ -142,15 +169,17 @@ class _MainShellScreenState extends State<MainShellScreen> {
               IndexedStack(
                 index: _tab,
                 children: [
-                  HomeScreen(
-                    repo: widget.deviceRepo,
-                    embedded: true,
-                    sectionNotifier: _hostSection,
-                  ),
-                  _mountedTabs.contains(1)
+                  _mountedTabs.contains(0)
                       ? SessionsHubScreen(
                           repo: widget.deviceRepo,
                           onScanTap: _openScanner,
+                        )
+                      : const SizedBox.shrink(),
+                  _mountedTabs.contains(1)
+                      ? HomeScreen(
+                          repo: widget.deviceRepo,
+                          embedded: true,
+                          sectionNotifier: _hostSection,
                         )
                       : const SizedBox.shrink(),
                   _mountedTabs.contains(2)
@@ -160,7 +189,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
                         )
                       : const SizedBox.shrink(),
                   _mountedTabs.contains(3)
-                      ? SettingsScreen(repo: widget.deviceRepo, embedded: true)
+                      ? SettingsScreen(
+                          repo: widget.deviceRepo,
+                          relayRepo: widget.relayRepo,
+                          embedded: true,
+                        )
                       : const SizedBox.shrink(),
                 ],
               ),
@@ -174,13 +207,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   onScanTap: _openScanner,
                   items: [
                     DockTabItem(
-                      label: S.t('主机', 'Hosts'),
-                      icon: LucideIcons.monitor,
-                      activeIcon: LucideIcons.monitor,
-                      badgeDot: alerts.hasHostWarning,
-                      badgeTone: DockBadgeTone.warning,
-                    ),
-                    DockTabItem(
                       label: S.t('会话', 'Sessions'),
                       icon: LucideIcons.messageSquare,
                       activeIcon: LucideIcons.messageSquare,
@@ -189,6 +215,13 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       badgeTone: unreadDone > 0
                           ? DockBadgeTone.info
                           : DockBadgeTone.active,
+                    ),
+                    DockTabItem(
+                      label: S.t('主机', 'Hosts'),
+                      icon: LucideIcons.monitor,
+                      activeIcon: LucideIcons.monitor,
+                      badgeDot: alerts.hasHostWarning,
+                      badgeTone: DockBadgeTone.warning,
                     ),
                     DockTabItem(
                       label: S.t('云端', 'Cloud'),

@@ -3,6 +3,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'app_theme.dart';
 import 'l10n/app_strings.dart';
 import 'screens/main_shell_screen.dart';
+import 'services/app_preferences.dart';
 import 'services/app_updater.dart';
 import 'services/device_repository.dart';
 import 'services/relay_repository.dart';
@@ -13,6 +14,7 @@ Future<void> main() async {
   await Future.wait([
     AppUpdater.resolveCurrentVersion(),
     AppStrings.instance.load(),
+    AppPreferences.instance.load(),
     VoiceService.instance.load(),
   ]);
   final repo = DeviceRepository()..load();

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import '../services/app_preferences.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
@@ -166,7 +167,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowInFlight = true;
     final targetId = _session.id;
     try {
-      final full = await widget.client.getSession(targetId, limit: 5);
+      final full = await widget.client.getSession(
+        targetId,
+        limit: AppPreferences.instance.initialMessageLimit,
+      );
       if (!mounted || _session.id != targetId) return;
       _mgr.mergeTailHistory(
         targetId,
@@ -380,7 +384,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _loadHistory() async {
     final targetId = _session.id;
     try {
-      final full = await widget.client.getSession(targetId, limit: 5);
+      final full = await widget.client.getSession(
+        targetId,
+        limit: AppPreferences.instance.initialMessageLimit,
+      );
       _mgr.seedHistory(
         targetId,
         full.messages,

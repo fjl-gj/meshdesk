@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
+import 'app_preferences.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
@@ -14,14 +15,24 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     SessionStreamManager.instance.streamingIdsNotifier
         .addListener(_syncCombinedRunningCount);
+    AppPreferences.instance.addListener(_onPrefsChanged);
   }
 
   static final SessionWatchService instance = SessionWatchService._();
 
   RemoteDevice? _device;
   Timer? _timer;
+  int _timerIntervalSec = 10;
   bool _inFlight = false;
   bool _foreground = true;
+
+  void _onPrefsChanged() {
+    final nextSec = AppPreferences.instance.syncIntervalSeconds;
+    if (nextSec != _timerIntervalSec && _timer != null) {
+      _stopTimer();
+      _ensureTimer();
+    }
+  }
 
   final Map<String, BridgeHealthResult> _healthByDevice = {};
   final Map<String, List<AgentSession>> _sessionsByDevice = {};
@@ -69,7 +80,8 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
 
   void _ensureTimer() {
     if (!_foreground || _device == null || _timer != null) return;
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+    _timerIntervalSec = AppPreferences.instance.syncIntervalSeconds;
+    _timer = Timer.periodic(Duration(seconds: _timerIntervalSec), (_) {
       unawaited(pollNow());
     });
   }
@@ -121,10 +133,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       if (wasRunning && !s.running && !localStreaming.contains(s.id)) {
         if (visibleId != s.id) {
           DockAlertCenter.instance.markSessionCompletedUnread(s.id);
-          NativeBridge.notifyTask(
-            '${s.projectName} · ${s.title}',
-            '电脑端智能体任务已完成',
-          );
+          if (AppPreferences.instance.taskNotificationsEnabled) {
+            NativeBridge.notifyTask(
+              '${s.projectName} · ${s.title}',
+              '电脑端智能体任务已完成',
+            );
+          }
         }
       }
       _prevRunningBySession[s.id] = s.running;

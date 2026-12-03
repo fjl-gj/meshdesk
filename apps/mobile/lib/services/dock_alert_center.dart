@@ -78,7 +78,7 @@ class DockAlertCenter extends ChangeNotifier {
 
   void markTabVisited(int tabIndex) {
     var changed = false;
-    if (tabIndex == 0 && hasHostWarning) {
+    if (tabIndex == 1 && hasHostWarning) {
       _ackedHostIds = Set<String>.from(_offlineHostIds);
       changed = true;
     } else if (tabIndex == 2 && hasRelayWarning) {

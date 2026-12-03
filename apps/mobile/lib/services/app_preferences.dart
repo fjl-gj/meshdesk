@@ -1,0 +1,89 @@
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum StartTabPref { auto, sessions, hosts }
+
+class AppPreferences extends ChangeNotifier {
+  AppPreferences._();
+  static final AppPreferences instance = AppPreferences._();
+
+  static const _kStartTab = 'meshdesk_pref_start_tab_v1';
+  static const _kDefaultProjects = 'meshdesk_pref_default_projects_v1';
+  static const _kSyncInterval = 'meshdesk_pref_sync_interval_v1';
+  static const _kMsgLimit = 'meshdesk_pref_msg_limit_v1';
+  static const _kTaskNotif = 'meshdesk_pref_task_notif_v1';
+  static const _kHaptic = 'meshdesk_pref_haptic_v1';
+
+  StartTabPref _startTab = StartTabPref.auto;
+  bool _defaultProjectsView = true;
+  int _syncIntervalSeconds = 10;
+  int _initialMessageLimit = 5;
+  bool _taskNotificationsEnabled = true;
+  bool _hapticEnabled = true;
+
+  StartTabPref get startTab => _startTab;
+  bool get defaultProjectsView => _defaultProjectsView;
+  int get syncIntervalSeconds => _syncIntervalSeconds;
+  int get initialMessageLimit => _initialMessageLimit;
+  bool get taskNotificationsEnabled => _taskNotificationsEnabled;
+  bool get hapticEnabled => _hapticEnabled;
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    _startTab = switch (prefs.getString(_kStartTab)) {
+      'sessions' => StartTabPref.sessions,
+      'hosts' => StartTabPref.hosts,
+      _ => StartTabPref.auto,
+    };
+    _defaultProjectsView = prefs.getBool(_kDefaultProjects) ?? true;
+    final iv = prefs.getInt(_kSyncInterval) ?? 10;
+    _syncIntervalSeconds = (iv == 5 || iv == 10 || iv == 30) ? iv : 10;
+    final lim = prefs.getInt(_kMsgLimit) ?? 5;
+    _initialMessageLimit = (lim == 5 || lim == 15 || lim == 30) ? lim : 5;
+    _taskNotificationsEnabled = prefs.getBool(_kTaskNotif) ?? true;
+    _hapticEnabled = prefs.getBool(_kHaptic) ?? true;
+    notifyListeners();
+  }
+
+  Future<void> update({
+    StartTabPref? startTab,
+    bool? defaultProjectsView,
+    int? syncIntervalSeconds,
+    int? initialMessageLimit,
+    bool? taskNotificationsEnabled,
+    bool? hapticEnabled,
+  }) async {
+    if (startTab != null) _startTab = startTab;
+    if (defaultProjectsView != null) _defaultProjectsView = defaultProjectsView;
+    if (syncIntervalSeconds != null) _syncIntervalSeconds = syncIntervalSeconds;
+    if (initialMessageLimit != null) _initialMessageLimit = initialMessageLimit;
+    if (taskNotificationsEnabled != null) {
+      _taskNotificationsEnabled = taskNotificationsEnabled;
+    }
+    if (hapticEnabled != null) _hapticEnabled = hapticEnabled;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kStartTab, _startTab.name);
+    await prefs.setBool(_kDefaultProjects, _defaultProjectsView);
+    await prefs.setInt(_kSyncInterval, _syncIntervalSeconds);
+    await prefs.setInt(_kMsgLimit, _initialMessageLimit);
+    await prefs.setBool(_kTaskNotif, _taskNotificationsEnabled);
+    await prefs.setBool(_kHaptic, _hapticEnabled);
+  }
+
+  /// Clears cached session lists and input drafts without touching hosts, keys, or settings.
+  Future<int> clearRuntimeCaches() async {
+    final prefs = await SharedPreferences.getInstance();
+    final keys = prefs.getKeys().where(
+          (k) =>
+              k.startsWith('meshdesk_sessions_') ||
+              k.startsWith('meshdesk_draft_'),
+        );
+    var removed = 0;
+    for (final k in keys.toList()) {
+      if (await prefs.remove(k)) removed++;
+    }
+    return removed;
+  }
+}
