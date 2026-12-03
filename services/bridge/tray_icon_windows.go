@@ -17,11 +17,12 @@ var (
 )
 
 func createMeshDeskTrayIcon() syscall.Handle {
-	// Prefer the embedded brand icon resource (ID 1 from rsrc_windows_*.syso).
+	// Prefer the embedded brand icon resource (ID 3 matches Wails AppIconID=3; fallback ID 1).
 	if hInst, _, _ := procGetModuleHandle.Call(0); hInst != 0 {
-		// IMAGE_ICON = 1, LR_DEFAULTCOLOR = 0
-		if h, _, _ := procLoadImageW.Call(hInst, 1, 1, 32, 32, 0); h != 0 {
-			return syscall.Handle(h)
+		for _, id := range []uintptr{3, 1} {
+			if h, _, _ := procLoadImageW.Call(hInst, id, 1, 32, 32, 0); h != 0 {
+				return syscall.Handle(h)
+			}
 		}
 	}
 	const sz = 32
