@@ -368,7 +368,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _stopStreaming() {
     HapticFeedback.selectionClick();
-    _mgr.stop(_session.id);
+    _mgr.stop(_session.id, client: widget.client);
   }
 
   Future<void> _loadHistory() async {

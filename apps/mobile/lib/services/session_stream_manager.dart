@@ -199,13 +199,16 @@ class SessionStreamManager extends ChangeNotifier {
     return changed;
   }
 
-  void stop(String sessionId) {
+  void stop(String sessionId, {DirectBridgeClient? client}) {
     final st = _states[sessionId];
     if (st == null) return;
     st._sub?.cancel();
     st._sub = null;
     st.streaming = false;
     st.statusHint = null;
+    if (client != null) {
+      unawaited(client.cancelSession(sessionId));
+    }
     _syncStreamingIds();
     _emitSession(sessionId, immediate: true);
   }

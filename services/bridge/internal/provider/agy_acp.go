@@ -51,7 +51,7 @@ type agyACPClient struct {
 
 	loadedMu sync.Mutex
 	loaded   map[string]*agyLoadedSession
-	warming  map[string]bool
+	inFlight map[string]chan struct{}
 }
 
 var (
@@ -72,7 +72,7 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 		pending:    make(map[int64]chan acpRPCMsg),
 		subs:       make(map[string]func(acpRPCMsg)),
 		loaded:     make(map[string]*agyLoadedSession),
-		warming:    make(map[string]bool),
+		inFlight:   make(map[string]chan struct{}),
 	}
 	acpPool[key] = c
 	return c
@@ -326,65 +326,74 @@ func parseACPConfigState(raw json.RawMessage) (model, effort string) {
 	return model, effort
 }
 
-func (c *agyACPClient) warmSession(ctx context.Context, sessionID, cwd string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return
-	}
-	c.loadedMu.Lock()
-	if _, ok := c.loaded[sessionID]; ok || c.warming[sessionID] {
-		c.loadedMu.Unlock()
-		return
-	}
-	c.warming[sessionID] = true
-	c.loadedMu.Unlock()
-	defer func() {
-		c.loadedMu.Lock()
-		delete(c.warming, sessionID)
-		c.loadedMu.Unlock()
-	}()
+func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd string, emit func(StreamEvent)) (*agyLoadedSession, error) {
 	if strings.TrimSpace(cwd) == "" {
 		cwd, _ = os.Getwd()
 	}
-	res, err := c.call(ctx, "session/resume", map[string]any{
-		"sessionId":  sessionID,
-		"cwd":        cwd,
-		"mcpServers": []any{},
-	})
-	if err != nil {
-		return
-	}
-	m, eff := parseACPConfigState(res)
-	c.loadedMu.Lock()
-	c.loaded[sessionID] = &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
-	c.loadedMu.Unlock()
-}
-
-func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string, emit func(StreamEvent)) (string, *agyLoadedSession, error) {
-	if sessionID != "" {
+	for {
 		c.loadedMu.Lock()
-		cached := c.loaded[sessionID]
-		if cached != nil {
+		if cached := c.loaded[sessionID]; cached != nil {
 			cached.lastUsed = time.Now()
+			c.loadedMu.Unlock()
+			return cached, nil
 		}
+		if waitCh, busy := c.inFlight[sessionID]; busy {
+			c.loadedMu.Unlock()
+			if emit != nil {
+				emit(StreamEvent{Type: "status", Text: "正在复用预热中的 Antigravity 会话..."})
+			}
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		doneCh := make(chan struct{})
+		c.inFlight[sessionID] = doneCh
 		c.loadedMu.Unlock()
-		if cached != nil {
-			return sessionID, cached, nil
+
+		if emit != nil {
+			emit(StreamEvent{Type: "status", Text: "正在连接原 Antigravity 会话..."})
 		}
-		emit(StreamEvent{Type: "status", Text: "正在连接原 Antigravity 会话..."})
 		res, err := c.call(ctx, "session/resume", map[string]any{
 			"sessionId":  sessionID,
 			"cwd":        cwd,
 			"mcpServers": []any{},
 		})
+		var st *agyLoadedSession
+		if err == nil {
+			m, eff := parseACPConfigState(res)
+			st = &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+		}
+		c.loadedMu.Lock()
+		if st != nil {
+			c.loaded[sessionID] = st
+		}
+		delete(c.inFlight, sessionID)
+		close(doneCh)
+		c.loadedMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return st, nil
+	}
+}
+
+func (c *agyACPClient) warmSession(ctx context.Context, sessionID, cwd string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	_, _ = c.resumeSingleFlight(ctx, sessionID, cwd, nil)
+}
+
+func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string, emit func(StreamEvent)) (string, *agyLoadedSession, error) {
+	if sessionID != "" {
+		st, err := c.resumeSingleFlight(ctx, sessionID, cwd, emit)
 		if err != nil {
 			return "", nil, err
 		}
-		m, eff := parseACPConfigState(res)
-		st := &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
-		c.loadedMu.Lock()
-		c.loaded[sessionID] = st
-		c.loadedMu.Unlock()
 		return sessionID, st, nil
 	}
 	emit(StreamEvent{Type: "status", Text: "正在创建 Antigravity 会话..."})

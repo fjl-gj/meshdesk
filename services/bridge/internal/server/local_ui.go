@@ -92,6 +92,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/fonts/"+name, ct, "public, max-age=31536000, immutable")
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
+	case p == "/local/logs" && r.Method == http.MethodGet:
+		s.handleLocalLogs(w)
 	case p == "/local/update/check" && r.Method == http.MethodGet:
 		s.handleLocalUpdateCheck(w, r)
 	case p == "/local/update/bridge" && r.Method == http.MethodPost:

@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
@@ -162,30 +164,86 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	run := newDetachedRun(id, sess.RemoteSessionID, cancel)
+	s.registerRun(run)
 	s.markRunStart(id, sess.RemoteSessionID)
 	s.invalidateSessionsCache()
-	defer func() {
-		s.markRunEnd(id, sess.RemoteSessionID)
-		s.invalidateSessionsCache()
+
+	startedAt := time.Now()
+	go func() {
+		defer func() {
+			cancel()
+			s.unregisterRun(run)
+			s.markRunEnd(id, sess.RemoteSessionID)
+			s.invalidateSessionsCache()
+		}()
+		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
+			Prompt:          prompt,
+			Workdir:         workdir,
+			RemoteSessionID: sess.RemoteSessionID,
+			Model:           model,
+			ReasoningEffort: effort,
+		}, func(evt provider.StreamEvent) {
+			if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
+				_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
+			}
+			run.publish(evt)
+		})
+		if sess.Source == "bridge" && res.RemoteSessionID != "" {
+			_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
+		}
+		if err != nil {
+			recordDiagLog(diagLogEntry{
+				Action: "send_message", SessionID: id, Provider: sess.ProviderID,
+				Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
+				OK: false, Error: err.Error(),
+			})
+			run.finish(provider.StreamEvent{Type: "error", Text: err.Error()})
+			return
+		}
+		recordDiagLog(diagLogEntry{
+			Action: "send_message", SessionID: id, Provider: sess.ProviderID,
+			Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
+			OK: true,
+		})
+		if sess.Source == "bridge" && res.AssistantText != "" {
+			_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
+		}
+		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
 	}()
 
-	res, err := prov.RunTurn(r.Context(), provider.TurnRequest{
-		Prompt:          prompt,
-		Workdir:         workdir,
-		RemoteSessionID: sess.RemoteSessionID,
-		Model:           model,
-		ReasoningEffort: effort,
-	}, sendSSE)
-
-	if sess.Source == "bridge" && res.RemoteSessionID != "" {
-		_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
+	replay, ch, done := run.subscribe()
+	defer run.unsubscribe(ch)
+	for _, evt := range replay {
+		sendSSE(evt)
 	}
-	if err != nil {
-		sendSSE(provider.StreamEvent{Type: "error", Text: err.Error()})
+	if done {
 		return
 	}
-	if sess.Source == "bridge" && res.AssistantText != "" {
-		_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case evt, ok := <-ch:
+			if !ok {
+				return
+			}
+			sendSSE(evt)
+		}
 	}
-	sendSSE(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
+}
+
+func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	remoteID := ""
+	if sess, ok := s.loadAnySession(id); ok {
+		remoteID = sess.RemoteSessionID
+	}
+	if run := s.getRun(id, remoteID); run != nil {
+		run.cancel()
+		writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"cancelled": true})
+		return
+	}
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"cancelled": false})
 }

@@ -236,6 +236,16 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
+  Future<void> cancelSession(String id) async {
+    try {
+      final path = '/api/v1/sessions/$id/cancel';
+      final ctx = await _sign('POST', path);
+      await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
   Future<void> reportDeviceMeta() async {
     try {
       final meta = await DeviceInfoService.getMeta();
@@ -396,7 +406,9 @@ class DirectBridgeClient {
             aad: ctx.aad,
           );
           yield BridgeStreamEvent.fromJson(plain);
-        } catch (_) {}
+        } catch (e) {
+          yield BridgeStreamEvent(type: 'error', text: '流事件解密失败：$e');
+        }
       }
     } catch (e) {
       yield BridgeStreamEvent(type: 'error', text: 'E2EE 通道中断：$e');
