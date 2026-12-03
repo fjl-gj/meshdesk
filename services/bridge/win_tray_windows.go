@@ -9,6 +9,8 @@ import (
 	"unsafe"
 )
 
+func hasSystemTray() bool { return true }
+
 var (
 	user32               = syscall.NewLazyDLL("user32.dll")
 	shell32              = syscall.NewLazyDLL("shell32.dll")

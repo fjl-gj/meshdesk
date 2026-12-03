@@ -65,8 +65,10 @@ flowchart LR
 
 ### 1. 在电脑端启动 MeshDesk 桌面端或 Bridge
 从 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载对应平台版本：
-- **Windows 桌面端（推荐）**：直接双击运行 `MeshDesk-windows-amd64.exe`，内置极简控制台、系统托盘、开机自启与扫码配对二维码。
-- **命令行无头模式（Windows / macOS / Linux）**：
+- **Windows 桌面端**：直接双击运行 `MeshDesk-windows-amd64.exe`，内置极简控制台、系统托盘、开机自启与扫码配对二维码。
+- **macOS 桌面端**：下载 `MeshDesk-macos-arm64.zip`（Apple Silicon）或 `MeshDesk-macos-amd64.zip`（Intel），解压拖入「应用程序」即可（未签名版本首次打开可执行 `xattr -cr /Applications/MeshDesk.app` 或右键点击「打开」）。
+- **Linux 桌面端**：直接运行 `MeshDesk-linux-amd64`（需系统已装 GTK3 / WebKit2GTK 4.1），无桌面服务器可继续使用零依赖无头版 `meshdesk-bridge-linux-amd64` / `arm64`。
+- **命令行无头模式（全平台）**：
   ```powershell
   .\scripts\start-bridge.ps1 -AllowDir "E:\apps\your-project"
   ```

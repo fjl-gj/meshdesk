@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync/atomic"
 
@@ -45,6 +46,10 @@ func (a *DesktopApp) PickDirectory() (string, error) {
 	return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
 		Title: "选择允许访问的工作区目录",
 	})
+}
+
+func (a *DesktopApp) GetPlatform() string {
+	return runtime.GOOS
 }
 
 func (a *DesktopApp) GetAutoStart() bool {
@@ -137,7 +142,7 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 		Height:    720,
 		MinWidth:  680,
 		MinHeight: 500,
-		Frameless: true,
+		Frameless: runtime.GOOS == "windows",
 		AssetServer: &assetserver.Options{
 			Assets:  uiSub,
 			Handler: apiHandler,
@@ -145,7 +150,10 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 		BackgroundColour: &options.RGBA{R: 20, G: 21, B: 23, A: 255},
 		OnStartup:        app.startup,
 		OnBeforeClose: func(ctx context.Context) bool {
-			if app.quitting.Load() {
+			if app.quitting.Load() || !hasSystemTray() {
+				provider.ShutdownAll()
+				stopSystemTray()
+				releaseSingleInstance()
 				return false
 			}
 			wailsRuntime.WindowHide(ctx)

@@ -65,8 +65,10 @@ flowchart LR
 
 ### 1. Run Desktop App or Bridge on Your Computer
 Download the latest binary from [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
-- **Windows Desktop (Recommended)**: Launch `MeshDesk-windows-amd64.exe` directly — includes native UI, system tray, auto-start toggle, and instant QR pairing.
-- **CLI / Headless (Windows / macOS / Linux)**:
+- **Windows Desktop**: Launch `MeshDesk-windows-amd64.exe` directly — native UI, system tray, auto-start, and instant QR pairing.
+- **macOS Desktop**: Unzip `MeshDesk-macos-arm64.zip` (Apple Silicon) or `MeshDesk-macos-amd64.zip` (Intel) and move `MeshDesk.app` to `/Applications` (first launch on unsigned builds: run `xattr -cr /Applications/MeshDesk.app` or right-click → **Open**).
+- **Linux Desktop**: Run `MeshDesk-linux-amd64` (requires GTK3 / WebKit2GTK 4.1) for the native GUI, or use `meshdesk-bridge-linux-amd64` / `arm64` for headless servers.
+- **CLI / Headless (All OS)**:
   ```powershell
   .\scripts\start-bridge.ps1 -AllowDir "E:\apps\your-project"
   ```

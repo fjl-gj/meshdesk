@@ -775,7 +775,14 @@ function toggleSidebar() {
 }
 
 function detectDesktopEnv() {
-  if (desktopApi()) document.body.classList.add('is-desktop');
+  const a = desktopApi();
+  if (!a) return;
+  document.body.classList.add('is-desktop');
+  if (typeof a.GetPlatform === 'function') {
+    a.GetPlatform().then((os) => {
+      if (os && os !== 'windows') document.body.classList.add('native-titlebar');
+    }).catch(() => {});
+  }
 }
 detectDesktopEnv();
 setTimeout(detectDesktopEnv, 250);

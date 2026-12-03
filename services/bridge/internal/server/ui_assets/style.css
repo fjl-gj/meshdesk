@@ -146,6 +146,7 @@ body {
 .desktop-only, .desktop-only-flex { display: none; }
 body.is-desktop .desktop-only { display: inline-flex; }
 body.is-desktop .desktop-only-flex { display: flex; }
+body.is-desktop.native-titlebar .win-ctrl { display: none; }
 
 .layout { flex: 1; display: grid; grid-template-columns: clamp(180px, 17vw, 210px) minmax(0, 1fr); }
 .layout.collapsed { grid-template-columns: 0 minmax(0, 1fr); }

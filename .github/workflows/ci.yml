@@ -47,9 +47,48 @@ jobs:
               go build -ldflags="-s -w" -o "../../artifacts/meshdesk-relay-linux-${arch}" .)
           done
 
+      - name: Build Linux Desktop (Wails GTK/WebKit)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+          (cd services/bridge && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+            go build -tags "desktop,production,webkit2_41" -ldflags="-s -w" \
+            -o "../../artifacts/MeshDesk-linux-amd64" .)
+
       - uses: actions/upload-artifact@v4
         with:
           name: go-binaries
+          path: artifacts/*
+
+  macos-desktop-build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/bridge/go.sum
+
+      - name: Build macOS Desktop App (arm64 & amd64)
+        run: |
+          mkdir -p artifacts
+          export VER=$(python3 -c 'import json; print(json.load(open("versions.json"))["bridge"])')
+          for arch in arm64 amd64; do
+            (cd services/bridge && CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" \
+              go build -tags "desktop,production" -ldflags="-s -w" \
+              -o "../../artifacts/MeshDesk-darwin-${arch}" .)
+            export APP_DIR="/tmp/meshdesk-${arch}/MeshDesk.app"
+            rm -rf "/tmp/meshdesk-${arch}"
+            mkdir -p "${APP_DIR}/Contents/MacOS"
+            cp "artifacts/MeshDesk-darwin-${arch}" "${APP_DIR}/Contents/MacOS/MeshDesk"
+            chmod +x "${APP_DIR}/Contents/MacOS/MeshDesk"
+            python3 -c 'import os, plistlib; plistlib.dump({"CFBundlePackageType":"APPL","CFBundleName":"MeshDesk","CFBundleDisplayName":"MeshDesk","CFBundleIdentifier":"com.meshdesk.desktop","CFBundleExecutable":"MeshDesk","CFBundleVersion":os.environ["VER"],"CFBundleShortVersionString":os.environ["VER"],"NSHighResolutionCapable":True}, open(os.environ["APP_DIR"]+"/Contents/Info.plist","wb"))'
+            (cd "/tmp/meshdesk-${arch}" && zip -rq "${GITHUB_WORKSPACE}/artifacts/MeshDesk-macos-${arch}.zip" MeshDesk.app)
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-desktop
           path: artifacts/*
 
   android-test-and-build:
@@ -96,7 +135,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [go-test-and-build, android-test-and-build]
+    needs: [go-test-and-build, macos-desktop-build, android-test-and-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

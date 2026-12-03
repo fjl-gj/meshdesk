@@ -1,9 +1,6 @@
-//go:build desktop && !windows
+//go:build desktop && !windows && !darwin && !linux
 
 package main
 
 func getAutoStartEnabled() bool        { return false }
 func setAutoStartEnabled(_ bool) error { return nil }
-func acquireSingleInstance(_ string) bool { return true }
-func startSystemTray(_, _ func())      {}
-func stopSystemTray()                  {}
