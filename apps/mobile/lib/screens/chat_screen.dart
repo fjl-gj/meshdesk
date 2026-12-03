@@ -10,6 +10,7 @@ import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
+import '../services/prompt_template_store.dart';
 import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
 import '../widgets/approval_banner.dart';
@@ -17,6 +18,7 @@ import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
 import '../widgets/prompt_queue_banner.dart';
+import '../widgets/prompt_template_sheet.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
 import '../widgets/voice_record_button.dart';
@@ -50,9 +52,6 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
-  List<String> get _quickPrompts => S.isEn
-      ? const ['Continue', 'Summarize changes', 'Run tests', 'git status']
-      : const ['继续', '总结改动', '跑一下测试', 'git status'];
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
@@ -144,6 +143,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id);
     _bindSessionListener(_session.id);
+    unawaited(PromptTemplateStore.instance.ensureLoaded());
     BridgeEventBus.instance.connect(widget.client.device);
     BridgeEventBus.instance.connectedNotifier.addListener(_syncLiveFollow);
     _hubSub = BridgeEventBus.instance.events.listen(_onHubEvent);
@@ -539,6 +539,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _send(prompt);
   }
 
+  void _insertTemplateText(String text) {
+    final cur = _inputCtrl.text;
+    final next = cur.isEmpty ? text : '$cur\n$text';
+    _inputCtrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+  }
+
   void _scrollToBottom({bool force = false}) {
     if (!force && !_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -863,21 +872,73 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 8),
                   ],
-                  for (final qp in _quickPrompts) ...[
-                    GestureDetector(
-                      onTap: () => _send(qp),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: p.bg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: Text(qp, style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
+                  ListenableBuilder(
+                    listenable: PromptTemplateStore.instance,
+                    builder: (_, _) {
+                      final templates = PromptTemplateStore.instance.templates;
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final tpl in templates) ...[
+                            GestureDetector(
+                              onTap: () {
+                                AppPreferences.instance.hapticLight();
+                                if (tpl.autoSend) {
+                                  _send(tpl.prompt);
+                                } else {
+                                  _insertTemplateText(tpl.prompt);
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: p.bg,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Text(tpl.title,
+                                    style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          GestureDetector(
+                            onTap: () {
+                              AppPreferences.instance.hapticLight();
+                              showPromptTemplateSheet(
+                                context,
+                                onSend: _send,
+                                onInsert: _insertTemplateText,
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: p.brandStart.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: p.brandStart.withValues(alpha: 0.30)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(LucideIcons.sparkles, size: 12, color: p.brandStart),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    S.t('模板', 'Templates'),
+                                    style: TextStyle(
+                                      color: p.brandStart,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

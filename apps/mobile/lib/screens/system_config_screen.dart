@@ -5,7 +5,9 @@ import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
 import '../services/device_info_service.dart';
+import '../services/prompt_template_store.dart';
 import '../services/workspace_prefs.dart';
+import '../widgets/prompt_template_sheet.dart';
 
 class SystemConfigScreen extends StatefulWidget {
   const SystemConfigScreen({super.key});
@@ -22,6 +24,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
   void initState() {
     super.initState();
     WorkspacePrefs.instance.ensureLoaded();
+    PromptTemplateStore.instance.ensureLoaded();
     DeviceInfoService.getMeta().then((m) {
       if (mounted) setState(() => _meta = m);
     });
@@ -38,8 +41,9 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
     final p = context.palette;
     final prefs = AppPreferences.instance;
     final ws = WorkspacePrefs.instance;
+    final tplStore = PromptTemplateStore.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([prefs, ws, AppStrings.instance]),
+      listenable: Listenable.merge([prefs, ws, tplStore, AppStrings.instance]),
       builder: (context, _) => Scaffold(
         appBar: AppBar(
           title: Text(S.t('系统配置与维护', 'System & Storage')),
@@ -99,6 +103,16 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
               radius: BorderRadius.circular(16),
               child: Column(
                 children: [
+                  _actionRow(
+                    p,
+                    icon: LucideIcons.sparkles,
+                    title: S.t('快捷指令模板 (${tplStore.templates.length})',
+                        'Prompt Templates (${tplStore.templates.length})'),
+                    subtitle: S.t('自定义对话页快捷栏指令、直发/填入模式与排序',
+                        'Customize chat quick prompts, auto-send mode & order'),
+                    onTap: () => showPromptTemplateSheet(context),
+                  ),
+                  Divider(height: 1, color: p.border),
                   _actionRow(
                     p,
                     icon: LucideIcons.trash2,
