@@ -326,3 +326,42 @@ class BridgeHubEvent {
         timestamp: (j['ts'] as num?)?.toInt() ?? 0,
       );
 }
+
+
+class PendingApproval {
+  const PendingApproval({
+    required this.id,
+    required this.sessionId,
+    required this.title,
+    required this.reason,
+    this.providerId = '',
+    this.command = '',
+    this.riskLevel = 'high',
+    this.createdAt,
+    this.expiresAt,
+  });
+
+  final String id;
+  final String sessionId;
+  final String providerId;
+  final String title;
+  final String reason;
+  final String command;
+  final String riskLevel; // high | critical
+  final DateTime? createdAt;
+  final DateTime? expiresAt;
+
+  bool get isCritical => riskLevel.toLowerCase() == 'critical';
+
+  factory PendingApproval.fromJson(Map<String, dynamic> j) => PendingApproval(
+        id: j['id'] as String? ?? '',
+        sessionId: j['sessionId'] as String? ?? '',
+        providerId: j['providerId'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        reason: j['reason'] as String? ?? '',
+        command: j['command'] as String? ?? '',
+        riskLevel: j['riskLevel'] as String? ?? 'high',
+        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
+        expiresAt: DateTime.tryParse(j['expiresAt'] as String? ?? ''),
+      );
+}

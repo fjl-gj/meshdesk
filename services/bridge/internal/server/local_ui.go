@@ -91,6 +91,11 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/favicon.png", "image/png", "public, max-age=86400")
 	case p == "/local/events" && r.Method == http.MethodGet:
 		s.handleLocalEvents(w, r)
+	case p == "/local/approvals" && r.Method == http.MethodGet:
+		s.handleLocalListApprovals(w)
+	case strings.HasPrefix(p, "/local/approvals/") && strings.HasSuffix(p, "/decide") && r.Method == http.MethodPost:
+		id := strings.TrimSuffix(strings.TrimPrefix(p, "/local/approvals/"), "/decide")
+		s.handleLocalDecideApproval(w, r, id)
 	case strings.HasPrefix(p, "/local/sessions"):
 		s.handleLocalSessionsRoute(w, r)
 	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:

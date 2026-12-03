@@ -43,6 +43,19 @@ type TurnResult struct {
 	RemoteSessionID string
 }
 
+// ApprovalPrompt describes a high-risk tool/command awaiting human decision.
+type ApprovalPrompt struct {
+	SessionID  string
+	ProviderID string
+	Title      string
+	Reason     string
+	Command    string
+	RiskLevel  string
+}
+
+// ApprovalHandler blocks until a human approves (true) or rejects (false).
+type ApprovalHandler func(ctx context.Context, req ApprovalPrompt) (bool, error)
+
 // AgentProvider is the unified plugin interface for local coding agents.
 type AgentProvider interface {
 	ID() string

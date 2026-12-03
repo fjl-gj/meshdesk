@@ -12,6 +12,7 @@ import '../services/dock_alert_center.dart';
 import '../services/session_stream_manager.dart';
 import '../services/session_watch_service.dart';
 import '../services/workspace_prefs.dart';
+import '../widgets/approval_banner.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
 import '../widgets/session_row_tile.dart';
@@ -403,6 +404,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             child: ListView(
               padding: EdgeInsets.fromLTRB(6, 4, 6, widget.embedded ? 108 : 28),
               children: [
+                const ApprovalBanner(),
                 _buildToolbar(p, filtered.length, projects.length),
                 if (filtered.isEmpty)
                   Padding(

@@ -12,6 +12,7 @@ import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
 import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
+import '../widgets/approval_banner.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
@@ -651,6 +652,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ? _buildArtifactList(p, artifacts)
           : Column(
               children: [
+                ApprovalBanner(sessionId: _session.id),
                 if (statusHint != null)
                   Container(
                     width: double.infinity,

@@ -428,3 +428,45 @@ input:focus { border-color: var(--accent); }
 .sess-q-hd{display:flex;align-items:center;justify-content:space-between;color:#2563eb;font-weight:600;margin-bottom:4px}
 .sess-q-item{display:flex;align-items:center;gap:6px;padding:2px 0}
 .sess-q-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.sess-approval {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sess-apr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sess-apr-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sess-apr-tag {
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.sess-apr-cmd {
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  word-break: break-all;
+}
+.sess-apr-acts {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}

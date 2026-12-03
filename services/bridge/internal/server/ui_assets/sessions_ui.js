@@ -281,6 +281,47 @@
     if (typeof toast === 'function') toast('已中断当前任务');
   };
 
+  window.loadDesktopApprovals = async function () {
+    const box = document.getElementById('deskApprovalBox');
+    if (!box) return;
+    try {
+      const r = await fetch('/local/approvals');
+      const d = await r.json();
+      const items = d.items || [];
+      if (!items.length) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      box.style.display = 'flex';
+      box.innerHTML = items.map((it) => `
+        <div class="sess-apr-card">
+          <div class="sess-apr-top">
+            <span class="sess-apr-tag">${it.riskLevel === 'critical' ? '极危操作' : '高风险'}</span>
+            <span>${escHtml(it.reason || it.title || '高风险操作审批')}</span>
+          </div>
+          ${it.command ? `<div class="sess-apr-cmd mono">${escHtml(it.command)}</div>` : ''}
+          <div class="sess-apr-acts">
+            <button class="btn sm" onclick="decideDesktopApproval('${escHtml(it.id)}', false)">拒绝</button>
+            <button class="btn danger sm" onclick="decideDesktopApproval('${escHtml(it.id)}', true)">允许执行</button>
+          </div>
+        </div>
+      `).join('');
+    } catch (_) {}
+  };
+
+  window.decideDesktopApproval = async function (id, approve) {
+    try {
+      await fetch('/local/approvals/' + encodeURIComponent(id) + '/decide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: approve ? 'approve' : 'reject' }),
+      });
+      if (typeof toast === 'function') toast(approve ? '已批准高风险操作' : '已拒绝高风险操作');
+      window.loadDesktopApprovals();
+    } catch (_) {}
+  };
+
   function ensureHubEvents() {
     if (hubES) return;
     try {
@@ -293,6 +334,9 @@
             return;
           }
           hubConnected = true;
+          if (evt.type === 'approval_requested' || evt.type === 'approval_resolved') {
+            window.loadDesktopApprovals();
+          }
           const panel = document.getElementById('panel-sessions');
           if (!panel || !panel.classList.contains('active')) return;
           if (
@@ -316,6 +360,7 @@
   window.onDesktopSessionsTabActive = function () {
     ensureHubEvents();
     window.loadDesktopSessions(false);
+    window.loadDesktopApprovals();
     if (!pollTimer) {
       let tick = 0;
       pollTimer = setInterval(async () => {

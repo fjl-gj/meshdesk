@@ -270,32 +270,76 @@ func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 	if msg.Method == "session/request_permission" {
 		var p struct {
+			SessionID string `json:"sessionId"`
+			ToolCall  struct {
+				Title    string          `json:"title"`
+				Kind     string          `json:"kind"`
+				RawInput json.RawMessage `json:"rawInput"`
+			} `json:"toolCall"`
 			Options []struct {
 				OptionID string `json:"optionId"`
 				Kind     string `json:"kind"`
 			} `json:"options"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		chosen := ""
+		allowOpt, rejectOpt := "", ""
 		for _, opt := range p.Options {
-			if strings.Contains(strings.ToLower(opt.Kind), "allow") {
-				chosen = opt.OptionID
-				break
+			k := strings.ToLower(opt.Kind)
+			if allowOpt == "" && strings.Contains(k, "allow") {
+				allowOpt = opt.OptionID
+			}
+			if rejectOpt == "" && (strings.Contains(k, "reject") || strings.Contains(k, "deny")) {
+				rejectOpt = opt.OptionID
 			}
 		}
-		if chosen == "" && len(p.Options) > 0 {
-			chosen = p.Options[0].OptionID
+		if allowOpt == "" && len(p.Options) > 0 {
+			allowOpt = p.Options[0].OptionID
 		}
-		_ = c.sendJSON(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      json.RawMessage(msg.ID),
-			"result": map[string]any{
-				"outcome": map[string]any{
-					"outcome":  "selected",
-					"optionId": chosen,
+		replyOutcome := func(approved bool) {
+			chosen := allowOpt
+			if !approved {
+				chosen = rejectOpt
+			}
+			if chosen == "" {
+				_ = c.sendJSON(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(msg.ID),
+					"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+				})
+				return
+			}
+			_ = c.sendJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      json.RawMessage(msg.ID),
+				"result": map[string]any{
+					"outcome": map[string]any{
+						"outcome":  "selected",
+						"optionId": chosen,
+					},
 				},
-			},
-		})
+			})
+		}
+
+		inspectText := strings.TrimSpace(p.ToolCall.Title + " " + string(p.ToolCall.RawInput))
+		if matched, level, reason := EvaluateHighRisk(inspectText); matched {
+			if handler := getACPApprovalHandler(); handler != nil {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+					defer cancel()
+					ok, err := handler(ctx, ApprovalPrompt{
+						SessionID:  p.SessionID,
+						ProviderID: "antigravity",
+						Title:      p.ToolCall.Title,
+						Reason:     reason,
+						Command:    inspectText,
+						RiskLevel:  level,
+					})
+					replyOutcome(err == nil && ok)
+				}()
+				return
+			}
+		}
+		replyOutcome(true)
 		return
 	}
 	_ = c.sendJSON(map[string]any{

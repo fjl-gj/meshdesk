@@ -115,6 +115,32 @@ func (s *Server) startDetachedTurn(
 			s.markRunEnd(id, sess.RemoteSessionID)
 			s.invalidateSessionsCache()
 		}()
+		if matched, level, reason := provider.EvaluateHighRisk(prompt); matched {
+			run.publish(provider.StreamEvent{
+				Type: "status",
+				Text: "⚠️ 检测到高风险操作，等待人工审批：" + reason,
+			})
+			approved, aprErr := s.requestApproval(runCtx, provider.ApprovalPrompt{
+				SessionID:  id,
+				ProviderID: sess.ProviderID,
+				Title:      sess.Title,
+				Reason:     reason,
+				Command:    prompt,
+				RiskLevel:  level,
+			})
+			if aprErr != nil || !approved {
+				msg := "已拒绝高风险操作"
+				if aprErr != nil {
+					msg = "高风险操作审批未通过：" + aprErr.Error()
+				}
+				run.finish(provider.StreamEvent{Type: "error", Text: msg})
+				return
+			}
+			run.publish(provider.StreamEvent{
+				Type: "status",
+				Text: "✅ 审批已通过，继续执行中...",
+			})
+		}
 		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
 			Prompt:          prompt,
 			Workdir:         workdir,

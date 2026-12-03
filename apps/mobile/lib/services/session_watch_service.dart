@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import 'app_preferences.dart';
+import 'approval_center.dart';
 import 'bridge_event_bus.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
@@ -84,6 +85,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       _device = null;
       _stopTimer();
       BridgeEventBus.instance.disconnect();
+      ApprovalCenter.instance.attachDevice(null);
       _remoteRunningIds = const {};
       _syncCombinedRunningCount();
       return;
@@ -98,6 +100,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (_foreground) {
       BridgeEventBus.instance.connect(_device);
+      ApprovalCenter.instance.attachDevice(_device);
     }
     _ensureTimer();
     if (changed) {
@@ -110,6 +113,8 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
       BridgeEventBus.instance.connect(_device);
+      ApprovalCenter.instance.attachDevice(_device);
+      unawaited(ApprovalCenter.instance.refresh());
       _ensureTimer();
       unawaited(pollNow());
     } else {

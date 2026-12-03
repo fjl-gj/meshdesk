@@ -593,4 +593,41 @@ class DirectBridgeClient {
       client.close();
     }
   }
+
+  Future<List<PendingApproval>> listPendingApprovals() async {
+    const path = '/api/v1/approvals';
+    final ctx = await _sign('GET', path);
+    final resp = await _http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) return const [];
+    return ((data['items'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(PendingApproval.fromJson)
+        .toList();
+  }
+
+  Future<bool> decideApproval(String id, {required bool approve}) async {
+    final path = '/api/v1/approvals/$id/decide';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {'decision': approve ? 'approve' : 'reject'},
+      aad: ctx.aad,
+    );
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 10));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    return resp.statusCode == 200 && data['ok'] == true;
+  }
 }
