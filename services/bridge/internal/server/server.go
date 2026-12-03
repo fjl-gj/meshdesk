@@ -46,6 +46,7 @@ type Server struct {
 	queues          map[string][]QueuedTurn
 	events          *eventBus
 	approvalHub     *approvalBroker
+	termRuns        map[string]context.CancelFunc
 	pairBuilder     func(mode, relayURL, nodeID string) (string, time.Time)
 	pairMode      string
 	pairURI       string
@@ -193,6 +194,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/events", s.handleEventsE2EE)
 	s.mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	s.mux.HandleFunc("POST /api/v1/approvals/{id}/decide", s.handleDecideApproval)
+	s.mux.HandleFunc("POST /api/v1/terminal/exec", s.handleTerminalExec)
+	s.mux.HandleFunc("POST /api/v1/terminal/cancel", s.handleTerminalCancel)
 	s.mux.HandleFunc("GET /api/v1/providers", s.handleProviders)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)

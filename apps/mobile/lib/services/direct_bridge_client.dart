@@ -647,4 +647,78 @@ class DirectBridgeClient {
     }
     return BridgeDiagnosticsSnapshot.fromJson(data);
   }
+
+  Stream<TerminalStreamEvent> execTerminalStream({
+    required String runId,
+    required String command,
+    String cwd = '',
+  }) async* {
+    final client = http.Client();
+    try {
+      const path = '/api/v1/terminal/exec';
+      final ctx = await _sign('POST', path, body: true, sse: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: {'runId': runId, 'command': command, 'cwd': cwd},
+        aad: ctx.aad,
+      );
+      final req = http.Request('POST', Uri.parse('$_base$path'));
+      req.headers.addAll(ctx.headers);
+      req.body = jsonEncode(env);
+      final streamed = await client.send(req).timeout(const Duration(seconds: 20));
+      if (streamed.statusCode != 200) {
+        final raw = await streamed.stream.bytesToString();
+        yield TerminalStreamEvent(
+          type: 'error',
+          text: streamed.statusCode == 404
+              ? '电脑端 Bridge 版本过旧，请升级至 v0.10.35+ 后使用穿透终端'
+              : '终端请求失败 (HTTP ${streamed.statusCode}): $raw',
+        );
+        return;
+      }
+      await for (final line in streamed.stream
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        try {
+          final outer = jsonDecode(payload) as Map<String, dynamic>;
+          final plain = await E2eeService.decryptJson(
+            sharedKeyB64: device.sharedKey!,
+            envelope: outer,
+            aad: ctx.aad,
+          );
+          yield TerminalStreamEvent.fromJson(plain);
+        } catch (_) {}
+      }
+    } catch (e) {
+      yield TerminalStreamEvent(type: 'error', text: '终端连接中断：$e');
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<bool> cancelTerminalRun(String runId) async {
+    try {
+      const path = '/api/v1/terminal/cancel';
+      final ctx = await _sign('POST', path, body: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: {'runId': runId},
+        aad: ctx.aad,
+      );
+      final resp = await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(const Duration(seconds: 6));
+      final data = await E2eeHttp.decodeResponse(
+        resp: resp,
+        sharedKey: device.sharedKey!,
+        aad: ctx.aad,
+      );
+      return resp.statusCode == 200 && data['cancelled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

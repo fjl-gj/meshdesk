@@ -453,3 +453,26 @@ class BridgeDiagnosticsSnapshot {
             .toList(),
       );
 }
+
+
+class TerminalStreamEvent {
+  const TerminalStreamEvent({
+    required this.type,
+    this.text = '',
+    this.cwd = '',
+    this.code = 0,
+  });
+
+  final String type; // cwd | status | stdout | stderr | exit | error
+  final String text;
+  final String cwd;
+  final int code;
+
+  factory TerminalStreamEvent.fromJson(Map<String, dynamic> j) =>
+      TerminalStreamEvent(
+        type: j['type'] as String? ?? '',
+        text: j['text'] as String? ?? '',
+        cwd: j['cwd'] as String? ?? '',
+        code: (j['code'] as num?)?.toInt() ?? 0,
+      );
+}

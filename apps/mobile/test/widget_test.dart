@@ -94,6 +94,7 @@ void main() {
     expect(find.text('MeshDesk'), findsOneWidget);
     expect(find.text('Sessions'), findsOneWidget);
     expect(find.text('Hosts'), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
     expect(find.text('Self-Hosted'), findsOneWidget);
     expect(find.text('Official'), findsOneWidget);
     expect(find.text('Me'), findsOneWidget);

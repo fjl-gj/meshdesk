@@ -89,7 +89,7 @@ class DockAlertCenter extends ChangeNotifier {
         _ackedRelayIds = Set<String>.from(_issueRelayIds);
         changed = true;
       }
-    } else if (tabIndex == 2 && hasUpdateNotice) {
+    } else if (tabIndex == 3 && hasUpdateNotice) {
       _ackedUpdateTag = _availableUpdateTag;
       changed = true;
     }

@@ -16,6 +16,7 @@ import 'home_screen.dart';
 import 'scanner_screen.dart';
 import 'sessions_hub_screen.dart';
 import 'settings_screen.dart';
+import 'terminal_hub_screen.dart';
 
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({
@@ -183,6 +184,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
                         )
                       : const SizedBox.shrink(),
                   _mountedTabs.contains(2)
+                      ? TerminalHubScreen(
+                          deviceRepo: widget.deviceRepo,
+                          embedded: true,
+                        )
+                      : const SizedBox.shrink(),
+                  _mountedTabs.contains(3)
                       ? SettingsScreen(
                           repo: widget.deviceRepo,
                           relayRepo: widget.relayRepo,
@@ -216,6 +223,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       activeIcon: LucideIcons.monitor,
                       badgeDot: alerts.hasHostWarning || alerts.hasRelayWarning,
                       badgeTone: DockBadgeTone.warning,
+                    ),
+                    DockTabItem(
+                      label: S.t('终端', 'Terminal'),
+                      icon: LucideIcons.terminal,
+                      activeIcon: LucideIcons.terminal,
                     ),
                     DockTabItem(
                       label: S.t('我的', 'Me'),

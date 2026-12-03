@@ -24,6 +24,7 @@ import '../widgets/tool_trace_card.dart';
 import '../widgets/voice_record_button.dart';
 import 'artifact_viewer_screen.dart';
 import 'git_diff_screen.dart';
+import 'terminal_session_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -636,6 +637,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             tooltip: S.t('代码变更', 'Git Diff'),
             onPressed: _openGitDiff,
             icon: Icon(LucideIcons.gitBranch, size: 19, color: p.textPrimary),
+          ),
+          IconButton(
+            tooltip: S.t('项目终端', 'Project Terminal'),
+            onPressed: () {
+              AppPreferences.instance.hapticLight();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => TerminalSessionScreen.bridge(
+                    client: widget.client,
+                    title: '${_session.projectName} · Shell',
+                    initialCwd: _session.workdir,
+                  ),
+                ),
+              );
+            },
+            icon: Icon(LucideIcons.terminal, size: 19, color: p.textPrimary),
           ),
           IconButton(
             tooltip: S.t('切换会话', 'Switch Session'),
