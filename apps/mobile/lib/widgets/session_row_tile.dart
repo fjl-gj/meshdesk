@@ -31,6 +31,23 @@ String providerShortLabel(String id) {
   }
 }
 
+Color providerAccentColor(String id, AppPalette p) {
+  switch (id) {
+    case 'antigravity':
+      return p.brandStart;
+    case 'codex':
+      return p.directAccent;
+    case 'claude':
+      return const Color(0xFFD97706);
+    case 'gemini':
+      return const Color(0xFF8B5CF6);
+    case 'dsh':
+      return const Color(0xFF06B6D4);
+    default:
+      return p.textSecondary;
+  }
+}
+
 class SessionRowTile extends StatelessWidget {
   const SessionRowTile({
     super.key,

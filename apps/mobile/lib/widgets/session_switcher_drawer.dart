@@ -26,6 +26,7 @@ class SessionSwitcherDrawer extends StatefulWidget {
 class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
   bool _onlyCurrentProject = true;
   String _query = '';
+  late final Set<String> _expandedProviders = {widget.currentSession.providerId};
 
   @override
   Widget build(BuildContext context) {
@@ -145,27 +146,139 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                             style: TextStyle(color: p.textSecondary, fontSize: 13),
                           ),
                         )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                          itemCount: list.length,
-                          itemBuilder: (_, i) {
-                            final s = list[i];
-                            return SessionRowTile(
-                              session: s,
-                              selected: s.id == widget.currentSession.id,
-                              showProject: !_onlyCurrentProject,
-                              isStreaming: streamingIds.contains(s.id),
-                              onTap: () {
-                                Navigator.of(context).pop();
-                                widget.onSelect(s);
+                      : _onlyCurrentProject && q.isEmpty
+                          ? _buildGroupedDrawerList(p, list, streamingIds)
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                              itemCount: list.length,
+                              itemBuilder: (_, i) {
+                                final s = list[i];
+                                return SessionRowTile(
+                                  session: s,
+                                  selected: s.id == widget.currentSession.id,
+                                  showProject: !_onlyCurrentProject,
+                                  isStreaming: streamingIds.contains(s.id),
+                                  onTap: () {
+                                    Navigator.of(context).pop();
+                                    widget.onSelect(s);
+                                  },
+                                );
                               },
-                            );
-                          },
-                        ),
+                            ),
                 ),
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGroupedDrawerList(
+    AppPalette p,
+    List<AgentSession> list,
+    Set<String> streamingIds,
+  ) {
+    final byProv = <String, List<AgentSession>>{};
+    for (final s in list) {
+      byProv.putIfAbsent(s.providerId, () => []).add(s);
+    }
+    final groups = byProv.entries.toList()
+      ..sort((a, b) => b.value.first.updatedAt.compareTo(a.value.first.updatedAt));
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      children: [
+        for (final g in groups) ...[
+          _drawerProviderHeader(p, g.key, g.value),
+          if (_expandedProviders.contains(g.key))
+            Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 6),
+              child: Column(
+                children: [
+                  for (final s in g.value)
+                    SessionRowTile(
+                      session: s,
+                      selected: s.id == widget.currentSession.id,
+                      showProject: false,
+                      compact: true,
+                      isStreaming: streamingIds.contains(s.id),
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        widget.onSelect(s);
+                      },
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _drawerProviderHeader(
+    AppPalette p,
+    String providerId,
+    List<AgentSession> items,
+  ) {
+    final open = _expandedProviders.contains(providerId);
+    final accent = providerAccentColor(providerId, p);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() {
+          if (open) {
+            _expandedProviders.remove(providerId);
+          } else {
+            _expandedProviders.add(providerId);
+          }
+        }),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
+          decoration: BoxDecoration(
+            color: p.surfaceElevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: open ? accent.withValues(alpha: 0.35) : p.border.withValues(alpha: 0.65),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                open
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.keyboard_arrow_right_rounded,
+                size: 16,
+                color: p.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  providerShortLabel(providerId),
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '${items.length}',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 11,
+                  fontFamily: AppTheme.monoFamily,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

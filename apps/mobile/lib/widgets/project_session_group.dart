@@ -36,7 +36,37 @@ class ProjectSessionGroup extends StatefulWidget {
 
 class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
   late bool _expanded = widget.initiallyExpanded;
-  final Set<String> _collapsedProviders = {};
+  final Set<String> _expandedProviders = {};
+  bool _providersInited = false;
+
+  List<MapEntry<String, List<AgentSession>>> _groupedByProvider() {
+    final byProvider = <String, List<AgentSession>>{};
+    for (final s in widget.sessions) {
+      byProvider.putIfAbsent(s.providerId, () => []).add(s);
+    }
+    final groups = byProvider.entries.toList()
+      ..sort((a, b) {
+        final aRun = a.value.any((s) => s.running || widget.streamingIds.contains(s.id)) ? 1 : 0;
+        final bRun = b.value.any((s) => s.running || widget.streamingIds.contains(s.id)) ? 1 : 0;
+        if (aRun != bRun) return bRun - aRun;
+        return b.value.first.updatedAt.compareTo(a.value.first.updatedAt);
+      });
+    return groups;
+  }
+
+  void _ensureProviderInit(List<MapEntry<String, List<AgentSession>>> groups) {
+    if (_providersInited) return;
+    _providersInited = true;
+    if (groups.length == 1) {
+      _expandedProviders.add(groups.first.key);
+    } else {
+      for (final g in groups) {
+        if (g.value.any((s) => s.running || widget.streamingIds.contains(s.id))) {
+          _expandedProviders.add(g.key);
+        }
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(covariant ProjectSessionGroup oldWidget) {
@@ -49,6 +79,9 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final groups = _groupedByProvider();
+    _ensureProviderInit(groups);
+    final providerSummary = groups.map((g) => providerShortLabel(g.key)).join(' · ');
     final latest = widget.sessions.isNotEmpty ? widget.sessions.first.updatedAt : null;
     final hasRunning = widget.sessions.any(
       (s) => s.running || widget.streamingIds.contains(s.id),
@@ -137,9 +170,11 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                       const SizedBox(height: 2),
                       Text(
                         S.t(
-                          '${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
-                          '${widget.sessions.length} sessions${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                          '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                          '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} sessions${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: p.textSecondary, fontSize: 11),
                       ),
                     ],
@@ -168,34 +203,25 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                 ),
               ),
             ),
-            child: _buildSubHierarchy(p),
+            child: _buildSubHierarchy(p, groups),
           ),
         Divider(height: 1, indent: 12, endIndent: 12, color: p.border.withValues(alpha: 0.45)),
       ],
     );
   }
 
-  Widget _buildSubHierarchy(AppPalette p) {
-    final byProvider = <String, List<AgentSession>>{};
-    for (final s in widget.sessions) {
-      byProvider.putIfAbsent(s.providerId, () => []).add(s);
-    }
-    if (byProvider.length <= 1) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (final s in widget.sessions) _buildTile(s)],
-      );
-    }
-    final groups = byProvider.entries.toList()
-      ..sort((a, b) => b.value.first.updatedAt.compareTo(a.value.first.updatedAt));
+  Widget _buildSubHierarchy(
+    AppPalette p,
+    List<MapEntry<String, List<AgentSession>>> groups,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final g in groups) ...[
           _buildProviderSubHeader(p, g.key, g.value),
-          if (!_collapsedProviders.contains(g.key))
+          if (_expandedProviders.contains(g.key))
             Padding(
-              padding: const EdgeInsets.only(left: 10),
+              padding: const EdgeInsets.only(left: 10, bottom: 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [for (final s in g.value) _buildTile(s)],
@@ -211,60 +237,96 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
     String providerId,
     List<AgentSession> list,
   ) {
-    final collapsed = _collapsedProviders.contains(providerId);
+    final open = _expandedProviders.contains(providerId);
     final hasRunning = list.any(
       (s) => s.running || widget.streamingIds.contains(s.id),
     );
-    return InkWell(
-      borderRadius: BorderRadius.circular(7),
-      onTap: () => setState(() {
-        if (collapsed) {
-          _collapsedProviders.remove(providerId);
-        } else {
-          _collapsedProviders.add(providerId);
-        }
-      }),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 7, 8, 5),
-        child: Row(
-          children: [
-            Icon(
-              collapsed
-                  ? Icons.keyboard_arrow_right_rounded
-                  : Icons.keyboard_arrow_down_rounded,
-              size: 15,
-              color: p.textSecondary,
+    final accent = providerAccentColor(providerId, p);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() {
+          if (open) {
+            _expandedProviders.remove(providerId);
+          } else {
+            _expandedProviders.add(providerId);
+          }
+        }),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
+          decoration: BoxDecoration(
+            color: p.surfaceElevated.withValues(alpha: open ? 0.95 : 0.65),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: open ? accent.withValues(alpha: 0.32) : p.border.withValues(alpha: 0.65),
             ),
-            const SizedBox(width: 4),
-            Text(
-              providerShortLabel(providerId),
-              style: TextStyle(
+          ),
+          child: Row(
+            children: [
+              Icon(
+                open
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.keyboard_arrow_right_rounded,
+                size: 16,
                 color: p.textSecondary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
               ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              '${list.length}',
-              style: TextStyle(
-                color: p.textSecondary.withValues(alpha: 0.72),
-                fontSize: 11,
-                fontFamily: AppTheme.monoFamily,
-              ),
-            ),
-            if (hasRunning) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Container(
-                width: 5.5,
-                height: 5.5,
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  providerShortLabel(providerId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (hasRunning) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: p.onlineGreen.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    S.t('运行中', 'Live'),
+                    style: TextStyle(
+                      color: p.onlineGreen,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: p.onlineGreen,
-                  shape: BoxShape.circle,
+                  color: p.bg,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: p.border.withValues(alpha: 0.7)),
+                ),
+                child: Text(
+                  '${list.length}',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11,
+                    fontFamily: AppTheme.monoFamily,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
