@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="services/bridge/assets/meshdesk-icon.png" alt="MeshDesk Logo" width="76" />
+
 # MeshDesk
 
 **Open-Source, Zero-Trust, End-to-End Encrypted Mobile Control Plane for Local AI Coding Agents**
@@ -11,11 +13,15 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+<br/>
+
+<img src="docs/screenshots/meshdesk-demo.gif" alt="MeshDesk End-to-End Demo" width="820" />
+
 </div>
 
 ---
 
-MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **ChatGPT / Codex (`codex`)**, **Claude Code (`claude`)**, and **DeepSeek (`dsh`)** coding sessions from your Android phone — over LAN or 4G/5G via a self-hosted zero-knowledge relay — without ever exposing plaintext prompts, code, or keys.
+MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **ChatGPT / Codex (`codex`)**, **Gemini CLI (`gemini`)**, **DeepSeek (`dsh`)**, and **Claude Code (`claude`)** coding sessions from your Android phone — by text or **hold-to-talk voice** — over LAN or 4G/5G via a self-hosted zero-knowledge relay, without ever exposing plaintext prompts, code, or keys.
 
 ## Highlights
 
@@ -41,7 +47,8 @@ MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **
 | **Antigravity (`agy`)** | `conversation_summaries.db` + `transcript.jsonl` + Artifacts | Persistent ACP JSON-RPC (`agy acp`) | Yes (Desktop IDE & CLI) | Base Model + `thought_level` | Real-time SSE |
 | **ChatGPT / Codex (`codex`)** | `~/.codex/sessions/*.jsonl` (tail reader + subagent filter) | Persistent `codex app-server` JSON-RPC v2 | Yes (`thread/resume`) | Native `models_cache.json` + `effort` | Real-time SSE |
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json` (`--include-partial-messages`) | Yes (`--resume`) | Model + `--effort` | Real-time SSE |
-| **DeepSeek (`dsh`)** | Bridge sessions | Extensible Provider CLI | Planned | Planned | Streaming |
+| **Gemini CLI (`gemini`)** | Bridge sessions | `stream-json` (`--output-format stream-json`) | Yes (`--resume`) | Model picker (2.5 Pro / Flash / 3 Pro) | Real-time SSE |
+| **DeepSeek (`dsh`)** | Bridge sessions | `--profile headless --json` | Yes (`--session-id`) | Chat / Reasoner | Real-time SSE |
 
 ## Security Architecture
 
@@ -90,8 +97,21 @@ Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and 
 
 ## Screenshots
 
-> Screenshots will be added progressively in [`docs/screenshots/`](docs/screenshots/README.md).
-> See the [Screenshot Guide](docs/screenshots/README.md) for recommended filenames and privacy checklist (remember to mask private relay IPs, pairing QR codes, and personal paths).
+### Desktop Console (Windows / macOS / Linux)
+
+<p align="center">
+  <img src="docs/screenshots/desktop-console.png" alt="MeshDesk Desktop Console" width="780" />
+</p>
+
+### Android Mobile App (Sessions · Streaming Chat & Hold-to-Talk · Voice Assistant & Settings)
+
+<p align="center">
+  <img src="docs/screenshots/mobile-sessions.png" alt="Mobile Sessions" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-chat.png" alt="Mobile Chat & Voice Input" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-voice.png" alt="Mobile Settings & Voice Assistant" width="240" />
+</p>
 
 ## OTA Updates & Local Development
 

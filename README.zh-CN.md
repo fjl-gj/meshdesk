@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="services/bridge/assets/meshdesk-icon.png" alt="MeshDesk Logo" width="76" />
+
 # MeshDesk
 
 **开源、零信任、端到端加密（E2EE）的本地 AI 编程智能体移动总控台**
@@ -11,11 +13,15 @@
 
 [English](README.md) · **简体中文**
 
+<br/>
+
+<img src="docs/screenshots/meshdesk-demo.gif" alt="MeshDesk End-to-End Demo" width="820" />
+
 </div>
 
 ---
 
-MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时查看、接管并续聊电脑本地运行的 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Claude Code (`claude`)** 与 **DeepSeek (`dsh`)** 编程任务——全程端到端加密，中继服务器零密钥、零明文。
+MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通过文字或**语音**查看、接管并续聊电脑本地运行的 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Gemini CLI (`gemini`)**、**DeepSeek (`dsh`)** 与 **Claude Code (`claude`)** 编程任务——全程端到端加密，中继服务器零密钥、零明文。
 
 ## 核心亮点
 
@@ -41,7 +47,8 @@ MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时查�
 | **Antigravity (`agy`)** | `conversation_summaries.db` + `transcript.jsonl` + 产物预览 | 常驻 ACP JSON-RPC (`agy acp`) | 支持（桌面 IDE & CLI） | 基础模型 + `thought_level` | 实时 SSE |
 | **ChatGPT / Codex (`codex`)** | `~/.codex/sessions/*.jsonl`（尾部读取 + 自动过滤内部子线程） | 常驻 `codex app-server` JSON-RPC v2 | 支持（`thread/resume`） | 读取本机 `models_cache.json` + `effort` | 实时 SSE |
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json`（`--include-partial-messages`） | 支持（`--resume`） | 模型 + `--effort` | 实时 SSE |
-| **DeepSeek (`dsh`)** | Bridge 会话 | 可扩展 Provider CLI | 规划中 | 规划中 | 流式输出 |
+| **Gemini CLI (`gemini`)** | Bridge 会话 | `stream-json`（`--output-format stream-json`） | 支持（`--resume`） | 模型切换（2.5 Pro / Flash / 3 Pro） | 实时 SSE |
+| **DeepSeek (`dsh`)** | Bridge 会话 | `--profile headless --json` | 支持（`--session-id`） | Chat / Reasoner | 实时 SSE |
 
 ## 安全与三端架构
 
@@ -90,8 +97,21 @@ sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubu
 
 ## 界面截图
 
-> 截图将逐步补充在 [`docs/screenshots/`](docs/screenshots/README.md) 目录中。
-> 建议命名与隐私脱敏清单见 [截图指南](docs/screenshots/README.md)（上传前请注意遮挡个人服务器 IP、配对二维码与本地私密路径）。
+### 桌面端控制台（Windows / macOS / Linux）
+
+<p align="center">
+  <img src="docs/screenshots/desktop-console.png" alt="MeshDesk 桌面端控制台" width="780" />
+</p>
+
+### Android 移动端（会话中心 · 流式对话与语音输入 · 语音助手与多语言设置）
+
+<p align="center">
+  <img src="docs/screenshots/mobile-sessions.png" alt="移动端会话中心" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-chat.png" alt="移动端对话与按住说话" width="240" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-voice.png" alt="移动端设置与语音助手" width="240" />
+</p>
 
 ## 三端一键 OTA 更新与本地构建
 
