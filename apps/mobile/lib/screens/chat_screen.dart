@@ -19,6 +19,7 @@ import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
 import '../widgets/voice_record_button.dart';
 import 'artifact_viewer_screen.dart';
+import 'git_diff_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -497,6 +498,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _openGitDiff() async {
+    AppPreferences.instance.hapticLight();
+    final prompt = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GitDiffScreen(
+          client: widget.client,
+          session: _session,
+        ),
+      ),
+    );
+    if (!mounted || prompt == null || prompt.trim().isEmpty) return;
+    await _send(prompt);
+  }
+
   void _scrollToBottom({bool force = false}) {
     if (!force && !_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -579,6 +594,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ? S.t('对话', 'Chat')
                   : S.t('产物(${artifacts.length})', 'Files(${artifacts.length})')),
             ),
+          IconButton(
+            tooltip: S.t('代码变更', 'Git Diff'),
+            onPressed: _openGitDiff,
+            icon: Icon(LucideIcons.gitBranch, size: 19, color: p.textPrimary),
+          ),
           IconButton(
             tooltip: '切换会话',
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),

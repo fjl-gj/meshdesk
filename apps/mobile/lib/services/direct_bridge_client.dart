@@ -490,4 +490,76 @@ class DirectBridgeClient {
       client.close();
     }
   }
+
+  Future<GitStatusSnapshot> getSessionGitStatus(String sessionId) async {
+    final path = '/api/v1/sessions/$sessionId/git/status';
+    final ctx = await _sign('GET', path);
+    final resp = await _http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 12));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '读取 Git 状态失败 (HTTP ${resp.statusCode})');
+    }
+    return GitStatusSnapshot.fromJson(data);
+  }
+
+  Future<({String diff, bool truncated})> getSessionGitDiff(
+    String sessionId,
+    String relPath, {
+    bool untracked = false,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/git/diff';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {'path': relPath, 'untracked': untracked},
+      aad: ctx.aad,
+    );
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 15));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '读取 Diff 失败 (HTTP ${resp.statusCode})');
+    }
+    return (
+      diff: data['diff'] as String? ?? '',
+      truncated: data['truncated'] == true,
+    );
+  }
+
+  Future<GitStatusSnapshot> discardSessionGitFile(
+    String sessionId,
+    String relPath, {
+    bool untracked = false,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/git/discard';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {'path': relPath, 'untracked': untracked},
+      aad: ctx.aad,
+    );
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 15));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '回退文件失败 (HTTP ${resp.statusCode})');
+    }
+    return GitStatusSnapshot.fromJson(data);
+  }
 }

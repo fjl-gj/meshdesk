@@ -242,3 +242,53 @@ class BridgeStreamEvent {
         remoteSessionId: j['remoteSessionId'] as String?,
       );
 }
+
+
+class GitFileChange {
+  const GitFileChange({
+    required this.path,
+    required this.status,
+    required this.added,
+    required this.deleted,
+    required this.untracked,
+  });
+
+  final String path;
+  final String status; // M | A | D | R | ?
+  final int added;
+  final int deleted;
+  final bool untracked;
+
+  factory GitFileChange.fromJson(Map<String, dynamic> j) => GitFileChange(
+        path: j['path'] as String? ?? '',
+        status: j['status'] as String? ?? 'M',
+        added: (j['added'] as num?)?.toInt() ?? 0,
+        deleted: (j['deleted'] as num?)?.toInt() ?? 0,
+        untracked: j['untracked'] == true,
+      );
+}
+
+class GitStatusSnapshot {
+  const GitStatusSnapshot({
+    required this.isGitRepo,
+    required this.branch,
+    required this.workdir,
+    required this.files,
+  });
+
+  final bool isGitRepo;
+  final String branch;
+  final String workdir;
+  final List<GitFileChange> files;
+
+  factory GitStatusSnapshot.fromJson(Map<String, dynamic> j) =>
+      GitStatusSnapshot(
+        isGitRepo: j['isGitRepo'] == true,
+        branch: j['branch'] as String? ?? '',
+        workdir: j['workdir'] as String? ?? '',
+        files: ((j['files'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(GitFileChange.fromJson)
+            .toList(),
+      );
+}
