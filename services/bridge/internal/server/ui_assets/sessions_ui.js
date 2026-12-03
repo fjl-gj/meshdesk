@@ -2,6 +2,7 @@
   let deskSessions = [];
   let activeSessId = '';
   let deskMsgs = [];
+  let deskQueue = [];
   let liveES = null;
   let liveStreaming = false;
   let pollTimer = null;
@@ -10,21 +11,52 @@
     return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  function renderLiteMarkdown(raw) {
+    const blocks = [];
+    let s = escHtml(raw || '');
+    s = s.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+      blocks.push('<pre><code>' + code + '</code></pre>');
+      return '@@CODEBLOCK_' + (blocks.length - 1) + '@@';
+    });
+    s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/^###\s+(.+)$/gm, '<h3>$1</h3>');
+    s = s.replace(/^##\s+(.+)$/gm, '<h2>$1</h2>');
+    s = s.replace(/^#\s+(.+)$/gm, '<h1>$1</h1>');
+    s = s.replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => blocks[Number(idx)] || '');
+    return s;
+  }
+
   function setLiveState(running, hint = '') {
     liveStreaming = running;
     const badge = document.getElementById('deskLiveBadge');
     const stopBtn = document.getElementById('deskBtnStop');
+    const sendBtn = document.getElementById('deskBtnSend');
     const statusEl = document.getElementById('deskChatStatus');
     if (badge) badge.style.display = running ? 'inline-flex' : 'none';
     if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
+    if (sendBtn) sendBtn.textContent = running ? '排队' : '发送';
     if (statusEl) statusEl.textContent = hint || '';
   }
 
   function closeLiveES() {
-    if (liveES) {
-      liveES.close();
-      liveES = null;
+    if (liveES) { liveES.close(); liveES = null; }
+  }
+
+  function renderQueue() {
+    const box = document.getElementById('deskQueueBox');
+    if (!box) return;
+    if (!deskQueue.length) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
     }
+    box.style.display = 'block';
+    const rows = deskQueue.slice(0, 4).map((q, i) => {
+      const tag = q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
+      return `<div class="sess-q-item"><span class="muted mono">${i + 1}.</span><span class="sess-q-text">${escHtml(tag + (q.prompt || ''))}</span><button class="link-btn" onclick="removeDesktopQueue('${escHtml(q.id)}')">×</button></div>`;
+    }).join('');
+    box.innerHTML = `<div class="sess-q-hd"><span>待发送队列 (${deskQueue.length})</span><button class="link-btn" onclick="removeDesktopQueue('')">清空</button></div>${rows}`;
   }
 
   function renderMsgs() {
@@ -39,7 +71,8 @@
       const tools = (m.tools && m.tools.length)
         ? '<div class="dmsg-tools mono">' + m.tools.map(t => '▸ ' + escHtml(t)).join('<br/>') + '</div>'
         : '';
-      return `<div class="dmsg ${cls}">${tools}${escHtml(m.content || '')}</div>`;
+      const body = cls === 'assistant' ? renderLiteMarkdown(m.content || '') : escHtml(m.content || '');
+      return `<div class="dmsg ${cls}">${tools}${body}</div>`;
     }).join('');
     box.scrollTop = box.scrollHeight;
   }
@@ -54,10 +87,7 @@
         (s.projectName || '').toLowerCase().includes(q) ||
         (s.providerId || '').toLowerCase().includes(q);
     });
-    if (!list.length) {
-      el.innerHTML = '<div class="empty">暂无匹配会话</div>';
-      return;
-    }
+    if (!list.length) { el.innerHTML = '<div class="empty">暂无匹配会话</div>'; return; }
     const groups = new Map();
     for (const s of list) {
       const proj = s.projectName || '默认工作区';
@@ -71,9 +101,7 @@
         const active = s.id === activeSessId ? 'active' : '';
         const live = s.running ? '<span class="live-badge"><i class="dot ok"></i>运行中</span>' : '';
         html += `<div class="sess-item ${active}" onclick="openDesktopSession('${escHtml(s.id)}')">
-          <div class="sess-item-top">
-            <span class="sess-item-title">${escHtml(s.title || s.id)}</span>${live}
-          </div>
+          <div class="sess-item-top"><span class="sess-item-title">${escHtml(s.title || s.id)}</span>${live}</div>
           <div class="muted mono" style="font-size:11px;margin-top:2px">${escHtml(s.providerId || '')}</div>
         </div>`;
       }
@@ -127,10 +155,7 @@
     liveES.onmessage = (e) => {
       try {
         const evt = JSON.parse(e.data);
-        if (evt.type === 'idle') {
-          closeLiveES();
-          return;
-        }
+        if (evt.type === 'idle') { closeLiveES(); return; }
         if (!started) {
           started = true;
           deskMsgs.push(assistantMsg);
@@ -139,14 +164,11 @@
         applyLiveEvent(evt, assistantMsg);
         if (evt.type === 'done' || evt.type === 'error') {
           closeLiveES();
-          setTimeout(() => window.openDesktopSession(id, true), 300);
+          setTimeout(() => window.openDesktopSession(id, true), 350);
         }
       } catch (_) {}
     };
-    liveES.onerror = () => {
-      closeLiveES();
-      if (started) setLiveState(false, '');
-    };
+    liveES.onerror = () => { closeLiveES(); if (started) setLiveState(false, ''); };
   }
 
   window.openDesktopSession = async function (id, silent = false) {
@@ -161,10 +183,23 @@
       document.getElementById('deskChatTitle').textContent = s.title || id;
       document.getElementById('deskChatMeta').textContent = [s.projectName, s.providerId, s.model].filter(Boolean).join(' · ');
       deskMsgs = (s.messages || []).map(m => ({ role: m.role, content: m.content }));
+      deskQueue = d.queue || [];
       renderMsgs();
+      renderQueue();
       setLiveState(Boolean(s.running || d.hasLiveRun));
-      if (d.hasLiveRun && !liveES) {
-        attachDesktopStream(id);
+      if (d.hasLiveRun && !liveES) attachDesktopStream(id);
+    } catch (_) {}
+  };
+
+  window.removeDesktopQueue = async function (qid) {
+    if (!activeSessId) return;
+    const qs = qid ? ('?qid=' + encodeURIComponent(qid)) : '';
+    try {
+      const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/queue' + qs, { method: 'DELETE' });
+      if (r.ok) {
+        const d = await r.json();
+        deskQueue = d.queue || [];
+        renderQueue();
       }
     } catch (_) {}
   };
@@ -172,8 +207,25 @@
   window.sendDesktopChat = async function () {
     const inp = document.getElementById('deskChatInput');
     const prompt = (inp?.value || '').trim();
-    if (!activeSessId || !prompt || liveStreaming) return;
+    if (!activeSessId || !prompt) return;
     inp.value = '';
+    if (liveStreaming) {
+      try {
+        const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt }),
+        });
+        if (resp.status === 202) {
+          const d = await resp.json();
+          deskQueue = d.queue || [];
+          renderQueue();
+          if (typeof toast === 'function') toast('已加入发送队列');
+          return;
+        }
+      } catch (_) {}
+      return;
+    }
     closeLiveES();
     deskMsgs.push({ role: 'user', content: prompt });
     const assistantMsg = { role: 'assistant', content: '', tools: [] };
@@ -186,6 +238,13 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt }),
       });
+      if (resp.status === 202) {
+        const d = await resp.json();
+        deskQueue = d.queue || [];
+        renderQueue();
+        attachDesktopStream(activeSessId);
+        return;
+      }
       const reader = resp.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -207,6 +266,7 @@
       renderMsgs();
     } finally {
       setLiveState(false, '');
+      setTimeout(() => window.openDesktopSession(activeSessId, true), 300);
       window.loadDesktopSessions(false);
     }
   };
@@ -227,8 +287,7 @@
         if (!panel || !panel.classList.contains('active')) return;
         await window.loadDesktopSessions(false);
         if (activeSessId && !liveStreaming && !liveES) {
-          const cur = deskSessions.find(x => x.id === activeSessId);
-          if (cur && cur.running) attachDesktopStream(activeSessId);
+          await window.openDesktopSession(activeSessId, true);
         }
       }, 3000);
     }

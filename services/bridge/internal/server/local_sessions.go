@@ -48,7 +48,16 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 		case parts[1] == "cancel" && r.Method == http.MethodPost:
 			s.handleLocalCancelSession(w, id)
 			return
+		case parts[1] == "queue" && r.Method == http.MethodDelete:
+			rem := s.removeQueuedTurn(id, strings.TrimSpace(r.URL.Query().Get("qid")))
+			writePlainJSON(w, http.StatusOK, map[string]any{"queue": rem})
+			return
 		}
+	}
+	if len(parts) == 3 && parts[1] == "queue" && parts[2] == "flush" && r.Method == http.MethodPost {
+		go s.tryAdvanceQueue(id)
+		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
 	}
 	writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 }
@@ -74,6 +83,7 @@ func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, i
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"session":    sliced,
 		"hasLiveRun": hasLiveRun,
+		"queue":      s.listQueue(id),
 	})
 }
 
@@ -110,6 +120,16 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 	model := strings.TrimSpace(body.Model)
 	if model == "" {
 		model = sess.Model
+	}
+	if s.getRun(id, sess.RemoteSessionID) != nil {
+		q := s.enqueueTurn(id, QueuedTurn{
+			Prompt:          prompt,
+			Model:           model,
+			ReasoningEffort: strings.TrimSpace(body.ReasoningEffort),
+			Source:          "desktop",
+		})
+		writePlainJSON(w, http.StatusAccepted, map[string]any{"queued": true, "queue": q})
+		return
 	}
 	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort))
 	s.pipeRunToPlainSSE(w, r, run)

@@ -73,7 +73,10 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if sess.ProviderID == "antigravity" && sess.RemoteSessionID != "" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir)
 	}
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"session": sliced})
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+		"session": sliced,
+		"queue":   s.listQueue(r.PathValue("id")),
+	})
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
@@ -138,8 +141,41 @@ func (s *Server) startDetachedTurn(
 			_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
 		}
 		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
+		go s.tryAdvanceQueue(id)
 	}()
 	return run
+}
+
+func (s *Server) tryAdvanceQueue(id string) {
+	time.Sleep(180 * time.Millisecond)
+	sess, ok := s.loadAnySession(id)
+	if !ok {
+		return
+	}
+	if s.getRun(id, sess.RemoteSessionID) != nil {
+		return
+	}
+	next, ok := s.popQueue(id)
+	if !ok {
+		return
+	}
+	prov, ok := s.registry.Get(sess.ProviderID)
+	if !ok {
+		return
+	}
+	workdir := sess.Workdir
+	if sess.Source == "bridge" {
+		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
+		if err != nil {
+			return
+		}
+		workdir = safeDir
+	}
+	model := next.Model
+	if model == "" {
+		model = sess.Model
+	}
+	s.startDetachedTurn(id, sess, prov, workdir, next.Prompt, model, next.ReasoningEffort)
 }
 
 func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
@@ -243,8 +279,48 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = sess.Model
 	}
+	if s.getRun(id, sess.RemoteSessionID) != nil {
+		s.enqueueTurn(id, QueuedTurn{
+			Prompt:          prompt,
+			Model:           model,
+			ReasoningEffort: effort,
+			Source:          "mobile",
+		})
+		s.writeSingleEncryptedSSE(w, r, provider.StreamEvent{Type: "queued", Text: "已加入电脑端发送队列"})
+		return
+	}
 	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, effort)
 	s.pipeRunToEncryptedSSE(w, r, run)
+}
+
+func (s *Server) writeSingleEncryptedSSE(w http.ResponseWriter, r *http.Request, evt provider.StreamEvent) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	key, aad := reqCrypto(r)
+	flusher, _ := w.(http.Flusher)
+	w.WriteHeader(http.StatusOK)
+	plain, _ := json.Marshal(evt)
+	if env, err := e2ee.Encrypt(key, plain, aad); err == nil {
+		raw, _ := json.Marshal(env)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	qid := strings.TrimSpace(r.URL.Query().Get("qid"))
+	rem := s.removeQueuedTurn(id, qid)
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"queue": rem})
+}
+
+func (s *Server) handleFlushQueue(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	go s.tryAdvanceQueue(id)
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {

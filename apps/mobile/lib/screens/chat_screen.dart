@@ -153,13 +153,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _syncLiveFollow() {
-    if (_remoteRunning && !_st.streaming && !_mgr.appInBackground) {
-      _liveFollowTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+    _liveFollowTimer?.cancel();
+    _liveFollowTimer = null;
+    if (!_st.streaming && !_mgr.appInBackground) {
+      final interval = _remoteRunning
+          ? const Duration(seconds: 3)
+          : const Duration(seconds: 6);
+      _liveFollowTimer = Timer.periodic(interval, (_) {
         unawaited(_pollLiveFollow());
       });
-    } else {
-      _liveFollowTimer?.cancel();
-      _liveFollowTimer = null;
     }
   }
 
@@ -179,6 +181,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         full.artifacts,
         totalMessages: full.totalMessages,
       );
+      _mgr.syncServerQueue(targetId, full.serverQueue);
       if (_remoteRunning != full.running) {
         setState(() => _remoteRunning = full.running);
         _syncLiveFollow();
@@ -409,6 +412,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         totalMessages: full.totalMessages,
         hasMore: full.hasMore,
       );
+      _mgr.syncServerQueue(targetId, full.serverQueue);
       if (!mounted || _session.id != targetId) return;
       setState(() {
         if ((_selectedModel.isEmpty || _selectedModel.startsWith('MODEL_')) &&
@@ -685,6 +689,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                           offset: _inputCtrl.text.length,
                                         );
                                       },
+                                      onRetry: msg.role == 'error'
+                                          ? () {
+                                              for (var k = i - 1; k >= 0; k--) {
+                                                if (messages[k].role == 'user' &&
+                                                    messages[k].content.trim().isNotEmpty) {
+                                                  unawaited(_send(messages[k].content));
+                                                  break;
+                                                }
+                                              }
+                                            }
+                                          : null,
                                     );
                                     if (traces == null || traces.isEmpty) {
                                       return bubble;
@@ -819,11 +834,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ),
             ),
             PromptQueueBanner(
-              queue: _st.queue,
+              queue: _st.combinedQueue,
               streaming: streaming,
-              onRemove: (qid) => _mgr.removeQueued(_session.id, qid),
-              onClear: () => _mgr.clearQueue(_session.id),
-              onResumeSend: () => _mgr.flushNextQueued(_session.id),
+              onRemove: (qid) => _mgr.removeQueued(_session.id, qid, client: widget.client),
+              onClear: () => _mgr.clearQueue(_session.id, client: widget.client),
+              onResumeSend: () => _mgr.flushNextQueued(_session.id, client: widget.client),
             ),
             if (_pendingImage != null) ...[
               const SizedBox(height: 8),

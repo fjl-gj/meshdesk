@@ -50,3 +50,23 @@ func TestDetachedRunMultiSubscriberReplayAndBroadcast(t *testing.T) {
 		t.Fatalf("expected fanout done, got %+v and %+v", done1, done2)
 	}
 }
+
+func TestServerSessionQueueFIFOAndRemove(t *testing.T) {
+	s := &Server{queues: make(map[string][]QueuedTurn)}
+	q1 := s.enqueueTurn("s1", QueuedTurn{Prompt: "step 1", Source: "mobile"})
+	if len(q1) != 1 {
+		t.Fatalf("expected 1 queued item, got %d", len(q1))
+	}
+	q2 := s.enqueueTurn("s1", QueuedTurn{Prompt: "step 2", Source: "desktop"})
+	if len(q2) != 2 {
+		t.Fatalf("expected 2 queued items, got %d", len(q2))
+	}
+	head, ok := s.popQueue("s1")
+	if !ok || head.Prompt != "step 1" {
+		t.Fatalf("expected pop 'step 1', got %+v ok=%v", head, ok)
+	}
+	rem := s.removeQueuedTurn("s1", q2[1].ID)
+	if len(rem) != 0 || len(s.listQueue("s1")) != 0 {
+		t.Fatalf("expected empty queue after remove, got %+v", rem)
+	}
+}

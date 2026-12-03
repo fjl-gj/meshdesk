@@ -3,7 +3,11 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import '../services/app_preferences.dart';
+import '../services/native_bridge.dart';
+import '../services/voice_service.dart';
 import 'code_block_builder.dart';
 
 class ChatBubble extends StatelessWidget {
@@ -12,11 +16,13 @@ class ChatBubble extends StatelessWidget {
     required this.message,
     this.isStreaming = false,
     this.onQuote,
+    this.onRetry,
   });
 
   final ChatMessage message;
   final bool isStreaming;
   final ValueChanged<String>? onQuote;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +30,7 @@ class ChatBubble extends StatelessWidget {
     final isUser = message.role == 'user';
     final isError = message.role == 'error';
     final display = isStreaming && message.content.isEmpty
-        ? '思考中...'
+        ? S.t('思考中...', 'Thinking...')
         : isStreaming
             ? '${message.content} ▍'
             : message.content;
@@ -62,13 +68,31 @@ class ChatBubble extends StatelessWidget {
                   ),
           ),
           child: isUser || isError
-              ? SelectableText(
-                  display,
-                  style: TextStyle(
-                    color: isUser ? userFg : p.danger,
-                    fontSize: 13.5,
-                    height: 1.5,
-                  ),
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SelectableText(
+                      display,
+                      style: TextStyle(
+                        color: isUser ? userFg : p.danger,
+                        fontSize: 13.5,
+                        height: 1.5,
+                      ),
+                    ),
+                    if (isError && onRetry != null) ...[
+                      const SizedBox(height: 8),
+                      _QuickActionChip(
+                        icon: LucideIcons.rotateCcw,
+                        label: S.t('重试', 'Retry'),
+                        color: p.danger,
+                        onTap: () {
+                          AppPreferences.instance.hapticSelection();
+                          onRetry!();
+                        },
+                      ),
+                    ],
+                  ],
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -87,15 +111,22 @@ class ChatBubble extends StatelessWidget {
                         children: [
                           _QuickActionChip(
                             icon: LucideIcons.copy,
-                            label: '复制',
+                            label: S.t('复制', 'Copy'),
                             color: p.textSecondary,
                             onTap: () => _copyAll(context),
+                          ),
+                          const SizedBox(width: 10),
+                          _QuickActionChip(
+                            icon: LucideIcons.volume2,
+                            label: S.t('朗读', 'Speak'),
+                            color: p.textSecondary,
+                            onTap: _speakMessage,
                           ),
                           if (onQuote != null) ...[
                             const SizedBox(width: 10),
                             _QuickActionChip(
                               icon: LucideIcons.quote,
-                              label: '引用',
+                              label: S.t('引用', 'Quote'),
                               color: p.textSecondary,
                               onTap: _quoteText,
                             ),
@@ -110,12 +141,19 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
+  void _speakMessage() {
+    AppPreferences.instance.hapticSelection();
+    final summary = VoiceService.extractSpokenSummary(message.content, maxChars: 240);
+    if (summary.isEmpty) return;
+    NativeBridge.speakText(summary, lang: VoiceService.detectSpeechLang(summary));
+  }
+
   Future<void> _copyAll(BuildContext context) async {
-    HapticFeedback.selectionClick();
+    AppPreferences.instance.hapticSelection();
     await Clipboard.setData(ClipboardData(text: message.content));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制消息内容')),
+      SnackBar(content: Text(S.t('已复制消息内容', 'Copied to clipboard'))),
     );
   }
 

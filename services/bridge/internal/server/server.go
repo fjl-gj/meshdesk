@@ -43,6 +43,7 @@ type Server struct {
 	claudeIdx       *discovery.ClaudeIndex
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
+	queues          map[string][]QueuedTurn
 	pairBuilder     func(mode, relayURL, nodeID string) (string, time.Time)
 	pairMode      string
 	pairURI       string
@@ -85,6 +86,7 @@ func New(
 		claudeIdx:   discovery.NewClaudeIndex(""),
 		activeRuns:  make(map[string]int),
 		runs:        make(map[string]*detachedRun),
+		queues:      make(map[string][]QueuedTurn),
 		mux:         http.NewServeMux(),
 	}
 	s.routes()
@@ -189,6 +191,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/stream", s.handleStreamSession)
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/queue", s.handleDeleteQueue)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/queue/flush", s.handleFlushQueue)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/cancel", s.handleCancelSession)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.handleReadArtifact)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/upload", s.handleUploadAttachment)

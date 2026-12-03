@@ -225,7 +225,44 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: ctx.aad,
     );
-    return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
+    return AgentSession.fromJson(
+      data['session'] as Map<String, dynamic>,
+      rawQueue: data['queue'] as List<dynamic>?,
+    );
+  }
+
+  Future<List<ServerQueuedTurn>> deleteServerQueue(
+    String sessionId, {
+    String? qid,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/queue';
+    final ctx = await _sign('DELETE', path);
+    final uri = Uri.parse('$_base$path').replace(
+      queryParameters: (qid != null && qid.isNotEmpty) ? {'qid': qid} : null,
+    );
+    final resp = await _http
+        .delete(uri, headers: ctx.headers)
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return const [];
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    return ((data['queue'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ServerQueuedTurn.fromJson)
+        .toList();
+  }
+
+  Future<void> flushServerQueue(String sessionId) async {
+    try {
+      final path = '/api/v1/sessions/$sessionId/queue/flush';
+      final ctx = await _sign('POST', path);
+      await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
   }
 
   Future<void> deleteSession(String id) async {

@@ -51,7 +51,18 @@ class ActiveSessionState {
   final List<ArtifactItem> artifacts = [];
   final Map<String, List<ToolTraceStep>> toolTraces = {};
   final List<QueuedPrompt> queue = [];
+  final List<ServerQueuedTurn> serverQueue = [];
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
+
+  List<QueuedPrompt> get combinedQueue => [
+        for (final sq in serverQueue)
+          QueuedPrompt(
+            id: 'srv:${sq.id}',
+            rawText: sq.source == 'desktop' ? '[桌面] ${sq.prompt}' : sq.prompt,
+            createdAt: DateTime.now(),
+          ),
+        ...queue,
+      ];
   DateTime lastTouched = DateTime.now();
   bool loadedOnce = false;
   bool streaming = false;
@@ -245,30 +256,70 @@ class SessionStreamManager extends ChangeNotifier {
     _syncStreamingIds();
     _emitSession(sessionId, immediate: true);
   }
-  void removeQueued(String sessionId, String queueId) {
+  void syncServerQueue(String sessionId, List<ServerQueuedTurn> items) {
+    final st = stateOf(sessionId);
+    final same = st.serverQueue.length == items.length &&
+        List.generate(items.length, (i) => st.serverQueue[i].id == items[i].id)
+            .every((ok) => ok);
+    if (same) return;
+    st.serverQueue
+      ..clear()
+      ..addAll(items);
+    _emitSession(sessionId, immediate: true);
+  }
+
+  Future<void> removeQueued(
+    String sessionId,
+    String queueId, {
+    DirectBridgeClient? client,
+  }) async {
     final st = _states[sessionId];
     if (st == null) return;
+    if (queueId.startsWith('srv:')) {
+      final rawId = queueId.substring(4);
+      st.serverQueue.removeWhere((q) => q.id == rawId);
+      _emitSession(sessionId, immediate: true);
+      final c = client ?? st._lastClient;
+      if (c != null) {
+        final updated = await c.deleteServerQueue(sessionId, qid: rawId);
+        syncServerQueue(sessionId, updated);
+      }
+      return;
+    }
     st.queue.removeWhere((q) => q.id == queueId);
     _emitSession(sessionId, immediate: true);
   }
 
-  void clearQueue(String sessionId) {
+  Future<void> clearQueue(String sessionId, {DirectBridgeClient? client}) async {
     final st = _states[sessionId];
-    if (st == null || st.queue.isEmpty) return;
+    if (st == null) return;
+    final hadServer = st.serverQueue.isNotEmpty;
     st.queue.clear();
+    st.serverQueue.clear();
     _emitSession(sessionId, immediate: true);
+    if (hadServer) {
+      final c = client ?? st._lastClient;
+      if (c != null) {
+        await c.deleteServerQueue(sessionId);
+      }
+    }
   }
 
-  Future<void> flushNextQueued(String sessionId) async {
+  Future<void> flushNextQueued(String sessionId, {DirectBridgeClient? client}) async {
     final st = _states[sessionId];
-    if (st == null || st.streaming || st.queue.isEmpty) return;
-    final client = st._lastClient;
+    if (st == null || st.streaming) return;
+    final c = client ?? st._lastClient;
+    if (st.serverQueue.isNotEmpty && c != null) {
+      await c.flushServerQueue(sessionId);
+      return;
+    }
+    if (st.queue.isEmpty) return;
     final session = st._lastSession;
-    if (client == null || session == null) return;
+    if (c == null || session == null) return;
     final next = st.queue.removeAt(0);
     _emitSession(sessionId, immediate: true);
     await sendPrompt(
-      client: client,
+      client: c,
       session: session,
       rawText: next.rawText,
       image: next.image,
@@ -277,7 +328,7 @@ class SessionStreamManager extends ChangeNotifier {
     );
   }
 
-  /// Sends immediately when idle, or appends to the per-session FIFO send queue when streaming.
+  /// Sends immediately when idle, or enqueues onto Bridge server queue (or local fallback) when streaming.
   /// Returns true if queued instead of sent immediately.
   Future<bool> enqueueOrSend({
     required DirectBridgeClient client,
@@ -291,6 +342,32 @@ class SessionStreamManager extends ChangeNotifier {
     st._lastClient = client;
     st._lastSession = session;
     if (st.streaming) {
+      if (image == null &&
+          rawText.trim().isNotEmpty &&
+          client.device.hasE2ee) {
+        // Prefer server-side authoritative queue so phone lock/kill never drops queued turns
+        // and Desktop UI immediately mirrors the queued item.
+        try {
+          var pushedToServer = false;
+          await for (final evt in client.streamPrompt(
+            session.id,
+            rawText,
+            model: model,
+            reasoningEffort: reasoningEffort,
+          )) {
+            if (evt.type == 'queued') {
+              pushedToServer = true;
+              break;
+            }
+            if (evt.type == 'error') break;
+          }
+          if (pushedToServer) {
+            final full = await client.getSession(session.id, limit: 1);
+            syncServerQueue(session.id, full.serverQueue);
+            return true;
+          }
+        } catch (_) {}
+      }
       final now = DateTime.now();
       st.queue.add(QueuedPrompt(
         id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
@@ -444,9 +521,13 @@ class SessionStreamManager extends ChangeNotifier {
         );
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
-        if (!hadError && st.queue.isNotEmpty) {
+        if (!hadError && st.serverQueue.isNotEmpty) {
+          Future.delayed(const Duration(milliseconds: 350), () {
+            attachLiveStream(client: client, session: session);
+          });
+        } else if (!hadError && st.queue.isNotEmpty) {
           Future.delayed(const Duration(milliseconds: 180), () {
-            unawaited(flushNextQueued(session.id));
+            unawaited(flushNextQueued(session.id, client: client));
           });
         }
       },

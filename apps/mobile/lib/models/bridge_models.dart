@@ -124,6 +124,7 @@ class AgentSession {
     this.remoteSessionId,
     this.messages = const [],
     this.artifacts = const [],
+    this.serverQueue = const [],
     this.totalMessages = 0,
     this.startIndex = 0,
     this.hasMore = false,
@@ -142,16 +143,24 @@ class AgentSession {
   final String? remoteSessionId;
   final List<ChatMessage> messages;
   final List<ArtifactItem> artifacts;
+  final List<ServerQueuedTurn> serverQueue;
   final int totalMessages;
   final int startIndex;
   final bool hasMore;
 
-  factory AgentSession.fromJson(Map<String, dynamic> j) {
+  factory AgentSession.fromJson(
+    Map<String, dynamic> j, {
+    List<dynamic>? rawQueue,
+  }) {
     final rawMsgs = (j['messages'] as List<dynamic>?) ?? const [];
     final rawArts = (j['artifacts'] as List<dynamic>?) ?? const [];
     final arts = rawArts
         .whereType<Map<String, dynamic>>()
         .map(ArtifactItem.fromJson)
+        .toList();
+    final qList = (rawQueue ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ServerQueuedTurn.fromJson)
         .toList();
     final proj = (j['projectName'] as String? ?? '').trim();
     return AgentSession(
@@ -173,6 +182,7 @@ class AgentSession {
           .map(ChatMessage.fromJson)
           .toList(),
       artifacts: arts,
+      serverQueue: qList,
       totalMessages: (j['totalMessages'] as num?)?.toInt() ?? rawMsgs.length,
       startIndex: (j['startIndex'] as num?)?.toInt() ?? 0,
       hasMore: (j['hasMore'] as bool?) ?? false,
@@ -191,6 +201,24 @@ class AgentSession {
         'artifactCount': artifactCount,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };
+}
+
+class ServerQueuedTurn {
+  const ServerQueuedTurn({
+    required this.id,
+    required this.prompt,
+    this.source = '',
+  });
+
+  final String id;
+  final String prompt;
+  final String source;
+
+  factory ServerQueuedTurn.fromJson(Map<String, dynamic> j) => ServerQueuedTurn(
+        id: j['id'] as String? ?? '',
+        prompt: j['prompt'] as String? ?? '',
+        source: j['source'] as String? ?? '',
+      );
 }
 
 class BridgeStreamEvent {

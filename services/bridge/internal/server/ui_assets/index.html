@@ -89,8 +89,9 @@
               <div class="empty">点击左侧任意会话，即可实时查看并与手机端同步对话</div>
             </div>
             <div class="sess-status muted mono" id="deskChatStatus"></div>
+            <div class="sess-queue" id="deskQueueBox" style="display:none"></div>
             <div class="sess-compose">
-              <input id="deskChatInput" placeholder="输入指令，手机端同步可见..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendDesktopChat();}" />
+              <input id="deskChatInput" placeholder="输入指令（运行中自动排队），手机端同步可见..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendDesktopChat();}" />
               <button class="btn danger sm" id="deskBtnStop" style="display:none" onclick="cancelDesktopChat()">停止</button>
               <button class="btn primary sm" id="deskBtnSend" onclick="sendDesktopChat()">发送</button>
             </div>

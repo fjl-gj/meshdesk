@@ -1,0 +1,85 @@
+package server
+
+import (
+	"fmt"
+	"sync/atomic"
+	"time"
+)
+
+type QueuedTurn struct {
+	ID              string    `json:"id"`
+	Prompt          string    `json:"prompt"`
+	Model           string    `json:"model,omitempty"`
+	ReasoningEffort string    `json:"reasoningEffort,omitempty"`
+	Source          string    `json:"source,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
+var queueSeq atomic.Int64
+
+func (s *Server) enqueueTurn(sessionID string, item QueuedTurn) []QueuedTurn {
+	if item.ID == "" {
+		item.ID = fmt.Sprintf("sq_%d_%d", time.Now().UnixMilli(), queueSeq.Add(1))
+	}
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now()
+	}
+	s.mu.Lock()
+	if s.queues == nil {
+		s.queues = make(map[string][]QueuedTurn)
+	}
+	s.queues[sessionID] = append(s.queues[sessionID], item)
+	out := append([]QueuedTurn(nil), s.queues[sessionID]...)
+	s.mu.Unlock()
+	return out
+}
+
+func (s *Server) listQueue(sessionID string) []QueuedTurn {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.queues[sessionID]) == 0 {
+		return nil
+	}
+	return append([]QueuedTurn(nil), s.queues[sessionID]...)
+}
+
+func (s *Server) popQueue(sessionID string) (QueuedTurn, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := s.queues[sessionID]
+	if len(q) == 0 {
+		return QueuedTurn{}, false
+	}
+	head := q[0]
+	if len(q) == 1 {
+		delete(s.queues, sessionID)
+	} else {
+		s.queues[sessionID] = append([]QueuedTurn(nil), q[1:]...)
+	}
+	return head, true
+}
+
+func (s *Server) removeQueuedTurn(sessionID, qid string) []QueuedTurn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if qid == "" {
+		delete(s.queues, sessionID)
+		return nil
+	}
+	q := s.queues[sessionID]
+	if len(q) == 0 {
+		return nil
+	}
+	next := make([]QueuedTurn, 0, len(q))
+	for _, it := range q {
+		if it.ID != qid {
+			next = append(next, it)
+		}
+	}
+	if len(next) == 0 {
+		delete(s.queues, sessionID)
+		return nil
+	}
+	s.queues[sessionID] = next
+	return append([]QueuedTurn(nil), next...)
+}
