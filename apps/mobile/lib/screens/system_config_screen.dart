@@ -5,9 +5,7 @@ import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
 import '../services/device_info_service.dart';
-import '../services/prompt_template_store.dart';
 import '../services/workspace_prefs.dart';
-import '../widgets/prompt_template_sheet.dart';
 
 class SystemConfigScreen extends StatefulWidget {
   const SystemConfigScreen({super.key});
@@ -24,7 +22,6 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
   void initState() {
     super.initState();
     WorkspacePrefs.instance.ensureLoaded();
-    PromptTemplateStore.instance.ensureLoaded();
     DeviceInfoService.getMeta().then((m) {
       if (mounted) setState(() => _meta = m);
     });
@@ -41,16 +38,67 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
     final p = context.palette;
     final prefs = AppPreferences.instance;
     final ws = WorkspacePrefs.instance;
-    final tplStore = PromptTemplateStore.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([prefs, ws, tplStore, AppStrings.instance]),
+      listenable: Listenable.merge([prefs, ws, AppStrings.instance]),
       builder: (context, _) => Scaffold(
         appBar: AppBar(
-          title: Text(S.t('系统配置与维护', 'System & Storage')),
+          title: Text(S.t('通用、动线与缓存', 'General, Navigation & Cache')),
         ),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
+            _label(p, S.t('启动与动线', 'NAVIGATION & ALERTS')),
+            const SizedBox(height: 6),
+            ShadCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              radius: BorderRadius.circular(16),
+              child: Column(
+                children: [
+                  _segRow<StartTabPref>(
+                    p,
+                    icon: LucideIcons.compass,
+                    title: S.t('启动默认页', 'Start Tab'),
+                    value: prefs.startTab,
+                    options: [
+                      (StartTabPref.auto, S.t('智能', 'Auto')),
+                      (StartTabPref.sessions, S.t('会话', 'Chat')),
+                      (StartTabPref.hosts, S.t('主机', 'Hosts')),
+                    ],
+                    onSelect: (v) => prefs.update(startTab: v),
+                  ),
+                  Divider(height: 18, color: p.border),
+                  _segRow<bool>(
+                    p,
+                    icon: LucideIcons.folderKanban,
+                    title: S.t('会话默认视图', 'Session View'),
+                    value: prefs.defaultProjectsView,
+                    options: [
+                      (true, S.t('项目', 'Projects')),
+                      (false, S.t('最近', 'Recent')),
+                    ],
+                    onSelect: (v) => prefs.update(defaultProjectsView: v),
+                  ),
+                  Divider(height: 18, color: p.border),
+                  Row(
+                    children: [
+                      Icon(LucideIcons.bell, size: 17, color: p.textPrimary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          S.t('任务完成系统通知', 'Task Completion Alerts'),
+                          style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      ShadSwitch(
+                        value: prefs.taskNotificationsEnabled,
+                        onChanged: (v) => prefs.update(taskNotificationsEnabled: v),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
             _label(p, S.t('同步与性能', 'SYNC & PERFORMANCE')),
             const SizedBox(height: 6),
             ShadCard(
@@ -103,16 +151,6 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
               radius: BorderRadius.circular(16),
               child: Column(
                 children: [
-                  _actionRow(
-                    p,
-                    icon: LucideIcons.sparkles,
-                    title: S.t('快捷指令模板 (${tplStore.templates.length})',
-                        'Prompt Templates (${tplStore.templates.length})'),
-                    subtitle: S.t('自定义对话页快捷栏指令、直发/填入模式与排序',
-                        'Customize chat quick prompts, auto-send mode & order'),
-                    onTap: () => showPromptTemplateSheet(context),
-                  ),
-                  Divider(height: 1, color: p.border),
                   _actionRow(
                     p,
                     icon: LucideIcons.trash2,

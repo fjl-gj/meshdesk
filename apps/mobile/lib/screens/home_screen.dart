@@ -1,11 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/device_repository.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/official_connector.dart';
+import '../services/relay_repository.dart';
 import '../widgets/add_device_sheet.dart';
 import '../widgets/device_card.dart';
 import '../widgets/edit_device_dialog.dart';
@@ -13,6 +16,7 @@ import '../widgets/empty_device_view.dart';
 import '../widgets/home_header_widgets.dart';
 import '../widgets/official_remote_panel.dart';
 import 'direct_workspace_screen.dart';
+import 'relay_manage_screen.dart';
 import 'scanner_screen.dart';
 import 'settings_screen.dart';
 
@@ -20,10 +24,12 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.repo,
+    this.relayRepo,
     this.embedded = false,
     this.sectionNotifier,
   });
   final DeviceRepository repo;
+  final RelayRepository? relayRepo;
   final bool embedded;
   final ValueNotifier<int>? sectionNotifier;
 
@@ -156,9 +162,31 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             actions: [
+              if (widget.relayRepo != null)
+                IconButton(
+                  tooltip: S.t('云端中继', 'Cloud Relays'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RelayManageScreen(
+                        repo: widget.relayRepo!,
+                        deviceRepo: widget.repo,
+                      ),
+                    ),
+                  ),
+                  icon: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Icon(LucideIcons.cloud, size: 18, color: p.textPrimary),
+                  ),
+                ),
               if (widget.embedded)
                 IconButton(
-                  tooltip: '手动添加主机',
+                  tooltip: S.t('手动添加主机', 'Add Host'),
                   onPressed: () => _openAddSheet(),
                   icon: Container(
                     width: 36,

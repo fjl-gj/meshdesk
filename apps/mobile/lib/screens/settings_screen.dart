@@ -5,13 +5,17 @@ import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
+import '../services/dock_alert_center.dart';
+import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
+import '../widgets/prompt_template_sheet.dart';
 import '../widgets/update_check_card.dart';
+import 'relay_manage_screen.dart';
 import 'system_config_screen.dart';
 import 'voice_settings_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.repo,
@@ -24,104 +28,212 @@ class SettingsScreen extends StatelessWidget {
   final bool embedded;
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    PromptTemplateStore.instance.ensureLoaded();
+  }
+
+  void _openUpdateSheet(BuildContext context) {
+    final p = context.palette;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: p.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            MediaQuery.of(context).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: p.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                const UpdateCheckCard(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final voice = VoiceService.instance;
     final prefs = AppPreferences.instance;
+    final tpl = PromptTemplateStore.instance;
+    final alerts = DockAlertCenter.instance;
     final listenables = <Listenable>[
-      repo,
-      ?relayRepo,
+      widget.repo,
+      if (widget.relayRepo != null) widget.relayRepo!,
       AppStrings.instance,
       voice,
       prefs,
+      tpl,
+      alerts,
     ];
     return ListenableBuilder(
       listenable: Listenable.merge(listenables),
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: !embedded,
-          title: Text(embedded ? S.t('我的', 'Me') : S.t('设置', 'Settings')),
-        ),
-        body: ListView(
-          padding: EdgeInsets.fromLTRB(16, 10, 16, embedded ? 108 : 28),
-          children: [
-            _buildBrandHeader(p, voice),
-            const SizedBox(height: 18),
-            _sectionLabel(p, S.t('通用与动线', 'GENERAL & NAVIGATION')),
-            const SizedBox(height: 6),
-            ShadCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              radius: BorderRadius.circular(16),
-              child: Column(
-                children: [
-                  _segmentRow<ThemeMode>(
-                    p,
-                    icon: LucideIcons.palette,
-                    title: S.t('外观主题', 'Theme'),
-                    value: repo.themeMode,
-                    options: [
-                      (ThemeMode.dark, S.t('深色', 'Dark')),
-                      (ThemeMode.light, S.t('浅色', 'Light')),
-                      (ThemeMode.system, S.t('自动', 'Auto')),
-                    ],
-                    onSelect: repo.setThemeMode,
-                  ),
-                  Divider(height: 18, color: p.border),
-                  _segmentRow<AppLanguage>(
-                    p,
-                    icon: LucideIcons.languages,
-                    title: S.t('显示语言', 'Language'),
-                    value: AppStrings.instance.language,
-                    options: [
-                      (AppLanguage.system, S.t('系统', 'Auto')),
-                      (AppLanguage.zh, '中文'),
-                      (AppLanguage.en, 'EN'),
-                    ],
-                    onSelect: AppStrings.instance.setLanguage,
-                  ),
-                  Divider(height: 18, color: p.border),
-                  _segmentRow<StartTabPref>(
-                    p,
-                    icon: LucideIcons.compass,
-                    title: S.t('启动默认页', 'Start Tab'),
-                    value: prefs.startTab,
-                    options: [
-                      (StartTabPref.auto, S.t('智能', 'Auto')),
-                      (StartTabPref.sessions, S.t('会话', 'Chat')),
-                      (StartTabPref.hosts, S.t('主机', 'Hosts')),
-                    ],
-                    onSelect: (v) => prefs.update(startTab: v),
-                  ),
-                  Divider(height: 18, color: p.border),
-                  _segmentRow<bool>(
-                    p,
-                    icon: LucideIcons.folderKanban,
-                    title: S.t('会话默认视图', 'Session View'),
-                    value: prefs.defaultProjectsView,
-                    options: [
-                      (true, S.t('项目', 'Projects')),
-                      (false, S.t('最近', 'Recent')),
-                    ],
-                    onSelect: (v) => prefs.update(defaultProjectsView: v),
-                  ),
-                ],
+      builder: (context, _) {
+        final relayCount = widget.relayRepo?.relays.length ?? 0;
+        final updTag = alerts.availableUpdateTag;
+        return Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: !widget.embedded,
+            title: Text(widget.embedded ? S.t('我的', 'Me') : S.t('设置', 'Settings')),
+          ),
+          body: ListView(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, widget.embedded ? 108 : 28),
+            children: [
+              _buildBrandCard(context, p, updTag),
+              const SizedBox(height: 18),
+              _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
+              const SizedBox(height: 6),
+              ShadCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                radius: BorderRadius.circular(16),
+                child: Column(
+                  children: [
+                    _navRow(
+                      p,
+                      icon: LucideIcons.mic,
+                      title: S.t('语音助手', 'Voice Assistant'),
+                      subtitle: S.t('语音识别 Key、播报与耳机策略', 'STT key, TTS playback & headset mode'),
+                      badge: voice.isConfigured ? S.t('已就绪', 'Ready') : S.t('未配置', 'Setup'),
+                      badgeColor: voice.isConfigured ? p.onlineGreen : p.brandStart,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const VoiceSettingsScreen()),
+                      ),
+                    ),
+                    Divider(height: 1, color: p.border),
+                    _navRow(
+                      p,
+                      icon: LucideIcons.sparkles,
+                      title: S.t('快捷指令模板', 'Prompt Templates'),
+                      subtitle: S.t('自定义对话快捷栏指令与排序', 'Customize quick chat prompts & order'),
+                      trailingText: S.t('${tpl.templates.length} 条', '${tpl.templates.length}'),
+                      onTap: () => showPromptTemplateSheet(context),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 18),
-            _sectionLabel(p, S.t('对话与语音', 'CHAT & VOICE')),
-            const SizedBox(height: 6),
-            _buildChatVoiceGroup(context, p, voice, prefs),
-            const SizedBox(height: 18),
-            _sectionLabel(p, S.t('系统配置与更新', 'SYSTEM & UPDATES')),
-            const SizedBox(height: 6),
-            _buildSystemEntryCard(context, p, prefs),
-            const SizedBox(height: 10),
-            const UpdateCheckCard(),
-            const SizedBox(height: 18),
-            _buildFooter(p),
-          ],
-        ),
-      ),
+              const SizedBox(height: 18),
+              _sectionLabel(p, S.t('外观与语言', 'APPEARANCE')),
+              const SizedBox(height: 6),
+              ShadCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                radius: BorderRadius.circular(16),
+                child: Column(
+                  children: [
+                    _segmentRow<ThemeMode>(
+                      p,
+                      icon: LucideIcons.palette,
+                      title: S.t('外观主题', 'Theme'),
+                      value: widget.repo.themeMode,
+                      options: [
+                        (ThemeMode.dark, S.t('深色', 'Dark')),
+                        (ThemeMode.light, S.t('浅色', 'Light')),
+                        (ThemeMode.system, S.t('自动', 'Auto')),
+                      ],
+                      onSelect: widget.repo.setThemeMode,
+                    ),
+                    Divider(height: 16, color: p.border),
+                    _segmentRow<AppLanguage>(
+                      p,
+                      icon: LucideIcons.languages,
+                      title: S.t('显示语言', 'Language'),
+                      value: AppStrings.instance.language,
+                      options: [
+                        (AppLanguage.system, S.t('系统', 'Auto')),
+                        (AppLanguage.zh, '中文'),
+                        (AppLanguage.en, 'EN'),
+                      ],
+                      onSelect: AppStrings.instance.setLanguage,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              _sectionLabel(p, S.t('偏好与系统', 'SYSTEM')),
+              const SizedBox(height: 6),
+              ShadCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                radius: BorderRadius.circular(16),
+                child: Column(
+                  children: [
+                    _navRow(
+                      p,
+                      icon: LucideIcons.slidersHorizontal,
+                      title: S.t('通用、动线与缓存', 'General, Navigation & Cache'),
+                      subtitle: S.t(
+                        '启动页、通知、同步间隔与缓存维护',
+                        'Start tab, alerts, sync interval & cache',
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SystemConfigScreen()),
+                      ),
+                    ),
+                    if (widget.relayRepo != null) ...[
+                      Divider(height: 1, color: p.border),
+                      _navRow(
+                        p,
+                        icon: LucideIcons.cloud,
+                        title: S.t('云端中继网络', 'Cloud Relays'),
+                        subtitle: S.t('管理中继节点、测速与同步', 'Manage relay nodes, probe & sync'),
+                        trailingText: S.t('$relayCount 个', '$relayCount'),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => RelayManageScreen(
+                              repo: widget.relayRepo!,
+                              deviceRepo: widget.repo,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    Divider(height: 1, color: p.border),
+                    _navRow(
+                      p,
+                      icon: LucideIcons.download,
+                      title: S.t('检查更新与镜像', 'Updates & Mirror'),
+                      subtitle: updTag != null
+                          ? S.t('发现新版本 $updTag', 'Update available: $updTag')
+                          : S.t('当前 v${AppUpdater.currentVersion}', 'Current v${AppUpdater.currentVersion}'),
+                      badge: updTag != null ? S.t('有更新', 'New') : null,
+                      badgeColor: p.brandStart,
+                      onTap: () => _openUpdateSheet(context),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+              _buildFooter(p),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -138,282 +250,160 @@ class SettingsScreen extends StatelessWidget {
         ),
       );
 
-  Widget _buildBrandHeader(AppPalette p, VoiceService voice) {
-    final hostCount = repo.devices.length;
-    final relayCount = relayRepo?.relays.length ?? 0;
+  Widget _buildBrandCard(BuildContext context, AppPalette p, String? updTag) {
     return ShadCard(
-      padding: const EdgeInsets.all(15),
-      radius: BorderRadius.circular(18),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  'assets/images/meshdesk_logo.png',
-                  width: 48,
-                  height: 48,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          'MeshDesk',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: p.surfaceElevated,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: p.border),
-                          ),
-                          child: Text(
-                            'v${AppUpdater.currentVersion}',
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 10.5,
-                              fontFamily: AppTheme.monoFamily,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      S.t('端到端加密 AI 智能体移动控制面', 'Zero-Knowledge E2EE Control Plane'),
-                      style: TextStyle(color: p.textSecondary, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _statChip(p, S.t('已绑主机', 'Hosts'), '$hostCount'),
-              const SizedBox(width: 8),
-              _statChip(p, S.t('云端中继', 'Relays'), '$relayCount'),
-              const SizedBox(width: 8),
-              _statChip(
-                p,
-                S.t('语音引擎', 'Voice'),
-                voice.isConfigured ? S.t('就绪', 'Ready') : S.t('未配', 'Off'),
-                highlight: voice.isConfigured,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _statChip(AppPalette p, String label, String val, {bool highlight = false}) =>
-      Expanded(
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
-          decoration: BoxDecoration(
-            color: p.bg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: p.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: TextStyle(color: p.textSecondary, fontSize: 10.5)),
-              const SizedBox(height: 2),
-              Text(
-                val,
-                style: TextStyle(
-                  color: highlight ? p.onlineGreen : p.textPrimary,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  fontFamily: AppTheme.monoFamily,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _buildChatVoiceGroup(
-    BuildContext context,
-    AppPalette p,
-    VoiceService voice,
-    AppPreferences prefs,
-  ) {
-    final ready = voice.isConfigured;
-    return ShadCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       radius: BorderRadius.circular(16),
-      child: Column(
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const VoiceSettingsScreen()),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  Icon(LucideIcons.mic, size: 17, color: p.textPrimary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          S.t('语音助手配置 (STT / Key)', 'Voice Assistant (STT)'),
-                          style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'SenseVoiceSmall · ${S.t('本机直连 BYOK', 'Local BYOK')}',
-                          style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: (ready ? p.onlineGreen : p.brandStart).withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      ready ? S.t('已就绪', 'Ready') : S.t('去配置', 'Setup'),
-                      style: TextStyle(
-                        color: ready ? p.onlineGreen : p.brandStart,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.chevron_right_rounded, size: 18, color: p.textSecondary),
-                ],
-              ),
-            ),
-          ),
-          Divider(height: 1, color: p.border),
-          _toggleRow(
-            p,
-            icon: LucideIcons.send,
-            title: S.t('语音松手自动发送', 'Auto-send after voice'),
-            subtitle: S.t('关闭则先填入输入框二次校对', 'Off: fill composer first'),
-            value: voice.autoSend,
-            onChanged: (v) => voice.saveConfig(autoSend: v),
-          ),
-          Divider(height: 1, color: p.border),
-          _toggleRow(
-            p,
-            icon: LucideIcons.volume2,
-            title: S.t('回复完成语音播报', 'Speak Completed Replies'),
-            subtitle: voice.ttsHeadsetOnly
-                ? S.t('仅佩戴耳机 / 蓝牙时播报', 'Headset / Bluetooth only')
-                : S.t('全部音频输出均播报摘要', 'All audio outputs'),
-            value: voice.ttsEnabled,
-            onChanged: (v) => voice.saveConfig(ttsEnabled: v),
-          ),
-          Divider(height: 1, color: p.border),
-          _toggleRow(
-            p,
-            icon: LucideIcons.bell,
-            title: S.t('任务完成系统通知', 'Task Completion Alerts'),
-            subtitle: S.t('切后台或长任务完成时弹出通知', 'Notify when background tasks finish'),
-            value: prefs.taskNotificationsEnabled,
-            onChanged: (v) => prefs.update(taskNotificationsEnabled: v),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSystemEntryCard(
-    BuildContext context,
-    AppPalette p,
-    AppPreferences prefs,
-  ) =>
-      ShadCard(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        radius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SystemConfigScreen()),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Icon(LucideIcons.slidersHorizontal, size: 17, color: p.textPrimary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        S.t('系统配置与缓存维护', 'System, Sync & Storage'),
-                        style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        S.t(
-                          '刷新 ${prefs.syncIntervalSeconds}s · 首屏 ${prefs.initialMessageLimit} 条 · 缓存清理与诊断',
-                          'Sync ${prefs.syncIntervalSeconds}s · Page ${prefs.initialMessageLimit} · Cache & Info',
-                        ),
-                        style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, size: 18, color: p.textSecondary),
-              ],
-            ),
-          ),
-        ),
-      );
-
-  Widget _toggleRow(
-    AppPalette p, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openUpdateSheet(context),
         child: Row(
           children: [
-            Icon(icon, size: 17, color: p.textPrimary),
-            const SizedBox(width: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: Image.asset(
+                'assets/images/meshdesk_logo.png',
+                width: 44,
+                height: 44,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+                  Row(
+                    children: [
+                      Text(
+                        'MeshDesk',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text(
+                          'v${AppUpdater.currentVersion}',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 10.5,
+                            fontFamily: AppTheme.monoFamily,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 2),
-                  Text(subtitle, style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                  Text(
+                    S.t('端到端加密 AI 智能体控制面', 'Zero-Knowledge E2EE Control Plane'),
+                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                  ),
                 ],
               ),
             ),
-            ShadSwitch(value: value, onChanged: onChanged),
+            if (updTag != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.brandStart.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  updTag,
+                  style: TextStyle(
+                    color: p.brandStart,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _navRow(
+    AppPalette p, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? badge,
+    Color? badgeColor,
+    String? trailingText,
+    required VoidCallback onTap,
+  }) =>
+      InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              Icon(icon, size: 17, color: p.textPrimary),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              if (badge != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: (badgeColor ?? p.brandStart).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    style: TextStyle(
+                      color: badgeColor ?? p.brandStart,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ] else if (trailingText != null) ...[
+                Text(
+                  trailingText,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12,
+                    fontFamily: AppTheme.monoFamily,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Icon(Icons.chevron_right_rounded, size: 18, color: p.textSecondary),
+            ],
+          ),
         ),
       );
 
@@ -426,13 +416,14 @@ class SettingsScreen extends StatelessWidget {
     required ValueChanged<T> onSelect,
   }) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
           children: [
             Icon(icon, size: 17, color: p.textPrimary),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(title, style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+              child: Text(title,
+                  style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
             ),
             Container(
               padding: const EdgeInsets.all(2.5),

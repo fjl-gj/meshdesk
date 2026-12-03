@@ -27,6 +27,8 @@ class DockAlertCenter extends ChangeNotifier {
   bool get hasUpdateNotice =>
       _availableUpdateTag != null && _availableUpdateTag != _ackedUpdateTag;
 
+  String? get availableUpdateTag => _availableUpdateTag;
+
   int get runningSessionCount => _runningCount;
   int get unreadDoneCount => _unreadDoneSessionIds.length;
   bool isSessionUnread(String sessionId) =>
@@ -78,13 +80,16 @@ class DockAlertCenter extends ChangeNotifier {
 
   void markTabVisited(int tabIndex) {
     var changed = false;
-    if (tabIndex == 1 && hasHostWarning) {
-      _ackedHostIds = Set<String>.from(_offlineHostIds);
-      changed = true;
-    } else if (tabIndex == 2 && hasRelayWarning) {
-      _ackedRelayIds = Set<String>.from(_issueRelayIds);
-      changed = true;
-    } else if (tabIndex == 3 && hasUpdateNotice) {
+    if (tabIndex == 1) {
+      if (hasHostWarning) {
+        _ackedHostIds = Set<String>.from(_offlineHostIds);
+        changed = true;
+      }
+      if (hasRelayWarning) {
+        _ackedRelayIds = Set<String>.from(_issueRelayIds);
+        changed = true;
+      }
+    } else if (tabIndex == 2 && hasUpdateNotice) {
       _ackedUpdateTag = _availableUpdateTag;
       changed = true;
     }

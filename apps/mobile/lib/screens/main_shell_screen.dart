@@ -13,7 +13,6 @@ import '../services/session_watch_service.dart';
 import '../widgets/add_device_sheet.dart';
 import '../widgets/floating_dock_bar.dart';
 import 'home_screen.dart';
-import 'relay_manage_screen.dart';
 import 'scanner_screen.dart';
 import 'sessions_hub_screen.dart';
 import 'settings_screen.dart';
@@ -178,17 +177,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   _mountedTabs.contains(1)
                       ? HomeScreen(
                           repo: widget.deviceRepo,
+                          relayRepo: widget.relayRepo,
                           embedded: true,
                           sectionNotifier: _hostSection,
                         )
                       : const SizedBox.shrink(),
                   _mountedTabs.contains(2)
-                      ? RelayManageScreen(
-                          repo: widget.relayRepo,
-                          deviceRepo: widget.deviceRepo,
-                        )
-                      : const SizedBox.shrink(),
-                  _mountedTabs.contains(3)
                       ? SettingsScreen(
                           repo: widget.deviceRepo,
                           relayRepo: widget.relayRepo,
@@ -220,14 +214,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       label: S.t('主机', 'Hosts'),
                       icon: LucideIcons.monitor,
                       activeIcon: LucideIcons.monitor,
-                      badgeDot: alerts.hasHostWarning,
-                      badgeTone: DockBadgeTone.warning,
-                    ),
-                    DockTabItem(
-                      label: S.t('云端', 'Cloud'),
-                      icon: LucideIcons.cloud,
-                      activeIcon: LucideIcons.cloud,
-                      badgeDot: alerts.hasRelayWarning,
+                      badgeDot: alerts.hasHostWarning || alerts.hasRelayWarning,
                       badgeTone: DockBadgeTone.warning,
                     ),
                     DockTabItem(

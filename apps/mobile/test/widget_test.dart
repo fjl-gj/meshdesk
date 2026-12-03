@@ -92,10 +92,11 @@ void main() {
 
     // Flutter test runner defaults to en_US, so AppLanguage.system renders English.
     expect(find.text('MeshDesk'), findsOneWidget);
+    expect(find.text('Sessions'), findsOneWidget);
     expect(find.text('Hosts'), findsOneWidget);
     expect(find.text('Self-Hosted'), findsOneWidget);
     expect(find.text('Official'), findsOneWidget);
-    expect(find.text('Cloud'), findsOneWidget);
+    expect(find.text('Me'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
 
     await tester.tap(find.text('Official'));
