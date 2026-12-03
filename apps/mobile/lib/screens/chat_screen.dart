@@ -6,6 +6,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
+import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
@@ -72,6 +73,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Listenable? _sessionListenable;
   Timer? _draftDebounce;
   Timer? _liveFollowTimer;
+  StreamSubscription<BridgeHubEvent>? _hubSub;
   bool _liveFollowInFlight = false;
   late bool _remoteRunning = widget.session.running;
 
@@ -141,10 +143,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id);
     _bindSessionListener(_session.id);
+    BridgeEventBus.instance.connect(widget.client.device);
+    BridgeEventBus.instance.connectedNotifier.addListener(_syncLiveFollow);
+    _hubSub = BridgeEventBus.instance.events.listen(_onHubEvent);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
     _restoreDraft();
     _loadHistory();
+  }
+
+  void _onHubEvent(BridgeHubEvent evt) {
+    if (!mounted) return;
+    final rid = _session.remoteSessionId ?? '';
+    final match = evt.sessionId.isNotEmpty &&
+        (evt.sessionId == _session.id || (rid.isNotEmpty && evt.sessionId == rid));
+    if (!match) return;
+    if (evt.type == 'session_started') {
+      if (!_remoteRunning) setState(() => _remoteRunning = true);
+      if (!_st.streaming) unawaited(_pollLiveFollow());
+    } else if (evt.type == 'session_finished') {
+      if (_remoteRunning) setState(() => _remoteRunning = false);
+      if (!_st.streaming) unawaited(_pollLiveFollow());
+    } else if (evt.type == 'queue_changed') {
+      unawaited(_pollLiveFollow());
+    }
   }
 
   void _bindSessionListener(String sessionId) {
@@ -157,9 +179,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
     if (!_st.streaming && !_mgr.appInBackground) {
-      final interval = _remoteRunning
-          ? const Duration(seconds: 3)
-          : const Duration(seconds: 6);
+      final interval = BridgeEventBus.instance.connected
+          ? const Duration(seconds: 30)
+          : (_remoteRunning
+              ? const Duration(seconds: 3)
+              : const Duration(seconds: 6));
       _liveFollowTimer = Timer.periodic(interval, (_) {
         unawaited(_pollLiveFollow());
       });
@@ -207,6 +231,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     unawaited(NativeBridge.stopSpeaking());
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
+    _hubSub?.cancel();
+    BridgeEventBus.instance.connectedNotifier.removeListener(_syncLiveFollow);
     _flushDraftNow(_draftKey, _inputCtrl.text);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {

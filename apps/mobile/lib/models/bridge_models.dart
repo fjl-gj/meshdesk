@@ -292,3 +292,37 @@ class GitStatusSnapshot {
             .toList(),
       );
 }
+
+
+class BridgeHubEvent {
+  const BridgeHubEvent({
+    required this.type,
+    this.seq = 0,
+    this.sessionId = '',
+    this.running = false,
+    this.queueCount = 0,
+    this.source = '',
+    this.title = '',
+    this.timestamp = 0,
+  });
+
+  final String type;
+  final int seq;
+  final String sessionId;
+  final bool running;
+  final int queueCount;
+  final String source;
+  final String title;
+  final int timestamp;
+
+  factory BridgeHubEvent.fromJson(Map<String, dynamic> j) => BridgeHubEvent(
+        type: j['type'] as String? ?? '',
+        seq: (j['seq'] as num?)?.toInt() ?? 0,
+        sessionId: j['sessionId'] as String? ?? '',
+        running: j['running'] == true,
+        queueCount: (j['queueCount'] as num?)?.toInt() ?? 0,
+        source: j['source'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        timestamp: (j['ts'] as num?)?.toInt() ?? 0,
+      );
+}

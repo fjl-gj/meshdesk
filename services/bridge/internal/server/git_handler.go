@@ -50,7 +50,8 @@ func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) 
 }
 
 func validateRelGitPath(rel string) (string, error) {
-	clean := filepath.ToSlash(strings.TrimSpace(rel))
+	clean := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
+	clean = filepath.ToSlash(clean)
 	if clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "-") {
 		return "", fmt.Errorf("invalid relative path")
 	}

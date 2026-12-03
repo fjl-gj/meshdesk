@@ -1,0 +1,151 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
+)
+
+type HubEvent struct {
+	Seq        int64  `json:"seq"`
+	Type       string `json:"type"`
+	SessionID  string `json:"sessionId,omitempty"`
+	Running    bool   `json:"running,omitempty"`
+	QueueCount int    `json:"queueCount,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Timestamp  int64  `json:"ts"`
+}
+
+type eventBus struct {
+	mu   sync.RWMutex
+	subs map[chan HubEvent]struct{}
+	seq  atomic.Int64
+}
+
+func newEventBus() *eventBus {
+	return &eventBus{subs: make(map[chan HubEvent]struct{})}
+}
+
+func (b *eventBus) subscribe() (chan HubEvent, func()) {
+	ch := make(chan HubEvent, 64)
+	b.mu.Lock()
+	b.subs[ch] = struct{}{}
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		if _, ok := b.subs[ch]; ok {
+			delete(b.subs, ch)
+			close(ch)
+		}
+		b.mu.Unlock()
+	}
+}
+
+func (b *eventBus) publish(evt HubEvent) {
+	evt.Seq = b.seq.Add(1)
+	if evt.Timestamp == 0 {
+		evt.Timestamp = time.Now().UnixMilli()
+	}
+	b.mu.RLock()
+	for ch := range b.subs {
+		select {
+		case ch <- evt:
+		default:
+		}
+	}
+	b.mu.RUnlock()
+}
+
+func (s *Server) bus() *eventBus {
+	s.mu.Lock()
+	if s.events == nil {
+		s.events = newEventBus()
+	}
+	b := s.events
+	s.mu.Unlock()
+	return b
+}
+
+func (s *Server) emitHubEvent(evt HubEvent) {
+	s.bus().publish(evt)
+}
+
+func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, encrypted bool) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	key, aad := reqCrypto(r)
+	writeEvt := func(evt HubEvent) bool {
+		plain, err := json.Marshal(evt)
+		if err != nil {
+			return true
+		}
+		var out []byte
+		if encrypted {
+			env, err := e2ee.Encrypt(key, plain, aad)
+			if err != nil {
+				return false
+			}
+			out, err = json.Marshal(env)
+			if err != nil {
+				return false
+			}
+		} else {
+			out = plain
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	ch, unsub := s.bus().subscribe()
+	defer unsub()
+
+	if !writeEvt(HubEvent{Type: "connected", Timestamp: time.Now().UnixMilli()}) {
+		return
+	}
+
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case evt, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !writeEvt(evt) {
+				return
+			}
+		case <-ticker.C:
+			if !writeEvt(HubEvent{Type: "heartbeat", Timestamp: time.Now().UnixMilli()}) {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) handleEventsE2EE(w http.ResponseWriter, r *http.Request) {
+	s.serveEventStream(w, r, true)
+}
+
+func (s *Server) handleLocalEvents(w http.ResponseWriter, r *http.Request) {
+	s.serveEventStream(w, r, false)
+}

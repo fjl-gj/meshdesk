@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import 'app_preferences.dart';
+import 'bridge_event_bus.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
@@ -16,6 +17,8 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     SessionStreamManager.instance.streamingIdsNotifier
         .addListener(_syncCombinedRunningCount);
     AppPreferences.instance.addListener(_onPrefsChanged);
+    BridgeEventBus.instance.connectedNotifier.addListener(_onBusConnChanged);
+    BridgeEventBus.instance.events.listen(_onHubEvent);
   }
 
   static final SessionWatchService instance = SessionWatchService._();
@@ -24,14 +27,45 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _timer;
   int _timerIntervalSec = 10;
   bool _inFlight = false;
+  bool _pendingPoll = false;
   bool _foreground = true;
 
   void _onPrefsChanged() {
-    final nextSec = AppPreferences.instance.syncIntervalSeconds;
+    final nextSec = _desiredIntervalSec();
     if (nextSec != _timerIntervalSec && _timer != null) {
       _stopTimer();
       _ensureTimer();
     }
+  }
+
+  void _onBusConnChanged() {
+    if (_timer != null) {
+      _stopTimer();
+      _ensureTimer();
+    }
+  }
+
+  void _onHubEvent(BridgeHubEvent evt) {
+    if (!_foreground || _device == null) return;
+    if (evt.type == 'session_started' ||
+        evt.type == 'session_finished' ||
+        evt.type == 'session_created' ||
+        evt.type == 'session_deleted') {
+      if (_inFlight) {
+        _pendingPoll = true;
+      } else {
+        unawaited(pollNow());
+      }
+    }
+  }
+
+  int _desiredIntervalSec() {
+    final base = AppPreferences.instance.syncIntervalSeconds;
+    if (BridgeEventBus.instance.connected) {
+      final relaxed = base * 3;
+      return relaxed < 45 ? 45 : relaxed;
+    }
+    return base;
   }
 
   final Map<String, BridgeHealthResult> _healthByDevice = {};
@@ -49,6 +83,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         !device.hasE2ee) {
       _device = null;
       _stopTimer();
+      BridgeEventBus.instance.disconnect();
       _remoteRunningIds = const {};
       _syncCombinedRunningCount();
       return;
@@ -61,6 +96,9 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       _prevRunningBySession.clear();
       _remoteRunningIds = const {};
     }
+    if (_foreground) {
+      BridgeEventBus.instance.connect(_device);
+    }
     _ensureTimer();
     if (changed) {
       unawaited(pollNow());
@@ -71,16 +109,18 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
+      BridgeEventBus.instance.connect(_device);
       _ensureTimer();
       unawaited(pollNow());
     } else {
+      BridgeEventBus.instance.disconnect();
       _stopTimer();
     }
   }
 
   void _ensureTimer() {
     if (!_foreground || _device == null || _timer != null) return;
-    _timerIntervalSec = AppPreferences.instance.syncIntervalSeconds;
+    _timerIntervalSec = _desiredIntervalSec();
     _timer = Timer.periodic(Duration(seconds: _timerIntervalSec), (_) {
       unawaited(pollNow());
     });
@@ -119,6 +159,10 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
     } finally {
       _inFlight = false;
+      if (_pendingPoll && _foreground && _device != null) {
+        _pendingPoll = false;
+        unawaited(pollNow());
+      }
     }
   }
 

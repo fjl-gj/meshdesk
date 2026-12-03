@@ -43,6 +43,11 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := s.store.Create(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
 	s.invalidateSessionsCache()
+	s.emitHubEvent(HubEvent{
+		Type:      "session_created",
+		SessionID: sess.ID,
+		Title:     sess.Title,
+	})
 	writeEncryptedJSON(w, r, http.StatusCreated, map[string]any{"session": sess})
 }
 
@@ -80,8 +85,10 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
-	s.store.Delete(r.PathValue("id"))
+	id := r.PathValue("id")
+	s.store.Delete(id)
 	s.invalidateSessionsCache()
+	s.emitHubEvent(HubEvent{Type: "session_deleted", SessionID: id})
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
 }
 

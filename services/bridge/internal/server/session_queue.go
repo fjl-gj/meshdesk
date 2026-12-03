@@ -31,6 +31,12 @@ func (s *Server) enqueueTurn(sessionID string, item QueuedTurn) []QueuedTurn {
 	s.queues[sessionID] = append(s.queues[sessionID], item)
 	out := append([]QueuedTurn(nil), s.queues[sessionID]...)
 	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:       "queue_changed",
+		SessionID:  sessionID,
+		QueueCount: len(out),
+		Source:     item.Source,
+	})
 	return out
 }
 
@@ -45,29 +51,39 @@ func (s *Server) listQueue(sessionID string) []QueuedTurn {
 
 func (s *Server) popQueue(sessionID string) (QueuedTurn, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	q := s.queues[sessionID]
 	if len(q) == 0 {
+		s.mu.Unlock()
 		return QueuedTurn{}, false
 	}
 	head := q[0]
+	remCount := len(q) - 1
 	if len(q) == 1 {
 		delete(s.queues, sessionID)
 	} else {
 		s.queues[sessionID] = append([]QueuedTurn(nil), q[1:]...)
 	}
+	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:       "queue_changed",
+		SessionID:  sessionID,
+		QueueCount: remCount,
+		Source:     head.Source,
+	})
 	return head, true
 }
 
 func (s *Server) removeQueuedTurn(sessionID, qid string) []QueuedTurn {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if qid == "" {
 		delete(s.queues, sessionID)
+		s.mu.Unlock()
+		s.emitHubEvent(HubEvent{Type: "queue_changed", SessionID: sessionID, QueueCount: 0})
 		return nil
 	}
 	q := s.queues[sessionID]
 	if len(q) == 0 {
+		s.mu.Unlock()
 		return nil
 	}
 	next := make([]QueuedTurn, 0, len(q))
@@ -78,8 +94,13 @@ func (s *Server) removeQueuedTurn(sessionID, qid string) []QueuedTurn {
 	}
 	if len(next) == 0 {
 		delete(s.queues, sessionID)
+		s.mu.Unlock()
+		s.emitHubEvent(HubEvent{Type: "queue_changed", SessionID: sessionID, QueueCount: 0})
 		return nil
 	}
 	s.queues[sessionID] = next
-	return append([]QueuedTurn(nil), next...)
+	out := append([]QueuedTurn(nil), next...)
+	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{Type: "queue_changed", SessionID: sessionID, QueueCount: len(out)})
+	return out
 }

@@ -6,6 +6,8 @@
   let liveES = null;
   let liveStreaming = false;
   let pollTimer = null;
+  let hubES = null;
+  let hubConnected = false;
 
   function escHtml(s) {
     return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -279,12 +281,48 @@
     if (typeof toast === 'function') toast('已中断当前任务');
   };
 
+  function ensureHubEvents() {
+    if (hubES) return;
+    try {
+      hubES = new EventSource('/local/events');
+      hubES.onmessage = (e) => {
+        try {
+          const evt = JSON.parse(e.data || '{}');
+          if (evt.type === 'connected' || evt.type === 'heartbeat') {
+            hubConnected = true;
+            return;
+          }
+          hubConnected = true;
+          const panel = document.getElementById('panel-sessions');
+          if (!panel || !panel.classList.contains('active')) return;
+          if (
+            evt.type === 'session_started' ||
+            evt.type === 'session_finished' ||
+            evt.type === 'session_created' ||
+            evt.type === 'session_deleted' ||
+            evt.type === 'queue_changed'
+          ) {
+            window.loadDesktopSessions(false);
+            if (evt.sessionId && evt.sessionId === activeSessId && !liveStreaming && !liveES) {
+              window.openDesktopSession(activeSessId, true);
+            }
+          }
+        } catch (_) {}
+      };
+      hubES.onerror = () => { hubConnected = false; };
+    } catch (_) {}
+  }
+
   window.onDesktopSessionsTabActive = function () {
+    ensureHubEvents();
     window.loadDesktopSessions(false);
     if (!pollTimer) {
+      let tick = 0;
       pollTimer = setInterval(async () => {
+        tick++;
         const panel = document.getElementById('panel-sessions');
         if (!panel || !panel.classList.contains('active')) return;
+        if (hubConnected && tick % 5 !== 0) return;
         await window.loadDesktopSessions(false);
         if (activeSessId && !liveStreaming && !liveES) {
           await window.openDesktopSession(activeSessId, true);

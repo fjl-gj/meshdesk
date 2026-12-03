@@ -106,6 +106,11 @@ func (s *Server) registerRun(run *detachedRun) {
 		s.runs[run.remoteID] = run
 	}
 	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:      "session_started",
+		SessionID: run.id,
+		Running:   true,
+	})
 }
 
 func (s *Server) unregisterRun(run *detachedRun) {
@@ -117,6 +122,11 @@ func (s *Server) unregisterRun(run *detachedRun) {
 		delete(s.runs, run.remoteID)
 	}
 	s.mu.Unlock()
+	s.emitHubEvent(HubEvent{
+		Type:      "session_finished",
+		SessionID: run.id,
+		Running:   false,
+	})
 }
 
 func (s *Server) getRun(id, remoteID string) *detachedRun {

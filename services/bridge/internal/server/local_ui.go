@@ -89,6 +89,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/sessions_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/favicon.png" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/favicon.png", "image/png", "public, max-age=86400")
+	case p == "/local/events" && r.Method == http.MethodGet:
+		s.handleLocalEvents(w, r)
 	case strings.HasPrefix(p, "/local/sessions"):
 		s.handleLocalSessionsRoute(w, r)
 	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:

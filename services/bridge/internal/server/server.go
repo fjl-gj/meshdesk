@@ -44,6 +44,7 @@ type Server struct {
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
 	queues          map[string][]QueuedTurn
+	events          *eventBus
 	pairBuilder     func(mode, relayURL, nodeID string) (string, time.Time)
 	pairMode      string
 	pairURI       string
@@ -87,6 +88,7 @@ func New(
 		activeRuns:  make(map[string]int),
 		runs:        make(map[string]*detachedRun),
 		queues:      make(map[string][]QueuedTurn),
+		events:      newEventBus(),
 		mux:         http.NewServeMux(),
 	}
 	s.routes()
@@ -184,6 +186,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/events", s.handleEventsE2EE)
 	s.mux.HandleFunc("GET /api/v1/providers", s.handleProviders)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)

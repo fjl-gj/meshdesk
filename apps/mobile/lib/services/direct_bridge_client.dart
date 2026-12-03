@@ -562,4 +562,35 @@ class DirectBridgeClient {
     }
     return GitStatusSnapshot.fromJson(data);
   }
+
+  /// Opens a persistent E2EE SSE connection to Bridge's global event bus.
+  Stream<BridgeHubEvent> streamEvents() async* {
+    final client = http.Client();
+    try {
+      const path = '/api/v1/events';
+      final ctx = await _sign('GET', path, sse: true);
+      final req = http.Request('GET', Uri.parse('$_base$path'));
+      req.headers.addAll(ctx.headers);
+      final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+      if (streamed.statusCode != 200) return;
+      await for (final line in streamed.stream
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        try {
+          final outer = jsonDecode(payload) as Map<String, dynamic>;
+          final plain = await E2eeService.decryptJson(
+            sharedKeyB64: device.sharedKey!,
+            envelope: outer,
+            aad: ctx.aad,
+          );
+          yield BridgeHubEvent.fromJson(plain);
+        } catch (_) {}
+      }
+    } finally {
+      client.close();
+    }
+  }
 }
