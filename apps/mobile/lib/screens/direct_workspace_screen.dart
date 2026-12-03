@@ -16,6 +16,7 @@ import '../widgets/approval_banner.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
 import '../widgets/session_row_tile.dart';
+import 'bridge_diagnostics_screen.dart';
 import 'chat_screen.dart';
 
 enum _WorkspaceView { projects, recent }
@@ -386,12 +387,25 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               ],
             ),
             actions: [
-              if (ok)
+              if (ok) ...[
+                IconButton(
+                  tooltip: S.t('主机诊断日志', 'Bridge Diagnostics'),
+                  onPressed: () {
+                    AppPreferences.instance.hapticLight();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => BridgeDiagnosticsScreen(client: _client),
+                      ),
+                    );
+                  },
+                  icon: Icon(LucideIcons.activity, size: 19, color: p.textSecondary),
+                ),
                 IconButton(
                   tooltip: '新建会话',
                   onPressed: () => _createSession(),
                   icon: Icon(Icons.edit_square, size: 20, color: p.textPrimary),
                 ),
+              ],
               IconButton(
                 tooltip: '刷新',
                 onPressed: _loading ? null : _refresh,

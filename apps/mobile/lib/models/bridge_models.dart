@@ -365,3 +365,91 @@ class PendingApproval {
         expiresAt: DateTime.tryParse(j['expiresAt'] as String? ?? ''),
       );
 }
+
+
+class BridgeDiagLog {
+  const BridgeDiagLog({
+    required this.at,
+    required this.action,
+    required this.ok,
+    this.sessionId = '',
+    this.provider = '',
+    this.model = '',
+    this.effort = '',
+    this.elapsedMs = 0,
+    this.error = '',
+  });
+
+  final DateTime? at;
+  final String action;
+  final bool ok;
+  final String sessionId;
+  final String provider;
+  final String model;
+  final String effort;
+  final int elapsedMs;
+  final String error;
+
+  factory BridgeDiagLog.fromJson(Map<String, dynamic> j) => BridgeDiagLog(
+        at: DateTime.tryParse(j['at'] as String? ?? ''),
+        action: j['action'] as String? ?? '',
+        ok: j['ok'] == true,
+        sessionId: j['sessionId'] as String? ?? '',
+        provider: j['provider'] as String? ?? '',
+        model: j['model'] as String? ?? '',
+        effort: j['effort'] as String? ?? '',
+        elapsedMs: (j['elapsedMs'] as num?)?.toInt() ?? 0,
+        error: j['error'] as String? ?? '',
+      );
+}
+
+class BridgeDiagnosticsSnapshot {
+  const BridgeDiagnosticsSnapshot({
+    required this.deviceName,
+    required this.version,
+    required this.goos,
+    required this.goarch,
+    required this.uptimeSec,
+    required this.activeRuns,
+    required this.queuedTurns,
+    required this.pendingApprovals,
+    required this.allowedDirs,
+    required this.logs,
+    this.pairMode = '',
+    this.relayUrl = '',
+  });
+
+  final String deviceName;
+  final String version;
+  final String goos;
+  final String goarch;
+  final int uptimeSec;
+  final String pairMode;
+  final String relayUrl;
+  final int activeRuns;
+  final int queuedTurns;
+  final int pendingApprovals;
+  final List<String> allowedDirs;
+  final List<BridgeDiagLog> logs;
+
+  factory BridgeDiagnosticsSnapshot.fromJson(Map<String, dynamic> j) =>
+      BridgeDiagnosticsSnapshot(
+        deviceName: j['deviceName'] as String? ?? '',
+        version: j['version'] as String? ?? '',
+        goos: j['goos'] as String? ?? '',
+        goarch: j['goarch'] as String? ?? '',
+        uptimeSec: (j['uptimeSec'] as num?)?.toInt() ?? 0,
+        pairMode: j['pairMode'] as String? ?? '',
+        relayUrl: j['relayUrl'] as String? ?? '',
+        activeRuns: (j['activeRuns'] as num?)?.toInt() ?? 0,
+        queuedTurns: (j['queuedTurns'] as num?)?.toInt() ?? 0,
+        pendingApprovals: (j['pendingApprovals'] as num?)?.toInt() ?? 0,
+        allowedDirs: ((j['allowedDirs'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+        logs: ((j['logs'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(BridgeDiagLog.fromJson)
+            .toList(),
+      );
+}

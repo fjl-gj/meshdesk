@@ -189,6 +189,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/diagnostics", s.handleDiagnosticsE2EE)
 	s.mux.HandleFunc("GET /api/v1/events", s.handleEventsE2EE)
 	s.mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	s.mux.HandleFunc("POST /api/v1/approvals/{id}/decide", s.handleDecideApproval)

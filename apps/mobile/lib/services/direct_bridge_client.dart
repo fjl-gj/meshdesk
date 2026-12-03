@@ -630,4 +630,21 @@ class DirectBridgeClient {
     );
     return resp.statusCode == 200 && data['ok'] == true;
   }
+
+  Future<BridgeDiagnosticsSnapshot> getDiagnostics() async {
+    const path = '/api/v1/diagnostics';
+    final ctx = await _sign('GET', path);
+    final resp = await _http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 10));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '读取诊断日志失败 (HTTP ${resp.statusCode})');
+    }
+    return BridgeDiagnosticsSnapshot.fromJson(data);
+  }
 }

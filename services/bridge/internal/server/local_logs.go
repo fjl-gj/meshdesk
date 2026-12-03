@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -18,9 +19,25 @@ type diagLogEntry struct {
 	Error     string    `json:"error,omitempty"`
 }
 
+type DiagnosticsSnapshot struct {
+	DeviceName       string         `json:"deviceName"`
+	Version          string         `json:"version"`
+	GOOS             string         `json:"goos"`
+	GOARCH           string         `json:"goarch"`
+	UptimeSec        int64          `json:"uptimeSec"`
+	PairMode         string         `json:"pairMode,omitempty"`
+	RelayURL         string         `json:"relayUrl,omitempty"`
+	ActiveRuns       int            `json:"activeRuns"`
+	QueuedTurns      int            `json:"queuedTurns"`
+	PendingApprovals int            `json:"pendingApprovals"`
+	AllowedDirs      []string       `json:"allowedDirs"`
+	Logs             []diagLogEntry `json:"logs"`
+}
+
 var (
-	diagMu   sync.Mutex
-	diagLogs []diagLogEntry
+	bridgeStartedAt = time.Now()
+	diagMu          sync.Mutex
+	diagLogs        []diagLogEntry
 )
 
 func recordDiagLog(e diagLogEntry) {
@@ -35,9 +52,50 @@ func recordDiagLog(e diagLogEntry) {
 	diagMu.Unlock()
 }
 
-func (s *Server) handleLocalLogs(w http.ResponseWriter) {
+func snapshotDiagLogs() []diagLogEntry {
 	diagMu.Lock()
 	out := append([]diagLogEntry(nil), diagLogs...)
 	diagMu.Unlock()
-	writePlainJSON(w, http.StatusOK, map[string]any{"logs": out})
+	if out == nil {
+		out = []diagLogEntry{}
+	}
+	return out
+}
+
+func (s *Server) collectDiagnostics() DiagnosticsSnapshot {
+	s.mu.RLock()
+	pm, rURL := s.pairMode, s.relayURL
+	uniqRuns := make(map[*detachedRun]struct{}, len(s.runs))
+	for _, r := range s.runs {
+		if r != nil {
+			uniqRuns[r] = struct{}{}
+		}
+	}
+	qTotal := 0
+	for _, q := range s.queues {
+		qTotal += len(q)
+	}
+	s.mu.RUnlock()
+	return DiagnosticsSnapshot{
+		DeviceName:       s.deviceName,
+		Version:          s.version,
+		GOOS:             runtime.GOOS,
+		GOARCH:           runtime.GOARCH,
+		UptimeSec:        int64(time.Since(bridgeStartedAt).Seconds()),
+		PairMode:         pm,
+		RelayURL:         rURL,
+		ActiveRuns:       len(uniqRuns),
+		QueuedTurns:      qTotal,
+		PendingApprovals: len(s.listPendingApprovals()),
+		AllowedDirs:      s.getAllowedDirs(),
+		Logs:             snapshotDiagLogs(),
+	}
+}
+
+func (s *Server) handleLocalLogs(w http.ResponseWriter) {
+	writePlainJSON(w, http.StatusOK, map[string]any{"logs": snapshotDiagLogs()})
+}
+
+func (s *Server) handleDiagnosticsE2EE(w http.ResponseWriter, r *http.Request) {
+	writeEncryptedJSON(w, r, http.StatusOK, s.collectDiagnostics())
 }
