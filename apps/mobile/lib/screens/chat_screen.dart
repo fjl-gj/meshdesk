@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,7 +47,9 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
-  static const _quickPrompts = ['继续', '总结改动', '跑一下测试', 'git status'];
+  List<String> get _quickPrompts => S.isEn
+      ? const ['Continue', 'Summarize changes', 'Run tests', 'git status']
+      : const ['继续', '总结改动', '跑一下测试', 'git status'];
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
@@ -182,6 +183,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         setState(() => _remoteRunning = full.running);
         _syncLiveFollow();
       }
+      if (full.running && !_st.streaming) {
+        _mgr.attachLiveStream(
+          client: widget.client,
+          session: _session,
+          onSettled: () {
+            if (mounted) unawaited(_pollLiveFollow());
+          },
+        );
+      }
     } catch (_) {
     } finally {
       _liveFollowInFlight = false;
@@ -210,6 +220,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
+    if (!_mgr.appInBackground && !_st.streaming) {
+      unawaited(_pollLiveFollow());
+    }
   }
   void _onManagerUpdate() {
     if (!mounted) return;
@@ -279,7 +292,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
     _flushDraftNow(_draftKey, _inputCtrl.text);
-    HapticFeedback.selectionClick();
+    AppPreferences.instance.hapticSelection();
     DockAlertCenter.instance.markSessionRead(next.id);
     _bindSessionListener(next.id);
     setState(() {
@@ -365,7 +378,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     try {
       final img = await NativeBridge.pickImage();
       if (img != null && mounted) {
-        HapticFeedback.selectionClick();
+        AppPreferences.instance.hapticSelection();
         setState(() => _pendingImage = img);
       }
     } catch (e) {
@@ -377,7 +390,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _stopStreaming() {
-    HapticFeedback.selectionClick();
+    AppPreferences.instance.hapticSelection();
     _mgr.stop(_session.id, client: widget.client);
   }
 
@@ -407,6 +420,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _lastMsgCount = _st.messages.length;
       });
       _syncLiveFollow();
+      if (full.running && !_st.streaming) {
+        _mgr.attachLiveStream(
+          client: widget.client,
+          session: _session,
+          onSettled: () {
+            if (mounted) unawaited(_pollLiveFollow());
+          },
+        );
+      }
       _scrollToBottom(force: true);
     } catch (_) {
       if (mounted && _session.id == targetId) setState(() => _loading = false);
@@ -467,7 +489,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       reasoningEffort: _selectedEffort,
     );
     if (queued) {
-      HapticFeedback.lightImpact();
+      AppPreferences.instance.hapticLight();
     }
   }
 
@@ -995,7 +1017,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           : (_activeModelOption?.defaultReasoning ?? levels.first),
     );
     if (picked != null && mounted) {
-      HapticFeedback.selectionClick();
+      AppPreferences.instance.hapticSelection();
       setState(() => _selectedEffort = picked);
     }
   }

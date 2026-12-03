@@ -416,4 +416,41 @@ class DirectBridgeClient {
       client.close();
     }
   }
+
+  /// Subscribes to an already-running detached turn on the Bridge Session Hub,
+  /// replaying buffered events and streaming subsequent deltas live.
+  Stream<BridgeStreamEvent> attachSessionStream(String sessionId) async* {
+    final client = http.Client();
+    try {
+      final path = '/api/v1/sessions/$sessionId/stream';
+      final ctx = await _sign('GET', path, sse: true);
+      final req = http.Request('GET', Uri.parse('$_base$path'));
+      req.headers.addAll(ctx.headers);
+      final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+      if (streamed.statusCode != 200) {
+        yield const BridgeStreamEvent(type: 'idle');
+        return;
+      }
+      await for (final line in streamed.stream
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        try {
+          final outer = jsonDecode(payload) as Map<String, dynamic>;
+          final plain = await E2eeService.decryptJson(
+            sharedKeyB64: device.sharedKey!,
+            envelope: outer,
+            aad: ctx.aad,
+          );
+          yield BridgeStreamEvent.fromJson(plain);
+        } catch (_) {}
+      }
+    } catch (_) {
+      yield const BridgeStreamEvent(type: 'idle');
+    } finally {
+      client.close();
+    }
+  }
 }

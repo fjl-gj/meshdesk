@@ -1,0 +1,181 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+)
+
+// handleLocalSessionsRoute serves loopback-only desktop UI session mirror endpoints:
+//   GET  /local/sessions
+//   GET  /local/sessions/{id}
+//   POST /local/sessions/{id}/messages
+//   GET  /local/sessions/{id}/stream
+//   POST /local/sessions/{id}/cancel
+func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/local/sessions")
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" && r.Method == http.MethodGet {
+		writePlainJSON(w, http.StatusOK, map[string]any{
+			"sessions": s.listMergedSessions(),
+		})
+		return
+	}
+	parts := strings.Split(rel, "/")
+	id := parts[0]
+	if id == "" {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "missing session id"})
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		s.handleLocalGetSession(w, r, id)
+		return
+	}
+	if len(parts) == 2 {
+		switch {
+		case parts[1] == "messages" && r.Method == http.MethodPost:
+			s.handleLocalSendMessage(w, r, id)
+			return
+		case parts[1] == "stream" && r.Method == http.MethodGet:
+			s.handleLocalStreamSession(w, r, id)
+			return
+		case parts[1] == "cancel" && r.Method == http.MethodPost:
+			s.handleLocalCancelSession(w, id)
+			return
+		}
+	}
+	writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+}
+
+func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, id string) {
+	sess, ok := s.loadAnySession(id)
+	if !ok {
+		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	total := len(sess.Messages)
+	end := total
+	start := 0
+	if lim, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit"))); err == nil && lim > 0 && end-lim > 0 {
+		start = end - lim
+	}
+	sliced := *sess
+	sliced.Messages = append([]store.Message(nil), sess.Messages[start:end]...)
+	sliced.TotalMessages = total
+	sliced.StartIndex = start
+	sliced.HasMore = start > 0
+	hasLiveRun := s.getRun(id, sess.RemoteSessionID) != nil
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"session":    sliced,
+		"hasLiveRun": hasLiveRun,
+	})
+}
+
+func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, id string) {
+	sess, ok := s.loadAnySession(id)
+	if !ok {
+		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	prov, ok := s.registry.Get(sess.ProviderID)
+	if !ok {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
+		return
+	}
+	workdir := sess.Workdir
+	if sess.Source == "bridge" {
+		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
+		if err != nil {
+			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		workdir = safeDir
+	}
+	var body struct {
+		Prompt          string `json:"prompt"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoningEffort"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Prompt) == "" {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	model := strings.TrimSpace(body.Model)
+	if model == "" {
+		model = sess.Model
+	}
+	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort))
+	s.pipeRunToPlainSSE(w, r, run)
+}
+
+func (s *Server) handleLocalStreamSession(w http.ResponseWriter, r *http.Request, id string) {
+	remoteID := ""
+	if sess, ok := s.loadAnySession(id); ok {
+		remoteID = sess.RemoteSessionID
+	}
+	s.pipeRunToPlainSSE(w, r, s.getRun(id, remoteID))
+}
+
+func (s *Server) handleLocalCancelSession(w http.ResponseWriter, id string) {
+	remoteID := ""
+	if sess, ok := s.loadAnySession(id); ok {
+		remoteID = sess.RemoteSessionID
+	}
+	if run := s.getRun(id, remoteID); run != nil {
+		run.cancel()
+		writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
+		return
+	}
+	writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": false})
+}
+
+func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	flusher, _ := w.(http.Flusher)
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	if flusher != nil {
+		flusher.Flush()
+	}
+	writeEvt := func(evt provider.StreamEvent) {
+		raw, _ := json.Marshal(evt)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	if run == nil {
+		writeEvt(provider.StreamEvent{Type: "idle"})
+		return
+	}
+	replay, ch, done := run.subscribe()
+	defer run.unsubscribe(ch)
+	for _, evt := range replay {
+		writeEvt(evt)
+	}
+	if done {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case evt, ok := <-ch:
+			if !ok {
+				return
+			}
+			writeEvt(evt)
+		}
+	}
+}

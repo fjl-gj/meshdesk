@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'session_row_tile.dart';
 
@@ -119,7 +120,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                                     ),
                                   ),
                                   Text(
-                                    '运行中',
+                                    S.t('运行中', 'Running'),
                                     style: TextStyle(
                                       color: p.onlineGreen,
                                       fontSize: 10,
@@ -134,7 +135,10 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                        S.t(
+                          '${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                          '${widget.sessions.length} sessions${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                        ),
                         style: TextStyle(color: p.textSecondary, fontSize: 11),
                       ),
                     ],
@@ -142,7 +146,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                 ),
                 if (widget.onCreateInProject != null)
                   IconButton(
-                    tooltip: '在此项目新建会话',
+                    tooltip: S.t('在此项目新建会话', 'New session in project'),
                     visualDensity: VisualDensity.compact,
                     icon: Icon(Icons.add_rounded, size: 19, color: p.textSecondary),
                     onPressed: widget.onCreateInProject,

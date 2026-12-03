@@ -395,3 +395,27 @@ input:focus { border-color: var(--accent); }
 .gh-icon-btn:hover { color: var(--fg); border-color: var(--line-hi); background: var(--hover); }
 .mirror-row { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center; margin-top: 14px; }
 .mirror-row label { font-size: 12.5px; color: var(--muted); }
+
+/* Synced Desktop Sessions Workspace */
+.sess-shell{display:grid;grid-template-columns:280px 1fr;gap:14px;height:calc(100vh - 110px);min-height:460px}
+.sess-list-col,.sess-chat-col{display:flex;flex-direction:column;overflow:hidden;padding:0!important}
+.sess-bar{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--border)}
+.sess-bar input{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg);font-size:12.5px}
+.sess-items{flex:1;overflow:auto;padding:6px}
+.sess-proj-hd{font-size:11px;font-weight:700;color:var(--muted);padding:8px 8px 4px;text-transform:uppercase;letter-spacing:.3px}
+.sess-item{padding:8px 10px;border-radius:8px;cursor:pointer;margin-bottom:2px;transition:background .12s}
+.sess-item:hover{background:var(--hover,rgba(127,127,127,.08))}
+.sess-item.active{background:rgba(37,99,235,.12)}
+.sess-item-top{display:flex;align-items:center;gap:6px}
+.sess-item-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500}
+.live-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(34,197,94,.14);color:#16a34a;font-size:11px;font-weight:600;flex-shrink:0}
+.sess-chat-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.sess-msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.dmsg{max-width:86%;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.dmsg.user{align-self:flex-end;background:#2563eb;color:#fff}
+.dmsg.assistant{align-self:flex-start;background:var(--bg);border:1px solid var(--border)}
+.dmsg.error{align-self:flex-start;background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);color:#ef4444}
+.dmsg-tools{font-size:11.5px;color:var(--muted);padding:4px 8px;border-left:2px solid #2563eb;margin-bottom:6px}
+.sess-status{min-height:20px;padding:2px 14px;font-size:11.5px}
+.sess-compose{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--border)}
+.sess-compose input{flex:1;min-width:0;height:36px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--fg);font-size:13px}

@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
+import '../services/app_preferences.dart';
 import '../services/native_bridge.dart';
 import '../services/voice_service.dart';
 
@@ -54,7 +54,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     }
     try {
       await NativeBridge.startRecording();
-      HapticFeedback.mediumImpact();
+      AppPreferences.instance.hapticMedium();
       _startGlobalY = d.globalPosition.dy;
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -76,7 +76,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     if (!_recording) return;
     final shouldCancel = (_startGlobalY - d.globalPosition.dy) > 56;
     if (shouldCancel != _cancelHover) {
-      HapticFeedback.selectionClick();
+      AppPreferences.instance.hapticSelection();
       setState(() => _cancelHover = shouldCancel);
     }
   }
@@ -109,7 +109,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       if (text.isEmpty) {
         widget.onError(S.t('未识别到有效语音内容', 'No speech detected'));
       } else {
-        HapticFeedback.lightImpact();
+        AppPreferences.instance.hapticLight();
         widget.onTranscribed(text);
       }
     } catch (e) {

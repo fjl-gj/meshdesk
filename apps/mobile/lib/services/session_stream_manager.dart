@@ -461,6 +461,105 @@ class SessionStreamManager extends ChangeNotifier {
     );
   }
 
+  /// Attaches to an in-flight Bridge detached run (e.g., started on desktop or before phone lock).
+  void attachLiveStream({
+    required DirectBridgeClient client,
+    required AgentSession session,
+    VoidCallback? onSettled,
+  }) {
+    final st = stateOf(session.id);
+    st._lastClient = client;
+    st._lastSession = session;
+    if (st.streaming || st._sub != null) return;
+
+    final now = DateTime.now();
+    final assistantId = 'opt_a_live_${now.microsecondsSinceEpoch}';
+    final buf = StringBuffer();
+    var attachedLive = false;
+    var hadError = false;
+
+    void ensureLiveStarted() {
+      if (attachedLive) return;
+      attachedLive = true;
+      st.streaming = true;
+      st.loadedOnce = true;
+      st.statusHint = '已接管实时执行流...';
+      _syncStreamingIds();
+    }
+
+    st._sub = client.attachSessionStream(session.id).listen(
+      (evt) {
+        if (evt.type == 'idle') return;
+        ensureLiveStarted();
+        var immediate = true;
+        switch (evt.type) {
+          case 'user_prompt':
+            final prompt = (evt.text ?? '').trim();
+            final lastUser = st.messages.isNotEmpty && st.messages.last.role == 'user'
+                ? st.messages.last.content.trim()
+                : '';
+            if (prompt.isNotEmpty && lastUser != prompt) {
+              st.messages.add(ChatMessage(
+                id: 'opt_u_live_${now.microsecondsSinceEpoch}',
+                role: 'user',
+                content: prompt,
+                createdAt: now,
+              ));
+            }
+          case 'status':
+            st.statusHint = evt.text;
+          case 'tool':
+            final name = (evt.toolName ?? 'tool').trim();
+            final detail = (evt.text ?? '').trim();
+            st.statusHint = detail.isNotEmpty ? '执行 $name: $detail' : '执行 $name';
+            st.toolTraces.putIfAbsent(assistantId, () => []).add(
+                  ToolTraceStep(
+                    toolName: name.isEmpty ? 'tool' : name,
+                    detail: detail,
+                    timestamp: DateTime.now(),
+                  ),
+                );
+          case 'delta':
+            immediate = false;
+            buf.write(evt.text ?? '');
+            _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
+          case 'error':
+            hadError = true;
+            st.statusHint = null;
+            _replaceLast(st, assistantId, 'error', evt.text ?? '执行失败', now);
+          case 'done':
+            st.statusHint = null;
+        }
+        _emitSession(session.id, immediate: immediate);
+      },
+      onDone: () {
+        st._sub = null;
+        if (attachedLive) {
+          st.streaming = false;
+          st.statusHint = null;
+          _syncStreamingIds();
+          _emitSession(session.id, immediate: true);
+          if (!hadError && st.queue.isNotEmpty) {
+            Future.delayed(const Duration(milliseconds: 180), () {
+              unawaited(flushNextQueued(session.id));
+            });
+          }
+        }
+        onSettled?.call();
+      },
+      onError: (_) {
+        st._sub = null;
+        if (attachedLive) {
+          st.streaming = false;
+          st.statusHint = null;
+          _syncStreamingIds();
+          _emitSession(session.id, immediate: true);
+        }
+        onSettled?.call();
+      },
+    );
+  }
+
   void _replaceLast(
     ActiveSessionState st,
     String id,

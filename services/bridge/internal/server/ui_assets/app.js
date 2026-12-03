@@ -15,13 +15,18 @@ function esc(s) {
 }
 
 function switchTab(tab) {
-  if (!['agents', 'conn', 'relay'].includes(tab)) tab = 'agents';
-  ['agents', 'conn', 'relay'].forEach(t => {
-    document.getElementById('nav-' + t).classList.toggle('active', t === tab);
-    document.getElementById('panel-' + t).classList.toggle('active', t === tab);
+  if (!['sessions', 'agents', 'conn', 'relay'].includes(tab)) tab = 'agents';
+  ['sessions', 'agents', 'conn', 'relay'].forEach(t => {
+    const nav = document.getElementById('nav-' + t);
+    const pnl = document.getElementById('panel-' + t);
+    if (nav) nav.classList.toggle('active', t === tab);
+    if (pnl) pnl.classList.toggle('active', t === tab);
   });
   localStorage.setItem('meshdesk_ui_tab', tab);
   if (tab === 'relay') loadRelays(true);
+  if (tab === 'sessions' && typeof window.onDesktopSessionsTabActive === 'function') {
+    window.onDesktopSessionsTabActive();
+  }
 }
 
 function syncModeButtons(hasRelay) {

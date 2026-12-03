@@ -85,6 +85,12 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/app.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/i18n.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/i18n.js", "application/javascript; charset=utf-8", "no-store")
+	case p == "/local/ui/sessions_ui.js" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/sessions_ui.js", "application/javascript; charset=utf-8", "no-store")
+	case p == "/local/ui/favicon.png" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/favicon.png", "image/png", "public, max-age=86400")
+	case strings.HasPrefix(p, "/local/sessions"):
+		s.handleLocalSessionsRoute(w, r)
 	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:
 		name := filepath.Base(p)
 		ct := "font/woff2"

@@ -56,6 +56,7 @@
     <div class="layout" id="appLayout">
       <aside class="sidebar">
         <nav class="nav" aria-label="主导航">
+          <button class="nav-item" id="nav-sessions" onclick="switchTab('sessions')">会话</button>
           <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
           <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">设备连接</button>
           <button class="nav-item" id="nav-relay" onclick="switchTab('relay')">云端中继</button>
@@ -65,6 +66,38 @@
       </aside>
 
       <main class="main">
+      <section class="panel" id="panel-sessions">
+        <div class="sess-shell">
+          <div class="sess-list-col box">
+            <div class="sess-bar">
+              <input id="sessSearch" placeholder="搜索项目或会话..." oninput="renderDesktopSessions()" />
+              <button class="btn sm" onclick="loadDesktopSessions(true)">刷新</button>
+            </div>
+            <div class="sess-items" id="desktopSessList">
+              <div class="empty">加载会话中...</div>
+            </div>
+          </div>
+          <div class="sess-chat-col box">
+            <div class="sess-chat-hd">
+              <div style="min-width:0">
+                <div class="row-title" id="deskChatTitle">选择一个会话实时同屏</div>
+                <div class="muted mono" id="deskChatMeta">手机端与桌面端共享同一条 Bridge 实时事件流</div>
+              </div>
+              <span class="live-badge" id="deskLiveBadge" style="display:none"><i class="dot ok"></i>运行中</span>
+            </div>
+            <div class="sess-msgs" id="deskChatMsgs">
+              <div class="empty">点击左侧任意会话，即可实时查看并与手机端同步对话</div>
+            </div>
+            <div class="sess-status muted mono" id="deskChatStatus"></div>
+            <div class="sess-compose">
+              <input id="deskChatInput" placeholder="输入指令，手机端同步可见..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendDesktopChat();}" />
+              <button class="btn danger sm" id="deskBtnStop" style="display:none" onclick="cancelDesktopChat()">停止</button>
+              <button class="btn primary sm" id="deskBtnSend" onclick="sendDesktopChat()">发送</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="panel active" id="panel-agents">
         <div class="sec-hd">
           <h2>智能体</h2>
@@ -272,7 +305,8 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.10.15"></script>
-  <script src="/local/ui/i18n.js?v=0.10.15"></script>
+  <script src="/local/ui/app.js?v=0.10.21"></script>
+  <script src="/local/ui/sessions_ui.js?v=0.10.21"></script>
+  <script src="/local/ui/i18n.js?v=0.10.21"></script>
 </body>
 </html>

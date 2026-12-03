@@ -1,15 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/dock_alert_center.dart';
 
 String formatRelativeTime(DateTime t) {
   final diff = DateTime.now().difference(t);
-  if (diff.inSeconds < 60) return '刚刚';
-  if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
-  if (diff.inHours < 24) return '${diff.inHours}小时前';
-  if (diff.inDays == 1) return '昨天';
-  if (diff.inDays < 7) return '${diff.inDays}天前';
+  if (diff.inSeconds < 60) return S.t('刚刚', 'Just now');
+  if (diff.inMinutes < 60) return S.t('${diff.inMinutes}分钟前', '${diff.inMinutes}m ago');
+  if (diff.inHours < 24) return S.t('${diff.inHours}小时前', '${diff.inHours}h ago');
+  if (diff.inDays == 1) return S.t('昨天', 'Yesterday');
+  if (diff.inDays < 7) return S.t('${diff.inDays}天前', '${diff.inDays}d ago');
   return '${t.month}-${t.day}';
 }
 
@@ -120,7 +121,7 @@ class SessionRowTile extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            '运行中',
+                            S.t('运行中', 'Running'),
                             style: TextStyle(
                               color: p.onlineGreen,
                               fontSize: 11,
@@ -150,7 +151,7 @@ class SessionRowTile extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            '刚完成',
+                            S.t('刚完成', 'Done'),
                             style: TextStyle(
                               color: p.brandStart,
                               fontSize: 11,

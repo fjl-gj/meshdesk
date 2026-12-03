@@ -10,6 +10,7 @@ import (
 type detachedRun struct {
 	id       string
 	remoteID string
+	prompt   string
 	cancel   context.CancelFunc
 
 	mu       sync.Mutex
@@ -18,13 +19,18 @@ type detachedRun struct {
 	finished bool
 }
 
-func newDetachedRun(id, remoteID string, cancel context.CancelFunc) *detachedRun {
-	return &detachedRun{
+func newDetachedRun(id, remoteID, prompt string, cancel context.CancelFunc) *detachedRun {
+	r := &detachedRun{
 		id:       id,
 		remoteID: remoteID,
+		prompt:   prompt,
 		cancel:   cancel,
 		subs:     make(map[chan provider.StreamEvent]struct{}),
 	}
+	if prompt != "" {
+		r.events = append(r.events, provider.StreamEvent{Type: "user_prompt", Text: prompt})
+	}
+	return r
 }
 
 func (r *detachedRun) publish(evt provider.StreamEvent) {

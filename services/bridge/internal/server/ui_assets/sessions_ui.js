@@ -1,0 +1,236 @@
+(() => {
+  let deskSessions = [];
+  let activeSessId = '';
+  let deskMsgs = [];
+  let liveES = null;
+  let liveStreaming = false;
+  let pollTimer = null;
+
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function setLiveState(running, hint = '') {
+    liveStreaming = running;
+    const badge = document.getElementById('deskLiveBadge');
+    const stopBtn = document.getElementById('deskBtnStop');
+    const statusEl = document.getElementById('deskChatStatus');
+    if (badge) badge.style.display = running ? 'inline-flex' : 'none';
+    if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
+    if (statusEl) statusEl.textContent = hint || '';
+  }
+
+  function closeLiveES() {
+    if (liveES) {
+      liveES.close();
+      liveES = null;
+    }
+  }
+
+  function renderMsgs() {
+    const box = document.getElementById('deskChatMsgs');
+    if (!box) return;
+    if (!deskMsgs.length) {
+      box.innerHTML = '<div class="empty">暂无消息，在下方输入指令即可与手机端同步执行</div>';
+      return;
+    }
+    box.innerHTML = deskMsgs.map(m => {
+      const cls = m.role === 'user' ? 'user' : (m.role === 'error' ? 'error' : 'assistant');
+      const tools = (m.tools && m.tools.length)
+        ? '<div class="dmsg-tools mono">' + m.tools.map(t => '▸ ' + escHtml(t)).join('<br/>') + '</div>'
+        : '';
+      return `<div class="dmsg ${cls}">${tools}${escHtml(m.content || '')}</div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  window.renderDesktopSessions = function () {
+    const el = document.getElementById('desktopSessList');
+    if (!el) return;
+    const q = (document.getElementById('sessSearch')?.value || '').trim().toLowerCase();
+    const list = deskSessions.filter(s => {
+      if (!q) return true;
+      return (s.title || '').toLowerCase().includes(q) ||
+        (s.projectName || '').toLowerCase().includes(q) ||
+        (s.providerId || '').toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      el.innerHTML = '<div class="empty">暂无匹配会话</div>';
+      return;
+    }
+    const groups = new Map();
+    for (const s of list) {
+      const proj = s.projectName || '默认工作区';
+      if (!groups.has(proj)) groups.set(proj, []);
+      groups.get(proj).push(s);
+    }
+    let html = '';
+    for (const [proj, items] of groups.entries()) {
+      html += `<div class="sess-proj-hd">${escHtml(proj)} (${items.length})</div>`;
+      for (const s of items) {
+        const active = s.id === activeSessId ? 'active' : '';
+        const live = s.running ? '<span class="live-badge"><i class="dot ok"></i>运行中</span>' : '';
+        html += `<div class="sess-item ${active}" onclick="openDesktopSession('${escHtml(s.id)}')">
+          <div class="sess-item-top">
+            <span class="sess-item-title">${escHtml(s.title || s.id)}</span>${live}
+          </div>
+          <div class="muted mono" style="font-size:11px;margin-top:2px">${escHtml(s.providerId || '')}</div>
+        </div>`;
+      }
+    }
+    el.innerHTML = html;
+  };
+
+  window.loadDesktopSessions = async function (notify = false) {
+    try {
+      const r = await fetch('/local/sessions');
+      if (!r.ok) return;
+      const d = await r.json();
+      deskSessions = d.sessions || [];
+      window.renderDesktopSessions();
+      if (notify && typeof toast === 'function') toast('会话列表已刷新');
+    } catch (_) {}
+  };
+
+  function applyLiveEvent(evt, assistantMsg) {
+    if (!evt || evt.type === 'idle') return false;
+    if (evt.type === 'user_prompt' && evt.text) {
+      const prev = deskMsgs[deskMsgs.length - 2];
+      if (!prev || prev.role !== 'user' || prev.content.trim() !== evt.text.trim()) {
+        deskMsgs.splice(deskMsgs.length - 1, 0, { role: 'user', content: evt.text });
+      }
+    } else if (evt.type === 'status') {
+      setLiveState(true, evt.text || '');
+    } else if (evt.type === 'tool') {
+      const detail = (evt.toolName || 'tool') + (evt.text ? ': ' + evt.text : '');
+      assistantMsg.tools = assistantMsg.tools || [];
+      assistantMsg.tools.push(detail);
+      setLiveState(true, '执行 ' + detail);
+    } else if (evt.type === 'delta') {
+      assistantMsg.content = (assistantMsg.content || '') + (evt.text || '');
+    } else if (evt.type === 'error') {
+      assistantMsg.role = 'error';
+      assistantMsg.content = evt.text || '执行失败';
+      setLiveState(false, '');
+    } else if (evt.type === 'done') {
+      setLiveState(false, '');
+    }
+    renderMsgs();
+    return true;
+  }
+
+  function attachDesktopStream(id) {
+    closeLiveES();
+    const assistantMsg = { role: 'assistant', content: '', tools: [] };
+    let started = false;
+    liveES = new EventSource('/local/sessions/' + encodeURIComponent(id) + '/stream');
+    liveES.onmessage = (e) => {
+      try {
+        const evt = JSON.parse(e.data);
+        if (evt.type === 'idle') {
+          closeLiveES();
+          return;
+        }
+        if (!started) {
+          started = true;
+          deskMsgs.push(assistantMsg);
+          setLiveState(true, '实时同屏连接中...');
+        }
+        applyLiveEvent(evt, assistantMsg);
+        if (evt.type === 'done' || evt.type === 'error') {
+          closeLiveES();
+          setTimeout(() => window.openDesktopSession(id, true), 300);
+        }
+      } catch (_) {}
+    };
+    liveES.onerror = () => {
+      closeLiveES();
+      if (started) setLiveState(false, '');
+    };
+  }
+
+  window.openDesktopSession = async function (id, silent = false) {
+    activeSessId = id;
+    if (!silent) closeLiveES();
+    window.renderDesktopSessions();
+    try {
+      const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=30');
+      if (!r.ok) return;
+      const d = await r.json();
+      const s = d.session || {};
+      document.getElementById('deskChatTitle').textContent = s.title || id;
+      document.getElementById('deskChatMeta').textContent = [s.projectName, s.providerId, s.model].filter(Boolean).join(' · ');
+      deskMsgs = (s.messages || []).map(m => ({ role: m.role, content: m.content }));
+      renderMsgs();
+      setLiveState(Boolean(s.running || d.hasLiveRun));
+      if (d.hasLiveRun && !liveES) {
+        attachDesktopStream(id);
+      }
+    } catch (_) {}
+  };
+
+  window.sendDesktopChat = async function () {
+    const inp = document.getElementById('deskChatInput');
+    const prompt = (inp?.value || '').trim();
+    if (!activeSessId || !prompt || liveStreaming) return;
+    inp.value = '';
+    closeLiveES();
+    deskMsgs.push({ role: 'user', content: prompt });
+    const assistantMsg = { role: 'assistant', content: '', tools: [] };
+    deskMsgs.push(assistantMsg);
+    renderMsgs();
+    setLiveState(true, '正在执行...');
+    try {
+      const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          try { applyLiveEvent(JSON.parse(line.slice(5).trim()), assistantMsg); } catch (_) {}
+        }
+      }
+    } catch (err) {
+      assistantMsg.role = 'error';
+      assistantMsg.content = String(err);
+      renderMsgs();
+    } finally {
+      setLiveState(false, '');
+      window.loadDesktopSessions(false);
+    }
+  };
+
+  window.cancelDesktopChat = async function () {
+    if (!activeSessId) return;
+    await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/cancel', { method: 'POST' });
+    closeLiveES();
+    setLiveState(false, '');
+    if (typeof toast === 'function') toast('已中断当前任务');
+  };
+
+  window.onDesktopSessionsTabActive = function () {
+    window.loadDesktopSessions(false);
+    if (!pollTimer) {
+      pollTimer = setInterval(async () => {
+        const panel = document.getElementById('panel-sessions');
+        if (!panel || !panel.classList.contains('active')) return;
+        await window.loadDesktopSessions(false);
+        if (activeSessId && !liveStreaming && !liveES) {
+          const cur = deskSessions.find(x => x.id === activeSessId);
+          if (cur && cur.running) attachDesktopStream(activeSessId);
+        }
+      }, 3000);
+    }
+  };
+})();

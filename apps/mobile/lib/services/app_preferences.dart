@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum StartTabPref { auto, sessions, hosts }
@@ -27,6 +28,18 @@ class AppPreferences extends ChangeNotifier {
   int get initialMessageLimit => _initialMessageLimit;
   bool get taskNotificationsEnabled => _taskNotificationsEnabled;
   bool get hapticEnabled => _hapticEnabled;
+
+  void hapticSelection() {
+    if (_hapticEnabled) HapticFeedback.selectionClick();
+  }
+
+  void hapticLight() {
+    if (_hapticEnabled) HapticFeedback.lightImpact();
+  }
+
+  void hapticMedium() {
+    if (_hapticEnabled) HapticFeedback.mediumImpact();
+  }
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();

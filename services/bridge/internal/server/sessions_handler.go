@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
@@ -81,91 +82,17 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	sess, ok := s.loadAnySession(id)
-	if !ok {
-		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
-		return
-	}
-	prov, ok := s.registry.Get(sess.ProviderID)
-	if !ok {
-		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
-		return
-	}
-	workdir := sess.Workdir
-	if sess.Source == "bridge" {
-		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
-		if err != nil {
-			writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
-			return
-		}
-		workdir = safeDir
-	}
-
-	var body struct {
-		Prompt          string `json:"prompt"`
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
-	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
-		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
-		return
-	}
-	prompt := strings.TrimSpace(body.Prompt)
-	model := strings.TrimSpace(body.Model)
-	effort := strings.TrimSpace(body.ReasoningEffort)
-	if model == "" {
-		model = sess.Model
-	}
+func (s *Server) startDetachedTurn(
+	id string,
+	sess *discovery.SessionDetail,
+	prov provider.AgentProvider,
+	workdir, prompt, model, effort string,
+) *detachedRun {
 	if sess.Source == "bridge" {
 		_ = s.store.AppendMessage(id, "user", prompt, "")
 	}
-
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	key, aad := reqCrypto(r)
-	flusher, _ := w.(http.Flusher)
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprint(w, ": connected\n\n")
-	if flusher != nil {
-		flusher.Flush()
-	}
-	var (
-		sseMu     sync.Mutex
-		sseClosed bool
-	)
-	defer func() {
-		sseMu.Lock()
-		sseClosed = true
-		sseMu.Unlock()
-	}()
-	sendSSE := func(evt provider.StreamEvent) {
-		sseMu.Lock()
-		defer sseMu.Unlock()
-		if sseClosed {
-			return
-		}
-		if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
-			_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
-		}
-		plain, _ := json.Marshal(evt)
-		env, err := e2ee.Encrypt(key, plain, aad)
-		if err != nil {
-			return
-		}
-		raw, _ := json.Marshal(env)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
-		if flusher != nil {
-			flusher.Flush()
-		}
-	}
-
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	run := newDetachedRun(id, sess.RemoteSessionID, cancel)
+	run := newDetachedRun(id, sess.RemoteSessionID, prompt, cancel)
 	s.registerRun(run)
 	s.markRunStart(id, sess.RemoteSessionID)
 	s.invalidateSessionsCache()
@@ -212,7 +139,52 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
 	}()
+	return run
+}
 
+func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	key, aad := reqCrypto(r)
+	flusher, _ := w.(http.Flusher)
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	if flusher != nil {
+		flusher.Flush()
+	}
+	var (
+		sseMu     sync.Mutex
+		sseClosed bool
+	)
+	defer func() {
+		sseMu.Lock()
+		sseClosed = true
+		sseMu.Unlock()
+	}()
+	sendSSE := func(evt provider.StreamEvent) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		if sseClosed {
+			return
+		}
+		plain, _ := json.Marshal(evt)
+		env, err := e2ee.Encrypt(key, plain, aad)
+		if err != nil {
+			return
+		}
+		raw, _ := json.Marshal(env)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	if run == nil {
+		sendSSE(provider.StreamEvent{Type: "idle"})
+		return
+	}
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {
@@ -232,6 +204,57 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 			sendSSE(evt)
 		}
 	}
+}
+
+func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sess, ok := s.loadAnySession(id)
+	if !ok {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	prov, ok := s.registry.Get(sess.ProviderID)
+	if !ok {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
+		return
+	}
+	workdir := sess.Workdir
+	if sess.Source == "bridge" {
+		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
+		if err != nil {
+			writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		workdir = safeDir
+	}
+
+	var body struct {
+		Prompt          string `json:"prompt"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoningEffort"`
+	}
+	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	model := strings.TrimSpace(body.Model)
+	effort := strings.TrimSpace(body.ReasoningEffort)
+	if model == "" {
+		model = sess.Model
+	}
+	run := s.startDetachedTurn(id, sess, prov, workdir, prompt, model, effort)
+	s.pipeRunToEncryptedSSE(w, r, run)
+}
+
+func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	remoteID := ""
+	if sess, ok := s.loadAnySession(id); ok {
+		remoteID = sess.RemoteSessionID
+	}
+	run := s.getRun(id, remoteID)
+	s.pipeRunToEncryptedSSE(w, r, run)
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {

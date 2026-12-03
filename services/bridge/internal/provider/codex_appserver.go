@@ -380,6 +380,22 @@ func (c *codexAppServerClient) ensureThread(
 	return threadID, nil
 }
 
+func (c *codexAppServerClient) tryQueueFallback(ctx context.Context, threadID, prompt string) error {
+	if c.bin == "" || threadID == "" || strings.TrimSpace(prompt) == "" {
+		return fmt.Errorf("queue fallback unavailable")
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := procutil.HideWindow(exec.CommandContext(
+		qCtx, c.bin, "queue", "--thread", threadID, "--message", prompt,
+	))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 func (c *codexAppServerClient) runTurn(
 	ctx context.Context,
 	req TurnRequest,
@@ -395,8 +411,17 @@ func (c *codexAppServerClient) runTurn(
 	}
 	effort := normalizeEffort(req.ReasoningEffort)
 
-	threadID, err := c.ensureThread(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, model, emit)
+	reqThreadID := strings.TrimSpace(req.RemoteSessionID)
+	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, emit)
 	if err != nil {
+		if reqThreadID != "" && strings.Contains(err.Error(), "占用写入锁") {
+			emit(StreamEvent{Type: "status", Text: "检测到桌面端占用锁，尝试通过 codex queue 排队投递..."})
+			if qErr := c.tryQueueFallback(ctx, reqThreadID, req.Prompt); qErr == nil {
+				msg := "已通过官方 `codex queue` 将你的指令加入该 Codex 会话队列，电脑端正在按序处理。"
+				emit(StreamEvent{Type: "delta", Text: msg})
+				return TurnResult{AssistantText: msg, RemoteSessionID: reqThreadID}, nil
+			}
+		}
 		return TurnResult{}, err
 	}
 	c.loadedMu.Lock()
