@@ -25,17 +25,7 @@ class SessionSwitcherDrawer extends StatefulWidget {
 
 class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
   bool _onlyCurrentProject = true;
-  String? _providerFilter;
   String _query = '';
-
-  static const _agents = <(String?, String)>[
-    (null, '全部'),
-    ('antigravity', 'AGY'),
-    ('codex', 'Codex'),
-    ('gemini', 'Gemini'),
-    ('dsh', 'DSH'),
-    ('claude', 'Claude'),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -59,12 +49,11 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                   s.projectName != widget.currentSession.projectName) {
                 return false;
               }
-              if (_providerFilter != null && s.providerId != _providerFilter) {
-                return false;
-              }
               if (q.isEmpty) return true;
               return s.title.toLowerCase().contains(q) ||
-                  s.projectName.toLowerCase().contains(q);
+                  s.projectName.toLowerCase().contains(q) ||
+                  s.providerId.toLowerCase().contains(q) ||
+                  providerShortLabel(s.providerId).toLowerCase().contains(q);
             }).toList()
               ..sort((a, b) {
                 final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
@@ -124,43 +113,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
-                  child: SizedBox(
-                    height: 26,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _agents.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 5),
-                      itemBuilder: (_, i) {
-                        final (id, label) = _agents[i];
-                        final on = _providerFilter == id;
-                        return GestureDetector(
-                          onTap: () => setState(() => _providerFilter = id),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: on
-                                  ? p.brandStart.withValues(alpha: 0.14)
-                                  : p.surfaceElevated,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                color: on ? p.brandStart : p.textSecondary,
-                                fontSize: 11.5,
-                                fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                   child: Container(
                     height: 36,
                     decoration: BoxDecoration(

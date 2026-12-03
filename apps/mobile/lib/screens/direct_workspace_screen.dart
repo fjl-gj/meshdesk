@@ -40,7 +40,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   late _WorkspaceView _view = AppPreferences.instance.defaultProjectsView
       ? _WorkspaceView.projects
       : _WorkspaceView.recent;
-  String? _providerFilter;
   String _query = '';
   bool _loading = true;
 
@@ -334,11 +333,12 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         final q = _query.trim().toLowerCase();
         final filtered = _sessions.where((s) {
           if (prefs.isSessionHidden(s.id)) return false;
-          if (_providerFilter != null && s.providerId != _providerFilter) return false;
           if (q.isEmpty) return true;
           return s.title.toLowerCase().contains(q) ||
               s.projectName.toLowerCase().contains(q) ||
-              s.model.toLowerCase().contains(q);
+              s.model.toLowerCase().contains(q) ||
+              s.providerId.toLowerCase().contains(q) ||
+              providerShortLabel(s.providerId).toLowerCase().contains(q);
         }).toList()
           ..sort((a, b) {
             final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
@@ -466,18 +466,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
   Widget _buildToolbar(AppPalette p, int sessionCount, int projectCount) {
     final hiddenCnt = WorkspacePrefs.instance.hiddenSessions.length;
-    final availIds = (_health?.providers ?? const <AgentProviderInfo>[])
-        .where((pr) => pr.available)
-        .map((pr) => pr.id)
-        .toSet();
-    final agents = <(String?, String)>[
-      (null, S.t('全部', 'All')),
-      ('antigravity', 'Antigravity'),
-      ('codex', 'Codex'),
-      ('gemini', 'Gemini'),
-      ('dsh', 'DeepSeek'),
-      ('claude', 'Claude'),
-    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Column(
@@ -489,7 +477,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 child: ShadInput(
                   controller: _searchCtrl,
                   onChanged: (v) => setState(() => _query = v),
-                  placeholder: Text(S.t('搜索项目或对话...', 'Search projects or sessions...')),
+                  placeholder: Text(S.t('搜索项目、对话或智能体...', 'Search projects, chats or agents...')),
                   leading: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Icon(LucideIcons.search, size: 15, color: p.textSecondary),
@@ -514,50 +502,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 ),
               ],
             ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 32,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: agents.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final (id, label) = agents[i];
-                final active = _providerFilter == id;
-                final online = id != null && availIds.contains(id);
-                final child = Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (online) ...[
-                      Container(
-                        width: 5.5,
-                        height: 5.5,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: BoxDecoration(
-                          color: p.onlineGreen,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                    Text(label, style: const TextStyle(fontSize: 12)),
-                  ],
-                );
-                return active
-                    ? ShadButton(
-                        size: ShadButtonSize.sm,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        onPressed: () => setState(() => _providerFilter = id),
-                        child: child,
-                      )
-                    : ShadButton.outline(
-                        size: ShadButtonSize.sm,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        onPressed: () => setState(() => _providerFilter = id),
-                        child: child,
-                      );
-              },
-            ),
           ),
           const SizedBox(height: 8),
           Container(
