@@ -2,6 +2,9 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.4] - 2026-12-05
+- **Bridge Security Hardening (`e2ee`)**: Added explicit `len(nonce) != gcm.NonceSize()` guard in `e2ee.Decrypt` (`e2ee.go`, `e2ee_test.go`) so malformed envelopes return an error cleanly instead of triggering a Go `crypto/cipher` GCM panic.
+
 ## [v0.12.3] - 2026-12-05
 - **Bridge Security Hotfix (`RateLimiter` & Pairing)**: Fixed `RateLimiter.IsBlocked` prematurely clearing failure buckets on attempts 1–4 (before `blockedTo` was set), added 15-minute idle bucket expiry (`guard.go`, `guard_test.go`), and switched pairing code validation in `AuthManager.CompletePairing` to `subtle.ConstantTimeCompare` (`auth_manager.go`).
 - **Bridge Concurrency Hotfix (ACP & Codex)**: Moved `pending[id]` deletion and non-blocking channel delivery inside `pendingMu` in both `agyACPClient.readLoop` (`agy_acp.go`) and `codexAppServerClient.readLoop` (`codex_appserver.go`) to eliminate send-on-closed-channel races and read-loop stalls.

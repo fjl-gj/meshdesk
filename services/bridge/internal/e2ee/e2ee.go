@@ -115,5 +115,8 @@ func Decrypt(key []byte, env Envelope, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, errors.New("invalid nonce length")
+	}
 	return gcm.Open(nil, nonce, ct, aad)
 }
