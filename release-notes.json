@@ -1,37 +1,37 @@
 {
-  "version": "0.11.6",
+  "version": "0.11.7",
   "zh": [
     {
-      "tag": "端口防冲突",
-      "title": "Windows IPv4 端口冲突自动检测与空闲端口顺延",
-      "desc": "修复 Clash 等本机代理占用 127.0.0.1:7890 时 Bridge 仅隐式监听 IPv6 导致局域网直连或本机网关失效的问题；冲突时自动顺延至空闲端口并在桌面端高亮提示，同时支持在「设置」中自定义并保存固定端口。"
+      "tag": "会话检索",
+      "title": "移动端聊天页支持会话内关键词搜索高亮与一键导出 Markdown",
+      "desc": "聊天右上角「更多」菜单新增「搜索消息」与「复制对话 Markdown」：搜索栏实时检索正文与思考过程，显示命中计数并支持上下条平滑定位与琥珀边框高亮；一键导出整段会话为结构化 Markdown。"
     },
     {
-      "tag": "安卓适配",
-      "title": "Android 13–15 Scoped Storage 安全保存产物（MediaStore）",
-      "desc": "产物预览页「保存到手机」升级为原生 MediaStore.Downloads 写入，自动识别常见文档/图片 MIME 类型并落盘至 Download/MeshDesk，彻底消除高版本安卓分区存储 Permission denied 报错。"
+      "tag": "桌面同屏",
+      "title": "桌面端会话页同步展示折叠式思考过程与工具调用轨迹",
+      "desc": "桌面 Web/Wails 同屏对话现已接入实时 thought 流与持久化 toolSteps，历史回看与手机端实时执行均可展开查看推理与工具步骤。"
     },
     {
-      "tag": "轨迹回溯",
-      "title": "会话历史持久化思考过程与工具调用轨迹",
-      "desc": "Bridge 持久化每轮助手回复的推理摘要（thought）与工具调用步骤（toolSteps），移动端重进会话、离线快照秒开或跨端回看时均可还原折叠态 ToolTraceCard。"
+      "tag": "发版加固",
+      "title": "CI Gradle 缓存与 Maven 429 自动退避重试",
+      "desc": "为 Android Release 构建增加 Gradle 缓存与最多 3 次退避重试，显著缩短构建耗时并消除 Maven Central 偶发 429 导致的发版中断。"
     }
   ],
   "en": [
     {
-      "tag": "Port Resilience",
-      "title": "Windows IPv4 Port Conflict Auto-Detection & Fallback",
-      "desc": "Detects local 127.0.0.1 IPv4 port conflicts (e.g. Clash on 7890) at startup instead of silently shadowing on IPv6; auto-shifts to a clean port with a desktop UI banner, fixes Wails local gateway URL display, and adds persistent custom port configuration."
+      "tag": "Chat Search",
+      "title": "In-Chat Message Search, Jump-to-Match & Markdown Transcript Export",
+      "desc": "Added Search Messages and Copy Transcript (Markdown) in ChatScreen overflow menu: live case-insensitive search across content and reasoning thoughts with match counter, prev/next smooth jump, amber focus highlight, and 1-tap structured Markdown export."
     },
     {
-      "tag": "Android 13–15",
-      "title": "Scoped-Storage Safe Artifact Saving via MediaStore",
-      "desc": "Upgraded ArtifactViewerScreen saving to native Android MediaStore.Downloads with MIME inference, writing cleanly to Download/MeshDesk without Permission denied errors on Android 13–15."
+      "tag": "Desktop Sync",
+      "title": "Collapsible Thought & Tool Trace Panels in Desktop Sessions View",
+      "desc": "Desktop sessions UI now renders both live SSE thought/tool streams and persisted toolSteps inside collapsible trace blocks, matching mobile parity."
     },
     {
-      "tag": "Trace History",
-      "title": "Persisted Reasoning Thoughts & Tool Steps in History",
-      "desc": "Bridge now persists bounded thought summaries and toolSteps alongside assistant messages; reopening sessions or restoring local snapshots automatically renders collapsible ToolTraceCard history."
+      "tag": "CI Reliability",
+      "title": "Gradle Caching & Automatic Backoff Retry on Maven 429",
+      "desc": "Added actions/cache for Gradle and 3-attempt retry backoff for APK builds in CI to speed up releases and eliminate transient Maven Central 429 failures."
     }
   ]
 }

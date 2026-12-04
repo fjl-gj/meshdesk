@@ -61,6 +61,37 @@
     box.innerHTML = `<div class="sess-q-hd"><span>待发送队列 (${deskQueue.length})</span><button class="link-btn" onclick="removeDesktopQueue('')">清空</button></div>${rows}`;
   }
 
+  function normalizeToolItems(m) {
+    const out = [];
+    if (Array.isArray(m.tools) && m.tools.length) {
+      for (const t of m.tools) out.push(String(t));
+    } else if (Array.isArray(m.toolSteps) && m.toolSteps.length) {
+      for (const st of m.toolSteps) {
+        const name = (st && st.toolName) || 'tool';
+        const sum = (st && st.summary) ? ': ' + st.summary : '';
+        out.push(name + sum);
+      }
+    }
+    return out;
+  }
+
+  function renderTraceHtml(m) {
+    const thought = String(m.thought || '').trim();
+    const tools = normalizeToolItems(m);
+    if (!thought && !tools.length) return '';
+    const parts = [];
+    if (thought) parts.push('思考推理');
+    if (tools.length) parts.push(`${tools.length} 步工具调用`);
+    let inner = '';
+    if (thought) {
+      inner += `<div class="dmsg-thought">${escHtml(thought)}</div>`;
+    }
+    if (tools.length) {
+      inner += '<div class="dmsg-tools mono">' + tools.map(t => '▸ ' + escHtml(t)).join('<br/>') + '</div>';
+    }
+    return `<details class="dmsg-trace"><summary>${escHtml(parts.join(' · '))}</summary>${inner}</details>`;
+  }
+
   function renderMsgs() {
     const box = document.getElementById('deskChatMsgs');
     if (!box) return;
@@ -70,11 +101,9 @@
     }
     box.innerHTML = deskMsgs.map(m => {
       const cls = m.role === 'user' ? 'user' : (m.role === 'error' ? 'error' : 'assistant');
-      const tools = (m.tools && m.tools.length)
-        ? '<div class="dmsg-tools mono">' + m.tools.map(t => '▸ ' + escHtml(t)).join('<br/>') + '</div>'
-        : '';
+      const trace = cls === 'assistant' ? renderTraceHtml(m) : '';
       const body = cls === 'assistant' ? renderLiteMarkdown(m.content || '') : escHtml(m.content || '');
-      return `<div class="dmsg ${cls}">${tools}${body}</div>`;
+      return `<div class="dmsg ${cls}">${trace}${body}</div>`;
     }).join('');
     box.scrollTop = box.scrollHeight;
   }
@@ -131,6 +160,9 @@
       }
     } else if (evt.type === 'status') {
       setLiveState(true, evt.text || '');
+    } else if (evt.type === 'thought') {
+      assistantMsg.thought = (assistantMsg.thought || '') + (evt.text || '');
+      setLiveState(true, '深度思考推理中...');
     } else if (evt.type === 'tool') {
       const detail = (evt.toolName || 'tool') + (evt.text ? ': ' + evt.text : '');
       assistantMsg.tools = assistantMsg.tools || [];

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,7 @@ import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/chat_bubble.dart';
+import '../widgets/chat_search_bar.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
 import '../widgets/prompt_queue_banner.dart';
@@ -60,7 +62,11 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _inputCtrl = TextEditingController();
+  final _searchCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  bool _searching = false;
+  List<int> _searchHits = const [];
+  int _searchHitCursor = 0;
 
   late AgentSession _session = widget.session;
   late List<AgentSession> _allSessions = widget.allSessions.isEmpty
@@ -253,6 +259,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scrollCtrl.removeListener(_onScroll);
     _inputCtrl.removeListener(_scheduleSaveDraft);
     _inputCtrl.dispose();
+    _searchCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -567,6 +574,53 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _updateSearch(String query) {
+    final hits = matchMessageIndices(_st.messages, query);
+    setState(() {
+      _searchHits = hits;
+      _searchHitCursor = hits.isEmpty ? 0 : hits.length - 1;
+    });
+    if (hits.isNotEmpty) _jumpToMessageIndex(hits[_searchHitCursor]);
+  }
+
+  void _stepSearch(int delta) {
+    if (_searchHits.isEmpty) return;
+    setState(() {
+      _searchHitCursor =
+          (_searchHitCursor + delta + _searchHits.length) % _searchHits.length;
+    });
+    _jumpToMessageIndex(_searchHits[_searchHitCursor]);
+  }
+
+  void _jumpToMessageIndex(int msgIndex) {
+    if (!_scrollCtrl.hasClients || _st.messages.length <= 1) return;
+    final ratio = (msgIndex / (_st.messages.length - 1)).clamp(0.0, 1.0);
+    final target = (_scrollCtrl.position.maxScrollExtent * ratio)
+        .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    _scrollCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Future<void> _copyTranscriptMarkdown() async {
+    final md = formatTranscriptMarkdown(_session, _st.messages);
+    await Clipboard.setData(ClipboardData(text: md));
+    if (!mounted) return;
+    AppPreferences.instance.hapticSelection();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          S.t(
+            '已复制本会话 Markdown（${_st.messages.length} 条消息）',
+            'Copied Markdown transcript (${_st.messages.length} messages)',
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openGitDiff() async {
     AppPreferences.instance.hapticLight();
     final prompt = await Navigator.of(context).push<String>(
@@ -755,12 +809,68 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ],
             ),
           ),
+          PopupMenuButton<String>(
+            tooltip: S.t('更多操作', 'More'),
+            icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: p.textPrimary),
+            onSelected: (action) {
+              if (action == 'search') {
+                setState(() {
+                  _showArtifacts = false;
+                  _searching = !_searching;
+                  if (!_searching) {
+                    _searchCtrl.clear();
+                    _searchHits = const [];
+                    _searchHitCursor = 0;
+                  }
+                });
+              } else if (action == 'export') {
+                unawaited(_copyTranscriptMarkdown());
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'search',
+                child: Row(
+                  children: [
+                    const Icon(LucideIcons.search, size: 16),
+                    const SizedBox(width: 10),
+                    Text(S.t('搜索消息', 'Search Messages')),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'export',
+                child: Row(
+                  children: [
+                    const Icon(LucideIcons.fileText, size: 16),
+                    const SizedBox(width: 10),
+                    Text(S.t('复制对话 Markdown', 'Copy Transcript (MD)')),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: _showArtifacts
           ? _buildArtifactList(p, artifacts)
           : Column(
               children: [
+                if (_searching)
+                  ChatSearchBar(
+                    controller: _searchCtrl,
+                    matchCount: _searchHits.length,
+                    activeMatchPos: _searchHitCursor,
+                    onChanged: _updateSearch,
+                    onPrev: () => _stepSearch(-1),
+                    onNext: () => _stepSearch(1),
+                    onClose: () => setState(() {
+                      _searching = false;
+                      _searchCtrl.clear();
+                      _searchHits = const [];
+                      _searchHitCursor = 0;
+                    }),
+                  ),
                 ApprovalBanner(
                   sessionId: _session.id,
                   remoteSessionId: _session.remoteSessionId,
@@ -951,19 +1061,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                             }
                                           : null,
                                     );
-                                    if (traces.isEmpty && thought.isEmpty) {
-                                      return bubble;
-                                    }
-                                    return Column(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      children: [
-                                        ToolTraceCard(
-                                          steps: traces,
-                                          thought: thought,
-                                          running: isLastStreaming,
+                                    final isSearchFocus = _searching &&
+                                        _searchHits.isNotEmpty &&
+                                        _searchHits[_searchHitCursor] == i;
+                                    final contentCol = (traces.isEmpty && thought.isEmpty)
+                                        ? bubble
+                                        : Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                              ToolTraceCard(
+                                                steps: traces,
+                                                thought: thought,
+                                                running: isLastStreaming,
+                                              ),
+                                              bubble,
+                                            ],
+                                          );
+                                    if (!isSearchFocus) return contentCol;
+                                    return Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: const Color(0xFFF59E0B),
+                                          width: 1.5,
                                         ),
-                                        bubble,
-                                      ],
+                                      ),
+                                      padding: const EdgeInsets.all(2),
+                                      child: contentCol,
                                     );
                                   },
                                 ),

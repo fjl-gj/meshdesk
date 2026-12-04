@@ -8,6 +8,7 @@ import 'package:meshdesk_mobile/services/endpoint_router.dart';
 import 'package:meshdesk_mobile/services/session_snapshot_cache.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
+import 'package:meshdesk_mobile/widgets/chat_search_bar.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
 import 'package:meshdesk_mobile/widgets/tool_trace_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -256,5 +257,31 @@ void main() {
     expect(loaded!.messages.single.thought, 'Inspect main.go and run tests');
     expect(loaded.messages.single.toolSteps.length, 2);
     expect(loaded.messages.single.toolSteps.last.toolName, 'run_command');
+  });
+
+  test('matchMessageIndices and formatTranscriptMarkdown cover content and thoughts', () {
+    final msgs = [
+      ChatMessage(id: '1', role: 'user', content: 'Fix relay timeout', createdAt: DateTime(2026)),
+      ChatMessage(
+        id: '2',
+        role: 'assistant',
+        content: 'Updated EndpointRouter retry backoff.',
+        thought: 'Checked yamux keepalive interval',
+        createdAt: DateTime(2026),
+      ),
+    ];
+    expect(matchMessageIndices(msgs, 'yamux'), [1]);
+    expect(matchMessageIndices(msgs, 'RELAY'), [0]);
+    final sess = AgentSession(
+      id: 's1',
+      providerId: 'codex',
+      title: 'Relay Fix',
+      workdir: '/repo',
+      updatedAt: DateTime(2026),
+    );
+    final md = formatTranscriptMarkdown(sess, msgs);
+    expect(md, contains('# Relay Fix'));
+    expect(md, contains('Checked yamux keepalive interval'));
+    expect(md, contains('Updated EndpointRouter retry backoff.'));
   });
 }

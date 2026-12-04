@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.7] - 2026-12-04
+- **Mobile (In-Chat Search & Markdown Transcript Export)**: Added `ChatSearchBar` (`chat_search_bar.dart`) and ChatScreen overflow menu actions to search across loaded message content and thoughts with match counter (`x/y`), prev/next smooth scrolling, amber focus ring highlight, and 1-tap full Markdown transcript copy (`formatTranscriptMarkdown`).
+- **Bridge Desktop (Live & Persisted Trace Parity)**: Updated `sessions_ui.js` and `style.css` so the desktop Sessions view streams `thought` events live and renders persisted `thought` + `toolSteps` in collapsible `<details class="dmsg-trace">` panels.
+- **CI (Gradle Cache & Maven 429 Retry)**: Added `~/.gradle/caches` & `~/.gradle/wrapper` caching plus 3-attempt backoff retry in `.github/workflows/ci.yml` for resilient Android Release builds.
+
 ## [v0.11.6] - 2026-12-04
 - **Bridge (Windows IPv4 Port Conflict Auto-Detection & Configurable Port)**: Added explicit `127.0.0.1` IPv4 conflict probing before wildcard bind (`listen.go`) so local proxies like Clash/super-agent on port `7890` never cause silent IPv6-only shadow binds; automatically shifts to a clean port (`7891..7910`) with Desktop UI banner (`portNotice`), fixes Wails local gateway URL display to use `127.0.0.1:<listenPort>`, and supports persisting custom listen port via `POST /local/port` into `launch.json`.
 - **Mobile & Android (Scoped Storage Safe Artifact Saving)**: Added native `saveToDownloads` in `MainActivity.kt` using `MediaStore.Downloads` (API 29+) with filename sanitization and MIME inference, wired into `NativeBridge` and `ArtifactViewerScreen._saveToDownloads` to eliminate Android 13–15 `Permission denied` errors.
