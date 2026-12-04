@@ -90,12 +90,12 @@ func buildShellCommand(ctx context.Context, command, workdir string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		wrapped := "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + command
-		cmd = procutil.HideWindow(exec.CommandContext(ctx, "powershell", "-NoLogo", "-NoProfile", "-Command", wrapped))
+		cmd = exec.CommandContext(ctx, "powershell", "-NoLogo", "-NoProfile", "-Command", wrapped)
 	} else {
 		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	}
 	cmd.Dir = workdir
-	return cmd
+	return procutil.PrepareProcessTree(cmd)
 }
 
 func (s *Server) handleTerminalCancel(w http.ResponseWriter, r *http.Request) {
@@ -246,12 +246,17 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 	code := 0
 	if waitErr != nil {
 		code = 1
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			code = exitErr.ExitCode()
-		} else if errors.Is(runCtx.Err(), context.Canceled) {
+		if errors.Is(runCtx.Err(), context.Canceled) {
 			code = 130
 			sendEvt(terminalEvent{Type: "status", Text: "^C 已中断"})
+		} else if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			code = 124
+			sendEvt(terminalEvent{Type: "status", Text: "⏱ 命令执行超时已终止"})
+		} else {
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				code = exitErr.ExitCode()
+			}
 		}
 	}
 	sendEvt(terminalEvent{Type: "exit", Code: code, Cwd: workdir})

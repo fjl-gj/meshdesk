@@ -1,47 +1,27 @@
 {
-  "version": "0.10.38",
+  "version": "0.10.39",
   "zh": [
     {
-      "tag": "应用分组重构",
-      "title": "按应用彻底隔离工作区（应用 → 项目 → 会话）并恢复顶部横向切换栏",
-      "desc": "顶部恢复「全部 / Antigravity / Codex / Gemini / DeepSeek / Claude」横排筛选栏（带在线绿点与会话数）；「全部 + 项目」视图按应用独立分区，同名项目不再混在一起，新建会话与聊天抽屉同步自动匹配所属应用。"
+      "tag": "远程终端加固",
+      "title": "跨平台终端整棵进程树 Ctrl+C 完整回收（Windows taskkill / Unix 进程组）",
+      "desc": "修复在远程终端中断嵌套子进程（如 npm run dev、构建脚本）时可能残留孙进程或阻塞管道的问题，中断时准确返回退出码 130 与「^C 已中断」状态。"
     },
     {
-      "tag": "Codex 扫描修复",
-      "title": "修复 Windows 目录联接（Junction）下 Codex / Claude 会话漏扫问题",
-      "desc": "Bridge 改用递归目录扫描，完美兼容将 .codex/sessions 或 .claude/projects 迁移至其他盘符的 Windows 联接目录，历史会话全量找回。"
-    },
-    {
-      "tag": "远程终端 & SSH",
-      "title": "全新统一「终端」标签页：支持 Bridge 端到端加密 Shell 与标准 SSH",
-      "desc": "新增 Bridge E2EE 流式远程终端与本地 AES-256-GCM 加密标准 SSH 主机库，聊天页顶栏支持一键直达当前项目目录终端。"
-    },
-    {
-      "tag": "体验与语音修复",
-      "title": "修复 Android TTS 语音朗读与试听失败，精简「我的」设置页",
-      "desc": "补齐 Android 11+ TTS 服务可见性声明与媒体通道音频焦点，新增一键跳转系统语音设置；设置页精简为三大清晰分组，导航栏回归四键平衡布局。"
+      "tag": "文档同步",
+      "title": "全面更新中英文 README 与 ROADMAP 至 v0.10.x 成熟版并公布 MeshDesk 2.0 路线",
+      "desc": "补齐按应用隔离工作区、统一远程终端 & SSH、跨端 HITL 高危审批、Git Diff 审阅、全局 SSE 与 MeshDesk 2.0 本地工作流引擎规划说明。"
     }
   ],
   "en": [
     {
-      "tag": "App-Separated Workspaces",
-      "title": "Separate Projects by Agent App (App → Project → Session) + Top Filter Bar",
-      "desc": "Restored horizontal provider filter chips (All / Antigravity / Codex / Gemini / DeepSeek / Claude) with live status dots and counts. In All + Projects view, workspaces are cleanly partitioned by agent app so same-named repos never mix."
+      "tag": "Terminal Hardening",
+      "title": "Full Cross-Platform Process-Tree Cancellation for Bridge E2EE Terminal",
+      "desc": "Ensures Ctrl+C / timeout terminates the entire spawned process tree (Windows taskkill /T /F, Unix process group SIGKILL) without orphaned child processes or hanging pipes, reporting exit code 130 cleanly."
     },
     {
-      "tag": "Discovery Fix",
-      "title": "Fixed Codex & Claude Session Discovery Across Windows Directory Junctions",
-      "desc": "Replaced WalkDir with recursive ReadDir so relocated .codex/sessions and .claude/projects junction paths on Windows are fully discovered."
-    },
-    {
-      "tag": "Unified Terminal & SSH",
-      "title": "New Terminal Tab with Bridge E2EE Shell and Encrypted Standard SSH Vault",
-      "desc": "Added streaming E2EE project shell via Bridge plus local AES-256-GCM encrypted SSH host profiles, with a 1-tap project terminal shortcut in ChatScreen."
-    },
-    {
-      "tag": "TTS & UI Polish",
-      "title": "Fixed Android TTS Playback/Preview and Streamlined Settings Screen",
-      "desc": "Added Android 11+ TTS_SERVICE query visibility, proper media audio attributes, and real error feedback; reorganized Settings into 3 clean groups."
+      "tag": "Docs & Roadmap",
+      "title": "Updated Bilingual README & ROADMAP for v0.10.x and MeshDesk 2.0",
+      "desc": "Synced English/Chinese README and ROADMAP with App-Separated Workspaces, Unified Terminal & SSH, Cross-Device HITL Approvals, Git Diff Review, and the upcoming MeshDesk 2.0 local workflow engine."
     }
   ]
 }

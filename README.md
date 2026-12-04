@@ -32,10 +32,12 @@ MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **
 - **Zero-Trust End-to-End Encryption (E2EE)**
   - `X25519` key exchange + `HKDF-SHA256` + `AES-256-GCM` payload & SSE encryption + anti-replay signatures (`X-MeshDesk-*`).
   - One-time 120-second `meshdesk-pair://` QR pairing; optional single-port Linux Relay forwards opaque ciphertext only and holds **zero keys**.
-- **Fast, Clean Mobile Experience (Android)**
-  - **Tail-First Pagination**: Opens any huge conversation with the latest 5 messages instantly and auto-loads older turns as you scroll up.
-  - **Separate Model & Reasoning Effort Pickers**: Switch base model and reasoning effort (`low / medium / high / xhigh`) independently, synced directly from your PC.
-  - **Live Sync & Semantic Dock Alerts**: 3-second Live Follow for desktop-running tasks, 10-second foreground watcher with completion notifications, and clean event-driven status dots.
+- **Fast, Clean Mobile Experience (Android · 4-Tab Layout: Sessions · Hosts · Terminal · Me)**
+  - **App-Separated Workspaces + Top Filter Bar**: Instant horizontal filtering (`All / Antigravity / Codex / Gemini / DeepSeek / Claude`); `All + Projects` partitions projects by agent app so same-named repos never mix.
+  - **Unified Remote Terminal (Bridge E2EE Shell + Standard SSH)**: Built-in E2EE streaming shell (with full cross-platform process-tree `Ctrl+C` cleanup) alongside an AES-256-GCM encrypted SSH vault, plus a 1-tap project terminal shortcut inside chat.
+  - **Cross-Device HITL Approvals & Git Diff Review**: Intercepts high-risk commands with interactive approval cards on mobile & desktop, and lets you inspect Git diffs, discard changes, or prompt Review/Commit from your phone.
+  - **Global SSE Event Bus & Voice Workflow**: Real-time SSE updates replace heavy polling, paired with hold-to-talk ASR, Android TTS voice playback, custom prompt templates, and live Bridge diagnostics.
+  - **Tail-First Pagination & Separate Model/Effort Pickers**: Opens massive histories instantly and switches base models and reasoning effort (`low / medium / high / xhigh`) independently.
   - **Hosts Dual-Tab Hub**: Manage self-hosted E2EE Bridge machines alongside **Codex Official QR Remote** and **Antigravity Official Account Remote** in one place.
 - **Native Windows Desktop App & Cross-Platform Bridge**
   - Silent Windows desktop app (`MeshDesk.exe`, Wails v2 + system tray + auto-start + zero flashing console windows) plus headless CLI (`meshdesk-bridge`) for macOS/Linux.
@@ -93,7 +95,7 @@ On any Ubuntu/Linux VPS (only **1 TCP port** needs to be open, e.g. `9443`):
 curl -fSL "https://gh-proxy.org/https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh
 sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
 ```
-Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and **Enable**, then sync the relay list to your phone with one tap in the **Cloud** tab.
+Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and **Enable**, then sync the relay list to your phone from the top cloud button or **Me → System → Cloud Relay**.
 
 ## Screenshots
 
@@ -117,8 +119,8 @@ Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and 
 
 - **One-Click OTA Across All 3 Tiers**:
   - **Desktop / Bridge**: `Devices` → **Update Local Bridge** (auto-restarts cleanly).
-  - **Cloud Relay**: Desktop or Mobile `Cloud` tab → **Upgrade** (SHA-256 verified).
-  - **Android App**: `Me` → **Check for Updates** (mirror-accelerated & resumable).
+  - **Cloud Relay**: Desktop **Cloud Relay** or Mobile **Me → System → Cloud Relay** → **Upgrade** (SHA-256 verified).
+  - **Android App**: `Me` → **Updates & Mirror** (mirror-accelerated & resumable).
 
 <details>
 <summary><b>Build from Source (Windows)</b></summary>
@@ -139,7 +141,8 @@ Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and 
 | `services/relay/` | Linux Go single-port zero-knowledge `yamux` reverse proxy | [services/relay/README.md](services/relay/README.md) |
 | `scripts/` | Build scripts, Windows launcher & Ubuntu relay installer | — |
 | `docs/screenshots/` | Screenshot assets & contribution checklist | [docs/screenshots/README.md](docs/screenshots/README.md) |
-| `ROADMAP.md` | Release milestones and upcoming features | [ROADMAP.md](ROADMAP.md) |
+| `ROADMAP.md` | Release milestones and MeshDesk 2.0 automation roadmap | [ROADMAP.md](ROADMAP.md) |
+| `CHANGELOG.md` | Detailed per-release changelog | [CHANGELOG.md](CHANGELOG.md) |
 
 ## Contact & Community
 

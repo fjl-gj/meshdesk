@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseStandaloneCD(t *testing.T) {
@@ -43,5 +45,29 @@ func TestTermRunCancelLifecycle(t *testing.T) {
 	s.unregisterTermRun("r1")
 	if s.cancelTermRun("r1") {
 		t.Fatal("expected false after unregister")
+	}
+}
+
+func TestBuildShellCommandCancelKillsProcessTree(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Spawn a nested child sleep process to ensure process-tree termination works.
+	script := "sleep 30"
+	if runtime.GOOS == "windows" {
+		script = "cmd /c ping -n 30 127.0.0.1 >nul"
+	}
+	cmd := buildShellCommand(ctx, script, dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start shell command: %v", err)
+	}
+	time.AfterFunc(400*time.Millisecond, cancel)
+
+	start := time.Now()
+	_ = cmd.Wait()
+	elapsed := time.Since(start)
+	if elapsed > 6*time.Second {
+		t.Fatalf("expected process tree to terminate promptly after cancel, took %v", elapsed)
 	}
 }

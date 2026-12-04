@@ -2,6 +2,10 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.10.39] - 2026-12-04
+- **Bridge (Terminal)**: Added cross-platform process-tree cancellation (`taskkill /T /F` on Windows, `Setpgid` + `Kill(-pid, SIGKILL)` on Unix) and `WaitDelay` pipe protection so `Ctrl+C` cleanly stops nested child processes and reports exit code `130`.
+- **Docs**: Refreshed `README.md`, `README.zh-CN.md`, and `ROADMAP.md` to reflect all `v0.10.x` capabilities and the MeshDesk 2.0 local automation roadmap.
+
 ## [v0.10.38] - 2026-12-04
 - **Mobile**: Separated projects by agent application (`App → Project → Session`) in `All + Projects` view so same-named repositories under Antigravity / Codex / DeepSeek / Gemini / Claude never mix.
 - **Mobile**: Auto-preselect agent provider when creating a session inside an app section; default chat switcher drawer to the current session's provider.

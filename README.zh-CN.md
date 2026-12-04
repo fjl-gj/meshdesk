@@ -32,10 +32,12 @@ MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通�
 - **零信任端到端加密（E2EE）**
   - `X25519` 密钥协商 + `HKDF-SHA256` + `AES-256-GCM` 全载荷及 SSE 流式加密 + 防重放签名（`X-MeshDesk-*`）。
   - 120 秒一次性 `meshdesk-pair://` 二维码配对，用完即焚；自建单端口 Linux 云中继只透传密文，**不保存任何密钥**。
-- **极速流畅的 Android 移动端体验**
-  - **尾部优先 5 条秒开 + 上滑无感翻页**：打开几百 MB 的超长历史会话也瞬间加载最新 5 条，向上滑动自动分段回溯更早记录。
-  - **模型与推理档位分离选择**：同步电脑本机真实模型清单，支持独立切换基础模型与推理强度（`低 / 中 / 高 / 极高`）。
-  - **实时同步与事件驱动通知**：电脑端正在运行的任务支持 3 秒 Live Follow 实时追更、前台 10 秒后台监控与完成推送；底栏微点状态清爽克制。
+- **极速流畅的 Android 移动端体验（四栏精简布局：会话 · 主机 · 终端 · 我的）**
+  - **按应用隔离工作区 + 顶部横向切换栏**：顶部一排 `全部 / Antigravity / Codex / Gemini / DeepSeek / Claude` 实时筛选；「全部 + 项目」视图按应用独立分区，同名仓库互不混杂。
+  - **统一远程终端（Bridge E2EE Shell + 标准 SSH）**：内置加密流式项目 Shell（支持跨平台整棵进程树 `Ctrl+C` 清理）与本地 AES-256-GCM 加密 SSH 主机库，聊天页顶栏可一键直达当前项目目录终端。
+  - **跨端高危审批（HITL）与 Git Diff 审阅**：高危命令自动拦截并跨端推送审批卡片，手机端可直接查看仓库改动 Diff、一键回退或发起 Review / Commit。
+  - **实时 SSE 事件总线 + 语音交互**：全局 SSE 推送替代高频轮询，支持按住说话（ASR）、自动语音朗读（Android TTS）与可自定义快捷指令模板；内置主机诊断与实时日志查看器。
+  - **尾部优先 5 条秒开 + 模型与推理档位分离选择**：同步电脑本机真实模型清单，支持独立切换基础模型与推理强度（`低 / 中 / 高 / 极高`）。
   - **主机双 Tab 聚合管理**：「自建主机」与「官方远控」分栏呈现，既可连自建 E2EE Bridge，也可直接扫 **Codex 官方 Remote** 二维码或登录 **Antigravity 官方账号总控台**。
 - **原生 Windows 桌面端 + 跨平台 Bridge**
   - 原生 Windows 桌面应用（`MeshDesk.exe`，Wails v2 无边框界面、系统托盘常驻、开机自启、子进程完全静默无黑框闪烁），同时保留 macOS / Linux 命令行无头模式（`meshdesk-bridge`）。
@@ -93,7 +95,7 @@ flowchart LR
 curl -fSL "https://gh-proxy.org/https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh
 sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
 ```
-在电脑端 **「云端中继」** 新增该服务器地址与口令，点「测速」通过后点击「启用」即热切换上线；手机端在 **「云端」** Tab 点同步图标即可通过 E2EE 一键拉取中继配置。
+在电脑端 **「云端中继」** 新增该服务器地址与口令，点「测速」通过后点击「启用」即热切换上线；手机端在顶部云端图标或 **「我的 → 系统设置 → 云端中继」** 即可通过 E2EE 一键同步中继配置。
 
 ## 界面截图
 
@@ -116,8 +118,8 @@ sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubu
 ## 三端一键 OTA 更新与本地构建
 
 - **电脑端 / Bridge**：桌面控制台「设备连接」→ **「更新本机 Bridge」**（自动校验并平滑重启）。
-- **云端中继 Relay**：电脑端或手机端「云端」页 → 点击对应服务器的 **「升级」**（SHA-256 校验）。
-- **Android 手机端**：「我的」→ **「检查更新」**（支持国内镜像加速与断点续传）。
+- **云端中继 Relay**：电脑端「云端中继」或手机端「我的 → 系统 → 云端中继」→ 点击对应服务器的 **「升级」**（SHA-256 校验）。
+- **Android 手机端**：「我的」→ **「应用更新与镜像」**（支持国内镜像加速与断点续传）。
 
 <details>
 <summary><b>从源码全量构建（Windows）</b></summary>
@@ -138,7 +140,8 @@ sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubu
 | `services/relay/` | Linux Go 单端口零知识 `yamux` 反向代理中继 | [services/relay/README.md](services/relay/README.md) |
 | `scripts/` | 全量构建脚本、Windows 启动脚本与 Ubuntu 中继安装脚本 | — |
 | `docs/screenshots/` | 界面截图存放目录与命名/脱敏说明 | [docs/screenshots/README.md](docs/screenshots/README.md) |
-| `ROADMAP.md` | 版本演进记录与后续规划 | [ROADMAP.md](ROADMAP.md) |
+| `ROADMAP.md` | 版本演进记录与 MeshDesk 2.0 自动化规划 | [ROADMAP.md](ROADMAP.md) |
+| `CHANGELOG.md` | 各版本详细变更日志 | [CHANGELOG.md](CHANGELOG.md) |
 
 ## 交流与联系方式
 
