@@ -12,6 +12,7 @@ import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_search_bar.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
+import 'package:meshdesk_mobile/widgets/git_commit_sheet.dart';
 import 'package:meshdesk_mobile/widgets/relay_server_card.dart';
 import 'package:meshdesk_mobile/widgets/voice_recording_overlay.dart';
 import 'package:meshdesk_mobile/widgets/tool_trace_card.dart';
@@ -362,6 +363,14 @@ void main() {
       VoiceReleaseAction.cancel,
     );
     expect(resolveVoiceDragAction(const Offset(80, -80)), VoiceReleaseAction.editText);
+  });
+
+  test('suggestCommitMessage formats concise local commit drafts', () {
+    const f1 = GitFileChange(path: 'lib/chat_screen.dart', status: 'M', added: 5, deleted: 1, untracked: false);
+    const f2 = GitFileChange(path: 'lib/voice.dart', status: 'A', added: 10, deleted: 0, untracked: true);
+    expect(suggestCommitMessage([f1]), 'chore: update chat_screen.dart');
+    expect(suggestCommitMessage([f2]), 'chore: add voice.dart');
+    expect(suggestCommitMessage([f1, f2]), 'chore: update 2 files (chat_screen.dart, voice.dart)');
   });
 
   testWidgets('VoiceRecordingOverlay renders wave bubble and drag targets cleanly',

@@ -76,3 +76,31 @@ func TestGitStatusDiffAndDiscard(t *testing.T) {
 		t.Fatalf("expected clean working tree after discard, got %+v", after.Files)
 	}
 }
+
+func TestGitCommitSelectedFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if _, err := runGitCmd(ctx, dir, "init"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	_, _ = runGitCmd(ctx, dir, "config", "user.email", "test@meshdesk.local")
+	_, _ = runGitCmd(ctx, dir, "config", "user.name", "MeshDesk Test")
+
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("world\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := commitGitChanges(ctx, dir, "feat: add a.txt", []string{"a.txt"}, false)
+	if err != nil || hash == "" {
+		t.Fatalf("expected commit hash, got hash=%q err=%v", hash, err)
+	}
+	after := collectGitStatus(ctx, dir)
+	if len(after.Files) != 1 || after.Files[0].Path != "b.txt" {
+		t.Fatalf("expected only b.txt remaining, got %+v", after.Files)
+	}
+	if _, err := commitGitChanges(ctx, dir, "", nil, true); err == nil {
+		t.Fatalf("expected error on empty commit message")
+	}
+}

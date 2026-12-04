@@ -450,7 +450,11 @@ func parseCodexSession(path string) (cwd, title, model string, msgs []store.Mess
 }
 
 func scanCodexMessages(sc *bufio.Scanner, cwd, title, model *string) []store.Message {
-	var msgs []store.Message
+	var (
+		msgs           []store.Message
+		pendingThought strings.Builder
+		pendingTools   []store.ToolStep
+	)
 	idx := 0
 	for sc.Scan() {
 		var row struct {
@@ -472,27 +476,91 @@ func scanCodexMessages(sc *bufio.Scanner, cwd, title, model *string) []store.Mes
 				*model = tc.Model
 			}
 		} else if row.Type == "response_item" {
+			if thought, step := extractCodexTrace(row.Payload); thought != "" || step != nil {
+				if thought != "" && pendingThought.Len() < 4096 {
+					if pendingThought.Len() > 0 {
+						pendingThought.WriteString("\n")
+					}
+					pendingThought.WriteString(thought)
+				}
+				if step != nil && len(pendingTools) < 24 {
+					pendingTools = append(pendingTools, *step)
+				}
+				continue
+			}
 			role, txt := extractCodexMsg(row.Payload)
 			if txt == "" {
 				continue
 			}
-			if role == "user" && *title == "" && !isInternalCodexTitle(txt) {
-				*title = truncateTitle(txt, 36)
+			if role == "user" {
+				pendingThought.Reset()
+				pendingTools = nil
+				if *title == "" && !isInternalCodexTitle(txt) {
+					*title = truncateTitle(txt, 36)
+				}
 			}
 			ts, _ := time.Parse(time.RFC3339, row.Timestamp)
 			if ts.IsZero() {
 				ts = time.Now()
 			}
 			idx++
-			msgs = append(msgs, store.Message{
+			msg := store.Message{
 				ID:        fmt.Sprintf("cm_%d", idx),
 				Role:      role,
 				Content:   txt,
 				CreatedAt: ts,
-			})
+			}
+			if role == "assistant" {
+				msg.Thought = trimTraceRunes(strings.TrimSpace(pendingThought.String()), 2400)
+				if len(pendingTools) > 0 {
+					msg.ToolSteps = append([]store.ToolStep(nil), pendingTools...)
+				}
+				pendingThought.Reset()
+				pendingTools = nil
+			}
+			msgs = append(msgs, msg)
 		}
 	}
 	return msgs
+}
+
+func extractCodexTrace(raw json.RawMessage) (string, *store.ToolStep) {
+	var item struct {
+		Type      string `json:"type"`
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+		Input     string `json:"input"`
+		Summary   []struct {
+			Text string `json:"text"`
+		} `json:"summary"`
+	}
+	if json.Unmarshal(raw, &item) != nil {
+		return "", nil
+	}
+	switch item.Type {
+	case "reasoning":
+		var parts []string
+		for _, s := range item.Summary {
+			if t := strings.TrimSpace(s.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, "\n"), nil
+	case "function_call", "custom_tool_call":
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = "tool"
+		}
+		argRaw := item.Arguments
+		if strings.TrimSpace(argRaw) == "" {
+			argRaw = item.Input
+		}
+		return "", &store.ToolStep{
+			ToolName: trimTraceRunes(name, 80),
+			Summary:  summarizeToolArgs(argRaw),
+		}
+	}
+	return "", nil
 }
 
 func extractCodexMsg(raw json.RawMessage) (string, string) {

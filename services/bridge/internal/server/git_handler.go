@@ -289,3 +289,70 @@ func (s *Server) handleSessionGitDiscard(w http.ResponseWriter, r *http.Request)
 	res := collectGitStatus(r.Context(), dir)
 	writeEncryptedJSON(w, r, http.StatusOK, res)
 }
+
+func commitGitChanges(ctx context.Context, dir, message string, paths []string, stageAll bool) (string, error) {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return "", fmt.Errorf("提交说明不能为空")
+	}
+	if len([]rune(msg)) > 500 {
+		return "", fmt.Errorf("提交说明不能超过 500 字")
+	}
+	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
+		return "", fmt.Errorf("当前目录不是 Git 仓库")
+	}
+	if len(paths) > 0 {
+		cleanPaths := make([]string, 0, len(paths))
+		for _, raw := range paths {
+			clean, _, err := resolveSafeAbsChild(dir, raw)
+			if err != nil {
+				return "", err
+			}
+			cleanPaths = append(cleanPaths, clean)
+		}
+		args := append([]string{"add", "-A", "--"}, cleanPaths...)
+		if _, err := runGitCmd(ctx, dir, args...); err != nil {
+			return "", err
+		}
+	} else if stageAll {
+		if _, err := runGitCmd(ctx, dir, "add", "-A"); err != nil {
+			return "", err
+		}
+	} else {
+		return "", fmt.Errorf("请至少选择一个待提交文件")
+	}
+	if _, err := runGitCmd(ctx, dir, "commit", "-m", msg); err != nil {
+		return "", err
+	}
+	hash, _ := runGitCmd(ctx, dir, "rev-parse", "--short", "HEAD")
+	return strings.TrimSpace(hash), nil
+}
+
+func (s *Server) handleSessionGitCommit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	dir, err := s.resolveSessionGitDir(id)
+	if err != nil {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	var body struct {
+		Message  string   `json:"message"`
+		Paths    []string `json:"paths"`
+		StageAll bool     `json:"stageAll"`
+	}
+	if err := readEncryptedJSON(r, &body); err != nil {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	hash, err := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+	if err != nil {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	res := collectGitStatus(r.Context(), dir)
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+		"ok":         true,
+		"commitHash": hash,
+		"status":     res,
+	})
+}

@@ -224,6 +224,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/status", s.handleSessionGitStatus)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/diff", s.handleSessionGitDiff)
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/discard", s.handleSessionGitDiscard)
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.handleSessionGitCommit)
 	s.mux.HandleFunc("GET /api/v1/relays", s.handleListRelaysE2EE)
 	s.mux.HandleFunc("POST /api/v1/device/meta", s.handleReportDeviceMeta)
 }

@@ -664,6 +664,41 @@ class DirectBridgeClient {
     return GitStatusSnapshot.fromJson(data);
   }
 
+  Future<({String commitHash, GitStatusSnapshot status})> commitSessionGitChanges(
+    String sessionId, {
+    required String message,
+    required List<String> paths,
+    bool stageAll = false,
+  }) async {
+    final path = '/api/v1/sessions/$sessionId/git/commit';
+    final ctx = await _sign('POST', path, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {
+        'message': message,
+        'paths': paths,
+        'stageAll': stageAll,
+      },
+      aad: ctx.aad,
+    );
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 20));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? '提交失败 (HTTP ${resp.statusCode})');
+    }
+    final rawStatus = data['status'] as Map<String, dynamic>? ?? const {};
+    return (
+      commitHash: data['commitHash'] as String? ?? '',
+      status: GitStatusSnapshot.fromJson(rawStatus),
+    );
+  }
+
   /// Opens a persistent E2EE SSE connection to Bridge's global event bus.
   Stream<BridgeHubEvent> streamEvents() async* {
     final client = http.Client();

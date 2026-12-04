@@ -1373,11 +1373,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         onTap: () async {
                           if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
                             final ok = await showQuickVoiceKeySheet(context);
-                            if (!ok || !mounted) return;
+                            if (!ok || !context.mounted) return;
                           }
                           if (!_voiceInputMode) {
                             FocusScope.of(context).unfocus();
                           }
+                          if (!mounted) return;
                           setState(() => _voiceInputMode = !_voiceInputMode);
                         },
                       ),

@@ -185,6 +185,10 @@ func parseClaudeSession(path string) (cwd, title, model string, msgs []store.Mes
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	idx := 0
+	var (
+		pendingThought strings.Builder
+		pendingTools   []store.ToolStep
+	)
 	for sc.Scan() {
 		var row struct {
 			Type      string `json:"type"`
@@ -207,7 +211,23 @@ func parseClaudeSession(path string) (cwd, title, model string, msgs []store.Mes
 		if row.Type != "user" && row.Type != "assistant" {
 			continue
 		}
-		txt := extractClaudeContent(row.Message.Content)
+		txt, thought, tools := extractClaudeBlocks(row.Message.Content)
+		if row.Type == "assistant" {
+			if thought != "" && pendingThought.Len() < 4096 {
+				if pendingThought.Len() > 0 {
+					pendingThought.WriteString("\n")
+				}
+				pendingThought.WriteString(thought)
+			}
+			for _, st := range tools {
+				if len(pendingTools) < 24 {
+					pendingTools = append(pendingTools, st)
+				}
+			}
+		} else {
+			pendingThought.Reset()
+			pendingTools = nil
+		}
 		if txt == "" {
 			continue
 		}
@@ -219,36 +239,106 @@ func parseClaudeSession(path string) (cwd, title, model string, msgs []store.Mes
 			ts = time.Now()
 		}
 		idx++
-		msgs = append(msgs, store.Message{
+		msg := store.Message{
 			ID:        fmt.Sprintf("cl_%d", idx),
 			Role:      row.Type,
 			Content:   txt,
 			CreatedAt: ts,
-		})
+		}
+		if row.Type == "assistant" {
+			msg.Thought = trimTraceRunes(strings.TrimSpace(pendingThought.String()), 2400)
+			if len(pendingTools) > 0 {
+				msg.ToolSteps = append([]store.ToolStep(nil), pendingTools...)
+			}
+			pendingThought.Reset()
+			pendingTools = nil
+		}
+		msgs = append(msgs, msg)
 	}
 	return cwd, title, model, msgs
 }
 
 func extractClaudeContent(raw json.RawMessage) string {
+	txt, _, _ := extractClaudeBlocks(raw)
+	return txt
+}
+
+func extractClaudeBlocks(raw json.RawMessage) (string, string, []store.ToolStep) {
 	if len(raw) == 0 {
-		return ""
+		return "", "", nil
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return cleanText(s)
+		return cleanText(s), "", nil
 	}
 	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		Thinking string          `json:"thinking"`
+		Name     string          `json:"name"`
+		Input    json.RawMessage `json:"input"`
 	}
-	if json.Unmarshal(raw, &blocks) == nil {
-		var parts []string
-		for _, b := range blocks {
-			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-				parts = append(parts, strings.TrimSpace(b.Text))
+	if json.Unmarshal(raw, &blocks) != nil {
+		return "", "", nil
+	}
+	var textParts, thoughtParts []string
+	var steps []store.ToolStep
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if t := strings.TrimSpace(b.Text); t != "" {
+				textParts = append(textParts, t)
+			}
+		case "thinking":
+			th := strings.TrimSpace(b.Thinking)
+			if th == "" {
+				th = strings.TrimSpace(b.Text)
+			}
+			if th != "" {
+				thoughtParts = append(thoughtParts, th)
+			}
+		case "tool_use":
+			name := strings.TrimSpace(b.Name)
+			if name == "" {
+				name = "tool"
+			}
+			steps = append(steps, store.ToolStep{
+				ToolName: trimTraceRunes(name, 80),
+				Summary:  summarizeToolArgs(string(b.Input)),
+			})
+		}
+	}
+	return cleanText(strings.Join(textParts, "\n")), strings.Join(thoughtParts, "\n"), steps
+}
+
+func trimTraceRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+func summarizeToolArgs(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) == nil {
+		for _, k := range []string{"command", "cmd", "file_path", "path", "pattern", "query", "url"} {
+			if v, ok := m[k]; ok {
+				if sv := strings.TrimSpace(fmt.Sprint(v)); sv != "" {
+					if nl := strings.IndexByte(sv, '\n'); nl >= 0 {
+						sv = strings.TrimSpace(sv[:nl])
+					}
+					return trimTraceRunes(sv, 160)
+				}
 			}
 		}
-		return cleanText(strings.Join(parts, "\n"))
 	}
-	return ""
+	if nl := strings.IndexByte(raw, '\n'); nl >= 0 {
+		raw = strings.TrimSpace(raw[:nl])
+	}
+	return trimTraceRunes(raw, 140)
 }

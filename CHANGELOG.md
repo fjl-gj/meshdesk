@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.0] - 2026-12-04
+- **Bridge (Codex & Claude Native Trace Parsing)**: Upgraded `discovery/claude.go` and `discovery/codex.go` to extract `thinking`/`reasoning` summaries and `tool_use`/`function_call`/`custom_tool_call` steps into `store.Message.Thought` and `store.Message.ToolSteps` (with unit tests in `trace_parse_test.go`), enabling full collapsible trace replay for desktop-originated sessions.
+- **Bridge & Mobile (Safe Local Git Commit Workflow)**: Added encrypted `POST /api/v1/sessions/{id}/git/commit` (`git_handler.go`, path-traversal checked, local-only without push) and `showGitCommitSheet` (`git_commit_sheet.dart`) wired into `GitDiffScreen` with per-file checkboxes, auto-suggested commit message drafts, and optional AI delegation.
+- **Mobile (CI Lint Fix)**: Fixed `use_build_context_synchronously` in `chat_screen.dart` so full `flutter analyze` passes with 0 issues alongside all 49 Flutter tests.
+
 ## [v0.11.10] - 2026-12-04
 - **Mobile (Zero-Jitter Page Loading)**: Added `BridgeEventBus.disconnectedBannerNotifier` (only shows disconnect banner after a real failure rather than flashing on initial handshake); switched initial snapshot/history settle in `ChatScreen` to instant `jumpTo` + tail-signature dedup (`SessionStreamManager.seedHistory` skips redundant notifications); added session/health diff checks, stable AppBar action slots, and `PageStorageKey` in `DirectWorkspaceScreen`.
 - **Mobile (WeChat-Style Smooth Voice Cancel)**: Refined `resolveVoiceDragAction` with generous cancel zone (`44px` upward enter, `dx >= 68` required for editText) and hysteresis to stop boundary flickering; added smooth `130ms` overlay fade-in, distinct red cancel icon bubble, zero-latency cancel even while `AudioRecord` warms up, and drag gesture capture so outer scroll views never hijack cancel drags.

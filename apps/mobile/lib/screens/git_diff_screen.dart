@@ -5,6 +5,7 @@ import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
 import '../services/direct_bridge_client.dart';
+import '../widgets/git_commit_sheet.dart';
 import '../widgets/git_diff_viewer.dart';
 import 'fullscreen_code_screen.dart';
 
@@ -410,6 +411,45 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     );
   }
 
+  Future<void> _openCommitSheet(List<GitFileChange> files, String aiCommitPrompt) async {
+    final input = await showGitCommitSheet(
+      context,
+      branch: _status?.branch ?? '',
+      files: files,
+    );
+    if (input == null || !mounted) return;
+    if (input.delegateToAi) {
+      Navigator.of(context).pop(aiCommitPrompt);
+      return;
+    }
+    try {
+      final res = await widget.client.commitSessionGitChanges(
+        widget.session.id,
+        message: input.message,
+        paths: input.paths,
+        stageAll: input.stageAll,
+      );
+      if (!mounted) return;
+      AppPreferences.instance.hapticMedium();
+      setState(() {
+        _status = res.status;
+        _diffCache.clear();
+        _expanded.clear();
+      });
+      final hashPart = res.commitHash.isNotEmpty ? ' (${res.commitHash})' : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart')),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
   Widget _buildActionBar(AppPalette p, List<GitFileChange> files) {
     final reviewPrompt = S.t(
       '请审查当前 Git 工作区的所有未提交改动（共 ${files.length} 个文件），指出潜在 bug、边界条件和改进建议。',
@@ -444,10 +484,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
               child: FilledButton.icon(
                 onPressed: () {
                   AppPreferences.instance.hapticMedium();
-                  Navigator.of(context).pop(commitPrompt);
+                  _openCommitSheet(files, commitPrompt);
                 },
                 icon: const Icon(LucideIcons.gitCommitHorizontal, size: 15),
-                label: Text(S.t('AI 生成提交', 'Commit Changes')),
+                label: Text(S.t('提交变更', 'Commit')),
               ),
             ),
           ],

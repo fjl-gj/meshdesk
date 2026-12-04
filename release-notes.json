@@ -1,37 +1,37 @@
 {
-  "version": "0.11.10",
+  "version": "0.12.0",
   "zh": [
     {
-      "tag": "零抖动加载",
-      "title": "全面消除工作区与聊天页加载抖动、横幅闪跳与二次滚动",
-      "desc": "修复进页时 SSE 首连瞬间闪现断线横幅顶开列表、历史快照与网络同步触发多次弹性滚动、以及工作区头部图标与重复 setState 引起的界面抽动；页面进入与刷新丝滑稳定。"
+      "tag": "历史轨迹",
+      "title": "Codex 与 Claude Code 原生历史会话支持思考摘要与工具调用回放",
+      "desc": "电脑本地已有的 Codex（reasoning / function_call）与 Claude Code（thinking / tool_use）会话在手机和桌面端打开时，自动提取并渲染折叠态 ToolTraceCard，跨端完整回溯 Agent 推理与操作步骤。"
     },
     {
-      "tag": "微信风语音",
-      "title": "重做微信风格丝滑按住说话与零延迟上滑取消",
-      "desc": "放大自然上滑取消热区并加入边界迟滞防抖（右手拇指自然右偏上滑不再误触转文字）；松手取消 0ms 秒撤浮层无卡顿，取消气泡清晰显示撤销图标与震动反馈，防止滑动取消时被外层手势中断。"
+      "tag": "移动 Git 闭环",
+      "title": "手机端代码变更页支持勾选文件一键本地 Git Commit",
+      "desc": "新增安全本地提交接口与提交面板：在 Git 变更页审完 Diff 后可直接勾选文件、编辑自动生成的提交说明并一键提交到本地仓库（严格不自动 push 防误推），或继续交由 AI 生成提交。"
     },
     {
-      "tag": "输入区升级",
-      "title": "整体调高输入框、语音条、图片与发送按钮高度",
-      "desc": "胶囊输入框与语音/图片/发送圆钮由 36dp 升级至 44dp（整体胶囊高度 56dp），字号与图标同步饱满放大，拇指点按更舒适且多行输入像素级底对齐。"
+      "tag": "流畅与手感",
+      "title": "包含零抖动加载、微信风格丝滑语音取消与 44dp 加高输入区",
+      "desc": "消除首连断线横幅闪跳与二次弹性滚动抖动；放宽自然上滑取消热区并加入边界迟滞防抖与 0ms 秒撤；调高输入区与语音/图片/发送按钮至 44dp 舒适触控高度。"
     }
   ],
   "en": [
     {
-      "tag": "Smooth Loading",
-      "title": "Eliminated Workspace & Chat Loading Jitter and Banner Flash",
-      "desc": "Fixed initial SSE handshake flashing the disconnected banner, duplicate bounce scroll animations during cache-to-network hydration, and redundant workspace setState/AppBar shifts."
+      "tag": "Native Trace History",
+      "title": "Codex & Claude Code Native Sessions Now Parse Thoughts & Tool Steps",
+      "desc": "Bridge discovery automatically extracts reasoning/thinking blocks and tool_use/function_call steps from local Codex and Claude Code session logs, rendering collapsible ToolTraceCard on mobile and desktop."
     },
     {
-      "tag": "WeChat-Style Voice",
-      "title": "Fluid Hold-to-Talk & Zero-Latency Slide-Up Cancel",
-      "desc": "Widened the cancel drag zone with hysteresis (preventing accidental edit-text triggers on natural right-thumb arcs), added instant 0ms overlay dismissal on cancel, smooth fade-in, and gesture arena protection against scroll hijacking."
+      "tag": "Mobile Git Commit",
+      "title": "One-Tap Safe Local Git Commit Sheet in GitDiffScreen",
+      "desc": "Added encrypted POST /api/v1/sessions/{id}/git/commit and native commit sheet with per-file checkboxes, auto-suggested commit message, and local-only safety guard (never auto-pushes)."
     },
     {
-      "tag": "Taller Composer",
-      "title": "Increased Input, Voice, Image & Send Button Heights",
-      "desc": "Upgraded circular action buttons and VoiceHoldToTalkBar from 36dp to 44dp inside a 56dp pill capsule with larger typography and icons for comfortable thumb reach."
+      "tag": "Polish & Voice",
+      "title": "Includes Zero-Jitter Loading, WeChat-Style Smooth Voice Cancel & 44dp Composer",
+      "desc": "Fixes initial banner flash and scroll bounce, adds hysteresis & 0ms cancel to hold-to-talk voice overlay, raises composer buttons/input to 44dp, and passes flutter analyze with 0 issues."
     }
   ]
 }
