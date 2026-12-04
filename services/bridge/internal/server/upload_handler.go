@@ -8,12 +8,30 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 )
 
 const maxUploadBytes = 8 * 1024 * 1024
 
 var allowedImageExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true,
+}
+
+func pruneOldUploads(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-24 * time.Hour)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
@@ -40,12 +58,19 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	if !allowedImageExts[ext] {
 		ext = ".png"
 	}
+	allowedDirs := s.getAllowedDirs()
 	baseDir := strings.TrimSpace(body.Workdir)
 	if baseDir == "" {
-		dirs := s.getAllowedDirs()
-		if len(dirs) > 0 {
-			baseDir = dirs[0]
+		if len(allowedDirs) > 0 {
+			baseDir = allowedDirs[0]
 		}
+	} else {
+		safeDir, vErr := security.ValidateWorkdir(baseDir, allowedDirs)
+		if vErr != nil {
+			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "上传目录不在允许白名单内"})
+			return
+		}
+		baseDir = safeDir
 	}
 	if baseDir == "" {
 		baseDir = os.TempDir()
@@ -55,6 +80,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		uploadDir = filepath.Join(os.TempDir(), "meshdesk_uploads")
 		_ = os.MkdirAll(uploadDir, 0o755)
 	}
+	go pruneOldUploads(uploadDir)
 	fileName := fmt.Sprintf("img_%d%s", time.Now().UnixMilli(), ext)
 	fullPath := filepath.Join(uploadDir, fileName)
 	if err := os.WriteFile(fullPath, raw, 0o600); err != nil {

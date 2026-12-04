@@ -57,8 +57,8 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 	now := time.Now()
 	timeout := 5 * time.Minute
 	cmd := strings.TrimSpace(req.Command)
-	if len(cmd) > 320 {
-		cmd = cmd[:320] + "..."
+	if runes := []rune(cmd); len(runes) > 320 {
+		cmd = string(runes[:320]) + "..."
 	}
 	risk := req.RiskLevel
 	if risk == "" {

@@ -403,6 +403,24 @@ void main() {
     expect(mgr.stateOf(sid).messages.single.toolSteps.length, 1);
   });
 
+  test('EndpointRouter activeBaseFor skips uncached LAN directly on cellular', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dev = RemoteDevice(
+      id: 'dev_cold_5g',
+      name: 'PC',
+      mode: ConnectionMode.directBridge,
+      endpoint: 'http://192.168.1.50:7890',
+      createdAt: DateTime(2026),
+    );
+    await EndpointRouter.instance.recordDiscoveredRoutes(
+      dev.id,
+      relayEndpoint: 'https://relay.example.com/r/cold',
+    );
+    EndpointRouter.instance.setNetworkTransport('cellular');
+    expect(EndpointRouter.instance.activeBaseFor(dev), 'https://relay.example.com/r/cold');
+    EndpointRouter.instance.setNetworkTransport('wifi');
+  });
+
   testWidgets('VoiceRecordingOverlay renders wave bubble and drag targets cleanly',
       (tester) async {
     final notifier = ValueNotifier<VoiceOverlayState>(

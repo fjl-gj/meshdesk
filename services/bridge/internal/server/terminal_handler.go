@@ -138,10 +138,23 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 
 	key, aad := reqCrypto(r)
 	flusher, _ := w.(http.Flusher)
-	var writeMu sync.Mutex
+	var (
+		writeMu   sync.Mutex
+		sseClosed bool
+	)
+	sseDone := make(chan struct{})
+	defer func() {
+		close(sseDone)
+		writeMu.Lock()
+		sseClosed = true
+		writeMu.Unlock()
+	}()
 	sendEvt := func(evt terminalEvent) {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if sseClosed {
+			return
+		}
 		plain, _ := json.Marshal(evt)
 		env, err := e2ee.Encrypt(key, plain, aad)
 		if err != nil {
@@ -155,6 +168,29 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	sendEvt(terminalEvent{Type: "cwd", Cwd: workdir})
+
+	// Keep SSE alive across NAT/proxies during long commands or high-risk approval waits.
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sseDone:
+				return
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				if !sseClosed {
+					_, _ = fmt.Fprint(w, ": keepalive\n\n")
+					if flusher != nil {
+						flusher.Flush()
+					}
+				}
+				writeMu.Unlock()
+			}
+		}
+	}()
 
 	if target, isCD := parseStandaloneCD(command); isCD {
 		nextDir := workdir

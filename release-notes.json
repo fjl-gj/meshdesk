@@ -1,27 +1,27 @@
 {
-  "version": "0.12.1",
+  "version": "0.12.2",
   "zh": [
     {
-      "tag": "关键修复",
-      "title": "修复长思考流重连丢回答、Android 录音主线程卡顿与轨迹合并漏同步",
-      "desc": "Bridge 回放缓冲自动合并连续 thought 块并保护尾部 tool/delta 永不被挤丢；Android 录音启/停/取消全面切入单线程串行执行器，取消时主动打断阻塞读实现 0ms 秒撤并自动清理过期 wav 缓存；修复移动端增量同步漏比对 thought/toolSteps。"
+      "tag": "安全与稳定性",
+      "title": "加固上传目录白名单、E2EE 请求上限与 Relay 隧道防卡死握手",
+      "desc": "图片上传强制校验允许工作区白名单并自动清理 24 小时前临时文件；E2EE 请求体限制 16MB 防异常大包 OOM；Bridge→Relay 隧道握手增加 15s 超时截止与 bufferedConn 包装，杜绝半开连接永久卡死和 yamux 首帧丢字节。"
     },
     {
-      "tag": "性能加速",
-      "title": "桌面端扫盘 I/O 直降 90%、防并发缓存击穿、原子落盘与长对话降耗",
-      "desc": "Bridge /local/state 复用内存缓存并新增 singleflight 双检锁防并发重复扫盘；sessions.json 改为临时文件原子替换防断电损坏；聊天历史气泡增加 RepaintBoundary 隔离重绘层并优化流式节流降发热；Relay 服务端新增 ReadHeaderTimeout 与 JSON 502 规范返回。"
+      "tag": "边界修复",
+      "title": "修复审批中文截断乱码、终端长命令 SSE 心跳与冷启动切 5G 路由",
+      "desc": "高风险审批命令改按 UTF-8 字符截断消除中文乱码；远程终端在等待审批或长静默命令执行期间每 15 秒发送 SSE 心跳防断流；移动端冷启动未探路前切 5G 也能直接绕开 LAN 走 Relay。"
     }
   ],
   "en": [
     {
-      "tag": "Hotfixes",
-      "title": "Fixed Thought Replay Truncation, Android Main-Thread Mic Lag & Trace Merge",
-      "desc": "Bridge detachedRun now coalesces consecutive thought chunks and preserves tail tool/delta events across reconnects; Android VoiceController runs start/stop/cancel on a dedicated serial executor with immediate AudioRecord.stop() interrupt and stale wav cleanup; mobile mergeTailHistory now diffs thought and toolSteps."
+      "tag": "Security & Reliability",
+      "title": "Upload Workdir Whitelist, E2EE Body Limit & Deadlock-Free Relay Handshake",
+      "desc": "Enforced ValidateWorkdir whitelist on attachment uploads with 24h temp cleanup; capped E2EE request decoding at 16MB; added 15s handshake deadline and bufferedConn wrapper in relayclient to prevent hung reconnect loops and dropped yamux frames."
     },
     {
-      "tag": "Performance",
-      "title": "90% Less Disk I/O, Singleflight Cache, Atomic Store & RepaintBoundary",
-      "desc": "Bridge /local/state reuses cached merged sessions behind a singleflight lock; SessionStore persists atomically via temp file rename; ChatScreen isolates bubbles with RepaintBoundary and 65ms stream throttling; Relay adds ReadHeaderTimeout and structured JSON 502 errors."
+      "tag": "Stability Hotfixes",
+      "title": "UTF-8 Safe Approval Truncation, Terminal SSE Keepalive & Cold 5G Routing",
+      "desc": "Fixed multi-byte UTF-8 truncation in approval commands, added 15s SSE keepalive heartbeats to terminal execution/approval waits, and fixed EndpointRouter.activeBaseFor to skip LAN immediately on cellular even before initial probe."
     }
   ]
 }

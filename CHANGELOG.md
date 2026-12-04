@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.2] - 2026-12-05
+- **Bridge Security & Reliability Hotfixes**: Enforced `security.ValidateWorkdir` on `handleUploadAttachment` with 24h stale upload pruning (`upload_handler.go`); capped `readEncryptedJSON` decoding to 16MB via `io.LimitReader` (`e2ee_io.go`); added 15s handshake deadline + `bufferedConn` wrapper in `relayclient.connectAndServe` (`client.go`) to prevent hung half-open TCP handshakes and dropped yamux initial bytes.
+- **Bridge Encoding & Terminal Keepalive**: Fixed UTF-8 multi-byte rune truncation in `requestApproval` (`approval_broker.go`); added 15s SSE `: keepalive` heartbeat to `handleTerminalExec` (`terminal_handler.go`) to prevent NAT/proxy disconnects during approval waits or silent long commands.
+- **Mobile Roaming Hotfix**: Updated `EndpointRouter.activeBaseFor` and `setNetworkTransport` (`endpoint_router.dart`) to avoid in-place map mutation and bypass LAN immediately on cellular even before initial route probing.
+
 ## [v0.12.1] - 2026-12-04
 - **Bridge Hotfix & Perf**: Coalesced consecutive `thought` chunks in `detachedRun` replay buffer (16KB cap) and preserved tail `tool`/`delta`/`session` events so reconnecting mid-reasoning never loses answers (`run_manager.go`); added singleflight scan guard in `listMergedSessions` (`discovery_handler.go`), reused cached sessions in `handleLocalState` (`local_ui.go`, ~90% less disk I/O), and switched `SessionStore.persistLocked` to atomic temp-file + `os.Rename` (`session_store.go`).
 - **Relay (`v0.10.4`)**: Added `ReadHeaderTimeout: 15s` and `IdleTimeout: 120s` to `http.Server` (`services/relay/main.go`) plus structured JSON 502 `ErrorHandler` in `ReverseProxy` (`services/relay/hub.go`).

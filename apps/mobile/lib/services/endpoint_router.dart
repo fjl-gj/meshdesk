@@ -25,14 +25,15 @@ class EndpointRouter {
   void setNetworkTransport(String kind) {
     _networkTransport = kind;
     if (kind == 'cellular') {
-      _activeBase.forEach((devId, cur) {
-        if (isLanEndpoint(cur)) {
-          final relays = _relaysByDevice[devId];
+      final entries = List.of(_activeBase.entries);
+      for (final e in entries) {
+        if (isLanEndpoint(e.value)) {
+          final relays = _relaysByDevice[e.key];
           if (relays != null && relays.isNotEmpty) {
-            _activeBase[devId] = relays.first;
+            _activeBase[e.key] = relays.first;
           }
         }
-      });
+      }
     }
   }
 
@@ -90,7 +91,14 @@ class EndpointRouter {
   }
 
   String activeBaseFor(RemoteDevice device) {
-    return _activeBase[device.id] ?? normalize(device.endpoint);
+    final cur = _activeBase[device.id] ?? normalize(device.endpoint);
+    if (isCellular && isLanEndpoint(cur)) {
+      final relays = _relaysByDevice[device.id];
+      if (relays != null && relays.isNotEmpty) {
+        return relays.first;
+      }
+    }
+    return cur;
   }
 
   String activeRouteKindFor(RemoteDevice device) {

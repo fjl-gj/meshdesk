@@ -126,6 +126,7 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 		"POST /_bridge/connect?node=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: meshdesk-relay\r\nConnection: Upgrade\r\nX-Relay-Secret: %s\r\n\r\n",
 		url.QueryEscape(nodeID), u.Host, secret,
 	)
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	if _, err := io.WriteString(conn, reqStr); err != nil {
 		return false, err
 	}
@@ -138,13 +139,18 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		return false, fmt.Errorf("relay rejected handshake: HTTP %d", resp.StatusCode)
 	}
+	_ = conn.SetDeadline(time.Time{})
 
 	cfg := yamux.DefaultConfig()
 	cfg.KeepAliveInterval = 15 * time.Second
 	cfg.ConnectionWriteTimeout = 20 * time.Second
 	cfg.LogOutput = io.Discard
 
-	sess, err := yamux.Server(conn, cfg)
+	var tunnelConn net.Conn = conn
+	if br.Buffered() > 0 {
+		tunnelConn = &bufferedConn{Conn: conn, r: br}
+	}
+	sess, err := yamux.Server(tunnelConn, cfg)
 	if err != nil {
 		return false, err
 	}
@@ -168,4 +174,13 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	log.Printf("[relay] connected to %s as node '%s'", u.Host, nodeID)
 	srv := &http.Server{Handler: m.handler}
 	return true, srv.Serve(sess)
+}
+
+type bufferedConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (b *bufferedConn) Read(p []byte) (int, error) {
+	return b.r.Read(p)
 }
