@@ -9,9 +9,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
-const relayVersion = "0.10.3"
+const relayVersion = "0.10.4"
 
 func envBool(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
@@ -53,5 +54,11 @@ func main() {
 	fmt.Println("  Mode   : Zero-Knowledge E2EE Dumb Pipe (no keys stored)")
 	fmt.Println("==============================================")
 
-	log.Fatal(http.ListenAndServe(addr, hub))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           hub,
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }

@@ -1,37 +1,27 @@
 {
-  "version": "0.12.0",
+  "version": "0.12.1",
   "zh": [
     {
-      "tag": "历史轨迹",
-      "title": "Codex 与 Claude Code 原生历史会话支持思考摘要与工具调用回放",
-      "desc": "电脑本地已有的 Codex（reasoning / function_call）与 Claude Code（thinking / tool_use）会话在手机和桌面端打开时，自动提取并渲染折叠态 ToolTraceCard，跨端完整回溯 Agent 推理与操作步骤。"
+      "tag": "关键修复",
+      "title": "修复长思考流重连丢回答、Android 录音主线程卡顿与轨迹合并漏同步",
+      "desc": "Bridge 回放缓冲自动合并连续 thought 块并保护尾部 tool/delta 永不被挤丢；Android 录音启/停/取消全面切入单线程串行执行器，取消时主动打断阻塞读实现 0ms 秒撤并自动清理过期 wav 缓存；修复移动端增量同步漏比对 thought/toolSteps。"
     },
     {
-      "tag": "移动 Git 闭环",
-      "title": "手机端代码变更页支持勾选文件一键本地 Git Commit",
-      "desc": "新增安全本地提交接口与提交面板：在 Git 变更页审完 Diff 后可直接勾选文件、编辑自动生成的提交说明并一键提交到本地仓库（严格不自动 push 防误推），或继续交由 AI 生成提交。"
-    },
-    {
-      "tag": "流畅与手感",
-      "title": "包含零抖动加载、微信风格丝滑语音取消与 44dp 加高输入区",
-      "desc": "消除首连断线横幅闪跳与二次弹性滚动抖动；放宽自然上滑取消热区并加入边界迟滞防抖与 0ms 秒撤；调高输入区与语音/图片/发送按钮至 44dp 舒适触控高度。"
+      "tag": "性能加速",
+      "title": "桌面端扫盘 I/O 直降 90%、防并发缓存击穿、原子落盘与长对话降耗",
+      "desc": "Bridge /local/state 复用内存缓存并新增 singleflight 双检锁防并发重复扫盘；sessions.json 改为临时文件原子替换防断电损坏；聊天历史气泡增加 RepaintBoundary 隔离重绘层并优化流式节流降发热；Relay 服务端新增 ReadHeaderTimeout 与 JSON 502 规范返回。"
     }
   ],
   "en": [
     {
-      "tag": "Native Trace History",
-      "title": "Codex & Claude Code Native Sessions Now Parse Thoughts & Tool Steps",
-      "desc": "Bridge discovery automatically extracts reasoning/thinking blocks and tool_use/function_call steps from local Codex and Claude Code session logs, rendering collapsible ToolTraceCard on mobile and desktop."
+      "tag": "Hotfixes",
+      "title": "Fixed Thought Replay Truncation, Android Main-Thread Mic Lag & Trace Merge",
+      "desc": "Bridge detachedRun now coalesces consecutive thought chunks and preserves tail tool/delta events across reconnects; Android VoiceController runs start/stop/cancel on a dedicated serial executor with immediate AudioRecord.stop() interrupt and stale wav cleanup; mobile mergeTailHistory now diffs thought and toolSteps."
     },
     {
-      "tag": "Mobile Git Commit",
-      "title": "One-Tap Safe Local Git Commit Sheet in GitDiffScreen",
-      "desc": "Added encrypted POST /api/v1/sessions/{id}/git/commit and native commit sheet with per-file checkboxes, auto-suggested commit message, and local-only safety guard (never auto-pushes)."
-    },
-    {
-      "tag": "Polish & Voice",
-      "title": "Includes Zero-Jitter Loading, WeChat-Style Smooth Voice Cancel & 44dp Composer",
-      "desc": "Fixes initial banner flash and scroll bounce, adds hysteresis & 0ms cancel to hold-to-talk voice overlay, raises composer buttons/input to 44dp, and passes flutter analyze with 0 issues."
+      "tag": "Performance",
+      "title": "90% Less Disk I/O, Singleflight Cache, Atomic Store & RepaintBoundary",
+      "desc": "Bridge /local/state reuses cached merged sessions behind a singleflight lock; SessionStore persists atomically via temp file rename; ChatScreen isolates bubbles with RepaintBoundary and 65ms stream throttling; Relay adds ReadHeaderTimeout and structured JSON 502 errors."
     }
   ]
 }

@@ -27,6 +27,7 @@ class VoiceController(private val context: Context) {
     private val sampleRate = 16000
     private val maxRecordBytes = sampleRate * 2 * 120 // 120s safety cap
     private val recording = AtomicBoolean(false)
+    @Volatile private var activeRecorder: AudioRecord? = null
     private var recordThread: Thread? = null
     private var pcmBuffer = ByteArrayOutputStream()
     private var startedAtMs: Long = 0L
@@ -50,6 +51,7 @@ class VoiceController(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
         if (recording.get()) return true
+        pruneStaleVoiceCache()
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
@@ -72,6 +74,7 @@ class VoiceController(private val context: Context) {
         startedAtMs = System.currentTimeMillis()
         currentLevel = 0f
         peakLevel = 0f
+        activeRecorder = recorder
         recording.set(true)
         recorder.startRecording()
         recordThread = Thread {
@@ -90,10 +93,13 @@ class VoiceController(private val context: Context) {
                             recording.set(false)
                             break
                         }
+                    } else if (n < 0) {
+                        break
                     }
                 }
             } finally {
                 currentLevel = 0f
+                if (activeRecorder === recorder) activeRecorder = null
                 try {
                     recorder.stop()
                 } catch (_: Exception) {}
@@ -104,6 +110,17 @@ class VoiceController(private val context: Context) {
             start()
         }
         return true
+    }
+
+    private fun pruneStaleVoiceCache() {
+        try {
+            val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+            context.cacheDir.listFiles { f ->
+                f.isFile && f.name.startsWith("meshdesk_voice_") && f.name.endsWith(".wav")
+            }?.forEach { f ->
+                if (f.lastModified() < cutoff) f.delete()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun computeRmsLevel(buf: ByteArray, len: Int): Float {
@@ -131,6 +148,9 @@ class VoiceController(private val context: Context) {
         val wasRec = recording.compareAndSet(true, false)
         if (!wasRec && recordThread == null) return null
         try {
+            activeRecorder?.stop()
+        } catch (_: Exception) {}
+        try {
             recordThread?.join(1500)
         } catch (_: Exception) {}
         recordThread = null
@@ -152,12 +172,18 @@ class VoiceController(private val context: Context) {
     }
 
     fun cancelRecording() {
-        if (recording.compareAndSet(true, false)) {
+        val wasRec = recording.compareAndSet(true, false)
+        if (wasRec || recordThread != null) {
+            try {
+                activeRecorder?.stop()
+            } catch (_: Exception) {}
             try {
                 recordThread?.join(800)
             } catch (_: Exception) {}
             recordThread = null
             pcmBuffer = ByteArrayOutputStream()
+            currentLevel = 0f
+            peakLevel = 0f
         }
     }
 

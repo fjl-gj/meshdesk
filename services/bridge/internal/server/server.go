@@ -71,6 +71,7 @@ type Server struct {
 	onBeforeRestart func()
 	adbCache        []discovery.ADBDevice
 	adbCachedAt     time.Time
+	sessionsFetchMu sync.Mutex
 	sessionsCache   []discovery.SessionSummary
 	sessionsAt      time.Time
 	mux             *http.ServeMux

@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.1] - 2026-12-04
+- **Bridge Hotfix & Perf**: Coalesced consecutive `thought` chunks in `detachedRun` replay buffer (16KB cap) and preserved tail `tool`/`delta`/`session` events so reconnecting mid-reasoning never loses answers (`run_manager.go`); added singleflight scan guard in `listMergedSessions` (`discovery_handler.go`), reused cached sessions in `handleLocalState` (`local_ui.go`, ~90% less disk I/O), and switched `SessionStore.persistLocked` to atomic temp-file + `os.Rename` (`session_store.go`).
+- **Relay (`v0.10.4`)**: Added `ReadHeaderTimeout: 15s` and `IdleTimeout: 120s` to `http.Server` (`services/relay/main.go`) plus structured JSON 502 `ErrorHandler` in `ReverseProxy` (`services/relay/hub.go`).
+- **Android & Mobile Hotfix & Perf**: Moved `startRecording`/`stopRecording`/`cancelRecording` onto a single serial `audioExecutor` in `MainActivity.kt`, interrupted blocked `AudioRecord.read()` immediately on cancel, and pruned stale `.wav` cache files (`VoiceController.kt`); fixed `SessionStreamManager.mergeTailHistory` to diff `thought` and `toolSteps`, tuned stream throttle to `65ms`, and wrapped chat items in `RepaintBoundary` (`chat_screen.dart`).
+
 ## [v0.12.0] - 2026-12-04
 - **Bridge (Codex & Claude Native Trace Parsing)**: Upgraded `discovery/claude.go` and `discovery/codex.go` to extract `thinking`/`reasoning` summaries and `tool_use`/`function_call`/`custom_tool_call` steps into `store.Message.Thought` and `store.Message.ToolSteps` (with unit tests in `trace_parse_test.go`), enabling full collapsible trace replay for desktop-originated sessions.
 - **Bridge & Mobile (Safe Local Git Commit Workflow)**: Added encrypted `POST /api/v1/sessions/{id}/git/commit` (`git_handler.go`, path-traversal checked, local-only without push) and `showGitCommitSheet` (`git_commit_sheet.dart`) wired into `GitDiffScreen` with per-file checkboxes, auto-suggested commit message drafts, and optional AI delegation.

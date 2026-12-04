@@ -52,6 +52,13 @@ func newNodeConn(sess *yamux.Session) *nodeConn {
 			}
 			pr.Out.URL.RawPath = ""
 		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error": "bridge tunnel unavailable: " + err.Error(),
+			})
+		},
 	}
 	return &nodeConn{
 		sess:      sess,

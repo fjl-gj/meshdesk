@@ -70,3 +70,33 @@ func TestServerSessionQueueFIFOAndRemove(t *testing.T) {
 		t.Fatalf("expected empty queue after remove, got %+v", rem)
 	}
 }
+
+func TestDetachedRunCoalescesThoughtWithoutDroppingTailDelta(t *testing.T) {
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	run := newDetachedRun("sess_thought", "remote_t", "analyze", cancel)
+	for i := 0; i < 400; i++ {
+		run.publish(provider.StreamEvent{Type: "thought", Text: "a"})
+	}
+	run.publish(provider.StreamEvent{Type: "tool", ToolName: "read_file", Text: "main.go"})
+	run.publish(provider.StreamEvent{Type: "delta", Text: "Final answer"})
+
+	replay, ch, _ := run.subscribe()
+	defer run.unsubscribe(ch)
+
+	var gotThought, gotTool, gotDelta bool
+	for _, ev := range replay {
+		switch ev.Type {
+		case "thought":
+			gotThought = len(ev.Text) == 400
+		case "tool":
+			gotTool = ev.ToolName == "read_file"
+		case "delta":
+			gotDelta = ev.Text == "Final answer"
+		}
+	}
+	if !gotThought || !gotTool || !gotDelta {
+		t.Fatalf("expected coalesced thought + tool + delta in replay, got %+v", replay)
+	}
+}

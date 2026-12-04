@@ -373,6 +373,36 @@ void main() {
     expect(suggestCommitMessage([f1, f2]), 'chore: update 2 files (chat_screen.dart, voice.dart)');
   });
 
+  test('SessionStreamManager.mergeTailHistory propagates updated thought & toolSteps', () {
+    final mgr = SessionStreamManager.instance;
+    const sid = 'sess_merge_trace_1';
+    mgr.seedHistory(
+      sid,
+      [
+        ChatMessage(id: 'm1', role: 'assistant', content: 'Done', createdAt: DateTime(2026)),
+      ],
+      const [],
+    );
+    final changed = mgr.mergeTailHistory(
+      sid,
+      [
+        ChatMessage(
+          id: 'm1',
+          role: 'assistant',
+          content: 'Done',
+          thought: 'Verified all tests',
+          toolSteps: const [SavedToolStep(toolName: 'run_command', summary: 'go test')],
+          createdAt: DateTime(2026),
+        ),
+      ],
+      const [],
+      totalMessages: 1,
+    );
+    expect(changed, isTrue);
+    expect(mgr.stateOf(sid).messages.single.thought, 'Verified all tests');
+    expect(mgr.stateOf(sid).messages.single.toolSteps.length, 1);
+  });
+
   testWidgets('VoiceRecordingOverlay renders wave bubble and drag targets cleanly',
       (tester) async {
     final notifier = ValueNotifier<VoiceOverlayState>(

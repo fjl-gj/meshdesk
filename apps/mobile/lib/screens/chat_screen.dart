@@ -1102,17 +1102,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                               bubble,
                                             ],
                                           );
-                                    if (!isSearchFocus) return contentCol;
-                                    return Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: const Color(0xFFF59E0B),
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                      padding: const EdgeInsets.all(2),
-                                      child: contentCol,
+                                    final wrapped = !isSearchFocus
+                                        ? contentCol
+                                        : Container(
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color: const Color(0xFFF59E0B),
+                                                width: 1.5,
+                                              ),
+                                            ),
+                                            padding: const EdgeInsets.all(2),
+                                            child: contentCol,
+                                          );
+                                    return RepaintBoundary(
+                                      key: ValueKey('msg_${msg.id}'),
+                                      child: wrapped,
                                     );
                                   },
                                 ),

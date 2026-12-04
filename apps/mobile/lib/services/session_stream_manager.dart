@@ -130,7 +130,7 @@ class SessionStreamManager extends ChangeNotifier {
     }
     st._dirty = true;
     if (st._throttleTimer != null) return;
-    st._throttleTimer = Timer(const Duration(milliseconds: 50), () {
+    st._throttleTimer = Timer(const Duration(milliseconds: 65), () {
       st._throttleTimer = null;
       if (!st._dirty) return;
       st._dirty = false;
@@ -246,7 +246,10 @@ class SessionStreamManager extends ChangeNotifier {
     for (final m in tail) {
       final idx = st.messages.indexWhere((e) => e.id == m.id);
       if (idx >= 0) {
-        if (st.messages[idx].content != m.content) {
+        final cur = st.messages[idx];
+        if (cur.content != m.content ||
+            cur.thought != m.thought ||
+            cur.toolSteps.length != m.toolSteps.length) {
           st.messages[idx] = m;
           changed = true;
         }

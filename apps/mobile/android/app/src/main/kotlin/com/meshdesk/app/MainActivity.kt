@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var lastTransport: String = ""
     private val voice by lazy { VoiceController(this) }
+    private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,28 +140,31 @@ class MainActivity : FlutterActivity() {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                             result.error("NO_PERMISSION", "Microphone permission required", null)
                         } else {
-                            try {
-                                result.success(voice.startRecording())
-                            } catch (e: Exception) {
-                                result.error("REC_ERR", e.message, null)
+                            audioExecutor.execute {
+                                try {
+                                    val ok = voice.startRecording()
+                                    runOnUiThread { result.success(ok) }
+                                } catch (e: Exception) {
+                                    runOnUiThread { result.error("REC_ERR", e.message, null) }
+                                }
                             }
                         }
                     }
                     "stopRecording" -> {
-                        Thread {
+                        audioExecutor.execute {
                             try {
                                 val data = voice.stopRecording()
                                 runOnUiThread { result.success(data) }
                             } catch (e: Exception) {
                                 runOnUiThread { result.error("REC_ERR", e.message, null) }
                             }
-                        }.start()
+                        }
                     }
                     "cancelRecording" -> {
-                        Thread {
+                        audioExecutor.execute {
                             voice.cancelRecording()
                             runOnUiThread { result.success(true) }
-                        }.start()
+                        }
                     }
                     "getRecordingLevel" -> result.success(voice.getRecordingLevel())
                     "isSpeaking" -> result.success(voice.isSpeaking())
@@ -219,6 +223,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         unregisterNetworkWatcher()
+        audioExecutor.shutdownNow()
         voice.dispose()
         super.onDestroy()
     }

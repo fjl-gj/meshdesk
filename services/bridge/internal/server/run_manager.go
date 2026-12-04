@@ -41,11 +41,19 @@ func (r *detachedRun) publish(evt provider.StreamEvent) {
 		r.mu.Unlock()
 		return
 	}
-	// Coalesce consecutive delta events in replay buffer to keep memory small
+	// Coalesce consecutive delta and thought events in replay buffer to keep memory small
+	// and prevent long reasoning streams from exhausting the 256-slot replay buffer.
 	if evt.Type == "delta" && len(r.events) > 0 && r.events[len(r.events)-1].Type == "delta" {
 		r.events[len(r.events)-1].Text += evt.Text
+	} else if evt.Type == "thought" && len(r.events) > 0 && r.events[len(r.events)-1].Type == "thought" {
+		if len(r.events[len(r.events)-1].Text) < 16*1024 {
+			r.events[len(r.events)-1].Text += evt.Text
+		}
 	} else if len(r.events) < 256 {
 		r.events = append(r.events, evt)
+	} else if evt.Type == "delta" || evt.Type == "tool" || evt.Type == "session" {
+		// Preserve critical tail events even if replay buffer reached capacity.
+		r.events = append(r.events[1:], evt)
 	}
 	for ch := range r.subs {
 		select {

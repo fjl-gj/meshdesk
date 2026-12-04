@@ -62,6 +62,18 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	}
 	s.mu.RUnlock()
 
+	// Singleflight guard: coalesce concurrent cache-miss scans into a single disk pass.
+	s.sessionsFetchMu.Lock()
+	defer s.sessionsFetchMu.Unlock()
+
+	s.mu.RLock()
+	if time.Since(s.sessionsAt) < 3*time.Second && s.sessionsCache != nil {
+		cached := append([]discovery.SessionSummary(nil), s.sessionsCache...)
+		s.mu.RUnlock()
+		return cached
+	}
+	s.mu.RUnlock()
+
 	var (
 		agyList []discovery.SessionSummary
 		cdxList []discovery.SessionSummary

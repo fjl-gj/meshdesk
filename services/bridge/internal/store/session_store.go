@@ -202,5 +202,13 @@ func (s *SessionStore) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.filePath, raw, 0o600)
+	tmpPath := s.filePath + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, s.filePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return os.WriteFile(s.filePath, raw, 0o600)
+	}
+	return nil
 }

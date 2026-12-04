@@ -254,48 +254,32 @@ func (s *Server) cachedADBDevices() []discovery.ADBDevice {
 func (s *Server) handleLocalState(w http.ResponseWriter) {
 	uri := s.currentPairURI()
 	var (
-		agyCnt  int
-		cdxCnt  int
-		dshCnt  int
-		wbCnt   int
-		cldCnt  int
-		adbList []discovery.ADBDevice
-		wg      sync.WaitGroup
+		sessions []discovery.SessionSummary
+		adbList  []discovery.ADBDevice
+		wg       sync.WaitGroup
 	)
-	wg.Add(6)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		agyCnt = len(discovery.ListAntigravitySessions(s.brainDir, 100))
-	}()
-	go func() {
-		defer wg.Done()
-		if s.codexIdx != nil {
-			cdxCnt = len(s.codexIdx.List(100))
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if s.dshIdx != nil {
-			dshCnt = len(s.dshIdx.List(100))
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if s.workbuddyIdx != nil {
-			wbCnt = len(s.workbuddyIdx.List(100))
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if s.claudeIdx != nil {
-			cldCnt = len(s.claudeIdx.List(100))
-		}
+		sessions = s.listMergedSessions()
 	}()
 	go func() {
 		defer wg.Done()
 		adbList = s.cachedADBDevices()
 	}()
 	wg.Wait()
+	counts := map[string]int{
+		"antigravity": 0,
+		"codex":       0,
+		"dsh":         0,
+		"workbuddy":   0,
+		"claude":      0,
+	}
+	for _, sess := range sessions {
+		counts[sess.ProviderID]++
+	}
+	agyCnt := counts["antigravity"]
+	cdxCnt := counts["codex"]
 	devs := s.auth.ListDevices()
 	for _, d := range devs {
 		if d.Meta.ADBSerial == "" && (d.Meta.Model != "" || d.Meta.Device != "") {
@@ -331,13 +315,7 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"expiresUnixMs":     exp.UnixMilli(),
 		"agySessionCount":   agyCnt,
 		"codexSessionCount": cdxCnt,
-		"sessionCounts": map[string]int{
-			"antigravity": agyCnt,
-			"codex":       cdxCnt,
-			"dsh":         dshCnt,
-			"workbuddy":   wbCnt,
-			"claude":      cldCnt,
-		},
-		"gatewayKey": s.getGatewayKey(),
+		"sessionCounts":     counts,
+		"gatewayKey":        s.getGatewayKey(),
 	})
 }
