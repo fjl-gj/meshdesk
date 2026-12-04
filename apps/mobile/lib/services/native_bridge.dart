@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class PickedImage {
@@ -38,6 +39,48 @@ class TtsSpeakResult {
 
 class NativeBridge {
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
+  static final ValueNotifier<String?> pendingSessionIdNotifier =
+      ValueNotifier<String?>(null);
+  static final ValueNotifier<String> networkTransportNotifier =
+      ValueNotifier<String>('unknown');
+  static bool _deepLinkListening = false;
+
+  static Future<void> initDeepLinkListener() async {
+    if (_deepLinkListening) return;
+    _deepLinkListening = true;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'openSession') {
+        final sid = (call.arguments as String?)?.trim();
+        if (sid != null && sid.isNotEmpty) {
+          pendingSessionIdNotifier.value = sid;
+        }
+      } else if (call.method == 'networkChanged') {
+        final kind = (call.arguments as String?)?.trim() ?? 'unknown';
+        if (kind.isNotEmpty && networkTransportNotifier.value != kind) {
+          networkTransportNotifier.value = kind;
+        }
+      }
+      return null;
+    });
+    try {
+      final initial =
+          (await _ch.invokeMethod<String>('consumePendingSessionId'))?.trim();
+      if (initial != null && initial.isNotEmpty) {
+        pendingSessionIdNotifier.value = initial;
+      }
+    } catch (_) {}
+    try {
+      final net =
+          (await _ch.invokeMethod<String>('getNetworkTransport'))?.trim();
+      if (net != null && net.isNotEmpty) {
+        networkTransportNotifier.value = net;
+      }
+    } catch (_) {}
+  }
+
+  static void clearPendingSessionId() {
+    pendingSessionIdNotifier.value = null;
+  }
 
   static Future<PickedImage?> pickImage() async {
     final res = await _ch.invokeMapMethod<String, dynamic>('pickImage');
@@ -54,13 +97,35 @@ class NativeBridge {
     String title,
     String body, {
     bool important = false,
+    String? sessionId,
   }) async {
     try {
       await _ch.invokeMethod('showNotification', {
         'title': title,
         'body': body,
         'important': important,
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
       });
+    } catch (_) {}
+  }
+
+  static Future<void> startWatchService({
+    required String title,
+    required String body,
+    String? sessionId,
+  }) async {
+    try {
+      await _ch.invokeMethod('startWatchService', {
+        'title': title,
+        'body': body,
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> stopWatchService() async {
+    try {
+      await _ch.invokeMethod('stopWatchService');
     } catch (_) {}
   }
 

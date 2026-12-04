@@ -2,16 +2,21 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../l10n/app_strings.dart';
+import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
 import '../services/device_repository.dart';
+import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
+import '../services/native_bridge.dart';
 import '../services/official_connector.dart';
 import '../services/relay_repository.dart';
+import '../services/session_stream_manager.dart';
 import '../services/session_watch_service.dart';
 import '../widgets/add_device_sheet.dart';
 import '../widgets/floating_dock_bar.dart';
+import 'chat_screen.dart';
 import 'home_screen.dart';
 import 'scanner_screen.dart';
 import 'sessions_hub_screen.dart';
@@ -62,6 +67,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
       _initialTabResolved = true;
     }
     widget.deviceRepo.addListener(_onDevicesChanged);
+    NativeBridge.pendingSessionIdNotifier.addListener(_onPendingSessionLink);
+    unawaited(NativeBridge.initDeepLinkListener());
     _onDevicesChanged();
     _scheduleSilentUpdateProbe();
   }
@@ -70,8 +77,67 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void dispose() {
     _updateProbeTimer?.cancel();
     _hostSection.dispose();
+    NativeBridge.pendingSessionIdNotifier.removeListener(_onPendingSessionLink);
     widget.deviceRepo.removeListener(_onDevicesChanged);
     super.dispose();
+  }
+
+  bool _openingDeepLink = false;
+
+  void _onPendingSessionLink() {
+    if (!mounted || _openingDeepLink) return;
+    final sid = NativeBridge.pendingSessionIdNotifier.value;
+    if (sid == null || sid.isEmpty) return;
+    RemoteDevice? primary;
+    for (final d in widget.deviceRepo.devices) {
+      if (d.mode == ConnectionMode.directBridge && d.hasE2ee) {
+        primary = d;
+        break;
+      }
+    }
+    if (primary == null) return;
+    NativeBridge.clearPendingSessionId();
+    if (SessionStreamManager.instance.activeVisibleSessionId == sid) return;
+    unawaited(_openDeepLinkedSession(primary, sid));
+  }
+
+  Future<void> _openDeepLinkedSession(RemoteDevice device, String sessionId) async {
+    _openingDeepLink = true;
+    try {
+      if (_tab != 0 && mounted) _selectTab(0);
+      final cachedList = SessionWatchService.instance.sessionsOf(device.id) ?? const [];
+      final health = SessionWatchService.instance.healthOf(device.id);
+      final client = DirectBridgeClient(device);
+      AgentSession? target;
+      for (final s in cachedList) {
+        if (s.id == sessionId) {
+          target = s;
+          break;
+        }
+      }
+      target ??= await client.getSession(sessionId, limit: 20);
+      if (!mounted) return;
+      final providers = health?.providers ?? const <AgentProviderInfo>[];
+      final models = providers
+          .where((p) => p.id == target!.providerId)
+          .expand((p) => p.models)
+          .toList();
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            client: client,
+            session: target!,
+            availableModels: models,
+            allSessions: cachedList,
+            providers: providers,
+            defaultWorkdir: target.workdir,
+          ),
+        ),
+      );
+    } catch (_) {
+    } finally {
+      _openingDeepLink = false;
+    }
   }
 
   void _onDevicesChanged() {
@@ -87,6 +153,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
       }
     }
     SessionWatchService.instance.watchDevice(primary);
+    if (primary != null && NativeBridge.pendingSessionIdNotifier.value != null) {
+      _onPendingSessionLink();
+    }
     if (!_initialTabResolved && widget.deviceRepo.isLoaded) {
       _initialTabResolved = true;
       final target = primary != null ? 0 : 1;

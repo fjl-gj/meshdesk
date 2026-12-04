@@ -12,6 +12,7 @@ import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
+import '../services/session_snapshot_cache.dart';
 import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
@@ -37,6 +38,7 @@ class ChatScreen extends StatefulWidget {
     this.allSessions = const [],
     this.providers = const [],
     this.defaultWorkdir = '',
+    this.initialReasoningEffort = '',
     this.onSessionCreated,
     this.onSessionUpdated,
   });
@@ -47,6 +49,7 @@ class ChatScreen extends StatefulWidget {
   final List<AgentSession> allSessions;
   final List<AgentProviderInfo> providers;
   final String defaultWorkdir;
+  final String initialReasoningEffort;
   final ValueChanged<AgentSession>? onSessionCreated;
   final ValueChanged<AgentSession>? onSessionUpdated;
 
@@ -67,6 +70,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _selectedEffort = '';
   PickedImage? _pendingImage;
   bool _voiceInputMode = false;
+  bool _voiceDraftReview = false;
   bool _showArtifacts = false;
   bool _loading = true;
   bool _loadingOlder = false;
@@ -142,6 +146,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _applyModelString(widget.session.model);
+    if (widget.initialReasoningEffort.trim().isNotEmpty) {
+      _selectedEffort = widget.initialReasoningEffort.trim();
+    }
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id);
@@ -436,6 +443,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _loadHistory() async {
     final targetId = _session.id;
+    if (!_st.loadedOnce) {
+      final snap = await SessionSnapshotCache.instance.load(targetId);
+      if (snap != null && mounted && _session.id == targetId && !_st.loadedOnce) {
+        _mgr.seedHistory(
+          targetId,
+          snap.messages,
+          const [],
+          startIndex: snap.startIndex,
+          totalMessages: snap.totalMessages,
+          hasMore: snap.hasMore,
+        );
+        setState(() {
+          _loading = false;
+          _lastMsgCount = _st.messages.length;
+        });
+        _scrollToBottom(force: true);
+      }
+    }
     try {
       final full = await widget.client.getSession(
         targetId,
@@ -450,6 +475,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         hasMore: full.hasMore,
       );
       _mgr.syncServerQueue(targetId, full.serverQueue);
+      unawaited(SessionSnapshotCache.instance.save(
+        targetId,
+        full.messages,
+        startIndex: full.startIndex,
+        totalMessages: full.totalMessages,
+        hasMore: full.hasMore,
+      ));
       if (!mounted || _session.id != targetId) return;
       setState(() {
         if ((_selectedModel.isEmpty || _selectedModel.startsWith('MODEL_')) &&
@@ -491,6 +523,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final img = _pendingImage;
     if (rawText.isEmpty && img == null) return;
     if (overrideText == null) _inputCtrl.clear();
+    if (_voiceDraftReview) setState(() => _voiceDraftReview = false);
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
       final firstLine = rawText.split('\n').first.trim();
@@ -874,7 +907,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     }
                                     final i = _st.hasMore ? rawIdx - 1 : rawIdx;
                                     final msg = messages[i];
-                                    final traces = _st.toolTraces[msg.id];
+                                    final traces = _st.toolTraces[msg.id] ?? const <ToolTraceStep>[];
+                                    final thought = _st.thoughts[msg.id]?.toString().trim() ?? '';
                                     final isLastStreaming =
                                         streaming && i == messages.length - 1;
                                     final bubble = ChatBubble(
@@ -898,7 +932,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                             }
                                           : null,
                                     );
-                                    if (traces == null || traces.isEmpty) {
+                                    if (traces.isEmpty && thought.isEmpty) {
                                       return bubble;
                                     }
                                     return Column(
@@ -906,6 +940,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                       children: [
                                         ToolTraceCard(
                                           steps: traces,
+                                          thought: thought,
                                           running: isLastStreaming,
                                         ),
                                         bubble,
@@ -959,62 +994,31 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              height: 32,
+              height: 30,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
                   if (models.isNotEmpty || _selectedModel.isNotEmpty) ...[
-                    GestureDetector(
+                    _composerChip(
+                      p,
+                      icon: LucideIcons.sparkles,
+                      iconColor: p.brandStart,
+                      label: _displayModelName(),
+                      trailing: models.isNotEmpty ? Icons.keyboard_arrow_down_rounded : null,
                       onTap: models.isEmpty ? null : _pickModel,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: p.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.sparkles, size: 12.5, color: p.brandStart),
-                            const SizedBox(width: 5),
-                            Text(
-                              _displayModelName(),
-                              style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
-                            ),
-                            if (models.isNotEmpty)
-                              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
-                          ],
-                        ),
-                      ),
                     ),
                     const SizedBox(width: 6),
                   ],
                   if (effortLevels.isNotEmpty) ...[
-                    GestureDetector(
+                    _composerChip(
+                      p,
+                      icon: LucideIcons.brain,
+                      iconColor: p.textSecondary,
+                      label: S.t('推理 ${effortShortLabel(curEffort)}', 'Effort ${curEffort.toUpperCase()}'),
+                      trailing: Icons.keyboard_arrow_down_rounded,
                       onTap: _pickEffort,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: p.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: p.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.brain, size: 12.5, color: p.textSecondary),
-                            const SizedBox(width: 5),
-                            Text(
-                              S.t('推理 ${effortShortLabel(curEffort)}', 'Effort ${curEffort.toUpperCase()}'),
-                              style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
-                            ),
-                            Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
-                          ],
-                        ),
-                      ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                   ],
                   ListenableBuilder(
                     listenable: PromptTemplateStore.instance,
@@ -1024,7 +1028,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (final tpl in templates) ...[
-                            GestureDetector(
+                            _composerChip(
+                              p,
+                              label: tpl.title,
+                              subtle: true,
                               onTap: () {
                                 AppPreferences.instance.hapticLight();
                                 if (tpl.autoSend) {
@@ -1033,20 +1040,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   _insertTemplateText(tpl.prompt);
                                 }
                               },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: p.bg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: p.border),
-                                ),
-                                child: Text(tpl.title,
-                                    style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                              ),
                             ),
                             const SizedBox(width: 6),
                           ],
-                          GestureDetector(
+                          _composerChip(
+                            p,
+                            icon: LucideIcons.sparkles,
+                            iconColor: p.brandStart,
+                            label: S.t('模板', 'Templates'),
+                            accent: true,
                             onTap: () {
                               AppPreferences.instance.hapticLight();
                               showPromptTemplateSheet(
@@ -1055,29 +1057,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 onInsert: _insertTemplateText,
                               );
                             },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: p.brandStart.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: p.brandStart.withValues(alpha: 0.30)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(LucideIcons.sparkles, size: 12, color: p.brandStart),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    S.t('模板', 'Templates'),
-                                    style: TextStyle(
-                                      color: p.brandStart,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
                         ],
                       );
@@ -1093,6 +1072,58 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               onClear: () => _mgr.clearQueue(_session.id, client: widget.client),
               onResumeSend: () => _mgr.flushNextQueued(_session.id, client: widget.client),
             ),
+            if (_voiceDraftReview && !_voiceInputMode) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: p.brandStart.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.brandStart.withValues(alpha: 0.30)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.mic, size: 13.5, color: p.brandStart),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        S.t('语音已转写，可直接编辑后发送', 'Voice transcribed — edit or send'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 26),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () {
+                        _inputCtrl.clear();
+                        setState(() {
+                          _voiceDraftReview = false;
+                          _voiceInputMode = true;
+                        });
+                      },
+                      child: Text(S.t('重录', 'Redo'), style: const TextStyle(fontSize: 11.5)),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => setState(() => _voiceDraftReview = false),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(Icons.close_rounded, size: 15, color: p.textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_pendingImage != null) ...[
               const SizedBox(height: 8),
               Container(
@@ -1131,94 +1162,119 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               valueListenable: _inputCtrl,
               builder: (context, val, _) {
                 final hasDraft = val.text.trim().isNotEmpty || _pendingImage != null;
-                return Row(
-                  children: [
-                    IconButton(
-                      tooltip: _voiceInputMode
-                          ? S.t('切换键盘输入', 'Switch to keyboard')
-                          : S.t('切换语音输入', 'Switch to voice'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () async {
-                        if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
-                          final ok = await showQuickVoiceKeySheet(context);
-                          if (!ok || !mounted) return;
-                        }
-                        setState(() => _voiceInputMode = !_voiceInputMode);
-                      },
-                      icon: Icon(
-                        _voiceInputMode ? Icons.keyboard_alt_outlined : LucideIcons.mic,
-                        size: 20,
-                        color: _voiceInputMode ? p.brandStart : p.textSecondary,
+                return Container(
+                  padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: p.border.withValues(alpha: 0.9)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _composerCircleBtn(
+                        p,
+                        tooltip: _voiceInputMode
+                            ? S.t('切换键盘输入', 'Switch to keyboard')
+                            : S.t('切换语音输入', 'Switch to voice'),
+                        icon: _voiceInputMode ? LucideIcons.keyboard : LucideIcons.mic,
+                        active: _voiceInputMode,
+                        onTap: () async {
+                          if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
+                            final ok = await showQuickVoiceKeySheet(context);
+                            if (!ok || !mounted) return;
+                          }
+                          setState(() => _voiceInputMode = !_voiceInputMode);
+                        },
                       ),
-                    ),
-                    IconButton(
-                      tooltip: S.t('发送图片', 'Attach image'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _pickImage,
-                      icon: Icon(Icons.image_outlined, size: 21, color: p.textSecondary),
-                    ),
-                    const SizedBox(width: 2),
-                    Expanded(
-                      child: _voiceInputMode
-                          ? VoiceHoldToTalkBar(
-                              disabled: false,
-                              onTranscribed: _onVoiceTranscribed,
-                              onError: (msg) {
-                                if (!mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(msg)),
-                                );
-                              },
-                            )
-                          : TextField(
-                              controller: _inputCtrl,
-                              minLines: 1,
-                              maxLines: 4,
-                              textInputAction: TextInputAction.send,
-                              onSubmitted: (_) => _send(),
-                              decoration: InputDecoration(
-                                hintText: streaming
-                                    ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
-                                    : S.t('输入任务指令...', 'Enter prompt...'),
+                      const SizedBox(width: 2),
+                      _composerCircleBtn(
+                        p,
+                        tooltip: S.t('发送图片', 'Attach image'),
+                        icon: LucideIcons.imagePlus,
+                        onTap: _pickImage,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: _voiceInputMode
+                            ? VoiceHoldToTalkBar(
+                                height: 36,
+                                disabled: false,
+                                onTranscribed: _onVoiceTranscribed,
+                                onError: (msg) {
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(msg)),
+                                  );
+                                },
+                              )
+                            : ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 36),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextField(
+                                    controller: _inputCtrl,
+                                    minLines: 1,
+                                    maxLines: 5,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 14.5,
+                                      height: 1.35,
+                                    ),
+                                    textInputAction: TextInputAction.send,
+                                    onSubmitted: (_) => _send(),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 8,
+                                      ),
+                                      hintText: streaming
+                                          ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
+                                          : S.t('输入任务指令...', 'Enter prompt...'),
+                                      hintStyle: TextStyle(
+                                        color: p.textSecondary.withValues(alpha: 0.78),
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                    ),
-                    const SizedBox(width: 6),
-                    if (streaming) ...[
-                      IconButton.filled(
-                        tooltip: S.t('停止生成', 'Stop'),
-                        style: IconButton.styleFrom(
-                          backgroundColor: p.danger,
-                          foregroundColor: Colors.white,
-                          minimumSize: Size(hasDraft ? 38 : 44, 44),
-                        ),
-                        onPressed: _stopStreaming,
-                        icon: const Icon(Icons.stop_rounded, size: 20),
                       ),
-                      if (hasDraft) ...[
-                        const SizedBox(width: 6),
-                        IconButton.filled(
-                          tooltip: S.t('加入发送队列', 'Add to queue'),
-                          style: IconButton.styleFrom(
-                            backgroundColor: p.brandStart,
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size(42, 44),
+                      const SizedBox(width: 4),
+                      if (streaming) ...[
+                        _composerActionBtn(
+                          tooltip: S.t('停止生成', 'Stop'),
+                          bg: p.danger,
+                          fg: Colors.white,
+                          icon: Icons.stop_rounded,
+                          onTap: _stopStreaming,
+                        ),
+                        if (hasDraft) ...[
+                          const SizedBox(width: 5),
+                          _composerActionBtn(
+                            tooltip: S.t('加入发送队列', 'Add to queue'),
+                            bg: p.brandStart,
+                            fg: Colors.white,
+                            icon: Icons.schedule_send_rounded,
+                            iconSize: 17,
+                            onTap: () => _send(),
                           ),
-                          onPressed: () => _send(),
-                          icon: const Icon(Icons.schedule_send_rounded, size: 19),
+                        ],
+                      ] else
+                        _composerActionBtn(
+                          tooltip: S.t('发送', 'Send'),
+                          bg: hasDraft ? p.brandStart : p.border.withValues(alpha: 0.8),
+                          fg: hasDraft ? Colors.white : p.textSecondary,
+                          icon: Icons.arrow_upward_rounded,
+                          onTap: hasDraft ? () => _send() : null,
                         ),
-                      ],
-                    ] else
-                      IconButton.filled(
-                        style: IconButton.styleFrom(
-                          backgroundColor: p.brandStart,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(44, 44),
-                        ),
-                        onPressed: () => _send(),
-                        icon: const Icon(Icons.arrow_upward_rounded),
-                      ),
-                  ],
+                    ],
+                  ),
                 );
               },
             ),
@@ -1227,10 +1283,133 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+  Widget _composerChip(
+    AppPalette p, {
+    IconData? icon,
+    Color? iconColor,
+    required String label,
+    IconData? trailing,
+    bool subtle = false,
+    bool accent = false,
+    VoidCallback? onTap,
+  }) {
+    final bg = accent
+        ? p.brandStart.withValues(alpha: 0.10)
+        : (subtle ? p.bg : p.surfaceElevated);
+    final border = accent ? p.brandStart.withValues(alpha: 0.30) : p.border;
+    final fg = accent
+        ? p.brandStart
+        : (subtle ? p.textSecondary : p.textPrimary);
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          height: 30,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 12.5, color: iconColor ?? fg),
+                const SizedBox(width: 4.5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 11.5,
+                  height: 1.0,
+                  fontWeight: subtle ? FontWeight.w500 : FontWeight.w600,
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: 2),
+                Icon(trailing, size: 14, color: p.textSecondary),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composerCircleBtn(
+    AppPalette p, {
+    required String tooltip,
+    required IconData icon,
+    bool active = false,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? p.brandStart.withValues(alpha: 0.14) : Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              icon,
+              size: 19,
+              color: active ? p.brandStart : p.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composerActionBtn({
+    required String tooltip,
+    required Color bg,
+    required Color fg,
+    required IconData icon,
+    double iconSize = 19,
+    VoidCallback? onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: bg,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(icon, size: iconSize, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
   void _onVoiceTranscribed(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
     if (VoiceService.instance.autoSend) {
+      if (mounted) {
+        final preview = clean.length > 26 ? '${clean.substring(0, 26)}…' : clean;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(milliseconds: 2200),
+            content: Text(S.t('🎙 已识别并发送：$preview', '🎙 Sent: $preview')),
+          ),
+        );
+      }
       unawaited(_send(clean));
       return;
     }
@@ -1238,7 +1417,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final combined = existing.isEmpty ? clean : '$existing $clean';
     _inputCtrl.text = combined;
     _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
-    setState(() => _voiceInputMode = false);
+    setState(() {
+      _voiceInputMode = false;
+      _voiceDraftReview = true;
+    });
   }
 
   String _displayModelName() {

@@ -8,6 +8,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -28,13 +31,38 @@ class MainActivity : FlutterActivity() {
     private val reqAudioPerm = 4104
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingAudioPermResult: MethodChannel.Result? = null
+    private var deviceChannel: MethodChannel? = null
+    private var pendingSessionId: String? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastTransport: String = ""
     private val voice by lazy { VoiceController(this) }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureDeepLinkIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLinkIntent(intent)
+    }
+
+    private fun captureDeepLinkIntent(intent: Intent?) {
+        val sid = intent?.getStringExtra(TaskWatchService.EXTRA_SESSION_ID)?.trim()
+        if (sid.isNullOrEmpty()) return
+        pendingSessionId = sid
+        intent.removeExtra(TaskWatchService.EXTRA_SESSION_ID)
+        deviceChannel?.invokeMethod("openSession", sid)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensureNotifyChannel()
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.meshdesk.app/device_info")
-            .setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.meshdesk.app/device_info")
+        deviceChannel = ch
+        registerNetworkWatcher()
+        ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getDeviceInfo" -> result.success(collectDeviceInfo())
                     "getAppVersion" -> result.success(readAppVersion())
@@ -53,9 +81,42 @@ class MainActivity : FlutterActivity() {
                         val title = call.argument<String>("title") ?: "MeshDesk"
                         val body = call.argument<String>("body") ?: ""
                         val important = call.argument<Boolean>("important") ?: false
-                        showTaskNotification(title, body, important)
+                        val sessionId = call.argument<String>("sessionId")
+                        showTaskNotification(title, body, important, sessionId)
                         result.success(true)
                     }
+                    "startWatchService" -> {
+                        val title = call.argument<String>("title") ?: ""
+                        val body = call.argument<String>("body") ?: ""
+                        val sessionId = call.argument<String>("sessionId")
+                        try {
+                            val svc = Intent(this, TaskWatchService::class.java).apply {
+                                putExtra(TaskWatchService.EXTRA_TITLE, title)
+                                putExtra(TaskWatchService.EXTRA_BODY, body)
+                                if (!sessionId.isNullOrBlank()) {
+                                    putExtra(TaskWatchService.EXTRA_SESSION_ID, sessionId)
+                                }
+                            }
+                            ContextCompat.startForegroundService(this, svc)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "stopWatchService" -> {
+                        try {
+                            stopService(Intent(this, TaskWatchService::class.java))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "consumePendingSessionId" -> {
+                        val sid = pendingSessionId
+                        pendingSessionId = null
+                        result.success(sid)
+                    }
+                    "getNetworkTransport" -> result.success(currentNetworkTransport())
                     "requestAudioPermission" -> requestAudioPermission(result)
                     "startRecording" -> {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -135,8 +196,57 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkWatcher()
         voice.dispose()
         super.onDestroy()
+    }
+
+    private fun currentNetworkTransport(): String {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return "unknown"
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "none"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "other"
+            }
+        } catch (_: Exception) {
+            "unknown"
+        }
+    }
+
+    private fun registerNetworkWatcher() {
+        if (netCallback != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            lastTransport = currentNetworkTransport()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = notifyTransportChange()
+                override fun onLost(network: Network) = notifyTransportChange()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
+                    notifyTransportChange()
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun notifyTransportChange() {
+        val next = currentNetworkTransport()
+        if (next == lastTransport) return
+        lastTransport = next
+        runOnUiThread {
+            deviceChannel?.invokeMethod("networkChanged", next)
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = netCallback ?: return
+        netCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
     }
 
     private fun startPickImage(result: MethodChannel.Result) {
@@ -215,15 +325,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun showTaskNotification(title: String, body: String, important: Boolean = false) {
+    private fun showTaskNotification(
+        title: String,
+        body: String,
+        important: Boolean = false,
+        sessionId: String? = null,
+    ) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (!sessionId.isNullOrBlank()) {
+                putExtra(TaskWatchService.EXTRA_SESSION_ID, sessionId)
+            }
         }
+        val reqCode = if (!sessionId.isNullOrBlank()) (sessionId.hashCode() and 0x7fffffff) else 0
         val pi = if (launch != null) {
-            PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            PendingIntent.getActivity(this, reqCode, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         } else null
         val channelId = if (important) "meshdesk_important" else "meshdesk_tasks"
         val builder = NotificationCompat.Builder(this, channelId)

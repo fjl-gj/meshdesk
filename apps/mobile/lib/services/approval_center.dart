@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import 'app_preferences.dart';
@@ -64,9 +65,15 @@ class ApprovalCenter extends ChangeNotifier {
       for (final it in list) {
         if (_notifiedIds.add(it.id)) {
           AppPreferences.instance.hapticMedium();
-          if (AppPreferences.instance.taskNotificationsEnabled) {
-            NativeBridge.notifyTask('⚠️ 高风险操作待审批', it.reason);
-          }
+          final detail = it.command.trim().isNotEmpty
+              ? '${it.reason} · ${it.command.trim()}'
+              : it.reason;
+          NativeBridge.notifyTask(
+            S.t('⚠️ 高风险操作待审批 · ${it.title}', '⚠️ Approval Needed · ${it.title}'),
+            detail.length > 90 ? '${detail.substring(0, 90)}…' : detail,
+            important: true,
+            sessionId: it.sessionId,
+          );
         }
       }
       notifyListeners();

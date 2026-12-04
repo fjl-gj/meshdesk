@@ -52,6 +52,7 @@ class ActiveSessionState {
   final List<ChatMessage> messages = [];
   final List<ArtifactItem> artifacts = [];
   final Map<String, List<ToolTraceStep>> toolTraces = {};
+  final Map<String, StringBuffer> thoughts = {};
   final List<QueuedPrompt> queue = [];
   final List<ServerQueuedTurn> serverQueue = [];
   final ValueNotifier<int> tick = ValueNotifier<int>(0);
@@ -486,7 +487,11 @@ class SessionStreamManager extends ChangeNotifier {
           case 'status':
             st.statusHint = evt.text;
           case 'thought':
-            final raw = (evt.text ?? '').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+            final piece = evt.text ?? '';
+            if (piece.isNotEmpty) {
+              st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+            }
+            final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
             if (raw.isNotEmpty) {
               final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
               st.statusHint = '💭 $snippet';
@@ -568,6 +573,7 @@ class SessionStreamManager extends ChangeNotifier {
                 : '${session.projectName} · ${session.title}',
             summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
             important: isImportant,
+            sessionId: session.id,
           );
         }
         unawaited(
@@ -685,7 +691,11 @@ class SessionStreamManager extends ChangeNotifier {
           case 'status':
             st.statusHint = evt.text;
           case 'thought':
-            final raw = (evt.text ?? '').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+            final piece = evt.text ?? '';
+            if (piece.isNotEmpty) {
+              st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+            }
+            final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
             if (raw.isNotEmpty) {
               final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
               st.statusHint = '💭 $snippet';

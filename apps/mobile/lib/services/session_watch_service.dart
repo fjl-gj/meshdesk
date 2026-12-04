@@ -8,6 +8,7 @@ import 'approval_center.dart';
 import 'bridge_event_bus.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
+import 'endpoint_router.dart';
 import 'native_bridge.dart';
 import 'session_stream_manager.dart';
 import 'workspace_prefs.dart';
@@ -22,6 +23,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     AppPreferences.instance.addListener(_onPrefsChanged);
     BridgeEventBus.instance.connectedNotifier.addListener(_onBusConnChanged);
     BridgeEventBus.instance.events.listen(_onHubEvent);
+    NativeBridge.networkTransportNotifier.addListener(_onNetworkTransportChanged);
+  }
+
+  void _onNetworkTransportChanged() {
+    final kind = NativeBridge.networkTransportNotifier.value;
+    EndpointRouter.instance.setNetworkTransport(kind);
+    if (_device == null || kind == 'none') return;
+    if (_foreground || _hasActiveWatchedSession()) {
+      BridgeEventBus.instance.reconnectNow();
+      unawaited(pollNow());
+    }
   }
 
   static final SessionWatchService instance = SessionWatchService._();
@@ -32,6 +44,58 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   bool _inFlight = false;
   bool _pendingPoll = false;
   bool _foreground = true;
+  bool _watchServiceRunning = false;
+
+  void _syncForegroundWatchService() {
+    final activeIds = _activeWatchedSessionIds();
+    final shouldRun = !_foreground && activeIds.isNotEmpty && _device != null;
+    if (shouldRun) {
+      final firstId = activeIds.first;
+      final list = _sessionsByDevice[_device!.id] ?? const <AgentSession>[];
+      AgentSession? first;
+      for (final s in list) {
+        if (s.id == firstId) {
+          first = s;
+          break;
+        }
+      }
+      final title = activeIds.length == 1
+          ? S.t(
+              '⭐ 正在守候：${first?.title ?? '重要会话'}',
+              '⭐ Watching: ${first?.title ?? 'Important session'}',
+            )
+          : S.t(
+              '⭐ 正在守候 ${activeIds.length} 个重要会话',
+              '⭐ Watching ${activeIds.length} important sessions',
+            );
+      final body = S.t(
+        '完成后将弹窗震动提醒 · 点击查看进度',
+        'Will alert with sound & vibration when done · Tap to view',
+      );
+      _watchServiceRunning = true;
+      unawaited(NativeBridge.startWatchService(
+        title: title,
+        body: body,
+        sessionId: firstId,
+      ));
+    } else if (_watchServiceRunning) {
+      _watchServiceRunning = false;
+      unawaited(NativeBridge.stopWatchService());
+    }
+  }
+
+  List<String> _activeWatchedSessionIds() {
+    final watched = WorkspacePrefs.instance.watchedSessions;
+    if (watched.isEmpty) return const [];
+    final out = <String>[];
+    for (final id in watched) {
+      if (_remoteRunningIds.contains(id) ||
+          SessionStreamManager.instance.isStreaming(id)) {
+        out.add(id);
+      }
+    }
+    return out;
+  }
 
   void _onPrefsChanged() {
     final nextSec = _desiredIntervalSec();
@@ -127,6 +191,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
+      _syncForegroundWatchService();
       BridgeEventBus.instance.connect(_device);
       ApprovalCenter.instance.attachDevice(_device);
       unawaited(ApprovalCenter.instance.refresh());
@@ -134,10 +199,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       _ensureTimer();
       unawaited(pollNow());
     } else if (_hasActiveWatchedSession()) {
-      // Keep lightweight watch alive while an important session is still running.
+      // Keep lightweight watch + Android foreground service alive while an important session runs.
+      _syncForegroundWatchService();
       _stopTimer();
       _ensureTimer();
     } else {
+      _syncForegroundWatchService();
       BridgeEventBus.instance.disconnect();
       _stopTimer();
     }
@@ -171,8 +238,15 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
             (v) => v,
             onError: (_) => null,
           );
+      final prevEndpoint = _healthByDevice[target.id]?.activeEndpoint ?? '';
       final health = await healthFuture;
       _healthByDevice[target.id] = health;
+      if (health.reachable &&
+          health.activeEndpoint.isNotEmpty &&
+          prevEndpoint.isNotEmpty &&
+          health.activeEndpoint != prevEndpoint) {
+        BridgeEventBus.instance.reconnectNow();
+      }
       if (!health.reachable) {
         DockAlertCenter.instance.reportHostOffline({target.id});
         notifyListeners();
@@ -214,11 +288,13 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
               S.t('⭐ 重要会话已完成 · ${s.projectName}', '⭐ Important Session Done · ${s.projectName}'),
               S.t('${s.title} 已执行结束，点击查看结果', '${s.title} has finished — tap to review'),
               important: true,
+              sessionId: s.id,
             );
           } else if (AppPreferences.instance.taskNotificationsEnabled) {
             NativeBridge.notifyTask(
               '${s.projectName} · ${s.title}',
               S.t('电脑端智能体任务已完成', 'Desktop agent task completed'),
+              sessionId: s.id,
             );
           }
         }
@@ -227,6 +303,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
     _remoteRunningIds = nextRunning;
     _syncCombinedRunningCount();
+    _syncForegroundWatchService();
     if (!_foreground && !_hasActiveWatchedSession()) {
       BridgeEventBus.instance.disconnect();
       _stopTimer();

@@ -201,14 +201,17 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       );
       if (!mounted) return;
       setState(() => _sessions = [sess, ..._sessions]);
-      await _openChat(sess);
+      await _openChat(sess, initialReasoningEffort: input.reasoningEffort);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
-  Future<void> _openChat(AgentSession sess) async {
+  Future<void> _openChat(
+    AgentSession sess, {
+    String initialReasoningEffort = '',
+  }) async {
     DockAlertCenter.instance.markSessionRead(sess.id);
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -219,6 +222,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           allSessions: _sessions,
           providers: _health?.providers ?? const [],
           defaultWorkdir: _health?.defaultWorkdir ?? '',
+          initialReasoningEffort: initialReasoningEffort,
           onSessionCreated: (created) {
             if (mounted) setState(() => _sessions = [created, ..._sessions]);
           },
@@ -399,18 +403,20 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         final activeRunCount = _sessions
             .where((s) => s.running || streamingIds.contains(s.id))
             .length;
+        final routeLabel = _health?.routeKind == 'lan'
+            ? S.t('LAN 直连', 'LAN')
+            : (_health?.routeKind == 'relay'
+                ? S.t('Relay 中继', 'Relay')
+                : S.t('已连接', 'Connected'));
         final effectiveStatus = _loading
             ? S.t('正在同步...', 'Syncing...')
             : (ok
                 ? (activeRunCount > 0
                     ? S.t(
-                        '已连接 · ${_health!.latencyMs}ms · $activeRunCount 运行中',
-                        'Connected · ${_health!.latencyMs}ms · $activeRunCount running',
+                        '$routeLabel · ${_health!.latencyMs}ms · $activeRunCount 运行中',
+                        '$routeLabel · ${_health!.latencyMs}ms · $activeRunCount running',
                       )
-                    : S.t(
-                        '已连接 · ${_health!.latencyMs}ms',
-                        'Connected · ${_health!.latencyMs}ms',
-                      ))
+                    : '$routeLabel · ${_health!.latencyMs}ms')
                 : (_health?.message ?? S.t('离线', 'Offline')));
         final q = _query.trim().toLowerCase();
         final visibleSessions = _sessions

@@ -1,47 +1,47 @@
 {
-  "version": "0.11.3",
+  "version": "0.11.4",
   "zh": [
     {
       "tag": "界面精修",
-      "title": "统一智能体矢量 Logo、设置页一屏零滚动与新建会话模型选择",
-      "desc": "「我的」正式更名为「设置」并优化为一屏完整展示零滚动；智能体筛选下拉与项目分组升级为矢量品牌 Logo + 名称并严格平齐；重构新建会话弹窗，支持平齐智能体卡片、模型下拉选择与常用项目一键填入，且「最近」视图卡片化并默认精选最新 5 条。"
+      "title": "重构一体化对话输入栏、全排像素级平齐与新建会话推理档位",
+      "desc": "对话底部升级为一体化圆角胶囊输入栏，去除双层嵌套边框，左右 36×36 圆形图标与输入框底边完全平齐，顶部模型/推理/模板胶囊统一 30dp 高度不再参差；新建会话支持直接选择模型推理深度。"
     },
     {
-      "tag": "网络与 ACP",
-      "title": "SSE 15s 心跳保活、断流无感自愈与 ACP session/load 兼容",
-      "desc": "电脑端长推理期间每 15 秒心跳保活防止静默掐断；手机切网断流后保留正文自动接回实时流；Go Bridge 支持 session/resume 到 session/load 自动兼容降级、全 ACP 会话打开即预热及子进程崩溃自愈。"
+      "tag": "网络漫游",
+      "title": "LAN ↔ Relay 双路自动优选 + Wi-Fi/5G 切网零等待",
+      "desc": "Bridge 自动下发局域网直连与云端中继双地址；在家同 Wi-Fi 自动 900ms 竞速优选毫秒级 LAN 直连，出门切 5G 原生感知即时跳过局域网秒走 Relay 并热重连实时流，顶部状态栏直显当前路由。"
     },
     {
-      "tag": "语音与强提醒",
-      "title": "免按自由说动态声波、TTS 语速调节与重要会话结束强提醒",
-      "desc": "语音输入升级为轻点免按自由说 + 长按速说双模式，配 7 柱实时声压波形与静音拦截；支持 0.9x–1.5x 播报语速与一键停止；新增重要会话铃铛标记，Android 独立高优横幅提醒渠道并支持后台保活监听。"
+      "tag": "后台保活与直达",
+      "title": "重要任务按需前台保活 + 通知/审批点击直达会话",
+      "desc": "新增轻量 Android 前台守候服务，仅在星标重要会话运行且切后台时自动保活防冻网，结束自动关闭省电；任务完成与高风险 HITL 审批均走高优横幅提醒，点击直接跳入对应对话。"
     },
     {
-      "tag": "提速与运维",
-      "title": "多源并发竞速秒查更新 + 桌面端线上 Relay SSH 免密运维",
-      "desc": "客户端检查更新升级为多镜像与直连并发竞速 + 5 分钟缓存秒开，自动优选最快线路下载；桌面端 Bridge 内置线上 Relay SSH 运维面板，支持一键生成 Ed25519 密钥、一键配置免密登录以及状态/日志/重启/一键部署。"
+      "tag": "ACP 与语音",
+      "title": "会话快照 0ms 秒开、完整思考轨迹与 TTS 口语智能清洗",
+      "desc": "最近访问会话本地缓存最新 25 条消息实现秒开再后台静默增量同步；完整留存 ACP 深度思考与工具分类轨迹支持一键复制；新增语音转写草稿复核重录条，TTS 朗读自动清洗代码块与冗长文件路径，桌面端同步统一矢量品牌 Logo。"
     }
   ],
   "en": [
     {
       "tag": "UI Polish",
-      "title": "Vector Agent Logos, Zero-Scroll Settings & Model Picker in New Session",
-      "desc": "Renamed Me to Settings with single-screen zero-scroll layout; upgraded dropdowns and workspace headers with crisp vector brand logos and pixel-aligned columns; redesigned New Session sheet with even agent tiles, model dropdown, recent project shortcuts, and a clean top-5 Recent Chats card."
+      "title": "Unified Pill Chat Composer, Pixel-Aligned Controls & Effort Picker",
+      "desc": "Redesigned the chat composer into a unified pill capsule with borderless input, symmetric 36×36 circular buttons bottom-aligned across multiline text, and uniform 30dp top chips; added Reasoning Effort picker directly in Create Session."
     },
     {
-      "tag": "Network & ACP",
-      "title": "15s SSE Keepalive, Seamless Stream Recovery & ACP session/load Fallback",
-      "desc": "Added 15s SSE keepalive heartbeats to prevent idle mobile/NAT drops; mobile automatically recovers detached live streams across network switches without losing output; Bridge adds session/resume → session/load fallback, universal ACP warm-up, and crash auto-recovery."
+      "tag": "Smart Roaming",
+      "title": "LAN ↔ Relay Auto-Routing & Zero-Wait Wi-Fi/5G Roaming",
+      "desc": "Bridge advertises LAN and Relay routes in encrypted /health; Wi-Fi races LAN for <15ms direct speed while switching to cellular immediately bypasses LAN for zero-wait Relay failover and automatic SSE reconnect."
     },
     {
-      "tag": "Voice & Alerts",
-      "title": "Hands-Free Waveform Voice, TTS Speed Controls & Important Session Alerts",
-      "desc": "Upgraded voice input with tap-to-talk hands-free mode, live 7-bar audio meter, and silence detection; added 0.9x–1.5x TTS speech rate and one-tap stop; added high-priority heads-up notifications and background watch for important sessions."
+      "tag": "Keep-Alive & Deep-Link",
+      "title": "On-Demand Foreground Watch Service & Notification Deep-Links",
+      "desc": "Added lightweight Android ForegroundService active only while starred important sessions run in background; tapping completion or high-risk HITL approval alerts jumps straight into the exact conversation."
     },
     {
-      "tag": "Speed & Ops",
-      "title": "Parallel First-Win Update Racing & Desktop Relay SSH Passwordless Ops",
-      "desc": "Accelerated update checks via parallel multi-mirror + direct GitHub racing with 5-minute memoization and automatic fastest-mirror downloads; added built-in Relay SSH Ops panel in Desktop Bridge with Ed25519 keygen, 1-click passwordless setup, logs, restart, and remote deploy."
+      "tag": "ACP & Voice",
+      "title": "0ms Chat Snapshots, Full ACP Reasoning & Smart TTS Cleaning",
+      "desc": "Added bounded local message snapshot cache for instant chat reopen; preserved full collapsible ACP thought traces with categorized tool icons; added voice draft review bar, smart TTS code/path cleaning, and matching vector agent logos on Desktop UI."
     }
   ]
 }

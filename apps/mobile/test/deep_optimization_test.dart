@@ -1,0 +1,178 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meshdesk_mobile/app_theme.dart';
+import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/services/endpoint_router.dart';
+import 'package:meshdesk_mobile/services/session_snapshot_cache.dart';
+import 'package:meshdesk_mobile/services/session_stream_manager.dart';
+import 'package:meshdesk_mobile/services/voice_service.dart';
+import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
+import 'package:meshdesk_mobile/widgets/tool_trace_card.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  test('EndpointRouter prioritizes LAN over Relay and fails over cleanly', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dev = RemoteDevice(
+      id: 'dev_router_1',
+      name: 'PC',
+      mode: ConnectionMode.directBridge,
+      endpoint: 'https://relay.example.com/r/node1',
+      createdAt: DateTime(2026),
+    );
+    expect(EndpointRouter.isLanEndpoint('http://192.168.1.9:7890'), isTrue);
+    expect(EndpointRouter.isLanEndpoint('https://relay.example.com/r/node1'), isFalse);
+
+    await EndpointRouter.instance.recordDiscoveredRoutes(
+      dev.id,
+      lanEndpoints: ['http://192.168.1.9:7890'],
+      relayEndpoint: 'https://relay.example.com/r/node1',
+    );
+    final cands = EndpointRouter.instance.candidatesFor(dev);
+    expect(cands.first, 'http://192.168.1.9:7890');
+    expect(cands.last, 'https://relay.example.com/r/node1');
+
+    EndpointRouter.instance.markActive(dev.id, 'http://192.168.1.9:7890');
+    expect(EndpointRouter.instance.activeRouteKindFor(dev), 'lan');
+    EndpointRouter.instance.markFailed(dev, 'http://192.168.1.9:7890');
+    expect(EndpointRouter.instance.activeRouteKindFor(dev), 'relay');
+  });
+
+  testWidgets('ToolTraceCard expands reasoning thought and tool steps', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ToolTraceCard(
+            thought: 'Checking endpoint router failover paths.',
+            steps: [
+              ToolTraceStep(
+                toolName: 'run_command',
+                detail: 'go test ./...',
+                timestamp: DateTime(2026),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('1'), findsOneWidget);
+    await tester.tap(find.byType(InkWell).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Checking endpoint router failover paths.'), findsOneWidget);
+    expect(find.textContaining('go test ./...'), findsOneWidget);
+  });
+
+  testWidgets('CreateSessionSheet picks reasoning effort when model supports it',
+      (tester) async {
+    CreateSessionInput? result;
+    const providers = [
+      AgentProviderInfo(
+        id: 'codex',
+        name: 'Codex',
+        available: true,
+        models: [
+          ModelOption(
+            id: 'gpt-5.3-codex',
+            name: 'GPT-5.3 Codex',
+            reasoningLevels: ['low', 'medium', 'high'],
+            defaultReasoning: 'medium',
+          ),
+        ],
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  result = await showModalBottomSheet<CreateSessionInput>(
+                    context: ctx,
+                    isScrollControlled: true,
+                    builder: (_) => const CreateSessionSheet(
+                      providers: providers,
+                      defaultWorkdir: '/repo',
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final highBtn = find.text('深度').evaluate().isNotEmpty
+        ? find.text('深度')
+        : find.text('High');
+    await tester.tap(highBtn);
+    await tester.pumpAndSettle();
+    final startBtn = find.textContaining('开始对话').evaluate().isNotEmpty
+        ? find.textContaining('开始对话')
+        : find.textContaining('Start with');
+    await tester.tap(startBtn);
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.model, 'gpt-5.3-codex');
+    expect(result!.reasoningEffort, 'high');
+  });
+
+  test('EndpointRouter skips LAN immediately on cellular transport', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dev = RemoteDevice(
+      id: 'dev_cell_1',
+      name: 'PC',
+      mode: ConnectionMode.directBridge,
+      endpoint: 'http://192.168.1.9:7890',
+      createdAt: DateTime(2026),
+    );
+    await EndpointRouter.instance.recordDiscoveredRoutes(
+      dev.id,
+      lanEndpoints: ['http://192.168.1.9:7890'],
+      relayEndpoint: 'https://relay.example.com/r/node1',
+    );
+    EndpointRouter.instance.markActive(dev.id, 'http://192.168.1.9:7890');
+    EndpointRouter.instance.setNetworkTransport('cellular');
+    expect(EndpointRouter.instance.activeRouteKindFor(dev), 'relay');
+    expect(EndpointRouter.instance.candidatesFor(dev), ['https://relay.example.com/r/node1']);
+    EndpointRouter.instance.setNetworkTransport('wifi');
+  });
+
+  test('SessionSnapshotCache saves and restores bounded message tail', () async {
+    SharedPreferences.setMockInitialValues({});
+    final msgs = [
+      ChatMessage(id: 'm1', role: 'user', content: 'hi', createdAt: DateTime(2026)),
+      ChatMessage(id: 'm2', role: 'assistant', content: 'hello', createdAt: DateTime(2026)),
+    ];
+    await SessionSnapshotCache.instance.save(
+      'sess_snap_1',
+      msgs,
+      startIndex: 10,
+      totalMessages: 12,
+      hasMore: true,
+    );
+    final loaded = await SessionSnapshotCache.instance.load('sess_snap_1');
+    expect(loaded, isNotNull);
+    expect(loaded!.messages.length, 2);
+    expect(loaded.messages.last.content, 'hello');
+    expect(loaded.startIndex, 10);
+    expect(loaded.hasMore, isTrue);
+  });
+
+  test('VoiceService.extractSpokenSummary cleans code blocks and long paths', () {
+    final codeOnly = VoiceService.extractSpokenSummary('```dart\nvoid main() {}\n```');
+    expect(codeOnly.isNotEmpty, isTrue);
+    final withPath = VoiceService.extractSpokenSummary(
+      '已更新 e:\\apps\\repo\\lib\\chat_screen.dart 并修复对齐。',
+    );
+    expect(withPath.contains('e:\\apps'), isFalse);
+    expect(withPath.contains('chat_screen.dart'), isTrue);
+  });
+}

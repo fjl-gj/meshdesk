@@ -13,12 +13,14 @@ class CreateSessionInput {
     required this.title,
     required this.workdir,
     this.model = '',
+    this.reasoningEffort = '',
   });
 
   final String providerId;
   final String title;
   final String workdir;
   final String model;
+  final String reasoningEffort;
 }
 
 class CreateProjectOption {
@@ -54,6 +56,7 @@ class CreateSessionSheet extends StatefulWidget {
 class _CreateSessionSheetState extends State<CreateSessionSheet> {
   late String _selectedId;
   String _selectedModel = '';
+  String _selectedEffort = '';
   final _titleCtrl = TextEditingController();
   late final TextEditingController _workdirCtrl;
   bool _showUnavailable = false;
@@ -83,9 +86,29 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
 
   List<ModelOption> get _activeModels => _providerById(_selectedId)?.models ?? const [];
 
+  ModelOption? get _activeModelOption {
+    for (final m in _activeModels) {
+      if (m.id == _selectedModel) return m;
+    }
+    return _activeModels.isNotEmpty ? _activeModels.first : null;
+  }
+
   void _syncDefaultModelFor(String providerId) {
     final models = _providerById(providerId)?.models ?? const [];
-    _selectedModel = models.isNotEmpty ? models.first.id : '';
+    final first = models.isNotEmpty ? models.first : null;
+    _selectedModel = first?.id ?? '';
+    _syncDefaultEffortFor(first);
+  }
+
+  void _syncDefaultEffortFor(ModelOption? opt) {
+    if (opt == null || opt.reasoningLevels.isEmpty) {
+      _selectedEffort = '';
+      return;
+    }
+    _selectedEffort = opt.defaultReasoning.isNotEmpty &&
+            opt.reasoningLevels.contains(opt.defaultReasoning)
+        ? opt.defaultReasoning
+        : opt.reasoningLevels.first;
   }
 
   void _selectProvider(String id) {
@@ -161,6 +184,10 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             if (_activeModels.isNotEmpty) ...[
               const SizedBox(height: 14),
               _buildModelDropdown(p),
+              if ((_activeModelOption?.reasoningLevels.isNotEmpty ?? false)) ...[
+                const SizedBox(height: 10),
+                _buildEffortRow(p, _activeModelOption!.reasoningLevels),
+              ],
             ],
             if (!locked) ...[
               const SizedBox(height: 14),
@@ -179,6 +206,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                   title: _titleCtrl.text.trim(),
                   workdir: _workdirCtrl.text.trim(),
                   model: _selectedModel,
+                  reasoningEffort: _selectedEffort,
                 ),
               ),
             ),
@@ -615,8 +643,84 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       ),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedModel = picked);
+      setState(() {
+        _selectedModel = picked;
+        _syncDefaultEffortFor(_activeModelOption);
+      });
     }
+  }
+
+  String _effortLabel(String level) => switch (level.toLowerCase()) {
+        'low' => S.t('快速', 'Low'),
+        'medium' => S.t('均衡', 'Med'),
+        'high' => S.t('深度', 'High'),
+        'xhigh' => S.t('极致', 'XHigh'),
+        'max' => S.t('最大', 'Max'),
+        _ => level,
+      };
+
+  Widget _buildEffortRow(AppPalette p, List<String> levels) {
+    final accent = providerAccentColor(_selectedId, p);
+    return Row(
+      children: [
+        Text(
+          S.t('推理深度', 'Effort'),
+          style: TextStyle(
+            color: p.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Row(
+            children: [
+              for (var i = 0; i < levels.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: Material(
+                    color: _selectedEffort == levels[i]
+                        ? accent.withValues(alpha: 0.14)
+                        : p.surfaceElevated.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(() => _selectedEffort = levels[i]),
+                      child: Container(
+                        height: 32,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: _selectedEffort == levels[i]
+                                ? accent.withValues(alpha: 0.65)
+                                : p.border.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Text(
+                          _effortLabel(levels[i]),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: _selectedEffort == levels[i]
+                                ? accent
+                                : p.textSecondary,
+                            fontSize: 12,
+                            fontWeight: _selectedEffort == levels[i]
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildUnavailableToggle(AppPalette p, List<AgentProviderInfo> unavail) {

@@ -14,11 +14,13 @@ class VoiceHoldToTalkBar extends StatefulWidget {
     required this.disabled,
     required this.onTranscribed,
     required this.onError,
+    this.height = 36,
   });
 
   final bool disabled;
   final ValueChanged<String> onTranscribed;
   final ValueChanged<String> onError;
+  final double height;
 
   @override
   State<VoiceHoldToTalkBar> createState() => _VoiceHoldToTalkBarState();
@@ -197,27 +199,29 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     final p = context.palette;
     if (_recording && _handsFree) {
       return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        height: widget.height,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
           color: p.brandStart.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: p.brandStart, width: 1.4),
+          borderRadius: BorderRadius.circular(widget.height / 2),
+          border: Border.all(color: p.brandStart, width: 1.2),
         ),
         child: Row(
           children: [
             InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
               onTap: () => _finishRecording(cancelled: true),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                height: widget.height - 8,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
                   color: p.danger.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
                   S.t('取消', 'Cancel'),
-                  style: TextStyle(color: p.danger, fontSize: 12, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: p.danger, fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ),
             ),
@@ -232,7 +236,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
                     _fmtSec(_seconds),
                     style: TextStyle(
                       color: p.brandStart,
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontFamily: AppTheme.monoFamily,
                       fontWeight: FontWeight.w700,
                     ),
@@ -242,17 +246,19 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
             ),
             const SizedBox(width: 8),
             InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
               onTap: () => _finishRecording(cancelled: false),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                height: widget.height - 8,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
                   color: p.brandStart,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
                   S.t('完成', 'Done'),
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
                 ),
               ),
             ),
@@ -292,13 +298,16 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
-        height: 44,
+        height: widget.height,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: borderColor, width: _recording ? 1.5 : 1),
+          color: _recording ? bg : p.surface.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(widget.height / 2),
+          border: Border.all(
+            color: _recording ? borderColor : p.border.withValues(alpha: 0.65),
+            width: _recording ? 1.4 : 1,
+          ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,

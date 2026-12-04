@@ -130,6 +130,7 @@ func main() {
 	}
 
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
+	srv.SetListenPort(*port)
 	srv.SetCustomACPPath(customACPPath)
 	srv.SetGatewayDataDir(dataDir)
 	srv.SetRelayConfig(activeURL, activeSec)

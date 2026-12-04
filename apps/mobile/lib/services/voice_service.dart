@@ -219,23 +219,36 @@ class VoiceService extends ChangeNotifier {
   static String extractSpokenSummary(String markdown, {int maxChars = 120}) {
     var s = markdown.trim();
     if (s.isEmpty) return '';
-    // Remove fenced code blocks completely
-    s = s.replaceAll(RegExp(r'```[\s\S]*?```', multiLine: true), ' ');
-    // Replace markdown links [label](url) with label
+    // Count and strip fenced code blocks so TTS never reads raw syntax aloud.
+    final codeBlockRe = RegExp(r'```[\s\S]*?```', multiLine: true);
+    final codeBlockCount = codeBlockRe.allMatches(s).length;
+    s = s.replaceAll(codeBlockRe, ' ');
+    // Replace markdown links [label](url) with label and strip raw/file URLs.
     s = s.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^\)]+\)'), (m) => m.group(1) ?? '');
-    // Remove raw URLs and inline backticks
-    s = s.replaceAll(RegExp(r'https?://\S+'), '');
+    s = s.replaceAll(RegExp(r'(?:https?|file)://\S+'), '');
+    // Shorten noisy absolute Windows/Unix paths to basename for natural speech.
+    s = s.replaceAllMapped(
+      RegExp(r'(?:[A-Za-z]:\\|/(?:Users|home|var|etc|opt|apps)/)[^\s,，。；;]+'),
+      (m) {
+        final segs = (m.group(0) ?? '').split(RegExp(r'[\\/]')).where((e) => e.isNotEmpty).toList();
+        return segs.isEmpty ? '' : segs.last;
+      },
+    );
     s = s.replaceAll('`', '');
-    // Drop table separator lines and heading/list markers
+    // Drop table separator lines and heading/list markers.
     final lines = s
         .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty && !RegExp(r'^\|?[\s\-:|]+\|?$').hasMatch(l))
         .map((l) => l.replaceFirst(RegExp(r'^(#{1,6}\s*|[-*+]\s+|\d+\.\s+|>\s*)'), ''))
-        .map((l) => l.replaceAll(RegExp(r'[*_~|]'), ''))
+        .map((l) => l.replaceAll(RegExp(r'[*~|]'), ''))
         .where((l) => l.trim().isNotEmpty)
         .toList();
-    if (lines.isEmpty) return '';
+    if (lines.isEmpty) {
+      return codeBlockCount > 0
+          ? S.t('已输出代码内容，请在屏幕查看。', 'Code output is ready on screen.')
+          : '';
+    }
     final joined = lines.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     final sentences = joined
         .split(RegExp(r'(?<=[。！？])\s*|(?<=[.!?])(?:\s+|$)'))

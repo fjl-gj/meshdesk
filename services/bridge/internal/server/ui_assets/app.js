@@ -14,6 +14,34 @@ function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function agentLogoSvg(id) {
+  const k = (id || '').toLowerCase();
+  const box = (bg, fg, inner) =>
+    `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:${bg};color:${fg};flex-shrink:0">${inner}</span>`;
+  if (k === 'antigravity') {
+    return box('rgba(59,130,246,.14)', '#3B82F6',
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.6" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>');
+  }
+  if (k === 'codex') {
+    return box('rgba(16,185,129,.14)', '#10B981',
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>');
+  }
+  if (k === 'deepseek') {
+    return box('rgba(14,165,233,.14)', '#0EA5E9',
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".22"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>');
+  }
+  if (k === 'workbuddy') {
+    return box('rgba(139,92,246,.14)', '#8B5CF6',
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>');
+  }
+  if (k === 'claude') {
+    return box('rgba(217,119,6,.14)', '#D97706',
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>');
+  }
+  return box('rgba(99,102,241,.14)', '#6366F1',
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><line x1="10" y1="12" x2="14" y2="12"/></svg>');
+}
+
 function switchTab(tab) {
   if (!['sessions', 'agents', 'conn', 'relay'].includes(tab)) tab = 'agents';
   ['sessions', 'agents', 'conn', 'relay'].forEach(t => {
@@ -104,6 +132,7 @@ async function loadState(notify = false) {
     return `
       <div class="row">
         <div class="row-main">
+          ${agentLogoSvg(p.id)}
           <span class="dot ${dot}"></span>
           <span class="row-title">${esc(p.name)}</span>
         </div>

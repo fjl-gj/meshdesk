@@ -61,6 +61,7 @@ type Server struct {
 	relayURL      string
 	relaySecret   string
 	nodeID        string
+	listenPort    int
 	launchCfgPath string
 	relayMgr      *relayclient.Manager
 	relayStore    *store.RelayStore
@@ -245,13 +246,86 @@ func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) 
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (s *Server) SetListenPort(port int) {
+	if port > 0 && port <= 65535 {
+		s.mu.Lock()
+		s.listenPort = port
+		s.mu.Unlock()
+	}
+}
+
+func (s *Server) currentRelayEndpoint() string {
+	s.mu.RLock()
+	rURL, nID := strings.TrimSpace(s.relayURL), strings.TrimSpace(s.nodeID)
+	s.mu.RUnlock()
+	if rURL == "" || nID == "" {
+		return ""
+	}
+	return strings.TrimRight(rURL, "/") + "/r/" + nID
+}
+
+func (s *Server) detectLANEndpoints() []string {
+	s.mu.RLock()
+	port := s.listenPort
+	s.mu.RUnlock()
+	if port <= 0 {
+		port = 7890
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var preferred, secondary []string
+	seen := make(map[string]bool)
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		lname := strings.ToLower(iface.Name)
+		if strings.Contains(lname, "clash") || strings.Contains(lname, "mihomo") ||
+			strings.Contains(lname, "tun") || strings.Contains(lname, "vethernet") ||
+			strings.Contains(lname, "wsl") || strings.Contains(lname, "docker") {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok || ipnet.IP.IsLoopback() {
+				continue
+			}
+			v4 := ipnet.IP.To4()
+			if v4 == nil {
+				continue
+			}
+			if (v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) || (v4[0] == 169 && v4[1] == 254) {
+				continue
+			}
+			ep := fmt.Sprintf("http://%s:%d", v4.String(), port)
+			if seen[ep] {
+				continue
+			}
+			seen[ep] = true
+			if v4[0] == 192 && v4[1] == 168 {
+				preferred = append(preferred, ep)
+			} else if v4[0] == 10 || (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) {
+				secondary = append(secondary, ep)
+			}
+		}
+	}
+	out := append(preferred, secondary...)
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	dirs := s.getAllowedDirs()
 	defDir := ""
 	if len(dirs) > 0 {
 		defDir = dirs[0]
 	}
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"status":         "ok",
 		"e2ee":           true,
 		"deviceName":     s.deviceName,
@@ -259,7 +333,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"allowedDirs":    dirs,
 		"version":        s.version,
 		"providers":      s.registry.ListInfo(),
-	})
+	}
+	if lans := s.detectLANEndpoints(); len(lans) > 0 {
+		payload["lanEndpoints"] = lans
+	}
+	if relayEp := s.currentRelayEndpoint(); relayEp != "" {
+		payload["relayEndpoint"] = relayEp
+	}
+	writeEncryptedJSON(w, r, http.StatusOK, payload)
 }
 
 func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
