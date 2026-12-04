@@ -1,37 +1,17 @@
 {
-  "version": "0.11.7",
+  "version": "0.11.8",
   "zh": [
     {
-      "tag": "会话检索",
-      "title": "移动端聊天页支持会话内关键词搜索高亮与一键导出 Markdown",
-      "desc": "聊天右上角「更多」菜单新增「搜索消息」与「复制对话 Markdown」：搜索栏实时检索正文与思考过程，显示命中计数并支持上下条平滑定位与琥珀边框高亮；一键导出整段会话为结构化 Markdown。"
-    },
-    {
-      "tag": "桌面同屏",
-      "title": "桌面端会话页同步展示折叠式思考过程与工具调用轨迹",
-      "desc": "桌面 Web/Wails 同屏对话现已接入实时 thought 流与持久化 toolSteps，历史回看与手机端实时执行均可展开查看推理与工具步骤。"
-    },
-    {
-      "tag": "发版加固",
-      "title": "CI Gradle 缓存与 Maven 429 自动退避重试",
-      "desc": "为 Android Release 构建增加 Gradle 缓存与最多 3 次退避重试，显著缩短构建耗时并消除 Maven Central 偶发 429 导致的发版中断。"
+      "tag": "界面重设计",
+      "title": "云端中继卡片全新排版：消除重复地址、对齐错位与杂乱标识",
+      "desc": "重做「云端中继」服务器卡片：自动剥离名称中冗余的 (IP:PORT) 不再与下方地址重复；提炼协议徽章（HTTP/HTTPS）+ 一键复制纯净地址；将延迟、版本、口令校验状态收敛进统一图标指标条；在线主机使用清晰电脑图标徽章展示，删除操作增加二次确认，360px 窄屏零溢出。"
     }
   ],
   "en": [
     {
-      "tag": "Chat Search",
-      "title": "In-Chat Message Search, Jump-to-Match & Markdown Transcript Export",
-      "desc": "Added Search Messages and Copy Transcript (Markdown) in ChatScreen overflow menu: live case-insensitive search across content and reasoning thoughts with match counter, prev/next smooth jump, amber focus highlight, and 1-tap structured Markdown export."
-    },
-    {
-      "tag": "Desktop Sync",
-      "title": "Collapsible Thought & Tool Trace Panels in Desktop Sessions View",
-      "desc": "Desktop sessions UI now renders both live SSE thought/tool streams and persisted toolSteps inside collapsible trace blocks, matching mobile parity."
-    },
-    {
-      "tag": "CI Reliability",
-      "title": "Gradle Caching & Automatic Backoff Retry on Maven 429",
-      "desc": "Added actions/cache for Gradle and 3-attempt retry backoff for APK builds in CI to speed up releases and eliminate transient Maven Central 429 failures."
+      "tag": "UI Polish",
+      "title": "Redesigned Cloud Relay Card Layout & Deduplicated Address Display",
+      "desc": "Rebuilt RelayServerCard to strip redundant (host:port) suffixes from titles, separate HTTP/HTTPS protocol badges with tap-to-copy endpoints, consolidate latency/version/auth status into a clean icon metric strip, label online hosts clearly, and add delete confirmation with zero overflow at 360px width."
     }
   ]
 }

@@ -2,6 +2,9 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.8] - 2026-12-04
+- **Mobile (Cloud Relay Card Redesign)**: Extracted and redesigned `RelayServerCard` (`relay_server_card.dart`) wired into `RelayManageScreen`: strips redundant `(host:port)` suffixes from display titles (`cleanRelayDisplayName`), splits `HTTP`/`HTTPS` into a crisp protocol badge + tap-to-copy endpoint, replaces scattered status text with a dedicated icon metric strip (latency, version, auth check / error callout), displays online hosts with monitor-icon badges, adds delete confirmation dialog, and removes redundant `(host)` suffix from default Bridge `RelayStore` naming (`relay_store.go`). Verified zero overflow at 360px width.
+
 ## [v0.11.7] - 2026-12-04
 - **Mobile (In-Chat Search & Markdown Transcript Export)**: Added `ChatSearchBar` (`chat_search_bar.dart`) and ChatScreen overflow menu actions to search across loaded message content and thoughts with match counter (`x/y`), prev/next smooth scrolling, amber focus ring highlight, and 1-tap full Markdown transcript copy (`formatTranscriptMarkdown`).
 - **Bridge Desktop (Live & Persisted Trace Parity)**: Updated `sessions_ui.js` and `style.css` so the desktop Sessions view streams `thought` events live and renders persisted `thought` + `toolSteps` in collapsible `<details class="dmsg-trace">` panels.

@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,13 +78,9 @@ func (s *RelayStore) SeedDefault(relayURL, secret, nodeID string) {
 			return
 		}
 	}
-	host := u
-	if parsed, err := url.Parse(u); err == nil && parsed.Host != "" {
-		host = parsed.Host
-	}
 	item := RelayProfile{
 		ID:      newRelayID(),
-		Name:    "默认中继 (" + host + ")",
+		Name:    "默认中继",
 		URL:     u,
 		Secret:  strings.TrimSpace(secret),
 		NodeID:  strings.TrimSpace(nodeID),

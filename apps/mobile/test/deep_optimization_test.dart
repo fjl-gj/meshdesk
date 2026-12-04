@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/models/relay_server.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/fullscreen_code_screen.dart';
 import 'package:meshdesk_mobile/services/endpoint_router.dart';
@@ -10,6 +12,7 @@ import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_search_bar.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
+import 'package:meshdesk_mobile/widgets/relay_server_card.dart';
 import 'package:meshdesk_mobile/widgets/tool_trace_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -283,5 +286,67 @@ void main() {
     expect(md, contains('# Relay Fix'));
     expect(md, contains('Checked yamux keepalive interval'));
     expect(md, contains('Updated EndpointRouter retry backoff.'));
+  });
+
+  testWidgets('RelayServerCard deduplicates host in title and fits 360px cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const srv = RelayServer(
+      id: 'r1',
+      name: '默认中继 (203.0.113.10:9443)',
+      url: 'http://203.0.113.10:9443',
+      secret: 'sec',
+    );
+    const probe = RelayProbeResult(
+      online: true,
+      code: 'ok',
+      latencyMs: 109,
+      version: '0.10.3',
+      diagnosis: '连接正常，口令校验通过',
+      nodes: [RelayNodeItem(id: 'workstation', connectedAt: '2026-12-04T00:00:00Z')],
+    );
+
+    await tester.pumpWidget(
+      ShadApp(
+        theme: ShadThemeData(
+          brightness: Brightness.light,
+          colorScheme: const ShadZincColorScheme.light(),
+        ),
+        home: Theme(
+          data: AppTheme.light(),
+          child: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: RelayServerCard(
+                server: srv,
+                probe: probe,
+                loading: false,
+                latestRelayVersion: '0.10.3',
+                onProbe: () {},
+                onUpdate: () {},
+                onEdit: () {},
+                onDelete: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('默认中继'), findsOneWidget);
+    expect(find.text('HTTP'), findsOneWidget);
+    expect(find.text('203.0.113.10:9443'), findsOneWidget);
+    expect(find.textContaining('http://'), findsNothing);
+    expect(find.text('109ms'), findsOneWidget);
+    expect(find.text('v0.10.3'), findsOneWidget);
+    expect(find.text('workstation'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

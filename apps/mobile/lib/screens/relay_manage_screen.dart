@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/relay_server.dart';
 import '../models/remote_device.dart';
 import '../services/app_updater.dart';
@@ -9,6 +9,7 @@ import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/relay_repository.dart';
 import '../widgets/relay_edit_dialog.dart';
+import '../widgets/relay_server_card.dart';
 
 class RelayManageScreen extends StatefulWidget {
   const RelayManageScreen({
@@ -192,137 +193,40 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
     );
   }
 
-  Widget _buildCard(RelayServer server, AppPalette p) {
-    final pr = _probes[server.id];
-    final loading = _busy.contains(server.id);
-    final online = pr?.online ?? false;
-    final statusColor = pr == null ? p.textSecondary : (online ? p.onlineGreen : p.danger);
-    final statusText = loading
-        ? '探测中...'
-        : (pr == null
-            ? '未探测'
-            : (online
-                ? '在线 · ${pr.latencyMs ?? 0}ms${pr.version.isNotEmpty ? ' · v${pr.version}' : ''}'
-                : '离线'));
-
-    return ShadCard(
-      padding: const EdgeInsets.all(15),
-      radius: BorderRadius.circular(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  server.name,
-                  style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w600),
-                ),
-              ),
-              Text(statusText, style: TextStyle(color: statusColor, fontSize: 11.5, fontWeight: FontWeight.w500)),
-            ],
+  Future<void> _confirmDelete(RelayServer server) async {
+    final name = cleanRelayDisplayName(server.name, server.normalizedUrl);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.t('删除云端中继', 'Delete Relay Server')),
+        content: Text(S.t('确认移除「$name」吗？', 'Remove "$name"?')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(S.t('取消', 'Cancel')),
           ),
-          const SizedBox(height: 6),
-          Text(
-            server.normalizedUrl,
-            style: TextStyle(
-              color: p.textSecondary,
-              fontSize: 12,
-              fontFamily: AppTheme.monoFamily,
-              fontFamilyFallback: AppTheme.fontFallback,
-            ),
-          ),
-          if (pr != null && pr.diagnosis.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              pr.diagnosis,
-              style: TextStyle(
-                color: pr.online ? (pr.code == 'ok' ? p.onlineGreen : p.textSecondary) : p.danger,
-                fontSize: 12,
-              ),
-            ),
-          ],
-          if (pr != null && pr.online && pr.nodes.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: pr.nodes
-                  .map((n) => ShadBadge.secondary(
-                        child: Text(
-                          '节点: ${n.id}',
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ))
-                  .toList(),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: ShadButton.outline(
-                  size: ShadButtonSize.sm,
-                  enabled: !loading,
-                  onPressed: () => _probeOne(server),
-                  child: const Text('探测'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildUpdateButton(server, pr, loading),
-              ),
-              ShadButton.ghost(
-                size: ShadButtonSize.sm,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                onPressed: () => _addOrEdit(server),
-                child: Icon(LucideIcons.pencil, size: 16, color: p.textSecondary),
-              ),
-              ShadButton.ghost(
-                size: ShadButtonSize.sm,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                onPressed: () => widget.repo.remove(server.id),
-                child: Icon(LucideIcons.trash2, size: 16, color: p.danger),
-              ),
-            ],
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(S.t('删除', 'Delete')),
           ),
         ],
       ),
     );
+    if (ok == true) {
+      await widget.repo.remove(server.id);
+    }
   }
 
-  Widget _buildUpdateButton(RelayServer server, RelayProbeResult? pr, bool loading) {
-    if (pr != null && !pr.remoteUpdateEnabled) {
-      return const ShadButton.outline(
-        size: ShadButtonSize.sm,
-        enabled: false,
-        child: Text('已禁升级'),
-      );
-    }
-    final hasUpdate = pr != null &&
-        pr.online &&
-        pr.version.isNotEmpty &&
-        _latestRelayVersion.isNotEmpty &&
-        AppUpdater.isNewer(_latestRelayVersion, pr.version);
-    if (hasUpdate) {
-      return ShadButton(
-        size: ShadButtonSize.sm,
-        enabled: !loading,
-        onPressed: () => _updateRelay(server),
-        child: Text('升级 v$_latestRelayVersion'),
-      );
-    }
-    return ShadButton.outline(
-      size: ShadButtonSize.sm,
-      enabled: !loading && !(pr != null && pr.online && _latestRelayVersion.isNotEmpty),
-      onPressed: () => _updateRelay(server),
-      child: Text(pr != null && pr.online && _latestRelayVersion.isNotEmpty ? '已是最新' : '远程升级'),
+  Widget _buildCard(RelayServer server, AppPalette p) {
+    return RelayServerCard(
+      server: server,
+      probe: _probes[server.id],
+      loading: _busy.contains(server.id),
+      latestRelayVersion: _latestRelayVersion,
+      onProbe: () => _probeOne(server),
+      onUpdate: () => _updateRelay(server),
+      onEdit: () => _addOrEdit(server),
+      onDelete: () => _confirmDelete(server),
     );
   }
 }
