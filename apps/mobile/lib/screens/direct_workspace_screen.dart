@@ -232,7 +232,10 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             children: [
               ListTile(
                 leading: Icon(Icons.push_pin_outlined, color: p.brandStart),
-                title: Text(pinned ? '取消置顶「$projectName」' : '置顶项目「$projectName」',
+                title: Text(
+                    pinned
+                        ? S.t('取消置顶「$projectName」', 'Unpin "$projectName"')
+                        : S.t('置顶项目「$projectName」', 'Pin Project "$projectName"'),
                     style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -263,7 +266,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             children: [
               ListTile(
                 leading: Icon(Icons.push_pin_outlined, color: p.brandStart),
-                title: Text(pinned ? '取消置顶' : '置顶会话',
+                title: Text(
+                    pinned ? S.t('取消置顶', 'Unpin') : S.t('置顶会话', 'Pin Session'),
                     style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -272,7 +276,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               ),
               ListTile(
                 leading: Icon(Icons.visibility_off_outlined, color: p.danger),
-                title: Text('隐藏此会话', style: TextStyle(color: p.danger, fontSize: 14.5)),
+                title: Text(S.t('隐藏此会话', 'Hide Session'),
+                    style: TextStyle(color: p.danger, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   WorkspacePrefs.instance.hideSession(sess.id);
@@ -494,7 +499,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                         onTap: () => _openChat(s),
                         onLongPress: () => _showSessionActions(s),
                       ),
-                    _sectionLabel(p, '最近对话'),
+                    _sectionLabel(p, S.t('最近对话', 'Recent Chats')),
                   ],
                   for (var i = 0; i < normalList.length; i++) ...[
                     SessionRowTile(

@@ -7,6 +7,7 @@
 **Open-Source, Zero-Trust, End-to-End Encrypted Mobile Control Plane for Local AI Coding Agents**
 
 [![Release](https://img.shields.io/github/v/release/fjl-gj/meshdesk?style=flat-square&color=18181b)](https://github.com/fjl-gj/meshdesk/releases)
+[![License](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
 [![Mobile](https://img.shields.io/badge/Mobile-Android%20arm64-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
 [![Security](https://img.shields.io/badge/Crypto-X25519%20%2B%20AES--256--GCM-16a34a?style=flat-square)](#security-architecture)
@@ -92,9 +93,11 @@ Download and install `meshdesk-android-arm64.apk` (`com.meshdesk.app`) from [Git
 ### 3. Deploy Optional Zero-Knowledge Cloud Relay (4G/5G Access)
 On any Ubuntu/Linux VPS (only **1 TCP port** needs to be open, e.g. `9443`):
 ```bash
-curl -fSL "https://gh-proxy.org/https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh
-sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
+curl -fSL "https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh
+sudo bash /tmp/install-relay-ubuntu.sh 9443 <YOUR_STRONG_SECRET>
 ```
+> **Mainland China mirror (optional):** set `GH_PROXY="https://gh-proxy.org/"` when fetching from behind slow GitHub routes.
+
 Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and **Enable**, then sync the relay list to your phone from the top cloud button or **Me → System → Cloud Relay**.
 
 ## Screenshots
@@ -144,8 +147,9 @@ Add the relay URL and secret in **Desktop → Cloud Relay**, click **Test** and 
 | `ROADMAP.md` | Release milestones and MeshDesk 2.0 automation roadmap | [ROADMAP.md](ROADMAP.md) |
 | `CHANGELOG.md` | Detailed per-release changelog | [CHANGELOG.md](CHANGELOG.md) |
 
-## Contact & Community
+## License & Community
 
-- **GitHub Issues**: [fjl-gj/meshdesk/issues](https://github.com/fjl-gj/meshdesk/issues)
-- **WeChat**: `VDAITOP`
+- **License**: [Apache License 2.0](LICENSE) — open-source, self-hostable, and commercial-friendly.
+- **GitHub Issues & Feature Requests**: [fjl-gj/meshdesk/issues](https://github.com/fjl-gj/meshdesk/issues)
+- **WeChat (CN Community)**: `VDAITOP`
 

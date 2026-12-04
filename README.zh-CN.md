@@ -7,6 +7,7 @@
 **开源、零信任、端到端加密（E2EE）的本地 AI 编程智能体移动总控台**
 
 [![Release](https://img.shields.io/github/v/release/fjl-gj/meshdesk?style=flat-square&color=18181b)](https://github.com/fjl-gj/meshdesk/releases)
+[![License](https://img.shields.io/badge/协议-Apache--2.0-2563eb?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/桌面端-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
 [![Mobile](https://img.shields.io/badge/移动端-Android%20arm64-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
 [![Security](https://img.shields.io/badge/加密协议-X25519%20%2B%20AES--256--GCM-16a34a?style=flat-square)](#安全与三端架构)

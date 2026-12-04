@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/link_parser.dart';
@@ -60,7 +61,10 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
     setState(() {
       _parsed = parsed;
       _error = value.trim().isNotEmpty && parsed == null
-          ? '无法识别，请输入 meshdesk-pair:// 一次性安全配对链接或受支持的远程链接'
+          ? S.t(
+              '无法识别，请输入 meshdesk-pair:// 一次性安全配对链接或受支持的远程链接',
+              'Unrecognized link. Enter a meshdesk-pair:// URI or supported remote URL.',
+            )
           : null;
       if (parsed != null && _nameCtrl.text.trim().isEmpty) {
         _nameCtrl.text = parsed.suggestedName;
@@ -142,7 +146,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
           Row(
             children: [
               Text(
-                '添加远程主机',
+                S.t('添加远程主机', 'Add Remote Host'),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 18,
@@ -154,7 +158,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
                 style: TextButton.styleFrom(foregroundColor: p.brandStart),
                 onPressed: _pairing ? null : _pasteClipboard,
                 icon: const Icon(Icons.content_paste_rounded, size: 17),
-                label: const Text('从剪贴板粘贴'),
+                label: Text(S.t('从剪贴板粘贴', 'Paste')),
               ),
             ],
           ),
@@ -163,9 +167,11 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
             controller: _linkCtrl,
             onChanged: _onLinkChanged,
             decoration: InputDecoration(
-              labelText: 'E2EE 配对链接 / 官方远控链接',
-              hintText:
-                  'meshdesk-pair://... 或 Codex / Antigravity 官方链接',
+              labelText: S.t('E2EE 配对链接 / 官方远控链接', 'E2EE Pairing / Remote Link'),
+              hintText: S.t(
+                'meshdesk-pair://... 或 Codex / Antigravity 官方链接',
+                'meshdesk-pair://... or Codex / Antigravity URL',
+              ),
               errorText: _error,
             ),
           ),
@@ -189,8 +195,14 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
                   Expanded(
                     child: Text(
                       isE2ee
-                          ? 'E2EE 一次性安全配对（X25519 + AES-256-GCM）'
-                          : '已识别为「${_parsed!.officialProvider?.label ?? _parsed!.mode.label}」',
+                          ? S.t(
+                              'E2EE 一次性安全配对（X25519 + AES-256-GCM）',
+                              'One-time E2EE Pairing (X25519 + AES-256-GCM)',
+                            )
+                          : S.t(
+                              '已识别为「${_parsed!.officialProvider?.label ?? _parsed!.mode.label}」',
+                              'Detected: ${_parsed!.officialProvider?.label ?? _parsed!.mode.label}',
+                            ),
                       style: TextStyle(
                         color: accent,
                         fontSize: 12,
@@ -205,20 +217,20 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
           const SizedBox(height: 12),
           TextField(
             controller: _nameCtrl,
-            decoration: const InputDecoration(labelText: '主机名称'),
+            decoration: InputDecoration(labelText: S.t('主机名称', 'Host Name')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _noteCtrl,
-            decoration: const InputDecoration(labelText: '备注（可选）'),
+            decoration: InputDecoration(labelText: S.t('备注（可选）', 'Note (Optional)')),
           ),
           const SizedBox(height: 18),
           GradientActionButton(
             label: _pairing
-                ? '正在执行 E2EE 密钥协商...'
+                ? S.t('正在执行 E2EE 密钥协商...', 'Completing E2EE key exchange...')
                 : isE2ee
-                    ? '安全配对并保存'
-                    : '保存并接入主机',
+                    ? S.t('安全配对并保存', 'Pair & Save')
+                    : S.t('保存并接入主机', 'Save & Connect'),
             icon: isE2ee ? Icons.lock_open_rounded : Icons.check_rounded,
             height: 50,
             onTap: (_parsed == null || _pairing) ? null : _submit,

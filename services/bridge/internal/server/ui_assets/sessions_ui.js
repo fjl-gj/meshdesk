@@ -37,7 +37,7 @@
     const statusEl = document.getElementById('deskChatStatus');
     if (badge) badge.style.display = running ? 'inline-flex' : 'none';
     if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
-    if (sendBtn) sendBtn.textContent = running ? '排队' : '发送';
+    if (sendBtn) sendBtn.textContent = running ? (window.t ? window.t('排队', 'Queue') : '排队') : (window.t ? window.t('发送', 'Send') : '发送');
     if (statusEl) statusEl.textContent = hint || '';
   }
 

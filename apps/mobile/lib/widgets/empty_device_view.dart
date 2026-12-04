@@ -106,7 +106,7 @@ class EmptyDeviceView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '3 步快速开始',
+                S.t('3 步快速开始', 'Quick Start in 3 Steps'),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 14,
@@ -114,11 +114,32 @@ class EmptyDeviceView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
-              _StepRow(index: '1', text: '在电脑端启动 MeshDesk Bridge 并打开本地控制台', p: p),
+              _StepRow(
+                index: '1',
+                text: S.t(
+                  '在电脑端启动 MeshDesk Bridge 并打开本地控制台',
+                  'Launch MeshDesk Desktop or Bridge on your computer',
+                ),
+                p: p,
+              ),
               const SizedBox(height: 12),
-              _StepRow(index: '2', text: '点击上方按钮扫描一次性 E2EE 配对二维码或粘贴配对链接', p: p),
+              _StepRow(
+                index: '2',
+                text: S.t(
+                  '点击上方按钮扫描一次性 E2EE 配对二维码或粘贴配对链接',
+                  'Tap above to scan the one-time E2EE QR code or paste a pairing link',
+                ),
+                p: p,
+              ),
               const SizedBox(height: 12),
-              _StepRow(index: '3', text: '随时在手机统一调度 Antigravity / Codex / Claude 等智能体', p: p),
+              _StepRow(
+                index: '3',
+                text: S.t(
+                  '随时在手机统一调度 Antigravity / Codex / Claude 等智能体',
+                  'Control Antigravity, Codex, Claude, Gemini & DeepSeek from anywhere',
+                ),
+                p: p,
+              ),
             ],
           ),
         ),

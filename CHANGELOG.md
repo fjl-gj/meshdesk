@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.10.40] - 2026-12-04
+- **License & Docs**: Added `LICENSE` (Apache-2.0) and switched English `README.md` relay install instructions to direct official GitHub URLs.
+- **Mobile & Desktop i18n**: Completed end-to-end English localization across onboarding, QR scanner, host pairing, new session sheet, model/effort picker, artifact viewer, E2EE error messages, and desktop console `i18n.js`.
+- **Mobile (Sync & Updater)**: English locales default to direct official GitHub updates (bypassing CN mirrors); `ChatScreen` immediately reconnects SSE, refreshes pending approvals, and syncs messages on `AppLifecycleState.resumed`.
+
 ## [v0.10.39] - 2026-12-04
 - **Bridge (Terminal)**: Added cross-platform process-tree cancellation (`taskkill /T /F` on Windows, `Setpgid` + `Kill(-pid, SIGKILL)` on Unix) and `WaitDelay` pipe protection so `Ctrl+C` cleanly stops nested child processes and reports exit code `130`.
 - **Docs**: Refreshed `README.md`, `README.zh-CN.md`, and `ROADMAP.md` to reflect all `v0.10.x` capabilities and the MeshDesk 2.0 local automation roadmap.

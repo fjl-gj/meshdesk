@@ -1,10 +1,19 @@
 (function () {
   const LANG_KEY = 'meshdesk_lang';
   const DICT = {
+    '会话': 'Sessions',
     '智能体': 'Agents',
     '设备连接': 'Devices',
     '云端中继': 'Cloud Relay',
     '刷新': 'Refresh',
+    '运行中': 'Running',
+    '发送': 'Send',
+    '停止': 'Stop',
+    '排队': 'Queue',
+    '加载会话中...': 'Loading sessions...',
+    '选择一个会话实时同屏': 'Select a session for live sync',
+    '手机端与桌面端共享同一条 Bridge 实时事件流': 'Mobile and desktop share the same live Bridge event stream',
+    '点击左侧任意会话，即可实时查看并与手机端同步对话': 'Pick any session on the left to inspect and chat in real time with mobile',
     '允许目录': 'Allowed Directories',
     '浏览': 'Browse',
     '添加': 'Add',
@@ -54,6 +63,8 @@
     '任务执行中': 'Running Task',
   };
   const PH_DICT = {
+    '搜索项目或会话...': 'Search projects or sessions...',
+    '输入指令（运行中自动排队），手机端同步可见...': 'Send a prompt (auto-queued while running), synced with mobile...',
     '输入目录路径，如 E:\\apps': 'Enter workspace path, e.g. E:\\apps',
     '如 腾讯云上海 / 香港节点': 'e.g. Shanghai / Hong Kong Node',
     'http://服务器IP:9443': 'http://server-ip:9443',

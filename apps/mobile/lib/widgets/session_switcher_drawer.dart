@@ -82,7 +82,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                         child: Text(
                           _onlyCurrentProject
                               ? widget.currentSession.projectName
-                              : '全部最近会话',
+                              : S.t('全部最近会话', 'All Recent Sessions'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -94,7 +94,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                       ),
                       if (widget.onCreateInProject != null)
                         IconButton(
-                          tooltip: '在此项目新建对话',
+                          tooltip: S.t('在此项目新建对话', 'New Session in Project'),
                           icon: Icon(Icons.edit_square, size: 19, color: p.brandStart),
                           onPressed: () {
                             Navigator.of(context).pop();
@@ -115,8 +115,8 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                     ),
                     child: Row(
                       children: [
-                        _tab(p, true, '当前项目'),
-                        _tab(p, false, '全部 (${widget.allSessions.length})'),
+                        _tab(p, true, S.t('当前项目', 'Current Project')),
+                        _tab(p, false, S.t('全部 (${widget.allSessions.length})', 'All (${widget.allSessions.length})')),
                       ],
                     ),
                   ),
@@ -133,7 +133,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                       onChanged: (v) => setState(() => _query = v),
                       style: TextStyle(color: p.textPrimary, fontSize: 13),
                       decoration: InputDecoration(
-                        hintText: '搜索会话...',
+                        hintText: S.t('搜索会话...', 'Search sessions...'),
                         hintStyle: TextStyle(color: p.textSecondary, fontSize: 12.5),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,

@@ -1,39 +1,40 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 
 String effortShortLabel(String level) {
   switch (level.toLowerCase()) {
     case 'low':
-      return '低';
+      return S.t('低', 'Low');
     case 'medium':
-      return '中';
+      return S.t('中', 'Medium');
     case 'high':
-      return '高';
+      return S.t('高', 'High');
     case 'xhigh':
-      return '极高';
+      return S.t('极高', 'XHigh');
     case 'max':
-      return '极限';
+      return S.t('极限', 'Max');
     default:
-      return '默认';
+      return S.t('默认', 'Default');
   }
 }
 
 String effortDescription(String level) {
   switch (level.toLowerCase()) {
     case 'low':
-      return '响应最快，适合简单问答与小改动';
+      return S.t('响应最快，适合简单问答与小改动', 'Fastest replies for quick Q&A and small edits');
     case 'medium':
-      return '速度与推理深度均衡，适合日常开发';
+      return S.t('速度与推理深度均衡，适合日常开发', 'Balanced speed and reasoning for daily coding');
     case 'high':
-      return '更深层推理，适合复杂功能与多文件重构';
+      return S.t('更深层推理，适合复杂功能与多文件重构', 'Deeper reasoning for complex multi-file changes');
     case 'xhigh':
-      return '极高深度推理，适合疑难排查与架构设计';
+      return S.t('极高深度推理，适合疑难排查与架构设计', 'Deepest analysis for tough debugging & architecture');
     case 'max':
-      return '最高算力档位，耗时较长';
+      return S.t('最高算力档位，耗时较长', 'Maximum reasoning budget, slower response');
     default:
-      return '使用智能体默认推理策略';
+      return S.t('使用智能体默认推理策略', 'Use agent default reasoning level');
   }
 }
 
@@ -60,7 +61,7 @@ Future<String?> showModelPickerSheet(
               Icon(LucideIcons.sparkles, size: 16, color: p.brandStart),
               const SizedBox(width: 8),
               Text(
-                '选择模型',
+                S.t('选择模型', 'Select Model'),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 15.5,
@@ -79,7 +80,10 @@ Future<String?> showModelPickerSheet(
             _PickerOptionTile(
               title: m.name,
               subtitle: m.reasoningLevels.isNotEmpty
-                  ? '支持推理：${m.reasoningLevels.map(effortShortLabel).join(' / ')}'
+                  ? S.t(
+                      '支持推理：${m.reasoningLevels.map(effortShortLabel).join(' / ')}',
+                      'Effort: ${m.reasoningLevels.map(effortShortLabel).join(' / ')}',
+                    )
                   : m.id,
               selected: m.id == selectedModel,
               onTap: () => Navigator.of(ctx).pop(m.id),
@@ -112,7 +116,7 @@ Future<String?> showEffortPickerSheet(
               Icon(LucideIcons.brain, size: 16, color: p.brandStart),
               const SizedBox(width: 8),
               Text(
-                '推理强度',
+                S.t('推理强度', 'Reasoning Effort'),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 15.5,

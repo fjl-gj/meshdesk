@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'app_preferences.dart';
 import 'direct_bridge_client.dart';
@@ -405,14 +406,14 @@ class SessionStreamManager extends ChangeNotifier {
     if (st.streaming) return;
     final now = DateTime.now();
     final userDisplay = image != null
-        ? '[图片: ${image.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
+        ? '[${S.t('图片', 'Image')}: ${image.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
         : rawText;
 
     st.streaming = true;
     st.loadedOnce = true;
     st.statusHint = image != null
-        ? '正在 E2EE 加密上传图片...'
-        : '正在连接 ${session.providerId}...';
+        ? S.t('正在 E2EE 加密上传图片...', 'Uploading image over E2EE...')
+        : S.t('正在连接 ${session.providerId}...', 'Connecting to ${session.providerId}...');
     final userId = 'opt_u_${now.microsecondsSinceEpoch}';
     st.messages.add(ChatMessage(
       id: userId,
@@ -439,13 +440,17 @@ class SessionStreamManager extends ChangeNotifier {
           bytes: image.bytes,
           workdir: session.workdir,
         );
-        final prefix = '请查看我刚从手机上传的本地图片文件：$remotePath';
-        promptToSend =
-            rawText.isEmpty ? '$prefix\n请分析图片内容。' : '$prefix\n\n$rawText';
+        final prefix = S.t(
+          '请查看我刚从手机上传的本地图片文件：$remotePath',
+          'Please inspect the local image I just uploaded from mobile: $remotePath',
+        );
+        promptToSend = rawText.isEmpty
+            ? S.t('$prefix\n请分析图片内容。', '$prefix\nPlease analyze this image.')
+            : '$prefix\n\n$rawText';
       } catch (e) {
         st.streaming = false;
         st.statusHint = null;
-        _replaceLast(st, assistantId, 'error', '图片上传失败：$e', now);
+        _replaceLast(st, assistantId, 'error', S.t('图片上传失败：$e', 'Image upload failed: $e'), now);
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
         return;
@@ -470,13 +475,15 @@ class SessionStreamManager extends ChangeNotifier {
           case 'queued':
             wasQueued = true;
             st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
-            st.statusHint = evt.text ?? '已加入电脑端发送队列';
+            st.statusHint = evt.text ?? S.t('已加入电脑端发送队列', 'Queued on host');
           case 'status':
             st.statusHint = evt.text;
           case 'tool':
             final name = (evt.toolName ?? 'tool').trim();
             final detail = (evt.text ?? '').trim();
-            st.statusHint = detail.isNotEmpty ? '执行 $name: $detail' : '执行 $name';
+            st.statusHint = detail.isNotEmpty
+                ? S.t('执行 $name: $detail', 'Running $name: $detail')
+                : S.t('执行 $name', 'Running $name');
             st.toolTraces.putIfAbsent(assistantId, () => []).add(
                   ToolTraceStep(
                     toolName: name.isEmpty ? 'tool' : name,
@@ -491,7 +498,7 @@ class SessionStreamManager extends ChangeNotifier {
           case 'error':
             hadError = true;
             st.statusHint = null;
-            _replaceLast(st, assistantId, 'error', evt.text ?? '执行失败', now);
+            _replaceLast(st, assistantId, 'error', evt.text ?? S.t('执行失败', 'Execution failed'), now);
           case 'done':
             st.statusHint = null;
         }
@@ -522,9 +529,9 @@ class SessionStreamManager extends ChangeNotifier {
         }
         if (shouldNotify && AppPreferences.instance.taskNotificationsEnabled) {
           final summary = hadError
-              ? '任务执行遇到错误，点击查看详情'
+              ? S.t('任务执行遇到错误，点击查看详情', 'Task failed — tap to inspect')
               : (buf.toString().trim().isEmpty
-                  ? '任务已执行完成'
+                  ? S.t('任务已执行完成', 'Task completed')
                   : buf.toString().trim().replaceAll('\n', ' '));
           NativeBridge.notifyTask(
             '${session.projectName} · ${session.title}',
@@ -553,7 +560,7 @@ class SessionStreamManager extends ChangeNotifier {
         st._sub = null;
         st.streaming = false;
         st.statusHint = null;
-        _replaceLast(st, assistantId, 'error', '连接中断：$e', now);
+        _replaceLast(st, assistantId, 'error', S.t('连接中断：$e', 'Connection interrupted: $e'), now);
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
       },
@@ -582,7 +589,7 @@ class SessionStreamManager extends ChangeNotifier {
       attachedLive = true;
       st.streaming = true;
       st.loadedOnce = true;
-      st.statusHint = '已接管实时执行流...';
+      st.statusHint = S.t('已接管实时执行流...', 'Attached to live stream...');
       _syncStreamingIds();
     }
 
@@ -610,7 +617,9 @@ class SessionStreamManager extends ChangeNotifier {
           case 'tool':
             final name = (evt.toolName ?? 'tool').trim();
             final detail = (evt.text ?? '').trim();
-            st.statusHint = detail.isNotEmpty ? '执行 $name: $detail' : '执行 $name';
+            st.statusHint = detail.isNotEmpty
+                ? S.t('执行 $name: $detail', 'Running $name: $detail')
+                : S.t('执行 $name', 'Running $name');
             st.toolTraces.putIfAbsent(assistantId, () => []).add(
                   ToolTraceStep(
                     toolName: name.isEmpty ? 'tool' : name,
@@ -625,7 +634,7 @@ class SessionStreamManager extends ChangeNotifier {
           case 'error':
             hadError = true;
             st.statusHint = null;
-            _replaceLast(st, assistantId, 'error', evt.text ?? '执行失败', now);
+            _replaceLast(st, assistantId, 'error', evt.text ?? S.t('执行失败', 'Execution failed'), now);
           case 'done':
             st.statusHint = null;
         }

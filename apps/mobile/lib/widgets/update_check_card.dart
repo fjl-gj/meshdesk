@@ -16,7 +16,7 @@ class UpdateCheckCard extends StatefulWidget {
 class _UpdateCheckCardState extends State<UpdateCheckCard>
     with WidgetsBindingObserver {
   final _proxyCtrl = TextEditingController(text: AppUpdater.defaultGhProxy);
-  bool _useMirror = true;
+  bool _useMirror = AppUpdater.defaultUseMirror;
   bool _showMirrorConfig = false;
   bool _checking = false;
   bool _downloading = false;
@@ -76,10 +76,16 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     try {
       await AppUpdater.installLocalApk(path);
       if (!mounted) return;
-      setState(() => _status = '已唤起系统安装器（如取消安装，可随时点击下方直接重装）');
+      setState(() => _status = S.t(
+            '已唤起系统安装器（如取消安装，可随时点击下方直接重装）',
+            'System installer opened. You can reinstall anytime below if cancelled.',
+          ));
     } catch (e) {
       if (!mounted) return;
-      setState(() => _status = '拉起安装器失败：${e.toString().replaceFirst('Exception: ', '')}');
+      setState(() => _status = S.t(
+            '拉起安装器失败：${e.toString().replaceFirst('Exception: ', '')}',
+            'Failed to launch installer: ${e.toString().replaceFirst('Exception: ', '')}',
+          ));
     }
   }
 
@@ -89,7 +95,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     setState(() {
       _cachedApk = null;
       _pendingInstallPath = null;
-      _status = '已清理安装包缓存';
+      _status = S.t('已清理安装包缓存', 'Installer cache cleared');
     });
   }
 
@@ -106,7 +112,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
       if (!mounted) return;
       setState(() => _checking = false);
       if (!info.hasUpdate) {
-        setState(() => _status = '当前已是最新版本 (v${AppUpdater.currentVersion})');
+        setState(() => _status = S.t(
+              '当前已是最新版本 (v${AppUpdater.currentVersion})',
+              'Already up to date (v${AppUpdater.currentVersion})',
+            ));
         return;
       }
       final hasCached = info.cachedApkPath != null;
@@ -137,7 +146,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     setState(() {
       _downloading = true;
       _progress = 0;
-      _status = '正在连接下载 v${info.mobileVersion}...';
+      _status = S.t(
+        '正在连接下载 v${info.mobileVersion}...',
+        'Connecting to download v${info.mobileVersion}...',
+      );
     });
     try {
       final path = await AppUpdater.downloadApk(
@@ -150,12 +162,18 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
             final pct = (rec / total).clamp(0.0, 1.0);
             setState(() {
               _progress = pct;
-              _status = '正在下载 v${info.mobileVersion}：$recMb / $totMb MB (${(pct * 100).round()}%)';
+              _status = S.t(
+                '正在下载 v${info.mobileVersion}：$recMb / $totMb MB (${(pct * 100).round()}%)',
+                'Downloading v${info.mobileVersion}: $recMb / $totMb MB (${(pct * 100).round()}%)',
+              );
             });
           } else {
             setState(() {
               _progress = null;
-              _status = '正在下载 v${info.mobileVersion}：已下载 $recMb MB';
+              _status = S.t(
+                '正在下载 v${info.mobileVersion}：已下载 $recMb MB',
+                'Downloading v${info.mobileVersion}: $recMb MB',
+              );
             });
           }
         },
@@ -170,10 +188,16 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
         await _triggerInstall(path);
       } else {
         _pendingInstallPath = path;
-        setState(() => _status = 'v${info.mobileVersion} 已下载完成，回到应用即可直接安装');
+        setState(() => _status = S.t(
+              'v${info.mobileVersion} 已下载完成，回到应用即可直接安装',
+              'v${info.mobileVersion} downloaded. Return to the app to install.',
+            ));
         await NativeBridge.notifyTask(
-          'MeshDesk v${info.mobileVersion} 已下载完成',
-          '安装包已就绪，点回应用直接安装（无需重新下载）',
+          S.t('MeshDesk v${info.mobileVersion} 已下载完成', 'MeshDesk v${info.mobileVersion} Ready'),
+          S.t(
+            '安装包已就绪，点回应用直接安装（无需重新下载）',
+            'APK is ready. Tap to install immediately.',
+          ),
         );
       }
     } catch (e) {
@@ -181,7 +205,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
       setState(() {
         _downloading = false;
         _progress = null;
-        _status = '更新中断：${e.toString().replaceFirst('Exception: ', '')}';
+        _status = S.t(
+          '更新中断：${e.toString().replaceFirst('Exception: ', '')}',
+          'Update interrupted: ${e.toString().replaceFirst('Exception: ', '')}',
+        );
       });
     }
   }
@@ -286,7 +313,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                 controller: _proxyCtrl,
                 enabled: !_downloading,
                 onChanged: AppUpdater.saveGhProxy,
-                placeholder: const Text('加速/代理地址 (https://gh-proxy.org/)'),
+                placeholder: Text(S.t(
+                  '加速/代理地址 (https://gh-proxy.org/)',
+                  'Mirror URL (e.g. https://gh-proxy.org/)',
+                )),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 12.5,
@@ -311,14 +341,17 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'v${cached.version} 已下载 (${(cached.sizeBytes / 1048576).toStringAsFixed(1)} MB)',
+                      S.t(
+                        'v${cached.version} 已下载 (${(cached.sizeBytes / 1048576).toStringAsFixed(1)} MB)',
+                        'v${cached.version} cached (${(cached.sizeBytes / 1048576).toStringAsFixed(1)} MB)',
+                      ),
                       style: TextStyle(color: p.textPrimary, fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ),
                   ShadButton(
                     size: ShadButtonSize.sm,
                     onPressed: () => _triggerInstall(cached.filePath),
-                    child: const Text('直接安装'),
+                    child: Text(S.t('直接安装', 'Install')),
                   ),
                   const SizedBox(width: 4),
                   ShadButton.ghost(

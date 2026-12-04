@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import 'device_info_service.dart';
@@ -80,7 +81,7 @@ class DirectBridgeClient {
         )
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode != 200) {
-      String msg = '配对失败 (HTTP ${resp.statusCode})';
+      String msg = S.t('配对失败 (HTTP ${resp.statusCode})', 'Pairing failed (HTTP ${resp.statusCode})');
       try {
         final j = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true))
             as Map<String, dynamic>;
@@ -93,7 +94,10 @@ class DirectBridgeClient {
 
   Future<SignedContext> _sign(String method, String path, {bool body = false, bool sse = false}) {
     if (!device.hasE2ee) {
-      throw Exception('该主机未完成 E2EE 安全配对，请重新扫描电脑端 meshdesk-pair:// 配对码');
+      throw Exception(S.t(
+        '该主机未完成 E2EE 安全配对，请重新扫描电脑端 meshdesk-pair:// 配对码',
+        'Host not E2EE paired yet. Scan the desktop meshdesk-pair:// QR code.',
+      ));
     }
     return E2eeHttp.sign(
       deviceId: device.clientDeviceId!,
@@ -107,9 +111,12 @@ class DirectBridgeClient {
 
   Future<BridgeHealthResult> checkHealth() async {
     if (!device.hasE2ee) {
-      return const BridgeHealthResult(
+      return BridgeHealthResult(
         reachable: false,
-        message: '未完成 E2EE 配对，请在电脑启动新版 meshdesk-bridge.exe 后重新扫码配对',
+        message: S.t(
+          '未完成 E2EE 配对，请在电脑启动 MeshDesk 后重新扫码配对',
+          'Not E2EE paired. Launch MeshDesk on desktop and scan the pairing QR.',
+        ),
       );
     }
     final sw = Stopwatch()..start();
@@ -132,7 +139,7 @@ class DirectBridgeClient {
         return BridgeHealthResult(
           reachable: true,
           e2eeVerified: (data['e2ee'] as bool?) ?? true,
-          message: 'E2EE 加密通道已验证',
+          message: S.t('E2EE 加密通道已验证', 'E2EE tunnel verified'),
           latencyMs: sw.elapsedMilliseconds,
           remoteDeviceName: data['deviceName'] as String?,
           defaultWorkdir: data['defaultWorkdir'] as String?,
@@ -145,13 +152,13 @@ class DirectBridgeClient {
       }
       String errMsg;
       if (resp.statusCode == 502) {
-        errMsg = '电脑端当前离线或正在重启重连 (HTTP 502)';
+        errMsg = S.t('电脑端当前离线或正在重启重连 (HTTP 502)', 'Host offline or reconnecting (HTTP 502)');
       } else if (resp.statusCode == 503 || resp.statusCode == 504) {
-        errMsg = '云端中继响应超时，请稍后重试 (HTTP ${resp.statusCode})';
+        errMsg = S.t('云端中继响应超时，请稍后重试 (HTTP ${resp.statusCode})', 'Relay timeout, retry shortly (HTTP ${resp.statusCode})');
       } else if (resp.statusCode == 401 || resp.statusCode == 403) {
-        errMsg = '鉴权失败或设备已吊销，请重新扫码配对 (HTTP ${resp.statusCode})';
+        errMsg = S.t('鉴权失败或设备已吊销，请重新扫码配对 (HTTP ${resp.statusCode})', 'Auth failed or device revoked; re-pair via QR (HTTP ${resp.statusCode})');
       } else {
-        errMsg = '连接异常 (HTTP ${resp.statusCode})';
+        errMsg = S.t('连接异常 (HTTP ${resp.statusCode})', 'Connection error (HTTP ${resp.statusCode})');
       }
       return BridgeHealthResult(
         reachable: false,
@@ -160,9 +167,12 @@ class DirectBridgeClient {
       );
     } catch (e) {
       sw.stop();
-      return const BridgeHealthResult(
+      return BridgeHealthResult(
         reachable: false,
-        message: '无法连接 E2EE Bridge，请确认服务和网络通道在线',
+        message: S.t(
+          '无法连接 E2EE Bridge，请确认服务和网络通道在线',
+          'Cannot reach Bridge. Check desktop service & LAN/Relay connection.',
+        ),
       );
     }
   }

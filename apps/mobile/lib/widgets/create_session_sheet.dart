@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'gradient_button.dart';
 
@@ -76,7 +77,9 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            locked ? '在 ${widget.lockedProjectName} 新建对话' : '新建会话',
+            locked
+                ? S.t('在 ${widget.lockedProjectName} 新建对话', 'New Chat in ${widget.lockedProjectName}')
+                : S.t('新建会话', 'New Session'),
             style: TextStyle(
               color: p.textPrimary,
               fontSize: 17,
@@ -95,23 +98,23 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             const SizedBox(height: 14),
             TextField(
               controller: _workdirCtrl,
-              decoration: const InputDecoration(
-                labelText: '电脑项目目录',
-                hintText: r'如：E:\apps\my-project',
+              decoration: InputDecoration(
+                labelText: S.t('电脑项目目录', 'Project Directory on Host'),
+                hintText: S.t(r'如：E:\apps\my-project', r'e.g. /home/user/my-project'),
               ),
             ),
           ],
           const SizedBox(height: 12),
           TextField(
             controller: _titleCtrl,
-            decoration: const InputDecoration(
-              labelText: '会话标题（可留空）',
-              hintText: '留空将自动使用首条消息作为标题',
+            decoration: InputDecoration(
+              labelText: S.t('会话标题（可留空）', 'Session Title (Optional)'),
+              hintText: S.t('留空将自动使用首条消息作为标题', 'Leave blank to use your first message'),
             ),
           ),
           const SizedBox(height: 18),
           GradientActionButton(
-            label: '开始对话',
+            label: S.t('开始对话', 'Start Chat'),
             icon: Icons.bolt_rounded,
             height: 46,
             onTap: () => Navigator.of(context).pop(
@@ -154,7 +157,9 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
               ),
               const SizedBox(width: 7),
               Text(
-                prov.available ? prov.name : '${prov.name} (未装)',
+                prov.available
+                    ? prov.name
+                    : S.t('${prov.name} (未装)', '${prov.name} (Not Installed)'),
                 style: TextStyle(
                   color: active ? accent : p.textPrimary,
                   fontSize: 13,

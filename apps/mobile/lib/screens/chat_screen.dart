@@ -6,6 +6,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
+import '../services/approval_center.dart';
 import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
@@ -252,8 +253,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
-    if (!_mgr.appInBackground && !_st.streaming) {
-      unawaited(_pollLiveFollow());
+    if (!_mgr.appInBackground) {
+      BridgeEventBus.instance.connect(widget.client.device);
+      unawaited(ApprovalCenter.instance.refresh());
+      if (!_st.streaming) {
+        unawaited(_pollLiveFollow());
+      }
     }
   }
   void _onManagerUpdate() {

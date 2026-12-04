@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../l10n/app_strings.dart';
 import '../services/link_parser.dart';
 
 class ScannerScreen extends StatefulWidget {
@@ -30,7 +31,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final parsed = LinkParser.parse(raw);
       if (parsed == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('非 MeshDesk 安全配对码或受支持的远程连接二维码')),
+          SnackBar(
+            content: Text(S.t(
+              '非 MeshDesk 安全配对码或受支持的远程连接二维码',
+              'Unsupported QR code. Scan a MeshDesk pairing or official remote QR.',
+            )),
+          ),
         );
         return;
       }
@@ -47,10 +53,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: const Text('扫描配对二维码', style: TextStyle(color: Colors.white)),
+        title: Text(
+          S.t('扫描配对二维码', 'Scan Pairing QR'),
+          style: const TextStyle(color: Colors.white),
+        ),
         actions: [
           IconButton(
-            tooltip: '手电筒',
+            tooltip: S.t('手电筒', 'Flashlight'),
             icon: Icon(
               _torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
             ),
@@ -89,10 +98,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 color: Colors.black.withValues(alpha: 0.65),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: const Text(
-                '支持扫描 MeshDesk Bridge 控制台的 E2EE 安全配对二维码\n或 Antigravity 官方远程控制二维码',
+              child: Text(
+                S.t(
+                  '支持扫描 MeshDesk Bridge 控制台的 E2EE 安全配对二维码\n或 Codex / Antigravity 官方远程控制二维码',
+                  'Scan a MeshDesk E2EE pairing QR code\nor Codex / Antigravity official remote QR code',
+                ),
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, fontSize: 13, height: 1.4),
+                style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4),
               ),
             ),
           ),

@@ -4,6 +4,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_strings.dart';
 
 class CachedApkInfo {
   const CachedApkInfo({
@@ -78,6 +79,9 @@ class AppUpdater {
   static const _proxyPrefKey = 'meshdesk_gh_proxy';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
   static const _minApkBytes = 5 * 1024 * 1024;
+
+  /// Default to direct official GitHub in English locales; mirror in Chinese locales.
+  static bool get defaultUseMirror => !S.isEn;
 
   static Future<String> resolveCurrentVersion() async {
     if (_versionLoaded) return _resolvedVersion;
@@ -268,17 +272,16 @@ class AppUpdater {
   }
 
   static Future<AppReleaseInfo> checkLatest({
-    bool useMirror = true,
+    bool? useMirror,
     String? ghProxy,
   }) async {
     await resolveCurrentVersion();
+    final effectiveMirror = useMirror ?? defaultUseMirror;
     final savedProxy = ghProxy ?? await loadGhProxy();
-    final proxyPrefix = useMirror ? savedProxy.trim() : '';
+    final proxyPrefix = effectiveMirror ? savedProxy.trim() : '';
 
-    if (proxyPrefix.isNotEmpty) {
-      final fast = await _checkViaMirrorManifest(proxyPrefix);
-      if (fast != null) return fast;
-    }
+    final fast = await _checkViaMirrorManifest(proxyPrefix);
+    if (fast != null) return fast;
 
     final resp = await http
         .get(
@@ -287,7 +290,10 @@ class AppUpdater {
         )
         .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) {
-      throw Exception('检查更新失败 (HTTP ${resp.statusCode})');
+      throw Exception(S.t(
+        '检查更新失败 (HTTP ${resp.statusCode})',
+        'Update check failed (HTTP ${resp.statusCode})',
+      ));
     }
     final data =
         jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true)) as Map<String, dynamic>;
@@ -427,7 +433,7 @@ class AppUpdater {
   }) async {
     final cacheDir = await _getCacheDir();
     if (cacheDir == null || cacheDir.isEmpty) {
-      throw Exception('无法获取应用缓存目录');
+      throw Exception(S.t('无法获取应用缓存目录', 'Unable to access app cache directory'));
     }
     final ver = _normVer(info.mobileVersion);
     final finalFile = File('$cacheDir/meshdesk-$ver.apk');
@@ -467,7 +473,10 @@ class AppUpdater {
         resp = await sendReq(0);
       }
       if (resp.statusCode != 200 && resp.statusCode != 206) {
-        throw Exception('下载失败 (HTTP ${resp.statusCode})');
+        throw Exception(S.t(
+          '下载失败 (HTTP ${resp.statusCode})',
+          'Download failed (HTTP ${resp.statusCode})',
+        ));
       }
 
       final isAppend = resp.statusCode == 206 && resumeFrom > 0;
@@ -491,13 +500,19 @@ class AppUpdater {
       }
 
       if (total > 0 && received < total) {
-        throw Exception('下载中断，再次点击可继续断点续传');
+        throw Exception(S.t(
+          '下载中断，再次点击可继续断点续传',
+          'Download interrupted. Tap again to resume.',
+        ));
       }
       if (info.expectedSha256 != null && info.expectedSha256!.isNotEmpty) {
         final actual = await _sha256File(partFile);
         if (actual != info.expectedSha256!.toLowerCase()) {
           try { await partFile.delete(); } catch (_) {}
-          throw Exception('安装包校验失败，请重试下载');
+          throw Exception(S.t(
+            '安装包校验失败，请重试下载',
+            'APK SHA-256 verification failed. Please retry.',
+          ));
         }
       }
       if (await finalFile.exists()) {

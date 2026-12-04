@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/chat_bubble.dart';
@@ -78,12 +79,17 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
       await out.writeAsBytes(data);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存至 Download/MeshDesk/${widget.item.name}')),
+        SnackBar(
+          content: Text(S.t(
+            '已保存至 Download/MeshDesk/${widget.item.name}',
+            'Saved to Download/MeshDesk/${widget.item.name}',
+          )),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$e')),
+        SnackBar(content: Text(S.t('保存失败：$e', 'Save failed: $e'))),
       );
     }
   }
@@ -97,19 +103,19 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
         actions: [
           if (widget.item.kind == 'doc' && _bytes != null)
             IconButton(
-              tooltip: '复制全文',
+              tooltip: S.t('复制全文', 'Copy All'),
               onPressed: () async {
                 final text = utf8.decode(_bytes!, allowMalformed: true);
                 await Clipboard.setData(ClipboardData(text: text));
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制产物内容')),
+                  SnackBar(content: Text(S.t('已复制产物内容', 'Artifact content copied'))),
                 );
               },
               icon: const Icon(Icons.copy_rounded),
             ),
           IconButton(
-            tooltip: '保存到手机',
+            tooltip: S.t('保存到手机', 'Save to Device'),
             onPressed: _loading ? null : _saveToDownloads,
             icon: const Icon(Icons.download_rounded),
           ),
@@ -125,7 +131,10 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
                     LinearProgressIndicator(value: _progress > 0 ? _progress : null),
                     const SizedBox(height: 12),
                     Text(
-                      '正在通过 E2EE 安全解密下载 (${widget.item.sizeLabel})...',
+                      S.t(
+                        '正在通过 E2EE 安全解密下载 (${widget.item.sizeLabel})...',
+                        'Decrypting & downloading over E2EE (${widget.item.sizeLabel})...',
+                      ),
                       style: TextStyle(color: p.textSecondary, fontSize: 13),
                     ),
                   ],
@@ -190,12 +199,15 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              '大小 ${widget.item.sizeLabel} · 点击下方按钮 E2EE 分片下载到手机',
+              S.t(
+                '大小 ${widget.item.sizeLabel} · 点击下方按钮 E2EE 分片下载到手机',
+                'Size ${widget.item.sizeLabel} · Tap below to download over E2EE',
+              ),
               style: TextStyle(color: p.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 20),
             GradientActionButton(
-              label: 'E2EE 下载到手机',
+              label: S.t('E2EE 下载到手机', 'Download over E2EE'),
               icon: Icons.download_rounded,
               onTap: _saveToDownloads,
             ),
