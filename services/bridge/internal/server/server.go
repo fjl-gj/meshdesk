@@ -42,6 +42,9 @@ type Server struct {
 	codexIdx        *discovery.CodexIndex
 	claudeIdx       *discovery.ClaudeIndex
 	dshIdx          *discovery.DshIndex
+	workbuddyIdx    *discovery.WorkBuddyIndex
+	customACPPath   string
+	gwSessions      map[string]gatewaySessionEntry
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
 	queues          map[string][]QueuedTurn
@@ -86,9 +89,11 @@ func New(
 		registry:    reg,
 		store:       st,
 		brainDir:    discovery.DefaultAntigravityBrainDir(),
-		codexIdx:    discovery.NewCodexIndex(""),
-		claudeIdx:   discovery.NewClaudeIndex(""),
-		dshIdx:      discovery.NewDshIndex(""),
+		codexIdx:     discovery.NewCodexIndex(""),
+		claudeIdx:    discovery.NewClaudeIndex(""),
+		dshIdx:       discovery.NewDshIndex(""),
+		workbuddyIdx: discovery.NewWorkBuddyIndex(""),
+		gwSessions:   make(map[string]gatewaySessionEntry),
 		activeRuns:  make(map[string]int),
 		runs:        make(map[string]*detachedRun),
 		queues:      make(map[string][]QueuedTurn),

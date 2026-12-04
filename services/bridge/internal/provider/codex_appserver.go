@@ -52,6 +52,21 @@ var (
 	codexServerClient *codexAppServerClient
 )
 
+func codexRuntimeStatus() (bool, int) {
+	codexServerMu.Lock()
+	c := codexServerClient
+	codexServerMu.Unlock()
+	if c == nil {
+		return false, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd != nil && c.cmd.Process != nil && c.stdin != nil {
+		return true, c.cmd.Process.Pid
+	}
+	return false, 0
+}
+
 func getCodexAppServerClient(bin string) *codexAppServerClient {
 	codexServerMu.Lock()
 	defer codexServerMu.Unlock()

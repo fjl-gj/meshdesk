@@ -103,11 +103,41 @@
       <section class="panel active" id="panel-agents">
         <div class="sec-hd">
           <h2>智能体</h2>
-          <button class="btn" onclick="loadState(true)">刷新</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn" onclick="toggleAddAcpRow()">添加 ACP</button>
+            <button class="btn" onclick="loadState(true)">刷新</button>
+          </div>
         </div>
-        <div class="box"><div id="provList" class="rows"></div></div>
+        <div class="box">
+          <div id="provList" class="rows"></div>
+          <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
+            <input id="acpIdInput" class="mono" style="flex:0 0 110px" placeholder="ID (opencode)" />
+            <input id="acpNameInput" style="flex:0 0 130px" placeholder="显示名称" />
+            <input id="acpCmdInput" class="mono" style="flex:1;min-width:180px" placeholder="启动命令，如 opencode acp" />
+            <button class="btn primary" onclick="saveCustomAcp()">保存</button>
+          </div>
+        </div>
 
-        <div class="sec-hd" style="margin-top:28px"><h2>允许目录</h2></div>
+        <div class="sec-hd" style="margin-top:24px"><h2>本机 OpenRouter 兼容网关</h2></div>
+        <div class="box">
+          <div class="row">
+            <div class="row-main" style="min-width:0">
+              <span class="dot ok"></span>
+              <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
+            </div>
+            <div class="row-meta">
+              <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
+              <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="muted" style="font-size:12px;line-height:1.5">
+              兼容 OpenAI <code>/chat/completions</code> 与 <code>/models</code>（仅限本机回环）：支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 会话复用、默认 <code>readonly</code> 只读防改盘模式。
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-hd" style="margin-top:24px"><h2>允许目录</h2></div>
         <div class="box">
           <div id="dirList" class="rows"></div>
           <div class="add-row">

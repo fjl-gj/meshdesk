@@ -199,8 +199,15 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
       ('dsh', 'DeepSeek'),
+      ('workbuddy', 'WorkBuddy'),
       ('claude', 'Claude'),
     ];
+    final knownIds = {for (final a in agents) if (a.$1 != null) a.$1!};
+    for (final pid in counts.keys) {
+      if (knownIds.add(pid)) {
+        agents.add((pid, providerShortLabel(pid)));
+      }
+    }
     return ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: agents.length,

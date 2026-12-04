@@ -110,8 +110,13 @@ func main() {
 		provider.NewAntigravityProvider(),
 		provider.NewCodexProvider(),
 		provider.NewDshProvider(),
+		provider.NewWorkBuddyProvider(),
 		provider.NewClaudeProvider(),
 	)
+	customACPPath := filepath.Join(dataDir, "acp-agents.json")
+	for _, cfg := range provider.LoadCustomACPAgentsFile(customACPPath) {
+		reg.Register(provider.NewCustomACPProvider(cfg))
+	}
 	provider.StartDaemons(reg)
 
 	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))
@@ -125,6 +130,7 @@ func main() {
 	}
 
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
+	srv.SetCustomACPPath(customACPPath)
 	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
 	srv.SetRelayManager(relayMgr, rStore, activeNode, filepath.Join(dataDir, "launch.json"))

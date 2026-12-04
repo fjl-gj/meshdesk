@@ -2,13 +2,22 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Registry stores all registered AgentProvider implementations.
+// ACPManagedProvider is implemented by providers backed by a persistent ACP client.
+type ACPManagedProvider interface {
+	ACPClient() (*agyACPClient, error)
+}
+
+// Registry stores all registered AgentProvider implementations with thread-safe
+// runtime lifecycle control (lazy spawn, manual start/stop, hot custom ACP).
 type Registry struct {
+	mu        sync.RWMutex
 	providers map[string]AgentProvider
 }
 
@@ -20,15 +29,56 @@ func NewRegistry(list ...AgentProvider) *Registry {
 	return &Registry{providers: m}
 }
 
+func (r *Registry) Register(p AgentProvider) {
+	if p == nil || p.ID() == "" {
+		return
+	}
+	r.mu.Lock()
+	r.providers[p.ID()] = p
+	r.mu.Unlock()
+}
+
+func (r *Registry) Unregister(id string) {
+	stopACPClientByProvider(id)
+	r.mu.Lock()
+	delete(r.providers, id)
+	r.mu.Unlock()
+}
+
 func (r *Registry) Get(id string) (AgentProvider, bool) {
+	r.mu.RLock()
 	p, ok := r.providers[id]
+	r.mu.RUnlock()
 	return p, ok
 }
 
 func (r *Registry) ListInfo() []ProviderInfo {
-	out := make([]ProviderInfo, 0, len(r.providers))
+	r.mu.RLock()
+	list := make([]AgentProvider, 0, len(r.providers))
 	for _, p := range r.providers {
-		out = append(out, p.Info())
+		list = append(list, p)
+	}
+	r.mu.RUnlock()
+
+	out := make([]ProviderInfo, 0, len(list))
+	for _, p := range list {
+		info := p.Info()
+		if info.Protocol == "" {
+			switch info.ID {
+			case "antigravity", "dsh", "workbuddy":
+				info.Protocol = "acp"
+			case "codex":
+				info.Protocol = "app-server"
+			default:
+				info.Protocol = "cli"
+			}
+		}
+		if info.ID == "codex" {
+			info.Running, info.PID = codexRuntimeStatus()
+		} else {
+			info.Running, info.PID = acpRuntimeStatus(info.ID)
+		}
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Available != out[j].Available {
@@ -39,10 +89,67 @@ func (r *Registry) ListInfo() []ProviderInfo {
 	return out
 }
 
-// WarmSession pre-resumes an existing session in the warm provider daemon
-// so the user's upcoming prompt executes without cold-resume delay.
+// StartProvider explicitly starts and pins a persistent provider daemon (user-initiated).
+func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, error) {
+	p, ok := r.Get(id)
+	if !ok {
+		return ProviderInfo{}, fmt.Errorf("unknown provider: %s", id)
+	}
+	info := p.Info()
+	if !info.Available || info.BinaryPath == "" {
+		return info, fmt.Errorf("provider %s is not installed on this computer", id)
+	}
+	switch id {
+	case "codex":
+		if err := getCodexAppServerClient(info.BinaryPath).ensureStarted(ctx); err != nil {
+			return info, err
+		}
+	case "antigravity":
+		c := getAgyACPClient(info.BinaryPath, "antigravity")
+		if err := c.ensureStarted(ctx); err != nil {
+			return info, err
+		}
+		c.setPinned(true)
+	case "dsh":
+		c := getDshACPClient(info.BinaryPath)
+		if err := c.ensureStarted(ctx); err != nil {
+			return info, err
+		}
+		c.setPinned(true)
+	default:
+		if mp, ok := p.(ACPManagedProvider); ok {
+			c, err := mp.ACPClient()
+			if err != nil {
+				return info, err
+			}
+			if err := c.ensureStarted(ctx); err != nil {
+				return info, err
+			}
+			c.setPinned(true)
+		} else {
+			return info, fmt.Errorf("provider %s runs on demand per turn and has no daemon", id)
+		}
+	}
+	for _, item := range r.ListInfo() {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return info, nil
+}
+
+// StopProvider stops a running persistent provider daemon and frees memory.
+func (r *Registry) StopProvider(id string) bool {
+	if id == "codex" {
+		running, _ := codexRuntimeStatus()
+		shutdownCodexAppServer()
+		return running
+	}
+	return stopACPClientByProvider(id)
+}
+
 func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
-	if (providerID != "antigravity" && providerID != "dsh") || strings.TrimSpace(remoteSessionID) == "" {
+	if strings.TrimSpace(remoteSessionID) == "" {
 		return
 	}
 	p, ok := r.Get(providerID)
@@ -55,9 +162,16 @@ func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if providerID == "dsh" {
+	switch providerID {
+	case "antigravity":
+		getAgyACPClient(info.BinaryPath, "antigravity").warmSession(ctx, remoteSessionID, workdir)
+	case "dsh":
 		getDshACPClient(info.BinaryPath).warmSession(ctx, remoteSessionID, workdir)
-		return
+	default:
+		if mp, ok := p.(ACPManagedProvider); ok {
+			if c, err := mp.ACPClient(); err == nil {
+				c.warmSession(ctx, remoteSessionID, workdir)
+			}
+		}
 	}
-	getAgyACPClient(info.BinaryPath, "antigravity").warmSession(ctx, remoteSessionID, workdir)
 }

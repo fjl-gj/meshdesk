@@ -14,6 +14,10 @@ type ProviderInfo struct {
 	ID          string        `json:"id"`
 	Name        string        `json:"name"`
 	Available   bool          `json:"available"`
+	Running     bool          `json:"running,omitempty"`
+	PID         int           `json:"pid,omitempty"`
+	Protocol    string        `json:"protocol,omitempty"`
+	Custom      bool          `json:"custom,omitempty"`
 	BinaryPath  string        `json:"binaryPath,omitempty"`
 	Version     string        `json:"version,omitempty"`
 	Description string        `json:"description"`
@@ -22,7 +26,7 @@ type ProviderInfo struct {
 
 // StreamEvent is emitted over SSE while an agent executes a turn.
 type StreamEvent struct {
-	Type            string `json:"type"` // status | delta | tool | session | done | error
+	Type            string `json:"type"` // status | thought | delta | tool | session | done | error
 	Text            string `json:"text,omitempty"`
 	ToolName        string `json:"toolName,omitempty"`
 	RemoteSessionID string `json:"remoteSessionId,omitempty"`
@@ -35,6 +39,7 @@ type TurnRequest struct {
 	RemoteSessionID string
 	Model           string
 	ReasoningEffort string
+	PermissionMode  string // "" | "coding" | "readonly"
 }
 
 // TurnResult summarizes the completed turn.

@@ -65,6 +65,11 @@ type agyACPClient struct {
 	loadedMu sync.Mutex
 	loaded   map[string]*agyLoadedSession
 	inFlight map[string]chan struct{}
+
+	permMu       sync.RWMutex
+	sessionPerms map[string]string
+	lastActive   time.Time
+	pinned       bool
 }
 
 var (
@@ -94,6 +99,8 @@ func getACPClient(spec acpClientSpec) *agyACPClient {
 		subs:           make(map[string]func(acpRPCMsg)),
 		loaded:         make(map[string]*agyLoadedSession),
 		inFlight:       make(map[string]chan struct{}),
+		sessionPerms:   make(map[string]string),
+		lastActive:     time.Now(),
 	}
 	acpPool[spec.Key] = c
 	return c
@@ -174,8 +181,67 @@ func (c *agyACPClient) resetLocked() {
 	c.loadedMu.Unlock()
 }
 
+func (c *agyACPClient) isRunning() (bool, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd != nil && c.cmd.Process != nil && c.stdin != nil {
+		return true, c.cmd.Process.Pid
+	}
+	return false, 0
+}
+
+func (c *agyACPClient) setPinned(v bool) {
+	c.mu.Lock()
+	c.pinned = v
+	c.lastActive = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *agyACPClient) touch() {
+	c.mu.Lock()
+	c.lastActive = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *agyACPClient) setSessionPerm(sessionID, mode string) {
+	if sessionID == "" {
+		return
+	}
+	c.permMu.Lock()
+	if mode == "" {
+		delete(c.sessionPerms, sessionID)
+	} else {
+		c.sessionPerms[sessionID] = strings.ToLower(strings.TrimSpace(mode))
+	}
+	c.permMu.Unlock()
+}
+
+func (c *agyACPClient) getSessionPerm(sessionID string) string {
+	c.permMu.RLock()
+	defer c.permMu.RUnlock()
+	return c.sessionPerms[sessionID]
+}
+
+func (c *agyACPClient) reapIfIdle(maxIdle time.Duration) {
+	c.subMu.RLock()
+	activeSubs := len(c.subs)
+	c.subMu.RUnlock()
+	if activeSubs > 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pinned || c.cmd == nil || c.cmd.Process == nil {
+		return
+	}
+	if time.Since(c.lastActive) >= maxIdle {
+		c.resetLocked()
+	}
+}
+
 func (c *agyACPClient) shutdown() {
 	c.mu.Lock()
+	c.pinned = false
 	c.resetLocked()
 	c.mu.Unlock()
 }
@@ -357,6 +423,12 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 					},
 				},
 			})
+		}
+
+		// Enforce session-level readonly sandbox (e.g. text/review apps): reject all writes & commands.
+		if c.getSessionPerm(p.SessionID) == "readonly" {
+			replyOutcome(false)
+			return
 		}
 
 		inspectText := strings.TrimSpace(p.ToolCall.Title + " " + string(p.ToolCall.RawInput))
@@ -561,10 +633,13 @@ func (c *agyACPClient) runTurn(
 		cwd, _ = os.Getwd()
 	}
 
+	c.touch()
 	sessionID, loaded, err := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit)
 	if err != nil {
 		return TurnResult{}, err
 	}
+	c.setSessionPerm(sessionID, req.PermissionMode)
+	defer c.touch()
 
 	// Only push model / thought_level config changes when they actually differ from active session state
 	baseModel := strings.TrimSpace(req.Model)
@@ -679,6 +754,12 @@ func handleACPUpdate(raw json.RawMessage, textMu *sync.Mutex, fullText *strings.
 			}
 		}
 	case "agent_thought_chunk":
+		if content, ok := p.Update["content"].(map[string]any); ok {
+			if txt, _ := content["text"].(string); txt != "" {
+				emit(StreamEvent{Type: "thought", Text: txt})
+				return
+			}
+		}
 		emit(StreamEvent{Type: "status", Text: "正在深度推理..."})
 	case "tool_call", "tool_call_update":
 		title, _ := p.Update["title"].(string)

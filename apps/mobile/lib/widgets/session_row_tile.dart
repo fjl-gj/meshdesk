@@ -26,6 +26,8 @@ String providerShortLabel(String id) {
       return 'Claude';
     case 'dsh':
       return 'DeepSeek';
+    case 'workbuddy':
+      return 'WorkBuddy';
     default:
       return id;
   }
@@ -43,6 +45,8 @@ String providerCompactTag(String id) {
       return 'Claude';
     case 'dsh':
       return 'DeepSeek';
+    case 'workbuddy':
+      return 'WorkBuddy';
     default:
       return id;
   }
@@ -60,6 +64,8 @@ Color providerAccentColor(String id, AppPalette p) {
       return const Color(0xFF8B5CF6);
     case 'dsh':
       return const Color(0xFF06B6D4);
+    case 'workbuddy':
+      return const Color(0xFF7C3AED);
     default:
       return p.textSecondary;
   }

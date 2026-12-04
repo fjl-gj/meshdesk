@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.0] - 2026-12-04
+- **Bridge (Local ACP Router & OpenRouter Gateway)**: Upgraded ACP process pool to lazy-spawn with 15m idle reaping, manual Start/Stop controls in Desktop UI (`/local/providers/start|stop`), per-session `readonly`/`coding` permission isolation, real `thought` streaming (`agent_thought_chunk`), and loopback-only OpenAI-compatible gateway (`/local/v1/models`, `/local/v1/chat/completions` with `X-MeshDesk-Session-Key` reuse and `reasoning_content`).
+- **Bridge & Discovery (WorkBuddy & Custom ACP)**: Added WorkBuddy/CodeBuddy (`codebuddy --acp`) provider, `~/.workbuddy/projects/*.jsonl` session discovery, and `~/.meshdesk/acp-agents.json` declarative custom ACP agent registration.
+- **Mobile**: Added WorkBuddy branding, dynamic top filter tabs for any custom ACP agents, and live `thought` stream status display.
+
 ## [v0.10.41] - 2026-12-04
 - **Bridge & Discovery (DeepSeek Harness ACP)**: Upgraded `dsh` to native persistent ACP (`dsh --profile acp`) with auto-detection of DeepSeek Harness Desktop installs (Windows Registry + common paths), dynamic model/effort switching (`DeepSeek-V4.1-Flash` / `DeepSeek-V4-Pro`, `off/low/high/max`), HITL permission routing, and zero-CGO multi-frame `zstd` session discovery & history loading (`~/.dsh/sessions/**/session.v4.jsonl.zstd`).
 - **Bridge & Mobile**: Removed redundant `Gemini` CLI provider (unified under Antigravity).

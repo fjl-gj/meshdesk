@@ -579,8 +579,20 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
       ('dsh', 'DeepSeek'),
+      ('workbuddy', 'WorkBuddy'),
       ('claude', 'Claude'),
     ];
+    final knownIds = {for (final a in agents) if (a.$1 != null) a.$1!};
+    for (final pr in _health?.providers ?? const <AgentProviderInfo>[]) {
+      if (knownIds.add(pr.id)) {
+        agents.add((pr.id, pr.name.isNotEmpty ? pr.name : pr.id));
+      }
+    }
+    for (final pid in providerCounts.keys) {
+      if (knownIds.add(pid)) {
+        agents.add((pid, providerShortLabel(pid)));
+      }
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
       child: Column(

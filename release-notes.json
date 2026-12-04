@@ -1,37 +1,37 @@
 {
-  "version": "0.10.41",
+  "version": "0.11.0",
   "zh": [
     {
-      "tag": "DeepSeek ACP",
-      "title": "DeepSeek Harness (dsh) 升级为原生常驻 ACP 协议 + 桌面历史会话同步",
-      "desc": "自动识别 DeepSeek Harness 桌面版内置 dsh.cmd，接入原生 dsh --profile acp 协议（实时流式吐字、跨端高危审批、DeepSeek-V4.1-Flash/V4-Pro 与 off/low/high/max 推理强度切换），并支持直接读取 ~/.dsh/sessions 多帧 zstd 历史会话实现无缝续聊。"
+      "tag": "本机 OpenRouter",
+      "title": "统一懒启动 ACP 进程池 + 本机 OpenAI/OpenRouter 兼容网关 (/local/v1)",
+      "desc": "所有 ACP Agent 改为默认懒启动 + 15 分钟空闲自动回收，支持在桌面端「智能体」页一键手动启动/停止常驻进程；同时提供仅限本机回环的 /local/v1/models 与 /local/v1/chat/completions（支持 provider/model 路由、X-MeshDesk-Session-Key 上下文复用、默认 readonly 只读防改盘沙箱与 reasoning_content 思考流）。"
     },
     {
-      "tag": "精简智能体",
-      "title": "移除重复的 Gemini 入口（统一归入 Antigravity）",
-      "desc": "清理 Bridge 与移动端顶部筛选栏及抽屉中的冗余 Gemini 入口，界面更清爽聚焦。"
+      "tag": "WorkBuddy & 自定义 ACP",
+      "title": "接入腾讯 WorkBuddy (CodeBuddy ACP) 与零代码自定义 ACP 插件",
+      "desc": "新增 WorkBuddy / CodeBuddy 标准 --acp 对接及 ~/.workbuddy 本地历史会话发现；桌面端新增「添加 ACP」一行配置即可接入 opencode / claude-code-acp 等任意标准 ACP Agent，手机端自动动态识别。"
     },
     {
-      "tag": "弹窗修复",
-      "title": "修复更新详情弹窗无必要强制滚动的问题",
-      "desc": "移除写死的 260dp 高度限制与常驻滚动条，改为最高占屏 78% 的自适应展开布局，常规更新说明一屏完整看完。"
+      "tag": "思考流透传",
+      "title": "支持实时 agent_thought_chunk 思考流事件与会话级只读沙箱",
+      "desc": "ACP 思考流实时透传至手机状态栏与 OpenRouter 网关 reasoning_content；只读会话在底层自动拦截一切文件写入与命令执行。"
     }
   ],
   "en": [
     {
-      "tag": "DeepSeek ACP",
-      "title": "Upgraded DeepSeek Harness (dsh) to Native Persistent ACP + Session Sync",
-      "desc": "Auto-discovers DeepSeek Harness Desktop's bundled dsh CLI, speaks native `dsh --profile acp` (streaming, HITL approvals, DeepSeek-V4.1-Flash/V4-Pro & off/low/high/max reasoning effort), and reads ~/.dsh/sessions multi-frame zstd histories for seamless resume."
+      "tag": "Local OpenRouter",
+      "title": "Lazy-Spawn ACP Process Pool + Local OpenAI-Compatible Gateway (/local/v1)",
+      "desc": "Providers now spawn lazily with 15-minute idle reaping plus manual Start/Stop controls in Desktop. Exposes loopback-only /local/v1/models and /local/v1/chat/completions with provider/model routing, X-MeshDesk-Session-Key context reuse, default readonly anti-write sandbox, and reasoning_content streaming."
     },
     {
-      "tag": "Streamlined Agents",
-      "title": "Removed Redundant Gemini CLI Entry (Unified Under Antigravity)",
-      "desc": "Cleaned up duplicate Gemini entries from Bridge and mobile top filter tabs / drawer."
+      "tag": "WorkBuddy & Custom ACP",
+      "title": "Added WorkBuddy (CodeBuddy ACP) + Declarative Custom ACP Plugins",
+      "desc": "Integrated WorkBuddy/CodeBuddy (--acp) with ~/.workbuddy session discovery, plus ~/.meshdesk/acp-agents.json so any ACP CLI (opencode, claude-code-acp, etc.) can be added from Desktop with zero code changes."
     },
     {
-      "tag": "UI Fix",
-      "title": "Fixed Update Dialog Unnecessary Forced Scrolling",
-      "desc": "Removed fixed 260px height box and permanent scrollbar; dialog now expands cleanly up to 78% viewport height."
+      "tag": "Thought Streaming",
+      "title": "Live agent_thought_chunk Streaming & Per-Session Readonly Sandbox",
+      "desc": "Streams real reasoning chunks to mobile status & OpenAI reasoning_content, while enforcing per-session readonly permission rejection for external text/review apps."
     }
   ]
 }

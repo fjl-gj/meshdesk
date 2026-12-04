@@ -105,6 +105,23 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 			ct = "font/ttf"
 		}
 		serveEmbedded(w, r, "ui_assets/fonts/"+name, ct, "public, max-age=31536000, immutable")
+	case strings.HasPrefix(p, "/local/v1/") && r.Method == http.MethodOptions:
+		writeGatewayCORS(w)
+		w.WriteHeader(http.StatusNoContent)
+	case p == "/local/v1/models" && r.Method == http.MethodGet:
+		s.handleOpenAIModels(w, r)
+	case p == "/local/v1/chat/completions" && r.Method == http.MethodPost:
+		s.handleOpenAIChatCompletions(w, r)
+	case p == "/local/providers/start" && r.Method == http.MethodPost:
+		s.handleLocalProviderStart(w, r)
+	case p == "/local/providers/stop" && r.Method == http.MethodPost:
+		s.handleLocalProviderStop(w, r)
+	case p == "/local/acp-agents" && r.Method == http.MethodGet:
+		s.handleLocalListCustomACP(w, r)
+	case p == "/local/acp-agents" && r.Method == http.MethodPost:
+		s.handleLocalSaveCustomACP(w, r)
+	case strings.HasPrefix(p, "/local/acp-agents/") && r.Method == http.MethodDelete:
+		s.handleLocalDeleteCustomACP(w, r, strings.TrimPrefix(p, "/local/acp-agents/"))
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
 	case p == "/local/logs" && r.Method == http.MethodGet:

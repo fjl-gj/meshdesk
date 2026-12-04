@@ -478,6 +478,12 @@ class SessionStreamManager extends ChangeNotifier {
             st.statusHint = evt.text ?? S.t('已加入电脑端发送队列', 'Queued on host');
           case 'status':
             st.statusHint = evt.text;
+          case 'thought':
+            final raw = (evt.text ?? '').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+            if (raw.isNotEmpty) {
+              final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
+              st.statusHint = '💭 $snippet';
+            }
           case 'tool':
             final name = (evt.toolName ?? 'tool').trim();
             final detail = (evt.text ?? '').trim();
@@ -614,6 +620,12 @@ class SessionStreamManager extends ChangeNotifier {
             }
           case 'status':
             st.statusHint = evt.text;
+          case 'thought':
+            final raw = (evt.text ?? '').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+            if (raw.isNotEmpty) {
+              final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
+              st.statusHint = '💭 $snippet';
+            }
           case 'tool':
             final name = (evt.toolName ?? 'tool').trim();
             final detail = (evt.text ?? '').trim();

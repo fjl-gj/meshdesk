@@ -67,20 +67,37 @@ async function loadState(notify = false) {
     const models = (p.models || []).length;
     const sess = p.id === 'antigravity' ? agyCnt : (p.id === 'codex' ? cdxCnt : 0);
     const parts = [];
+    if (p.protocol) parts.push(p.protocol.toUpperCase());
     if (p.version) parts.push(esc(p.version));
     if (sess > 0) parts.push(`${sess} 会话`);
     if (models > 0) parts.push(`${models} 模型`);
 
+    const managed = p.protocol === 'acp' || p.protocol === 'app-server';
     let dot = '';
     let st = '<span>未安装</span>';
     let act = '';
     if (p.available) {
-      dot = 'ok';
-      st = '<span class="state-ok">在线</span>';
+      if (managed) {
+        if (p.running) {
+          dot = 'ok';
+          st = `<span class="state-ok">运行中${p.pid ? ' #' + p.pid : ''}</span>`;
+          act = `<button class="btn sm" onclick="stopProviderDaemon('${esc(p.id)}')">停止</button>`;
+        } else {
+          dot = '';
+          st = '<span>待机</span>';
+          act = `<button class="btn primary sm" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
+        }
+      } else {
+        dot = 'ok';
+        st = '<span class="state-ok">就绪</span>';
+      }
     } else if (p.id === 'antigravity' && agyCnt > 0) {
       dot = 'warn';
       st = '<span class="state-warn">缺 CLI</span>';
       act = '<button class="btn sm" onclick="copyInstallAgy()">安装命令</button>';
+    }
+    if (p.custom) {
+      act += ` <button class="btn danger sm" onclick="deleteCustomAcp('${esc(p.id)}')">删除</button>`;
     }
     return `
       <div class="row">
@@ -95,6 +112,8 @@ async function loadState(notify = false) {
         </div>
       </div>`;
   }).join('');
+  const gwEl = document.getElementById('localGatewayUrl');
+  if (gwEl) gwEl.textContent = `${location.origin}/local/v1`;
 
   document.getElementById('dirList').innerHTML = (s.allowedDirs || []).map(d => `
     <div class="row">
@@ -812,3 +831,91 @@ fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).the
   if (dot && r.hasUpdate) dot.classList.add('show');
   renderRelays();
 }).catch(() => {});
+
+async function startProviderDaemon(id) {
+  showToast(`正在启动 ${id} 常驻进程...`);
+  try {
+    const r = await fetch('/local/providers/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    showToast(`${id} 常驻进程已启动`);
+    loadState(true);
+  } catch (e) {
+    showToast(`启动失败：${e.message || e}`, true);
+  }
+}
+
+async function stopProviderDaemon(id) {
+  try {
+    const r = await fetch('/local/providers/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    showToast(`${id} 常驻进程已停止`);
+    loadState(true);
+  } catch (e) {
+    showToast(`停止失败：${e.message || e}`, true);
+  }
+}
+
+function toggleAddAcpRow() {
+  const row = document.getElementById('addAcpRow');
+  if (!row) return;
+  row.style.display = row.style.display === 'none' ? 'flex' : 'none';
+}
+
+async function saveCustomAcp() {
+  const id = (document.getElementById('acpIdInput')?.value || '').trim();
+  const name = (document.getElementById('acpNameInput')?.value || '').trim();
+  const rawCmd = (document.getElementById('acpCmdInput')?.value || '').trim();
+  if (!id || !rawCmd) { showToast('请填写 ID 和启动命令', true); return; }
+  const tokens = rawCmd.split(/\s+/).filter(Boolean);
+  const command = tokens[0];
+  const args = tokens.slice(1);
+  try {
+    const r = await fetch('/local/acp-agents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name: name || id, command, args }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    document.getElementById('acpIdInput').value = '';
+    document.getElementById('acpNameInput').value = '';
+    document.getElementById('acpCmdInput').value = '';
+    toggleAddAcpRow();
+    showToast(`已添加自定义 ACP: ${id}`);
+    loadState(true);
+  } catch (e) {
+    showToast(`保存失败：${e.message || e}`, true);
+  }
+}
+
+async function deleteCustomAcp(id) {
+  try {
+    const r = await fetch(`/local/acp-agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    showToast(`已移除自定义 ACP: ${id}`);
+    loadState(true);
+  } catch (e) {
+    showToast(`移除失败：${e.message || e}`, true);
+  }
+}
+
+function copyGatewayUrl() {
+  const url = `${location.origin}/local/v1`;
+  navigator.clipboard.writeText(url).then(() => showToast('已复制网关 Base URL'));
+}
+
+function copyGatewayCurl() {
+  const cmd = `curl ${location.origin}/local/v1/chat/completions -H "Content-Type: application/json" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
+  navigator.clipboard.writeText(cmd).then(() => showToast('已复制 OpenRouter 网关调用示例'));
+}
