@@ -1,37 +1,37 @@
 {
-  "version": "0.11.1",
+  "version": "0.11.2",
   "zh": [
     {
-      "tag": "本机 OpenRouter 加固",
-      "title": "统一懒启动 ACP 进程池 + 鉴权加固版 OpenRouter 本机网关 (/local/v1)",
-      "desc": "新增自动持久化的本机 API Key（~/.meshdesk/gateway_key.txt）与严格本机 Origin CORS 防护，彻底杜绝恶意网页跨站调用；持久化 X-MeshDesk-Session-Key 会话映射并加入按 Key 并发锁，桌面端支持一键复制 Key 与按需启停各 Agent。"
+      "tag": "应用下拉选择",
+      "title": "智能体筛选折叠为大号下拉选择器",
+      "desc": "将原本拥挤的横排 Antigravity / Codex / DeepSeek / WorkBuddy / Claude 筛选标签收拢为 44px 大号下拉选择器，点击弹出清晰的底部选择面板，直观显示在线状态、会话数量与勾选标记。"
     },
     {
-      "tag": "全引擎硬只读沙箱",
-      "title": "Antigravity / Codex / Claude / DeepSeek / WorkBuddy 全线真正防改盘",
-      "desc": "Antigravity 只读模式使用独立无跳过权限 ACP 实例，Codex 自动切换 sandbox=read-only，Claude 切换 --permission-mode plan 并透传真实思考流，确保写作/审校类外部应用绝不偷改硬盘。"
+      "tag": "护眼视觉重排",
+      "title": "项目列表升级为柔和分组卡片，缓解阅读疲劳",
+      "desc": "项目按智能体分组收纳进圆角柔和卡片，用圆角图标底色替代原本拥挤的 > 📁 双图标，调柔标题字重与层级对比度，并给展开后的会话列表加入浅底内嵌视觉区隔。"
     },
     {
-      "tag": "跨平台与版本修复",
-      "title": "修复 Linux 路径解析 CI 问题、Bridge 版本号注入失效及全厂商会话统计",
-      "desc": "修复 const bridgeVersion 导致版本一直显示 0.10.36 的问题与 Linux 路径兼容，桌面端同步展示 DeepSeek 与 WorkBuddy 历史会话数量，并同步更新双语 README。"
+      "tag": "排序优化",
+      "title": "未分组（非项目会话）自动沉底至各分组末尾",
+      "desc": "所有智能体分组与单应用视图下，非项目会话（未分组）自动排在真实项目之后，并以专属收件箱图标与「未分组 · 非项目会话」清晰区分。"
     }
   ],
   "en": [
     {
-      "tag": "Gateway Security",
-      "title": "Hardened Local OpenRouter Gateway (/local/v1) with Local API Key & Strict CORS",
-      "desc": "Added persistent local Bearer API key (~/.meshdesk/gateway_key.txt), strict localhost-only CORS (no wildcard *), persisted X-MeshDesk-Session-Key mappings with per-key locking, and 1-click Copy Key + Start/Stop controls in Desktop."
+      "tag": "Agent Dropdown",
+      "title": "Spacious Dropdown Selector Replaces Cramped Agent Filter Row",
+      "desc": "Collapsed the horizontally scrolling Antigravity / Codex / DeepSeek / WorkBuddy / Claude chips into a roomy 44px dropdown selector with a clean bottom sheet showing online badges, session counts, and selection checkmarks."
     },
     {
-      "tag": "True Readonly Sandbox",
-      "title": "Enforced Hardware-Grade Readonly Isolation Across All Agents",
-      "desc": "Antigravity readonly mode spawns a separate ACP instance without --dangerously-skip-permissions, Codex switches to sandbox=read-only, and Claude uses --permission-mode plan with live thought streaming."
+      "tag": "Visual Polish",
+      "title": "Soft Rounded Grouped Project Cards for Comfortable Reading",
+      "desc": "Wrapped projects in soft rounded grouped cards, replaced cramped '> folder' double icons with tinted rounded icon tiles, softened typography weight, and added an inset tinted container for expanded sessions."
     },
     {
-      "tag": "Fixes & Polish",
-      "title": "Fixed Linux Path Parsing, Bridge Version ldflags Injection & Full Session Counts",
-      "desc": "Changed bridgeVersion from const to var with CI ldflags injection, fixed cross-platform path parsing for WorkBuddy/DSH discovery, and synced bilingual README."
+      "tag": "Smart Sorting",
+      "title": "Standalone (Ungrouped) Sessions Always Sorted to the Bottom",
+      "desc": "Ungrouped / standalone sessions now stay pinned to the bottom of each agent group with a dedicated inbox icon so real project workspaces stay front and center."
     }
   ]
 }

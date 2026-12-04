@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.2] - 2026-12-04
+- **Mobile (Agent Filter Dropdown)**: Replaced cramped horizontal agent chips in `DirectWorkspaceScreen` and `SessionSwitcherDrawer` with a spacious `ProviderFilterDropdown` (44px trigger + clean bottom-sheet picker showing online badge, session count, and active checkmark).
+- **Mobile (Eye-Friendly Project Cards)**: Redesigned `ProviderWorkspaceSection` and `ProjectSessionGroup` with soft rounded grouped cards, tinted 34×34 rounded icon badges (replacing cramped `> 📁` double icons), softer `w600` typography, right-aligned `+` / chevron actions, and inset tinted session containers.
+- **Mobile (Ungrouped Sorting)**: Automatically sorts ungrouped / standalone sessions (`未分组`) to the bottom of every agent group with a dedicated inbox icon.
+
 ## [v0.11.1] - 2026-12-04
 - **Security (Local OpenRouter Gateway)**: Replaced wildcard CORS with strict localhost-only origin allowlist; added auto-generated persistent Bearer API key (`~/.meshdesk/gateway_key.txt`) with constant-time validation, persisted `gateway_sessions.json`, and per-`sessionKey` mutex locking.
 - **Security (Readonly Sandbox)**: Fixed readonly bypasses across all engines — Antigravity readonly uses an isolated ACP instance without `--dangerously-skip-permissions`, Codex passes `sandbox: "read-only"`, and Claude uses `--permission-mode plan` + real `thought` streaming.

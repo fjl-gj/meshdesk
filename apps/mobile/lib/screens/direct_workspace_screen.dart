@@ -15,6 +15,7 @@ import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
+import '../widgets/provider_filter_dropdown.dart';
 import '../widgets/provider_workspace_section.dart';
 import '../widgets/session_row_tile.dart';
 import 'bridge_diagnostics_screen.dart';
@@ -309,6 +310,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       final ap = prefs.isProjectPinned(a.key) ? 1 : 0;
       final bp = prefs.isProjectPinned(b.key) ? 1 : 0;
       if (ap != bp) return bp - ap;
+      final au = isUngroupedProjectName(a.key) ? 1 : 0;
+      final bu = isUngroupedProjectName(b.key) ? 1 : 0;
+      if (au != bu) return au - bu;
       return b.value.first.updatedAt.compareTo(a.value.first.updatedAt);
     });
     return entries;
@@ -534,27 +538,46 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                           : null,
                     )
                 else
-                  for (var i = 0; i < projects.length; i++)
-                    ProjectSessionGroup(
-                      key: ValueKey('proj_${_providerFilter}_${projects[i].key}'),
-                      projectName: projects[i].key,
-                      sessions: projects[i].value,
-                      isPinned: prefs.isProjectPinned(projects[i].key),
-                      pinnedSessionIds: prefs.pinnedSessions,
-                      streamingIds: streamingIds,
-                      showProviderBadge: false,
-                      initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
-                      onOpenSession: _openChat,
-                      onLongPressProject: () => _showProjectActions(projects[i].key),
-                      onLongPressSession: _showSessionActions,
-                      onCreateInProject: ok
-                          ? () => _createSession(
-                                workdir: projects[i].value.first.workdir,
-                                projectName: projects[i].key,
-                                providerId: _providerFilter,
-                              )
-                          : null,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: p.border.withValues(alpha: 0.72),
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < projects.length; i++)
+                            ProjectSessionGroup(
+                              key: ValueKey('proj_${_providerFilter}_${projects[i].key}'),
+                              projectName: projects[i].key,
+                              sessions: projects[i].value,
+                              isPinned: prefs.isProjectPinned(projects[i].key),
+                              pinnedSessionIds: prefs.pinnedSessions,
+                              streamingIds: streamingIds,
+                              showProviderBadge: false,
+                              showDivider: i < projects.length - 1,
+                              initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
+                              onOpenSession: _openChat,
+                              onLongPressProject: () => _showProjectActions(projects[i].key),
+                              onLongPressSession: _showSessionActions,
+                              onCreateInProject: ok
+                                  ? () => _createSession(
+                                        workdir: projects[i].value.first.workdir,
+                                        projectName: projects[i].key,
+                                        providerId: _providerFilter,
+                                      )
+                                  : null,
+                            ),
+                        ],
+                      ),
                     ),
+                  ),
               ],
             ),
           ),
@@ -575,7 +598,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         .map((pr) => pr.id)
         .toSet();
     final agents = <(String?, String)>[
-      (null, S.t('全部', 'All')),
+      (null, S.t('全部应用', 'All Apps')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
       ('dsh', 'DeepSeek'),
@@ -631,60 +654,27 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            height: 32,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: agents.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final (id, label) = agents[i];
-                final active = _providerFilter == id;
-                final online = id != null && availIds.contains(id);
-                final count = id == null ? totalCount : (providerCounts[id] ?? 0);
-                final child = Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (online) ...[
-                      Container(
-                        width: 5.5,
-                        height: 5.5,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: BoxDecoration(
-                          color: p.onlineGreen,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                    Text(
-                      count > 0 ? '$label $count' : label,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ],
-                );
-                return active
-                    ? ShadButton(
-                        size: ShadButtonSize.sm,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        onPressed: () => setState(() => _providerFilter = id),
-                        child: child,
-                      )
-                    : ShadButton.outline(
-                        size: ShadButtonSize.sm,
-                        padding: const EdgeInsets.symmetric(horizontal: 11),
-                        onPressed: () => setState(() => _providerFilter = id),
-                        child: child,
-                      );
-              },
-            ),
+          ProviderFilterDropdown(
+            selectedId: _providerFilter,
+            height: 44,
+            options: [
+              for (final (id, label) in agents)
+                ProviderFilterOption(
+                  id: id,
+                  label: label,
+                  count: id == null ? totalCount : (providerCounts[id] ?? 0),
+                  online: id != null && availIds.contains(id),
+                ),
+            ],
+            onChanged: (id) => setState(() => _providerFilter = id),
           ),
           const SizedBox(height: 8),
           Container(
-            height: 32,
-            padding: const EdgeInsets.all(2.5),
+            height: 36,
+            padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
               color: p.surfaceElevated,
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(10),
             ),
             child: Row(
               children: [

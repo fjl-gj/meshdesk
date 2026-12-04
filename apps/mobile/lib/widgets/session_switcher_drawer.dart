@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/session_stream_manager.dart';
 import '../services/workspace_prefs.dart';
+import 'provider_filter_dropdown.dart';
 import 'session_row_tile.dart';
 
 class SessionSwitcherDrawer extends StatefulWidget {
@@ -146,11 +146,8 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                  child: SizedBox(
-                    height: 30,
-                    child: _buildProviderChips(p, scoped),
-                  ),
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  child: _buildProviderDropdown(scoped),
                 ),
                 Divider(height: 1, color: p.border.withValues(alpha: 0.6)),
                 Expanded(
@@ -189,13 +186,13 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
     );
   }
 
-  Widget _buildProviderChips(AppPalette p, List<AgentSession> scoped) {
+  Widget _buildProviderDropdown(List<AgentSession> scoped) {
     final counts = <String, int>{};
     for (final s in scoped) {
       counts[s.providerId] = (counts[s.providerId] ?? 0) + 1;
     }
     final agents = <(String?, String)>[
-      (null, S.t('全部', 'All')),
+      (null, S.t('全部应用', 'All Apps')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
       ('dsh', 'DeepSeek'),
@@ -208,32 +205,18 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
         agents.add((pid, providerShortLabel(pid)));
       }
     }
-    return ListView.separated(
-      scrollDirection: Axis.horizontal,
-      itemCount: agents.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 6),
-      itemBuilder: (_, i) {
-        final (id, label) = agents[i];
-        final active = _providerFilter == id;
-        final cnt = id == null ? scoped.length : (counts[id] ?? 0);
-        final text = Text(
-          cnt > 0 ? '$label $cnt' : label,
-          style: const TextStyle(fontSize: 11.5),
-        );
-        return active
-            ? ShadButton(
-                size: ShadButtonSize.sm,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                onPressed: () => setState(() => _providerFilter = id),
-                child: text,
-              )
-            : ShadButton.outline(
-                size: ShadButtonSize.sm,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                onPressed: () => setState(() => _providerFilter = id),
-                child: text,
-              );
-      },
+    return ProviderFilterDropdown(
+      selectedId: _providerFilter,
+      height: 38,
+      options: [
+        for (final (id, label) in agents)
+          ProviderFilterOption(
+            id: id,
+            label: label,
+            count: id == null ? scoped.length : (counts[id] ?? 0),
+          ),
+      ],
+      onChanged: (id) => setState(() => _providerFilter = id),
     );
   }
 

@@ -66,14 +66,19 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildHeader(p, accent, totalSessions, hasRunning),
           if (_expanded)
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
+            Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: p.border.withValues(alpha: 0.72)),
+              ),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -89,6 +94,7 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
                       pinnedSessionIds: widget.pinnedSessionIds,
                       streamingIds: widget.streamingIds,
                       showProviderBadge: false,
+                      showDivider: i < widget.projects.length - 1,
                       initiallyExpanded: widget.expandAllProjects || i == 0,
                       onOpenSession: widget.onOpenSession,
                       onLongPressProject: () =>
@@ -123,37 +129,25 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
       borderRadius: BorderRadius.circular(10),
       onTap: () => setState(() => _expanded = !_expanded),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
         child: Row(
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+              width: 8,
+              height: 8,
               decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.13),
-                borderRadius: BorderRadius.circular(999),
+                color: accent,
+                shape: BoxShape.circle,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6.5,
-                    height: 6.5,
-                    decoration: BoxDecoration(
-                      color: accent,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    providerShortLabel(widget.providerId),
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.1,
-                    ),
-                  ),
-                ],
+            ),
+            const SizedBox(width: 8),
+            Text(
+              providerShortLabel(widget.providerId),
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.1,
               ),
             ),
             const SizedBox(width: 8),
@@ -163,7 +157,7 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: p.textSecondary,
+                  color: p.textSecondary.withValues(alpha: 0.85),
                   fontSize: 11.5,
                   fontWeight: FontWeight.w500,
                 ),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/widgets/project_session_group.dart';
+import 'package:meshdesk_mobile/widgets/provider_filter_dropdown.dart';
 import 'package:meshdesk_mobile/widgets/provider_workspace_section.dart';
 
 AgentSession _mkSession(String id, String provider, String title) => AgentSession(
@@ -109,5 +110,50 @@ void main() {
     await tester.pump();
     expect(find.text('AGY 对话'), findsOneWidget);
     expect(find.text('Codex 对话'), findsNothing);
+  });
+
+  test('isUngroupedProjectName identifies standalone session groups', () {
+    expect(isUngroupedProjectName(''), isTrue);
+    expect(isUngroupedProjectName('未分组'), isTrue);
+    expect(isUngroupedProjectName(' Ungrouped '), isTrue);
+    expect(isUngroupedProjectName('antigravity-remote-app'), isFalse);
+  });
+
+  testWidgets('ProviderFilterDropdown switches selected agent via bottom sheet',
+      (tester) async {
+    String? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setState) => ProviderFilterDropdown(
+              selectedId: selected,
+              options: const [
+                ProviderFilterOption(id: null, label: '全部应用', count: 89),
+                ProviderFilterOption(
+                  id: 'dsh',
+                  label: 'DeepSeek',
+                  count: 5,
+                  online: true,
+                ),
+              ],
+              onChanged: (id) => setState(() => selected = id),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('全部应用'), findsOneWidget);
+    expect(find.text('89'), findsOneWidget);
+
+    await tester.tap(find.text('全部应用'));
+    await tester.pumpAndSettle();
+    expect(find.text('DeepSeek'), findsOneWidget);
+
+    await tester.tap(find.text('DeepSeek'));
+    await tester.pumpAndSettle();
+    expect(selected, 'dsh');
+    expect(find.text('DeepSeek'), findsOneWidget);
   });
 }

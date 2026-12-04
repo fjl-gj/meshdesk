@@ -1,8 +1,14 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'session_row_tile.dart';
+
+bool isUngroupedProjectName(String name) {
+  final n = name.trim().toLowerCase();
+  return n.isEmpty || n == '未分组' || n == 'ungrouped';
+}
 
 class ProjectSessionGroup extends StatefulWidget {
   const ProjectSessionGroup({
@@ -18,6 +24,7 @@ class ProjectSessionGroup extends StatefulWidget {
     this.streamingIds = const {},
     this.initiallyExpanded = false,
     this.showProviderBadge = true,
+    this.showDivider = true,
   });
 
   final String projectName;
@@ -31,6 +38,7 @@ class ProjectSessionGroup extends StatefulWidget {
   final Set<String> streamingIds;
   final bool initiallyExpanded;
   final bool showProviderBadge;
+  final bool showDivider;
 
   @override
   State<ProjectSessionGroup> createState() => _ProjectSessionGroupState();
@@ -67,34 +75,45 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
     final hasRunning = widget.sessions.any(
       (s) => s.running || widget.streamingIds.contains(s.id),
     );
+    final ungrouped = isUngroupedProjectName(widget.projectName);
+    final iconBg = hasRunning
+        ? p.onlineGreen.withValues(alpha: 0.12)
+        : (widget.isPinned
+            ? p.brandStart.withValues(alpha: 0.12)
+            : p.surfaceElevated);
+    final iconColor = hasRunning
+        ? p.onlineGreen
+        : (widget.isPinned
+            ? p.brandStart
+            : (ungrouped ? p.textSecondary.withValues(alpha: 0.78) : p.textSecondary));
+    final leadingIcon = widget.isPinned
+        ? Icons.push_pin_rounded
+        : (ungrouped
+            ? LucideIcons.inbox
+            : (_expanded ? LucideIcons.folderOpen : LucideIcons.folder));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           onTap: () => setState(() => _expanded = !_expanded),
           onLongPress: widget.onLongPressProject,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 11, 6, 9),
+            padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
             child: Row(
               children: [
-                Icon(
-                  _expanded
-                      ? Icons.keyboard_arrow_down_rounded
-                      : Icons.keyboard_arrow_right_rounded,
-                  size: 18,
-                  color: p.textSecondary,
+                Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(leadingIcon, size: 17, color: iconColor),
                 ),
-                const SizedBox(width: 4),
-                Icon(
-                  widget.isPinned
-                      ? Icons.push_pin_rounded
-                      : (_expanded ? Icons.folder_open_rounded : Icons.folder_outlined),
-                  size: widget.isPinned ? 16 : 18,
-                  color: (hasRunning || widget.isPinned) ? p.brandStart : p.textSecondary,
-                ),
-                const SizedBox(width: 9),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -103,23 +122,25 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                         children: [
                           Flexible(
                             child: Text(
-                              widget.projectName,
+                              ungrouped
+                                  ? S.t('未分组 · 非项目会话', 'Ungrouped · Standalone')
+                                  : widget.projectName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
+                                color: ungrouped ? p.textSecondary : p.textPrimary,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.25,
                               ),
                             ),
                           ),
                           if (hasRunning && !_expanded) ...[
                             const SizedBox(width: 7),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
                               decoration: BoxDecoration(
-                                color: p.onlineGreen.withValues(alpha: 0.13),
+                                color: p.onlineGreen.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Row(
@@ -148,7 +169,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 2.5),
                       Text(
                         S.t(
                           '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
@@ -156,54 +177,75 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: p.textSecondary, fontSize: 11),
+                        style: TextStyle(
+                          color: p.textSecondary.withValues(alpha: 0.82),
+                          fontSize: 11.5,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                if (widget.onCreateInProject != null)
+                if (widget.onCreateInProject != null && !ungrouped)
                   IconButton(
                     tooltip: S.t('在此项目新建会话', 'New session in project'),
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.add_rounded, size: 19, color: p.textSecondary),
+                    icon: Icon(LucideIcons.plus, size: 17, color: p.textSecondary),
                     onPressed: widget.onCreateInProject,
                   ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    _expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
+                    size: 16,
+                    color: p.textSecondary.withValues(alpha: 0.72),
+                  ),
+                ),
               ],
             ),
           ),
         ),
         if (_expanded)
           Container(
-            margin: const EdgeInsets.fromLTRB(22, 0, 8, 8),
-            padding: const EdgeInsets.only(left: 10),
+            margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
             decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                  color: p.border.withValues(alpha: 0.9),
-                  width: 1.5,
-                ),
-              ),
+              color: p.surfaceElevated.withValues(alpha: 0.52),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final s in widget.sessions)
+                for (var i = 0; i < widget.sessions.length; i++) ...[
                   SessionRowTile(
-                    session: s,
+                    session: widget.sessions[i],
                     showProject: false,
                     showProvider: widget.showProviderBadge,
                     compact: true,
-                    isStreaming: widget.streamingIds.contains(s.id),
-                    isPinned: widget.pinnedSessionIds.contains(s.id),
-                    onTap: () => widget.onOpenSession(s),
+                    isStreaming: widget.streamingIds.contains(widget.sessions[i].id),
+                    isPinned: widget.pinnedSessionIds.contains(widget.sessions[i].id),
+                    onTap: () => widget.onOpenSession(widget.sessions[i]),
                     onLongPress: widget.onLongPressSession == null
                         ? null
-                        : () => widget.onLongPressSession!(s),
+                        : () => widget.onLongPressSession!(widget.sessions[i]),
                   ),
+                  if (i < widget.sessions.length - 1)
+                    Divider(
+                      height: 1,
+                      indent: 10,
+                      endIndent: 10,
+                      color: p.border.withValues(alpha: 0.35),
+                    ),
+                ],
               ],
             ),
           ),
-        Divider(height: 1, indent: 12, endIndent: 12, color: p.border.withValues(alpha: 0.45)),
+        if (widget.showDivider)
+          Divider(
+            height: 1,
+            indent: 58,
+            endIndent: 14,
+            color: p.border.withValues(alpha: 0.45),
+          ),
       ],
     );
   }
