@@ -163,6 +163,11 @@ func (s *Server) launchDetachedTurn(
 				Text: "✅ 审批已通过，继续执行中...",
 			})
 		}
+		var (
+			traceMu    sync.Mutex
+			thoughtBuf strings.Builder
+			toolSteps  []store.ToolStep
+		)
 		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
 			Prompt:          prompt,
 			Workdir:         workdir,
@@ -172,6 +177,26 @@ func (s *Server) launchDetachedTurn(
 		}, func(evt provider.StreamEvent) {
 			if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
 				_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
+			}
+			if evt.Type == "thought" && evt.Text != "" {
+				traceMu.Lock()
+				if thoughtBuf.Len() < 8192 {
+					thoughtBuf.WriteString(evt.Text)
+				}
+				traceMu.Unlock()
+			} else if evt.Type == "tool" {
+				name := strings.TrimSpace(evt.ToolName)
+				if name == "" {
+					name = "tool"
+				}
+				traceMu.Lock()
+				if len(toolSteps) < 24 {
+					toolSteps = append(toolSteps, store.ToolStep{
+						ToolName: name,
+						Summary:  strings.TrimSpace(evt.Text),
+					})
+				}
+				traceMu.Unlock()
 			}
 			run.publish(evt)
 		})
@@ -193,7 +218,11 @@ func (s *Server) launchDetachedTurn(
 			OK: true,
 		})
 		if sess.Source == "bridge" && res.AssistantText != "" {
-			_ = s.store.AppendMessage(id, "assistant", res.AssistantText, res.RemoteSessionID)
+			traceMu.Lock()
+			savedThought := strings.TrimSpace(thoughtBuf.String())
+			savedSteps := append([]store.ToolStep(nil), toolSteps...)
+			traceMu.Unlock()
+			_ = s.store.AppendAssistantMessage(id, res.AssistantText, res.RemoteSessionID, savedThought, savedSteps)
 		}
 		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
 		go s.tryAdvanceQueue(id)

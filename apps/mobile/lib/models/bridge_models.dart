@@ -86,27 +86,59 @@ class ArtifactItem {
   }
 }
 
+class SavedToolStep {
+  const SavedToolStep({
+    required this.toolName,
+    this.summary = '',
+  });
+
+  final String toolName;
+  final String summary;
+
+  factory SavedToolStep.fromJson(Map<String, dynamic> j) => SavedToolStep(
+        toolName: j['toolName'] as String? ?? 'tool',
+        summary: j['summary'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'toolName': toolName,
+        if (summary.isNotEmpty) 'summary': summary,
+      };
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.role,
     required this.content,
     required this.createdAt,
+    this.thought = '',
+    this.toolSteps = const [],
   });
 
   final String id;
   final String role;
   final String content;
   final DateTime createdAt;
+  final String thought;
+  final List<SavedToolStep> toolSteps;
 
-  factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
-        id: j['id'] as String? ?? '',
-        role: j['role'] as String? ?? 'assistant',
-        content: j['content'] as String? ?? '',
-        createdAt: (DateTime.tryParse(j['createdAt'] as String? ?? '') ??
-                DateTime.now())
-            .toLocal(),
-      );
+  factory ChatMessage.fromJson(Map<String, dynamic> j) {
+    final rawSteps = (j['toolSteps'] as List<dynamic>?) ?? const [];
+    return ChatMessage(
+      id: j['id'] as String? ?? '',
+      role: j['role'] as String? ?? 'assistant',
+      content: j['content'] as String? ?? '',
+      thought: j['thought'] as String? ?? '',
+      toolSteps: rawSteps
+          .whereType<Map<String, dynamic>>()
+          .map(SavedToolStep.fromJson)
+          .toList(),
+      createdAt: (DateTime.tryParse(j['createdAt'] as String? ?? '') ??
+              DateTime.now())
+          .toLocal(),
+    );
+  }
 }
 
 class AgentSession {

@@ -82,8 +82,20 @@ async function loadState(notify = false) {
   syncModeButtons(Boolean(s.relayUrl));
 
   const ver = String(s.version || '').split('-')[0];
+  window.__listenPort = s.listenPort || 7890;
   document.getElementById('metaVer').textContent = ver ? 'v' + ver : '';
-  document.getElementById('metaHost').textContent = s.deviceName || '';
+  document.getElementById('metaHost').textContent = (s.deviceName || '') + (s.listenPort ? ` :${s.listenPort}` : '');
+  const portInput = document.getElementById('settingsPortInput');
+  if (portInput && document.activeElement !== portInput) portInput.value = String(window.__listenPort);
+  const noticeEl = document.getElementById('portNoticeBanner');
+  if (noticeEl) {
+    if (s.portNotice) {
+      noticeEl.style.display = 'block';
+      noticeEl.textContent = '⚠️ ' + s.portNotice + '（可在右上角「设置」中固定自定义端口）';
+    } else {
+      noticeEl.style.display = 'none';
+    }
+  }
   document.getElementById('kpiDev').textContent = (s.devices || []).length;
   document.getElementById('qrImg').src = '/local/qr.png?t=' + Date.now();
 
@@ -144,7 +156,7 @@ async function loadState(notify = false) {
       </div>`;
   }).join('');
   const gwEl = document.getElementById('localGatewayUrl');
-  if (gwEl) gwEl.textContent = `${location.origin}/local/v1`;
+  if (gwEl) gwEl.textContent = `http://127.0.0.1:${window.__listenPort || 7890}/local/v1`;
 
   document.getElementById('dirList').innerHTML = (s.allowedDirs || []).map(d => `
     <div class="row">
@@ -950,21 +962,42 @@ async function deleteCustomAcp(id) {
   }
 }
 
+function gatewayBaseUrl() {
+  return `http://127.0.0.1:${window.__listenPort || 7890}/local/v1`;
+}
+
 function copyGatewayUrl() {
-  const url = `${location.origin}/local/v1`;
-  navigator.clipboard.writeText(url).then(() => showToast('已复制网关 Base URL'));
+  navigator.clipboard.writeText(gatewayBaseUrl()).then(() => toast('已复制网关 Base URL'));
 }
 
 function copyGatewayKey() {
   const k = window.__gatewayKey || '';
-  if (!k) { showToast('尚未生成本机网关 Key', true); return; }
-  navigator.clipboard.writeText(k).then(() => showToast('已复制本机网关 API Key'));
+  if (!k) { toast('尚未生成本机网关 Key'); return; }
+  navigator.clipboard.writeText(k).then(() => toast('已复制本机网关 API Key'));
 }
 
 function copyGatewayCurl() {
   const k = window.__gatewayKey || '<YOUR_LOCAL_KEY>';
-  const cmd = `curl ${location.origin}/local/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${k}" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
-  navigator.clipboard.writeText(cmd).then(() => showToast('已复制带鉴权的 OpenRouter 网关调用示例'));
+  const cmd = `curl ${gatewayBaseUrl()}/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${k}" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
+  navigator.clipboard.writeText(cmd).then(() => toast('已复制带鉴权的 OpenRouter 网关调用示例'));
+}
+
+async function saveBridgePort() {
+  const inp = document.getElementById('settingsPortInput');
+  const p = parseInt((inp && inp.value) || '', 10);
+  if (!p || p < 1024 || p > 65535) { toast('端口必须在 1024-65535 之间'); return; }
+  try {
+    const res = await fetch('/local/port', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port: p }),
+    });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.error || '保存失败');
+    toast(`已保存首选端口 ${p}，重启 MeshDesk 后生效`);
+  } catch (e) {
+    toast('保存端口失败：' + (e.message || e));
+  }
 }
 
 let relaySshBusy = false;

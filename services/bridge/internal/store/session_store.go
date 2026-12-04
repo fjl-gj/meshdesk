@@ -10,11 +10,18 @@ import (
 	"time"
 )
 
+type ToolStep struct {
+	ToolName string `json:"toolName"`
+	Summary  string `json:"summary,omitempty"`
+}
+
 type Message struct {
-	ID        string    `json:"id"`
-	Role      string    `json:"role"` // user | assistant | system
-	Content   string    `json:"content"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        string     `json:"id"`
+	Role      string     `json:"role"` // user | assistant | system
+	Content   string     `json:"content"`
+	Thought   string     `json:"thought,omitempty"`
+	ToolSteps []ToolStep `json:"toolSteps,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 type Session struct {
@@ -96,17 +103,59 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 }
 
 func (s *SessionStore) AppendMessage(sessionID, role, content, remoteID string) error {
+	return s.appendMessageWithTrace(sessionID, role, content, remoteID, "", nil)
+}
+
+func (s *SessionStore) AppendAssistantMessage(
+	sessionID, content, remoteID, thought string,
+	steps []ToolStep,
+) error {
+	return s.appendMessageWithTrace(sessionID, "assistant", content, remoteID, thought, steps)
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+func (s *SessionStore) appendMessageWithTrace(
+	sessionID, role, content, remoteID, thought string,
+	steps []ToolStep,
+) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[sessionID]
 	if !ok {
 		return fmt.Errorf("session not found")
 	}
+	var cleanSteps []ToolStep
+	if len(steps) > 0 {
+		limit := len(steps)
+		if limit > 24 {
+			limit = 24
+		}
+		cleanSteps = make([]ToolStep, 0, limit)
+		for _, st := range steps[:limit] {
+			name := truncateRunes(st.ToolName, 80)
+			if name == "" {
+				name = "tool"
+			}
+			cleanSteps = append(cleanSteps, ToolStep{
+				ToolName: name,
+				Summary:  truncateRunes(st.Summary, 240),
+			})
+		}
+	}
 	now := time.Now()
 	sess.Messages = append(sess.Messages, Message{
 		ID:        fmt.Sprintf("m_%d", now.UnixNano()),
 		Role:      role,
 		Content:   content,
+		Thought:   truncateRunes(thought, 2400),
+		ToolSteps: cleanSteps,
 		CreatedAt: now,
 	})
 	if remoteID != "" {

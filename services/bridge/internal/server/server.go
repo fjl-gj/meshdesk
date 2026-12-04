@@ -62,6 +62,7 @@ type Server struct {
 	relaySecret   string
 	nodeID        string
 	listenPort    int
+	portNotice    string
 	launchCfgPath string
 	relayMgr      *relayclient.Manager
 	relayStore    *store.RelayStore
@@ -252,6 +253,12 @@ func (s *Server) SetListenPort(port int) {
 		s.listenPort = port
 		s.mu.Unlock()
 	}
+}
+
+func (s *Server) SetPortNotice(msg string) {
+	s.mu.Lock()
+	s.portNotice = strings.TrimSpace(msg)
+	s.mu.Unlock()
 }
 
 func (s *Server) currentRelayEndpoint() string {

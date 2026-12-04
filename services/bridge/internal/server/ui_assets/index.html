@@ -101,6 +101,7 @@
       </section>
 
       <section class="panel active" id="panel-agents">
+        <div id="portNoticeBanner" class="box" style="display:none;margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,.08);padding:10px 14px;font-size:12.5px;line-height:1.5"></div>
         <div class="sec-hd">
           <h2>智能体</h2>
           <div style="display:flex;gap:8px">
@@ -343,6 +344,13 @@
       <div class="setting-group">
         <div class="upd-sec-label">下载加速 / 代理地址</div>
         <input id="settingsProxyInput" class="mono" style="width:100%" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
+      </div>
+      <div class="setting-group">
+        <div class="upd-sec-label">本机监听端口（避免与 Clash 等冲突，重启生效）</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="settingsPortInput" type="number" min="1024" max="65535" class="mono" style="flex:1" value="7890" placeholder="7890" />
+          <button class="btn sm primary" onclick="saveBridgePort()">保存端口</button>
+        </div>
       </div>
       <div class="box" style="padding:4px 14px">
         <label class="setting-row">

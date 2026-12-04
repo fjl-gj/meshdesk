@@ -93,6 +93,18 @@ class NativeBridge {
     );
   }
 
+  static Future<String?> saveToDownloads({
+    required String name,
+    required Uint8List bytes,
+    String mimeType = 'application/octet-stream',
+  }) async {
+    return _ch.invokeMethod<String>('saveToDownloads', {
+      'name': name,
+      'mimeType': mimeType,
+      'bytes': bytes,
+    });
+  }
+
   static Future<void> notifyTask(
     String title,
     String body, {

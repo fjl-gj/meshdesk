@@ -6,6 +6,7 @@ import (
 	"context"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"runtime"
 	"strings"
@@ -96,9 +97,13 @@ func (a *DesktopApp) OpenExternalURL(rawURL string) {
 	wailsRuntime.BrowserOpenURL(a.ctx, u)
 }
 
-func runBridgeHost(addr string, srv *server.Server, headless bool) {
+func runBridgeHost(addr string, ln net.Listener, srv *server.Server, headless bool) {
 	if headless {
-		log.Fatal(http.ListenAndServe(addr, srv))
+		if ln != nil {
+			log.Fatal(http.Serve(ln, srv))
+		} else {
+			log.Fatal(http.ListenAndServe(addr, srv))
+		}
 		return
 	}
 	srv.SetUpdatePrefix("MeshDesk")
@@ -117,7 +122,13 @@ func runBridgeHost(addr string, srv *server.Server, headless bool) {
 		_ = httpSrv.Close()
 	})
 	go func() {
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		var err error
+		if ln != nil {
+			err = httpSrv.Serve(ln)
+		} else {
+			err = httpSrv.ListenAndServe()
+		}
+		if err != nil && err != http.ErrServerClosed {
 			log.Printf("[bridge] http listen warning: %v", err)
 		}
 	}()

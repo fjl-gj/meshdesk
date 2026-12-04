@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.6] - 2026-12-04
+- **Bridge (Windows IPv4 Port Conflict Auto-Detection & Configurable Port)**: Added explicit `127.0.0.1` IPv4 conflict probing before wildcard bind (`listen.go`) so local proxies like Clash/super-agent on port `7890` never cause silent IPv6-only shadow binds; automatically shifts to a clean port (`7891..7910`) with Desktop UI banner (`portNotice`), fixes Wails local gateway URL display to use `127.0.0.1:<listenPort>`, and supports persisting custom listen port via `POST /local/port` into `launch.json`.
+- **Mobile & Android (Scoped Storage Safe Artifact Saving)**: Added native `saveToDownloads` in `MainActivity.kt` using `MediaStore.Downloads` (API 29+) with filename sanitization and MIME inference, wired into `NativeBridge` and `ArtifactViewerScreen._saveToDownloads` to eliminate Android 13–15 `Permission denied` errors.
+- **Bridge & Mobile (Persisted Thought & Tool Trace History)**: Extended `store.Message` (`thought`, `toolSteps`), `launchDetachedTurn`, `ChatMessage`, `SessionSnapshotCache`, and `ChatScreen` so reasoning thoughts and tool invocation trajectories survive session reopen, snapshot cache hydration, and cross-device review inside collapsible `ToolTraceCard`.
+
 ## [v0.11.5] - 2026-12-04
 - **Mobile (Fullscreen Code & Diff Review)**: Added `FullscreenCodeScreen` with line numbers, font scaling, one-tap landscape/portrait toggle (auto-restored on exit), copy-all, and quote-back-to-chat; wired into both Markdown code blocks (`CodeBlockBuilder`) and `GitDiffScreen` per-file diffs (plus direct per-file "Ask about this file" draft quoting).
 - **Mobile (Continuous Hands-Free Voice Loop)**: Added persistent `continuousLoop` ("连说模式") toggle in `ChatScreen` voice chip bar and `VoiceSettingsCard` — automatically sends transcribed voice, speaks cleaned summary replies, and seamlessly arms the next hands-free listening turn after TTS finishes.

@@ -78,6 +78,12 @@ class SessionSnapshotCache {
               'content': m.content.length > _maxContentChars
                   ? m.content.substring(0, _maxContentChars)
                   : m.content,
+              if (m.thought.isNotEmpty)
+                'thought': m.thought.length > 1600
+                    ? m.thought.substring(0, 1600)
+                    : m.thought,
+              if (m.toolSteps.isNotEmpty)
+                'toolSteps': [for (final s in m.toolSteps) s.toJson()],
               'createdAt': m.createdAt.toUtc().toIso8601String(),
             },
         ],

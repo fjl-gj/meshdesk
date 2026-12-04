@@ -43,7 +43,14 @@ func (s *Server) applyRelayTarget(newURL, newSec, newNode string) {
 
 	if cfgPath != "" {
 		_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
-		cfg := map[string]string{"relay": newURL, "secret": newSec, "allowDir": allowJoined, "node": newNode}
+		cfg := map[string]any{}
+		if prev, err := os.ReadFile(cfgPath); err == nil {
+			_ = json.Unmarshal(prev, &cfg)
+		}
+		cfg["relay"] = newURL
+		cfg["secret"] = newSec
+		cfg["allowDir"] = allowJoined
+		cfg["node"] = newNode
 		if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 			_ = os.WriteFile(cfgPath, raw, 0o600)
 		}
@@ -51,6 +58,26 @@ func (s *Server) applyRelayTarget(newURL, newSec, newNode string) {
 	if mgr != nil {
 		mgr.Apply(newURL, newSec, newNode)
 	}
+}
+
+func (s *Server) savePreferredListenPort(port int) error {
+	s.mu.RLock()
+	cfgPath := s.launchCfgPath
+	s.mu.RUnlock()
+	if cfgPath == "" {
+		return nil
+	}
+	_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
+	cfg := map[string]any{}
+	if prev, err := os.ReadFile(cfgPath); err == nil {
+		_ = json.Unmarshal(prev, &cfg)
+	}
+	cfg["listenPort"] = port
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, raw, 0o600)
 }
 
 func probeRelayEndpoint(rawURL, secret string) map[string]any {

@@ -7,6 +7,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/native_bridge.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/gradient_button.dart';
 
@@ -68,22 +69,45 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
     }
   }
 
+  String _guessMimeType(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'text/markdown';
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.txt') || lower.endsWith('.log')) return 'text/plain';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.zip')) return 'application/zip';
+    if (lower.endsWith('.apk')) return 'application/vnd.android.package-archive';
+    return 'application/octet-stream';
+  }
+
   Future<void> _saveToDownloads() async {
     if (_bytes == null) await _load();
     final data = _bytes;
     if (data == null || !mounted) return;
     try {
-      final dir = Directory('/storage/emulated/0/Download/MeshDesk');
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      final out = File('${dir.path}/${widget.item.name}');
-      await out.writeAsBytes(data);
+      String? savedPath;
+      if (Platform.isAndroid) {
+        savedPath = await NativeBridge.saveToDownloads(
+          name: widget.item.name,
+          bytes: data,
+          mimeType: _guessMimeType(widget.item.name),
+        );
+      } else {
+        final dir = Directory('/storage/emulated/0/Download/MeshDesk');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        final out = File('${dir.path}/${widget.item.name}');
+        await out.writeAsBytes(data);
+        savedPath = 'Download/MeshDesk/${widget.item.name}';
+      }
       if (!mounted) return;
+      final label = savedPath ?? 'Download/MeshDesk/${widget.item.name}';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(S.t(
-            '已保存至 Download/MeshDesk/${widget.item.name}',
-            'Saved to Download/MeshDesk/${widget.item.name}',
-          )),
+          content: Text(S.t('已保存至 $label', 'Saved to $label')),
         ),
       );
     } catch (e) {

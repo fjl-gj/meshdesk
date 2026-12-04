@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -23,21 +22,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-var bridgeVersion = "0.11.1"
-
-func loadSavedAllowDir(cfgPath string) string {
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		return ""
-	}
-	var cfg struct {
-		AllowDir string `json:"allowDir"`
-	}
-	if json.Unmarshal(raw, &cfg) != nil {
-		return ""
-	}
-	return strings.TrimSpace(cfg.AllowDir)
-}
+var bridgeVersion = "0.11.6"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -58,6 +43,13 @@ func main() {
 	ghProxy := flag.String("gh-proxy", os.Getenv("GH_PROXY"), "Optional GitHub mirror prefix (e.g. https://gh-proxy.org/)")
 	flag.Parse()
 
+	explicitPort := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			explicitPort = true
+		}
+	})
+
 	if *doUpdate {
 		tag, err := updater.SelfUpdate("meshdesk-bridge", bridgeVersion, *ghProxy)
 		if err != nil {
@@ -66,14 +58,21 @@ func main() {
 		fmt.Printf("更新完成 (%s)！请重新启动程序。\n", tag)
 		return
 	}
-	if !*headless && !*listDevs && *revokeID == "" {
-		if !acquireSingleInstance(fmt.Sprintf("%s:%d", *host, *port)) {
-			return
-		}
-	}
 
 	home, _ := os.UserHomeDir()
 	dataDir := filepath.Join(home, ".meshdesk")
+	launchCfgPath := filepath.Join(dataDir, "launch.json")
+	savedCfg := loadLaunchConfig(launchCfgPath)
+	listenPort := *port
+	if !explicitPort && savedCfg.ListenPort >= 1024 && savedCfg.ListenPort <= 65535 {
+		listenPort = savedCfg.ListenPort
+	}
+
+	if !*headless && !*listDevs && *revokeID == "" {
+		if !acquireSingleInstance(fmt.Sprintf("%s:%d", *host, listenPort)) {
+			return
+		}
+	}
 
 	auth, err := security.NewAuthManager(dataDir)
 	if err != nil {
@@ -96,7 +95,7 @@ func main() {
 
 	rawAllow := strings.TrimSpace(*allowDirs)
 	if rawAllow == "" {
-		rawAllow = loadSavedAllowDir(filepath.Join(dataDir, "launch.json"))
+		rawAllow = savedCfg.AllowDir
 	}
 	if rawAllow == "" {
 		rawAllow = cwd
@@ -129,14 +128,23 @@ func main() {
 		}
 	}
 
+	ln, actualPort, portNotice, bindErr := bindBridgeListener(*host, listenPort, explicitPort)
+	if bindErr != nil && *headless {
+		log.Fatalf("listen failed: %v", bindErr)
+	}
+	if portNotice != "" {
+		log.Printf("[bridge] %s", portNotice)
+	}
+
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
-	srv.SetListenPort(*port)
+	srv.SetListenPort(actualPort)
+	srv.SetPortNotice(portNotice)
 	srv.SetCustomACPPath(customACPPath)
 	srv.SetGatewayDataDir(dataDir)
 	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
-	srv.SetRelayManager(relayMgr, rStore, activeNode, filepath.Join(dataDir, "launch.json"))
-	addr := fmt.Sprintf("%s:%d", *host, *port)
+	srv.SetRelayManager(relayMgr, rStore, activeNode, launchCfgPath)
+	addr := fmt.Sprintf("%s:%d", *host, actualPort)
 
 	srv.SetPairURIBuilder(func(mode, rURL, nID string) (string, time.Time) {
 		pub := strings.TrimSpace(*publicURL)
@@ -145,7 +153,7 @@ func main() {
 		} else if pub == "" && strings.TrimSpace(rURL) != "" {
 			pub = strings.TrimRight(strings.TrimSpace(rURL), "/") + "/r/" + strings.TrimSpace(nID)
 		}
-		return buildPairURI(auth, pub, *port, *name)
+		return buildPairURI(auth, pub, actualPort, *name)
 	})
 	if activeURL != "" {
 		relayMgr.Apply(activeURL, activeSec, activeNode)
@@ -156,13 +164,13 @@ func main() {
 		effectivePub = strings.TrimRight(activeURL, "/") + "/r/" + activeNode
 	}
 
-	printBanner(addr, *port, *name, allowed, reg.ListInfo())
-	printPairURI(auth, effectivePub, *port, *name)
+	printBanner(addr, actualPort, *name, allowed, reg.ListInfo())
+	printPairURI(auth, effectivePub, actualPort, *name)
 
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
-			printPairURI(auth, effectivePub, *port, *name)
+			printPairURI(auth, effectivePub, actualPort, *name)
 		}
 	}()
 
@@ -174,7 +182,7 @@ func main() {
 		os.Exit(0)
 	}()
 
-	runBridgeHost(addr, srv, *headless)
+	runBridgeHost(addr, ln, srv, *headless)
 }
 
 func printBanner(addr string, port int, name string, allowed []string, provs []provider.ProviderInfo) {

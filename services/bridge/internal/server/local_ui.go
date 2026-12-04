@@ -202,6 +202,19 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 			resp["error"] = "至少需保留一个允许目录"
 		}
 		writePlainJSON(w, http.StatusOK, resp)
+	case p == "/local/port" && r.Method == http.MethodPost:
+		var body struct {
+			Port int `json:"port"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Port < 1024 || body.Port > 65535 {
+			writePlainJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "端口必须在 1024-65535 之间"})
+			return true
+		}
+		if err := s.savePreferredListenPort(body.Port); err != nil {
+			writePlainJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "port": body.Port})
 	default:
 		http.NotFound(w, r)
 	}
@@ -297,10 +310,16 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	}
 	s.mu.RLock()
 	pm, rURL, nodeID, exp := s.pairMode, s.relayURL, s.nodeID, s.pairExp
+	lPort, pNotice := s.listenPort, s.portNotice
 	s.mu.RUnlock()
+	if lPort <= 0 {
+		lPort = 7890
+	}
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"deviceName":        s.deviceName,
 		"version":           s.version,
+		"listenPort":        lPort,
+		"portNotice":        pNotice,
 		"providers":         s.registry.ListInfo(),
 		"allowedDirs":       s.getAllowedDirs(),
 		"devices":           devs,

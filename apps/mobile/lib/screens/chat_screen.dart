@@ -913,8 +913,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     }
                                     final i = _st.hasMore ? rawIdx - 1 : rawIdx;
                                     final msg = messages[i];
-                                    final traces = _st.toolTraces[msg.id] ?? const <ToolTraceStep>[];
-                                    final thought = _st.thoughts[msg.id]?.toString().trim() ?? '';
+                                    final liveTraces = _st.toolTraces[msg.id];
+                                    final traces = (liveTraces != null && liveTraces.isNotEmpty)
+                                        ? liveTraces
+                                        : [
+                                            for (final st in msg.toolSteps)
+                                              ToolTraceStep(
+                                                toolName: st.toolName,
+                                                detail: st.summary,
+                                                timestamp: msg.createdAt,
+                                              ),
+                                          ];
+                                    final liveThought = _st.thoughts[msg.id]?.toString().trim() ?? '';
+                                    final thought = liveThought.isNotEmpty
+                                        ? liveThought
+                                        : msg.thought.trim();
                                     final isLastStreaming =
                                         streaming && i == messages.length - 1;
                                     final bubble = ChatBubble(

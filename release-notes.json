@@ -1,37 +1,37 @@
 {
-  "version": "0.11.5",
+  "version": "0.11.6",
   "zh": [
     {
-      "tag": "代码审查",
-      "title": "代码块与 Git Diff 全屏横屏阅读 + 一键引用回对话提问",
-      "desc": "聊天气泡代码块与 Git 变更文件均支持一键全屏查看，内置行号、字号缩放与横竖屏快速切换（退出自动恢复）；支持在 Diff 列表或全屏页直接「针对此文件/代码段提问」，秒填草稿回对话。"
+      "tag": "端口防冲突",
+      "title": "Windows IPv4 端口冲突自动检测与空闲端口顺延",
+      "desc": "修复 Clash 等本机代理占用 127.0.0.1:7890 时 Bridge 仅隐式监听 IPv6 导致局域网直连或本机网关失效的问题；冲突时自动顺延至空闲端口并在桌面端高亮提示，同时支持在「设置」中自定义并保存固定端口。"
     },
     {
-      "tag": "语音闭环",
-      "title": "连续免提对话（连说模式），适合散步与车载场景",
-      "desc": "语音模式下新增「连说模式」一键开关：说完自动发 → AI 执行完自动播报口语精简结论 → 播报完毕自动拉起下一轮免提聆听，随时可一键打断或退出。"
+      "tag": "安卓适配",
+      "title": "Android 13–15 Scoped Storage 安全保存产物（MediaStore）",
+      "desc": "产物预览页「保存到手机」升级为原生 MediaStore.Downloads 写入，自动识别常见文档/图片 MIME 类型并落盘至 Download/MeshDesk，彻底消除高版本安卓分区存储 Permission denied 报错。"
     },
     {
-      "tag": "网络高可用",
-      "title": "多 Relay 节点自动容灾切换",
-      "desc": "Bridge 加密健康检查自动下发全部已配置的备用中继列表，手机端支持主备 Relay 并发优选与 502/超时自动轮转容灾，叠加 Wi-Fi↔5G 切网零等待漫游，远程连接更稳。"
+      "tag": "轨迹回溯",
+      "title": "会话历史持久化思考过程与工具调用轨迹",
+      "desc": "Bridge 持久化每轮助手回复的推理摘要（thought）与工具调用步骤（toolSteps），移动端重进会话、离线快照秒开或跨端回看时均可还原折叠态 ToolTraceCard。"
     }
   ],
   "en": [
     {
-      "tag": "Code Review",
-      "title": "Fullscreen Landscape Code/Diff Viewer & Quote-to-Chat",
-      "desc": "Added fullscreen viewer for Markdown code blocks and Git diffs with line numbers, font sizing, one-tap landscape toggle, and direct quote-to-chat buttons on individual diff files and code blocks."
+      "tag": "Port Resilience",
+      "title": "Windows IPv4 Port Conflict Auto-Detection & Fallback",
+      "desc": "Detects local 127.0.0.1 IPv4 port conflicts (e.g. Clash on 7890) at startup instead of silently shadowing on IPv6; auto-shifts to a clean port with a desktop UI banner, fixes Wails local gateway URL display, and adds persistent custom port configuration."
     },
     {
-      "tag": "Hands-Free Voice",
-      "title": "Continuous Hands-Free Voice Loop Mode",
-      "desc": "Added one-tap Voice Loop toggle in chat voice mode and Voice Settings: auto-sends voice prompts, speaks cleaned summary replies, and automatically starts listening for the next turn once playback ends."
+      "tag": "Android 13–15",
+      "title": "Scoped-Storage Safe Artifact Saving via MediaStore",
+      "desc": "Upgraded ArtifactViewerScreen saving to native Android MediaStore.Downloads with MIME inference, writing cleanly to Download/MeshDesk without Permission denied errors on Android 13–15."
     },
     {
-      "tag": "High Availability",
-      "title": "Multi-Relay Automatic Failover",
-      "desc": "Bridge advertises all configured Relay profiles in encrypted /health; mobile races primary and backup Relays and automatically rotates on 502/timeout alongside zero-wait LAN/5G roaming."
+      "tag": "Trace History",
+      "title": "Persisted Reasoning Thoughts & Tool Steps in History",
+      "desc": "Bridge now persists bounded thought summaries and toolSteps alongside assistant messages; reopening sessions or restoring local snapshots automatically renders collapsible ToolTraceCard history."
     }
   ]
 }

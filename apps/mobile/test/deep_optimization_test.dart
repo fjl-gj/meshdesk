@@ -228,4 +228,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(quoted, contains('void main()'));
   });
+
+  test('SessionSnapshotCache preserves persisted thought and toolSteps', () async {
+    SharedPreferences.setMockInitialValues({});
+    final msgs = [
+      ChatMessage(
+        id: 'm_trace',
+        role: 'assistant',
+        content: 'All checks pass.',
+        thought: 'Inspect main.go and run tests',
+        toolSteps: const [
+          SavedToolStep(toolName: 'read_file', summary: 'main.go'),
+          SavedToolStep(toolName: 'run_command', summary: 'go test ./...'),
+        ],
+        createdAt: DateTime(2026),
+      ),
+    ];
+    await SessionSnapshotCache.instance.save(
+      'sess_trace_1',
+      msgs,
+      startIndex: 0,
+      totalMessages: 1,
+      hasMore: false,
+    );
+    final loaded = await SessionSnapshotCache.instance.load('sess_trace_1');
+    expect(loaded, isNotNull);
+    expect(loaded!.messages.single.thought, 'Inspect main.go and run tests');
+    expect(loaded.messages.single.toolSteps.length, 2);
+    expect(loaded.messages.single.toolSteps.last.toolName, 'run_command');
+  });
 }

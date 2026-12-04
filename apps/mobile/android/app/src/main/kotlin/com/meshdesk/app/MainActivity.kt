@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -13,6 +14,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -77,6 +80,20 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "pickImage" -> startPickImage(result)
+                    "saveToDownloads" -> {
+                        val name = call.argument<String>("name") ?: "artifact.bin"
+                        val mime = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.error("EMPTY_BYTES", "Empty file content", null)
+                        } else {
+                            try {
+                                result.success(saveFileToDownloads(name, mime, bytes))
+                            } catch (e: Exception) {
+                                result.error("SAVE_ERR", e.message, null)
+                            }
+                        }
+                    }
                     "showNotification" -> {
                         val title = call.argument<String>("title") ?: "MeshDesk"
                         val body = call.argument<String>("body") ?: ""
@@ -359,6 +376,47 @@ class MainActivity : FlutterActivity() {
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
         }
         getSystemService(NotificationManager::class.java)?.notify((System.currentTimeMillis() % 100000).toInt(), builder.build())
+    }
+
+    private fun saveFileToDownloads(rawName: String, mimeType: String, bytes: ByteArray): String {
+        val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("""[<>:"/\\|?*\u0000-\u001F]"""), "_")
+            .trim()
+            .ifEmpty { "artifact_${System.currentTimeMillis()}.bin" }
+        val mime = mimeType.trim().ifEmpty { "application/octet-stream" }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MeshDesk")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore 无法创建下载项")
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: throw IllegalStateException("无法打开输出流")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                return "Download/MeshDesk/$safeName"
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            ?: getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: filesDir
+        val dir = File(baseDir, "MeshDesk").apply { if (!exists()) mkdirs() }
+        val out = File(dir, safeName)
+        out.writeBytes(bytes)
+        return "Download/MeshDesk/$safeName"
     }
 
     private fun installApkFile(path: String) {
