@@ -55,7 +55,7 @@ func TestReadJSONLinesHandlesOversizedLine(t *testing.T) {
 
 func TestParseACPConfigState(t *testing.T) {
 	raw := json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"gemini-4-neon"},{"id":"thought_level","currentValue":"high"}]}`)
-	m, eff := parseACPConfigState(raw)
+	m, eff, _ := parseACPConfigState(raw)
 	if m != "gemini-4-neon" || eff != "high" {
 		t.Fatalf("got model=%q effort=%q", m, eff)
 	}

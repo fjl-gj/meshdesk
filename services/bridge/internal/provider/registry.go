@@ -42,7 +42,7 @@ func (r *Registry) ListInfo() []ProviderInfo {
 // WarmSession pre-resumes an existing session in the warm provider daemon
 // so the user's upcoming prompt executes without cold-resume delay.
 func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
-	if providerID != "antigravity" || strings.TrimSpace(remoteSessionID) == "" {
+	if (providerID != "antigravity" && providerID != "dsh") || strings.TrimSpace(remoteSessionID) == "" {
 		return
 	}
 	p, ok := r.Get(providerID)
@@ -55,5 +55,9 @@ func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if providerID == "dsh" {
+		getDshACPClient(info.BinaryPath).warmSession(ctx, remoteSessionID, workdir)
+		return
+	}
 	getAgyACPClient(info.BinaryPath, "antigravity").warmSession(ctx, remoteSessionID, workdir)
 }

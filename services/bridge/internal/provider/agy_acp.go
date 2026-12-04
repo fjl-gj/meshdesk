@@ -28,14 +28,27 @@ type acpRPCMsg struct {
 }
 
 type agyLoadedSession struct {
-	model    string
-	effort   string
-	lastUsed time.Time
+	model         string
+	effort        string
+	modelValueMap map[string]string
+	lastUsed      time.Time
+}
+
+type acpClientSpec struct {
+	Key            string
+	ProviderID     string
+	DisplayName    string
+	Bin            string
+	Args           []string
+	EffortConfigID string
 }
 
 type agyACPClient struct {
-	bin        string
-	appDataDir string
+	providerID     string
+	displayName    string
+	bin            string
+	args           []string
+	effortConfigID string
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
@@ -59,23 +72,53 @@ var (
 	acpPool   = make(map[string]*agyACPClient)
 )
 
-func getAgyACPClient(bin, appDataDir string) *agyACPClient {
-	key := bin + "|" + appDataDir
+func getACPClient(spec acpClientSpec) *agyACPClient {
 	acpPoolMu.Lock()
 	defer acpPoolMu.Unlock()
-	if c, ok := acpPool[key]; ok {
+	if c, ok := acpPool[spec.Key]; ok {
 		return c
 	}
-	c := &agyACPClient{
-		bin:        bin,
-		appDataDir: appDataDir,
-		pending:    make(map[int64]chan acpRPCMsg),
-		subs:       make(map[string]func(acpRPCMsg)),
-		loaded:     make(map[string]*agyLoadedSession),
-		inFlight:   make(map[string]chan struct{}),
+	if spec.EffortConfigID == "" {
+		spec.EffortConfigID = "thought_level"
 	}
-	acpPool[key] = c
+	if spec.DisplayName == "" {
+		spec.DisplayName = spec.ProviderID
+	}
+	c := &agyACPClient{
+		providerID:     spec.ProviderID,
+		displayName:    spec.DisplayName,
+		bin:            spec.Bin,
+		args:           append([]string(nil), spec.Args...),
+		effortConfigID: spec.EffortConfigID,
+		pending:        make(map[int64]chan acpRPCMsg),
+		subs:           make(map[string]func(acpRPCMsg)),
+		loaded:         make(map[string]*agyLoadedSession),
+		inFlight:       make(map[string]chan struct{}),
+	}
+	acpPool[spec.Key] = c
 	return c
+}
+
+func getAgyACPClient(bin, appDataDir string) *agyACPClient {
+	return getACPClient(acpClientSpec{
+		Key:            "antigravity|" + bin + "|" + appDataDir,
+		ProviderID:     "antigravity",
+		DisplayName:    "Antigravity",
+		Bin:            bin,
+		Args:           []string{"acp", "--app-data-dir", appDataDir, "--dangerously-skip-permissions", "--stdio"},
+		EffortConfigID: "thought_level",
+	})
+}
+
+func getDshACPClient(bin string) *agyACPClient {
+	return getACPClient(acpClientSpec{
+		Key:            "dsh|" + bin,
+		ProviderID:     "dsh",
+		DisplayName:    "DeepSeek Harness",
+		Bin:            bin,
+		Args:           []string{"--profile", "acp"},
+		EffortConfigID: "reasoning_effort",
+	})
 }
 
 func (c *agyACPClient) ensureStarted(ctx context.Context) error {
@@ -84,13 +127,7 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	if c.cmd != nil && c.cmd.Process != nil && c.stdin != nil {
 		return nil
 	}
-	args := []string{
-		"acp",
-		"--app-data-dir", c.appDataDir,
-		"--dangerously-skip-permissions",
-		"--stdio",
-	}
-	cmd := procutil.HideWindow(exec.Command(c.bin, args...))
+	cmd := procutil.HideWindow(exec.Command(c.bin, c.args...))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -110,11 +147,11 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	_, err = c.callLocked(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.10.7"},
+		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.10.41"},
 	})
 	if err != nil {
 		c.resetLocked()
-		return fmt.Errorf("agy acp initialize failed: %w", err)
+		return fmt.Errorf("%s acp initialize failed: %w", c.providerID, err)
 	}
 	return nil
 }
@@ -127,7 +164,9 @@ func (c *agyACPClient) resetLocked() {
 	}
 	c.writeMu.Unlock()
 	if c.cmd != nil && c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
+		if err := procutil.KillProcessTree(c.cmd.Process.Pid); err != nil {
+			_ = c.cmd.Process.Kill()
+		}
 	}
 	c.cmd = nil
 	c.loadedMu.Lock()
@@ -328,7 +367,7 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 					defer cancel()
 					ok, err := handler(ctx, ApprovalPrompt{
 						SessionID:  p.SessionID,
-						ProviderID: "antigravity",
+						ProviderID: c.providerID,
 						Title:      p.ToolCall.Title,
 						Reason:     reason,
 						Command:    inspectText,
@@ -349,25 +388,74 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 	})
 }
 
-func parseACPConfigState(raw json.RawMessage) (model, effort string) {
+func parseACPConfigState(raw json.RawMessage) (model, effort string, modelMap map[string]string) {
 	var res struct {
 		ConfigOptions []struct {
-			ID           string `json:"id"`
-			CurrentValue string `json:"currentValue"`
+			ID           string          `json:"id"`
+			Category     string          `json:"category"`
+			CurrentValue string          `json:"currentValue"`
+			Options      json.RawMessage `json:"options"`
 		} `json:"configOptions"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
-		return "", ""
+		return "", "", nil
 	}
+	modelMap = make(map[string]string)
 	for _, opt := range res.ConfigOptions {
-		switch opt.ID {
-		case "model":
+		switch {
+		case opt.ID == "model" || opt.Category == "model":
 			model = opt.CurrentValue
-		case "thought_level":
+			collectACPModelValues(opt.Options, modelMap)
+		case opt.ID == "thought_level" || opt.ID == "reasoning_effort" || opt.Category == "thought_level":
 			effort = opt.CurrentValue
 		}
 	}
-	return model, effort
+	return model, effort, modelMap
+}
+
+func collectACPModelValues(raw json.RawMessage, out map[string]string) {
+	var entries []struct {
+		Value   string          `json:"value"`
+		Name    string          `json:"name"`
+		Options json.RawMessage `json:"options"`
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return
+	}
+	for _, e := range entries {
+		if len(e.Options) > 0 {
+			collectACPModelValues(e.Options, out)
+		}
+		if e.Value == "" {
+			continue
+		}
+		out[e.Value] = e.Value
+		if e.Name != "" {
+			out[strings.ToLower(e.Name)] = e.Value
+		}
+		// Unwrap JSON-array model values like `["deepseek-official","deepseek-flash"]`.
+		var tuple []string
+		if strings.HasPrefix(e.Value, "[") && json.Unmarshal([]byte(e.Value), &tuple) == nil && len(tuple) > 0 {
+			shortID := tuple[len(tuple)-1]
+			if shortID != "" {
+				out[strings.ToLower(shortID)] = e.Value
+			}
+		}
+	}
+}
+
+func resolveACPModelValue(st *agyLoadedSession, want string) string {
+	want = strings.TrimSpace(want)
+	if want == "" || st == nil || len(st.modelValueMap) == 0 {
+		return want
+	}
+	if v, ok := st.modelValueMap[want]; ok {
+		return v
+	}
+	if v, ok := st.modelValueMap[strings.ToLower(want)]; ok {
+		return v
+	}
+	return want
 }
 
 func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd string, emit func(StreamEvent)) (*agyLoadedSession, error) {
@@ -384,7 +472,7 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		if waitCh, busy := c.inFlight[sessionID]; busy {
 			c.loadedMu.Unlock()
 			if emit != nil {
-				emit(StreamEvent{Type: "status", Text: "正在复用预热中的 Antigravity 会话..."})
+				emit(StreamEvent{Type: "status", Text: fmt.Sprintf("正在复用预热中的 %s 会话...", c.displayName)})
 			}
 			select {
 			case <-waitCh:
@@ -398,7 +486,7 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		c.loadedMu.Unlock()
 
 		if emit != nil {
-			emit(StreamEvent{Type: "status", Text: "正在连接原 Antigravity 会话..."})
+			emit(StreamEvent{Type: "status", Text: fmt.Sprintf("正在连接原 %s 会话...", c.displayName)})
 		}
 		res, err := c.call(ctx, "session/resume", map[string]any{
 			"sessionId":  sessionID,
@@ -407,8 +495,8 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		})
 		var st *agyLoadedSession
 		if err == nil {
-			m, eff := parseACPConfigState(res)
-			st = &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+			m, eff, mmap := parseACPConfigState(res)
+			st = &agyLoadedSession{model: m, effort: eff, modelValueMap: mmap, lastUsed: time.Now()}
 		}
 		c.loadedMu.Lock()
 		if st != nil {
@@ -440,7 +528,7 @@ func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string,
 		}
 		return sessionID, st, nil
 	}
-	emit(StreamEvent{Type: "status", Text: "正在创建 Antigravity 会话..."})
+	emit(StreamEvent{Type: "status", Text: fmt.Sprintf("正在创建 %s 会话...", c.displayName)})
 	res, err := c.call(ctx, "session/new", map[string]any{
 		"cwd":        cwd,
 		"mcpServers": []any{},
@@ -454,8 +542,8 @@ func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string,
 	if json.Unmarshal(res, &created) != nil || created.SessionID == "" {
 		return "", nil, fmt.Errorf("acp session/new returned empty sessionId")
 	}
-	m, eff := parseACPConfigState(res)
-	st := &agyLoadedSession{model: m, effort: eff, lastUsed: time.Now()}
+	m, eff, mmap := parseACPConfigState(res)
+	st := &agyLoadedSession{model: m, effort: eff, modelValueMap: mmap, lastUsed: time.Now()}
 	c.loadedMu.Lock()
 	c.loaded[created.SessionID] = st
 	c.loadedMu.Unlock()
@@ -489,21 +577,22 @@ func (c *agyACPClient) runTurn(
 			wantEffort = sufEff
 		}
 	}
-	if wantModel != "" && wantModel != loaded.model {
+	resolvedModel := resolveACPModelValue(loaded, wantModel)
+	if resolvedModel != "" && resolvedModel != loaded.model {
 		if _, cerr := c.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
 			"configId":  "model",
-			"value":     wantModel,
+			"value":     resolvedModel,
 		}); cerr == nil {
 			c.loadedMu.Lock()
-			loaded.model = wantModel
+			loaded.model = resolvedModel
 			c.loadedMu.Unlock()
 		}
 	}
 	if wantEffort != "" && wantEffort != loaded.effort {
 		if _, cerr := c.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
-			"configId":  "thought_level",
+			"configId":  c.effortConfigID,
 			"value":     wantEffort,
 		}); cerr == nil {
 			c.loadedMu.Lock()
@@ -527,7 +616,7 @@ func (c *agyACPClient) runTurn(
 		c.subMu.Unlock()
 	}()
 
-	emit(StreamEvent{Type: "status", Text: "Antigravity 正在思考..."})
+	emit(StreamEvent{Type: "status", Text: fmt.Sprintf("%s 正在思考...", c.displayName)})
 	turnDone := make(chan struct{})
 	defer close(turnDone)
 	go func() {

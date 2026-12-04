@@ -75,7 +75,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
-	if sess.ProviderID == "antigravity" && sess.RemoteSessionID != "" {
+	if (sess.ProviderID == "antigravity" || sess.ProviderID == "dsh") && sess.RemoteSessionID != "" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir)
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{

@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.10.41] - 2026-12-04
+- **Bridge & Discovery (DeepSeek Harness ACP)**: Upgraded `dsh` to native persistent ACP (`dsh --profile acp`) with auto-detection of DeepSeek Harness Desktop installs (Windows Registry + common paths), dynamic model/effort switching (`DeepSeek-V4.1-Flash` / `DeepSeek-V4-Pro`, `off/low/high/max`), HITL permission routing, and zero-CGO multi-frame `zstd` session discovery & history loading (`~/.dsh/sessions/**/session.v4.jsonl.zstd`).
+- **Bridge & Mobile**: Removed redundant `Gemini` CLI provider (unified under Antigravity).
+- **Mobile (UI)**: Fixed `ReleaseUpdateDialog` forcing a 260dp scrollbox when release notes fit naturally on screen.
+
 ## [v0.10.40] - 2026-12-04
 - **License & Docs**: Added `LICENSE` (Apache-2.0) and switched English `README.md` relay install instructions to direct official GitHub URLs.
 - **Mobile & Desktop i18n**: Completed end-to-end English localization across onboarding, QR scanner, host pairing, new session sheet, model/effort picker, artifact viewer, E2EE error messages, and desktop console `i18n.js`.

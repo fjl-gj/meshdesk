@@ -65,6 +65,11 @@ func StartDaemons(reg *Registry) {
 			}, func() {
 				getCodexAppServerClient(bin).reapIdleThreads(5 * time.Minute)
 			})
+		case "dsh":
+			bin := info.BinaryPath
+			go superviseDaemon(ctx, func(c context.Context) error {
+				return getDshACPClient(bin).ensureStarted(c)
+			}, nil)
 		}
 	}
 }

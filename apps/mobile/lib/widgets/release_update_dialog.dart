@@ -19,14 +19,7 @@ class ReleaseUpdateDialog extends StatefulWidget {
 }
 
 class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
-  final _scrollCtrl = ScrollController();
   late bool _isEnglish = S.isEn;
-
-  @override
-  void dispose() {
-    _scrollCtrl.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +28,7 @@ class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
     final sizeMb = widget.info.expectedSize > 0
         ? '${(widget.info.expectedSize / 1048576).toStringAsFixed(1)} MB'
         : '';
+    final maxDialogHeight = MediaQuery.of(context).size.height * 0.78;
 
     return Dialog(
       backgroundColor: p.surface,
@@ -44,7 +38,7 @@ class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
         side: BorderSide(color: p.border),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
+        constraints: BoxConstraints(maxWidth: 380, maxHeight: maxDialogHeight),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,17 +80,18 @@ class _ReleaseUpdateDialogState extends State<ReleaseUpdateDialog> {
               ),
             ),
             Divider(height: 1, color: p.border),
-            SizedBox(
-              height: 260,
-              child: Scrollbar(
-                controller: _scrollCtrl,
-                thumbVisibility: true,
-                child: ListView.separated(
-                  controller: _scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (_, i) => _noteItem(p, items[i]),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < items.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 12),
+                      _noteItem(p, items[i]),
+                    ],
+                  ],
                 ),
               ),
             ),

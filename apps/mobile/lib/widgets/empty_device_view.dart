@@ -136,7 +136,7 @@ class EmptyDeviceView extends StatelessWidget {
                 index: '3',
                 text: S.t(
                   '随时在手机统一调度 Antigravity / Codex / Claude 等智能体',
-                  'Control Antigravity, Codex, Claude, Gemini & DeepSeek from anywhere',
+                  'Control Antigravity, Codex, DeepSeek & Claude from anywhere',
                 ),
                 p: p,
               ),

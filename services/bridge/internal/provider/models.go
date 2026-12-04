@@ -31,6 +31,8 @@ var effortOrder = []string{"low", "medium", "high", "xhigh", "max"}
 
 func normalizeEffort(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off", "none":
+		return "off"
 	case "low":
 		return "low"
 	case "medium", "med":

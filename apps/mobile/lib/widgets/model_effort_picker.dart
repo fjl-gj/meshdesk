@@ -6,6 +6,9 @@ import '../models/bridge_models.dart';
 
 String effortShortLabel(String level) {
   switch (level.toLowerCase()) {
+    case 'off':
+    case 'none':
+      return S.t('关闭', 'Off');
     case 'low':
       return S.t('低', 'Low');
     case 'medium':
@@ -23,6 +26,9 @@ String effortShortLabel(String level) {
 
 String effortDescription(String level) {
   switch (level.toLowerCase()) {
+    case 'off':
+    case 'none':
+      return S.t('关闭深度思考，直出结果延迟最低', 'No reasoning chain, lowest latency');
     case 'low':
       return S.t('响应最快，适合简单问答与小改动', 'Fastest replies for quick Q&A and small edits');
     case 'medium':

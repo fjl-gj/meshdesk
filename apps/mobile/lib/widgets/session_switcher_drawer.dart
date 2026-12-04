@@ -198,7 +198,6 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       (null, S.t('全部', 'All')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
-      ('gemini', 'Gemini'),
       ('dsh', 'DeepSeek'),
       ('claude', 'Claude'),
     ];

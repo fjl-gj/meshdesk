@@ -41,6 +41,7 @@ type Server struct {
 	brainDir        string
 	codexIdx        *discovery.CodexIndex
 	claudeIdx       *discovery.ClaudeIndex
+	dshIdx          *discovery.DshIndex
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
 	queues          map[string][]QueuedTurn
@@ -87,6 +88,7 @@ func New(
 		brainDir:    discovery.DefaultAntigravityBrainDir(),
 		codexIdx:    discovery.NewCodexIndex(""),
 		claudeIdx:   discovery.NewClaudeIndex(""),
+		dshIdx:      discovery.NewDshIndex(""),
 		activeRuns:  make(map[string]int),
 		runs:        make(map[string]*detachedRun),
 		queues:      make(map[string][]QueuedTurn),

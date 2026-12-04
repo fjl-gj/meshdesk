@@ -1,37 +1,37 @@
 {
-  "version": "0.10.40",
+  "version": "0.10.41",
   "zh": [
     {
-      "tag": "开源合规",
-      "title": "正式采用 Apache-2.0 开源协议并优化国际直连体验",
-      "desc": "根目录补齐 Apache License 2.0；更新器按系统语言自动选择更新源（英文环境默认直连 GitHub 官方，中文环境默认启用镜像加速，均可随时切换）。"
+      "tag": "DeepSeek ACP",
+      "title": "DeepSeek Harness (dsh) 升级为原生常驻 ACP 协议 + 桌面历史会话同步",
+      "desc": "自动识别 DeepSeek Harness 桌面版内置 dsh.cmd，接入原生 dsh --profile acp 协议（实时流式吐字、跨端高危审批、DeepSeek-V4.1-Flash/V4-Pro 与 off/low/high/max 推理强度切换），并支持直接读取 ~/.dsh/sessions 多帧 zstd 历史会话实现无缝续聊。"
     },
     {
-      "tag": "全链路双语",
-      "title": "补齐手机端与桌面端英文国际化，消除英文系统漏翻",
-      "desc": "覆盖首屏空状态、扫码配对、添加主机、新建会话、模型与推理强度选择器、产物预览、E2EE 错误提示及桌面端会话同屏控制台。"
+      "tag": "精简智能体",
+      "title": "移除重复的 Gemini 入口（统一归入 Antigravity）",
+      "desc": "清理 Bridge 与移动端顶部筛选栏及抽屉中的冗余 Gemini 入口，界面更清爽聚焦。"
     },
     {
-      "tag": "切后台秒恢复",
-      "title": "优化锁屏与切后台回归时的即时同步与重连",
-      "desc": "聊天页切回前台时立即恢复 SSE 事件通道、刷新待审批卡片并拉取最新消息与队列，告别切回后手动刷新。"
+      "tag": "弹窗修复",
+      "title": "修复更新详情弹窗无必要强制滚动的问题",
+      "desc": "移除写死的 260dp 高度限制与常驻滚动条，改为最高占屏 78% 的自适应展开布局，常规更新说明一屏完整看完。"
     }
   ],
   "en": [
     {
-      "tag": "Apache-2.0 & Direct GitHub",
-      "title": "Added Apache-2.0 LICENSE and Direct Official GitHub Updates",
-      "desc": "Published under Apache License 2.0. English locales now check and download updates directly from official GitHub releases by default without third-party proxy domains."
+      "tag": "DeepSeek ACP",
+      "title": "Upgraded DeepSeek Harness (dsh) to Native Persistent ACP + Session Sync",
+      "desc": "Auto-discovers DeepSeek Harness Desktop's bundled dsh CLI, speaks native `dsh --profile acp` (streaming, HITL approvals, DeepSeek-V4.1-Flash/V4-Pro & off/low/high/max reasoning effort), and reads ~/.dsh/sessions multi-frame zstd histories for seamless resume."
     },
     {
-      "tag": "Full English i18n",
-      "title": "Completed End-to-End English Localization Across Mobile & Desktop",
-      "desc": "Localized onboarding, QR scanner, host pairing, new session sheet, model/effort picker, artifact viewer, E2EE diagnostics/errors, and desktop live-sync console."
+      "tag": "Streamlined Agents",
+      "title": "Removed Redundant Gemini CLI Entry (Unified Under Antigravity)",
+      "desc": "Cleaned up duplicate Gemini entries from Bridge and mobile top filter tabs / drawer."
     },
     {
-      "tag": "Instant Resume",
-      "title": "Faster Foreground Reconnect & Sync After Screen Lock",
-      "desc": "Returning to ChatScreen now immediately reconnects the SSE event bus, refreshes pending approvals, and syncs latest messages & server queue automatically."
+      "tag": "UI Fix",
+      "title": "Fixed Update Dialog Unnecessary Forced Scrolling",
+      "desc": "Removed fixed 260px height box and permanent scrollbar; dialog now expands cleanly up to 78% viewport height."
     }
   ]
 }

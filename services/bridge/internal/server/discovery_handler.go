@@ -66,6 +66,7 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 		agyList []discovery.SessionSummary
 		cdxList []discovery.SessionSummary
 		cldList []discovery.SessionSummary
+		dshList []discovery.SessionSummary
 		wg      sync.WaitGroup
 	)
 	if s.brainDir != "" {
@@ -89,12 +90,20 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			cldList = s.claudeIdx.List(60)
 		}()
 	}
+	if s.dshIdx != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dshList = s.dshIdx.List(60)
+		}()
+	}
 	wg.Wait()
 
-	local := make([]discovery.SessionSummary, 0, len(agyList)+len(cdxList)+len(cldList))
+	local := make([]discovery.SessionSummary, 0, len(agyList)+len(cdxList)+len(cldList)+len(dshList))
 	local = append(local, agyList...)
 	local = append(local, cdxList...)
 	local = append(local, cldList...)
+	local = append(local, dshList...)
 
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
@@ -169,6 +178,16 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	}
 	if strings.HasPrefix(id, "cld_") && s.claudeIdx != nil {
 		det, err := s.claudeIdx.Load(strings.TrimPrefix(id, "cld_"))
+		if err != nil {
+			return nil, false
+		}
+		if s.isSessionActive(det.ID, det.RemoteSessionID) {
+			det.Running = true
+		}
+		return det, true
+	}
+	if strings.HasPrefix(id, "dsh_") && s.dshIdx != nil {
+		det, err := s.dshIdx.Load(strings.TrimPrefix(id, "dsh_"))
 		if err != nil {
 			return nil, false
 		}

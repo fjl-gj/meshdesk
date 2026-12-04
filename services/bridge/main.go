@@ -109,7 +109,6 @@ func main() {
 	reg := provider.NewRegistry(
 		provider.NewAntigravityProvider(),
 		provider.NewCodexProvider(),
-		provider.NewGeminiProvider(),
 		provider.NewDshProvider(),
 		provider.NewClaudeProvider(),
 	)

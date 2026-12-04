@@ -578,7 +578,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       (null, S.t('全部', 'All')),
       ('antigravity', 'Antigravity'),
       ('codex', 'Codex'),
-      ('gemini', 'Gemini'),
       ('dsh', 'DeepSeek'),
       ('claude', 'Claude'),
     ];
