@@ -2,11 +2,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
+import '../l10n/app_strings.dart';
+import '../screens/fullscreen_code_screen.dart';
 
 class CodeBlockBuilder extends MarkdownElementBuilder {
-  CodeBlockBuilder(this.palette);
+  CodeBlockBuilder(this.palette, {this.onQuote});
   final AppPalette palette;
+  final ValueChanged<String>? onQuote;
 
   @override
   Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
@@ -23,7 +27,7 @@ class CodeBlockBuilder extends MarkdownElementBuilder {
       }
     }
     code = code.replaceAll(RegExp(r'\n+$'), '');
-    return _CopyableCodeCard(code: code, lang: lang, p: palette);
+    return _CopyableCodeCard(code: code, lang: lang, p: palette, onQuote: onQuote);
   }
 }
 
@@ -32,11 +36,13 @@ class _CopyableCodeCard extends StatefulWidget {
     required this.code,
     required this.lang,
     required this.p,
+    this.onQuote,
   });
 
   final String code;
   final String lang;
   final AppPalette p;
+  final ValueChanged<String>? onQuote;
 
   @override
   State<_CopyableCodeCard> createState() => _CopyableCodeCardState();
@@ -87,6 +93,45 @@ class _CopyableCodeCardState extends State<_CopyableCodeCard> {
                   ),
                 ),
                 const Spacer(),
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FullscreenCodeScreen(
+                          title: widget.lang.isEmpty ? 'code' : widget.lang,
+                          content: widget.code,
+                          onQuoteToChat: widget.onQuote == null
+                              ? null
+                              : (raw) {
+                                  final snippet = raw.length > 420
+                                      ? '${raw.substring(0, 420)}\n...'
+                                      : raw;
+                                  widget.onQuote!(
+                                    '```${widget.lang}\n$snippet\n```\n',
+                                  );
+                                },
+                        ),
+                      ),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.maximize2, size: 12.5, color: p.textSecondary),
+                        const SizedBox(width: 3),
+                        Text(
+                          S.t('全屏', 'Full'),
+                          style: TextStyle(color: p.textSecondary, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 InkWell(
                   onTap: _copy,
                   borderRadius: BorderRadius.circular(6),

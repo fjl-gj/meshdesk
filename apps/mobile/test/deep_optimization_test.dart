@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/screens/fullscreen_code_screen.dart';
 import 'package:meshdesk_mobile/services/endpoint_router.dart';
 import 'package:meshdesk_mobile/services/session_snapshot_cache.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
@@ -174,5 +175,57 @@ void main() {
     );
     expect(withPath.contains('e:\\apps'), isFalse);
     expect(withPath.contains('chat_screen.dart'), isTrue);
+  });
+
+  test('EndpointRouter fails over across multiple backup Relay profiles', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dev = RemoteDevice(
+      id: 'dev_multi_rly',
+      name: 'PC',
+      mode: ConnectionMode.directBridge,
+      endpoint: 'https://relay1.example.com/r/n1',
+      createdAt: DateTime(2026),
+    );
+    await EndpointRouter.instance.recordDiscoveredRoutes(
+      dev.id,
+      relayEndpoints: [
+        'https://relay1.example.com/r/n1',
+        'https://relay2.example.com/r/n1',
+      ],
+    );
+    EndpointRouter.instance.markActive(dev.id, 'https://relay1.example.com/r/n1');
+    EndpointRouter.instance.markFailed(dev, 'https://relay1.example.com/r/n1');
+    expect(EndpointRouter.instance.activeBaseFor(dev), 'https://relay2.example.com/r/n1');
+  });
+
+  test('VoiceService persists continuousLoop hands-free setting', () async {
+    SharedPreferences.setMockInitialValues({});
+    await VoiceService.instance.saveConfig(continuousLoop: true);
+    expect(VoiceService.instance.continuousLoop, isTrue);
+    await VoiceService.instance.saveConfig(continuousLoop: false);
+    expect(VoiceService.instance.continuousLoop, isFalse);
+  });
+
+  testWidgets('FullscreenCodeScreen renders numbered lines and quotes to chat',
+      (tester) async {
+    String? quoted;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: FullscreenCodeScreen(
+          title: 'main.dart',
+          content: 'void main() {\n  print(1);\n}',
+          onQuoteToChat: (s) => quoted = s,
+        ),
+      ),
+    );
+    expect(find.text('main.dart'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    await tester.tap(find.byTooltip('引用到对话提问').evaluate().isNotEmpty
+        ? find.byTooltip('引用到对话提问')
+        : find.byTooltip('Quote to chat'));
+    await tester.pumpAndSettle();
+    expect(quoted, contains('void main()'));
   });
 }

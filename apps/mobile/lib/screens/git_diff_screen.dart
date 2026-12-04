@@ -6,6 +6,7 @@ import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/git_diff_viewer.dart';
+import 'fullscreen_code_screen.dart';
 
 class GitDiffScreen extends StatefulWidget {
   const GitDiffScreen({
@@ -338,6 +339,47 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                       ],
                     ),
                   ),
+                  IconButton(
+                    tooltip: S.t('针对此文件提问', 'Ask about this file'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      AppPreferences.instance.hapticLight();
+                      final draft = S.t(
+                        'DRAFT:请检查 `${f.path}` 当前改动：',
+                        'DRAFT:Please explain the changes in `${f.path}`: ',
+                      );
+                      Navigator.of(context).pop(draft);
+                    },
+                    icon: Icon(LucideIcons.messageSquareQuote, size: 16, color: p.brandStart),
+                  ),
+                  if (cached != null)
+                    IconButton(
+                      tooltip: S.t('全屏/横屏查看 Diff', 'Fullscreen diff'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        AppPreferences.instance.hapticLight();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => FullscreenCodeScreen(
+                              title: f.path,
+                              content: cached.diff,
+                              isDiff: true,
+                              truncated: cached.truncated,
+                              onQuoteToChat: (_) {
+                                final draft = S.t(
+                                  'DRAFT:请检查 `${f.path}` 当前改动：',
+                                  'DRAFT:Please review the diff in `${f.path}`: ',
+                                );
+                                WidgetsBinding.instance.addPostFrameCallback((_) {
+                                  if (mounted) Navigator.of(context).pop(draft);
+                                });
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                      icon: Icon(LucideIcons.maximize2, size: 15.5, color: p.textSecondary),
+                    ),
                   IconButton(
                     tooltip: S.t('回退此文件', 'Discard file'),
                     visualDensity: VisualDensity.compact,

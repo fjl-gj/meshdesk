@@ -296,6 +296,17 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
               value: _svc.ttsHeadsetOnly,
               onChanged: (v) => _svc.saveConfig(ttsHeadsetOnly: v),
             ),
+            const SizedBox(height: 8),
+            _toggleRow(
+              p,
+              title: S.t('连续免提对话（连说模式）', 'Continuous Hands-Free Loop'),
+              subtitle: S.t(
+                '语音发完播报结论后自动进入下一轮聆听，适合开车/散步',
+                'Auto-sends voice, speaks reply summary, then listens again',
+              ),
+              value: _svc.continuousLoop,
+              onChanged: (v) => _svc.saveConfig(continuousLoop: v),
+            ),
             const SizedBox(height: 10),
             Row(
               children: [

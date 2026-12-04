@@ -13,7 +13,7 @@ class EndpointRouter {
 
   final Map<String, String> _activeBase = {};
   final Map<String, List<String>> _lanByDevice = {};
-  final Map<String, String> _relayByDevice = {};
+  final Map<String, List<String>> _relaysByDevice = {};
   bool _loaded = false;
   String _networkTransport = 'unknown';
 
@@ -27,9 +27,9 @@ class EndpointRouter {
     if (kind == 'cellular') {
       _activeBase.forEach((devId, cur) {
         if (isLanEndpoint(cur)) {
-          final relay = _relayByDevice[devId];
-          if (relay != null && relay.isNotEmpty) {
-            _activeBase[devId] = relay;
+          final relays = _relaysByDevice[devId];
+          if (relays != null && relays.isNotEmpty) {
+            _activeBase[devId] = relays.first;
           }
         }
       });
@@ -74,8 +74,17 @@ class EndpointRouter {
                 .toList() ??
             const <String>[];
         if (lans.isNotEmpty) _lanByDevice[devId] = lans;
-        final relay = normalize((val['relay'] as String?) ?? '');
-        if (relay.isNotEmpty) _relayByDevice[devId] = relay;
+        final relays = <String>[];
+        final rawRelays = (val['relays'] as List<dynamic>?) ?? const [];
+        for (final r in rawRelays.whereType<String>()) {
+          final nr = normalize(r);
+          if (nr.isNotEmpty && !relays.contains(nr)) relays.add(nr);
+        }
+        final legacyRelay = normalize((val['relay'] as String?) ?? '');
+        if (legacyRelay.isNotEmpty && !relays.contains(legacyRelay)) {
+          relays.insert(0, legacyRelay);
+        }
+        if (relays.isNotEmpty) _relaysByDevice[devId] = relays;
       });
     } catch (_) {}
   }
@@ -105,8 +114,9 @@ class EndpointRouter {
       add(l);
     }
     add(primary);
-    final r = _relayByDevice[device.id];
-    if (r != null && r.isNotEmpty) add(r);
+    for (final r in _relaysByDevice[device.id] ?? const <String>[]) {
+      add(r);
+    }
     if (isCellular && relays.isNotEmpty) {
       return [...relays];
     }
@@ -121,11 +131,11 @@ class EndpointRouter {
   void markFailed(RemoteDevice device, String failedBase) {
     final norm = normalize(failedBase);
     final cands = candidatesFor(device);
-    for (final c in cands) {
-      if (c != norm) {
-        _activeBase[device.id] = c;
-        return;
-      }
+    if (cands.length <= 1) return;
+    final idx = cands.indexOf(norm);
+    final nextIdx = idx < 0 ? 0 : (idx + 1) % cands.length;
+    if (cands[nextIdx] != norm) {
+      _activeBase[device.id] = cands[nextIdx];
     }
   }
 
@@ -133,6 +143,7 @@ class EndpointRouter {
     String deviceId, {
     List<String> lanEndpoints = const [],
     String relayEndpoint = '',
+    List<String> relayEndpoints = const [],
   }) async {
     var changed = false;
     final cleanLans = lanEndpoints
@@ -144,20 +155,33 @@ class EndpointRouter {
       _lanByDevice[deviceId] = cleanLans;
       changed = true;
     }
-    final cleanRelay = normalize(relayEndpoint);
-    if (cleanRelay.isNotEmpty && _relayByDevice[deviceId] != cleanRelay) {
-      _relayByDevice[deviceId] = cleanRelay;
+    final cleanRelays = <String>[];
+    void addRelay(String raw) {
+      final nr = normalize(raw);
+      if (nr.isNotEmpty && !isLanEndpoint(nr) && !cleanRelays.contains(nr)) {
+        cleanRelays.add(nr);
+      }
+    }
+    if (relayEndpoint.isNotEmpty) addRelay(relayEndpoint);
+    for (final r in relayEndpoints) {
+      addRelay(r);
+    }
+    if (cleanRelays.isNotEmpty &&
+        cleanRelays.join(',') != (_relaysByDevice[deviceId] ?? const []).join(',')) {
+      _relaysByDevice[deviceId] = cleanRelays;
       changed = true;
     }
     if (!changed) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final out = <String, dynamic>{};
-      final allIds = {..._lanByDevice.keys, ..._relayByDevice.keys};
+      final allIds = {..._lanByDevice.keys, ..._relaysByDevice.keys};
       for (final id in allIds) {
+        final rs = _relaysByDevice[id] ?? const <String>[];
         out[id] = {
           'lans': _lanByDevice[id] ?? const <String>[],
-          'relay': _relayByDevice[id] ?? '',
+          'relay': rs.isNotEmpty ? rs.first : '',
+          'relays': rs,
         };
       }
       await prefs.setString(_prefsKey, jsonEncode(out));

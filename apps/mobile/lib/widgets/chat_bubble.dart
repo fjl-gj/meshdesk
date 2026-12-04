@@ -101,7 +101,7 @@ class ChatBubble extends StatelessWidget {
                     MarkdownBody(
                       data: display,
                       selectable: true,
-                      builders: {'pre': CodeBlockBuilder(p)},
+                      builders: {'pre': CodeBlockBuilder(p, onQuote: onQuote)},
                       styleSheet: buildAppMarkdownStyle(p),
                     ),
                     if (!isStreaming && message.content.trim().isNotEmpty) ...[

@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.5] - 2026-12-04
+- **Mobile (Fullscreen Code & Diff Review)**: Added `FullscreenCodeScreen` with line numbers, font scaling, one-tap landscape/portrait toggle (auto-restored on exit), copy-all, and quote-back-to-chat; wired into both Markdown code blocks (`CodeBlockBuilder`) and `GitDiffScreen` per-file diffs (plus direct per-file "Ask about this file" draft quoting).
+- **Mobile (Continuous Hands-Free Voice Loop)**: Added persistent `continuousLoop` ("连说模式") toggle in `ChatScreen` voice chip bar and `VoiceSettingsCard` — automatically sends transcribed voice, speaks cleaned summary replies, and seamlessly arms the next hands-free listening turn after TTS finishes.
+- **Bridge & Mobile (Multi-Relay Automatic Failover)**: Bridge `/health` now advertises all configured `relayEndpoints`; `EndpointRouter` and `DirectBridgeClient` race up to 3 Relay endpoints and rotate to backup Relays automatically on 502/timeout.
+
 ## [v0.11.4] - 2026-12-04
 - **Mobile (Composer Redesign & Reasoning Effort)**: Redesigned the ChatScreen bottom composer into a unified pill capsule with borderless input, pixel-aligned `36×36` circular action buttons (bottom-aligned across multiline input), uniform `30dp` top chip bar, and matching `36dp` voice bar; added inline Reasoning Effort segmented picker to `CreateSessionSheet`.
 - **Mobile & Android (Zero-Wait Roaming & Watch Foreground Service)**: Added Android `ConnectivityManager.NetworkCallback` transport watcher + `EndpointRouter` LAN↔Relay automatic discovery & racing — Wi-Fi prefers `<15ms` LAN direct while switching to 5G skips LAN instantly for zero-wait Relay; added on-demand `TaskWatchService` foreground service (active only while important watched sessions run in background) and notification deep-links straight into the target `ChatScreen`.

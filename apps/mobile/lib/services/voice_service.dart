@@ -22,6 +22,7 @@ class VoiceService extends ChangeNotifier {
   static const _kTtsEnabled = 'meshdesk_voice_tts_enabled_v1';
   static const _kTtsHeadsetOnly = 'meshdesk_voice_tts_headset_only_v1';
   static const _kSpeechRate = 'meshdesk_voice_speech_rate_v1';
+  static const _kContinuousLoop = 'meshdesk_voice_continuous_loop_v1';
 
   String _apiUrl = defaultApiUrl;
   String _model = defaultModel;
@@ -30,8 +31,10 @@ class VoiceService extends ChangeNotifier {
   bool _ttsEnabled = true;
   bool _ttsHeadsetOnly = true;
   double _speechRate = 1.0;
+  bool _continuousLoop = false;
   String? _speakingMessageId;
   Timer? _speakWatchTimer;
+  final ValueNotifier<int> loopListenTick = ValueNotifier<int>(0);
 
   String get apiUrl => _apiUrl;
   String get model => _model;
@@ -40,6 +43,7 @@ class VoiceService extends ChangeNotifier {
   bool get ttsEnabled => _ttsEnabled;
   bool get ttsHeadsetOnly => _ttsHeadsetOnly;
   double get speechRate => _speechRate;
+  bool get continuousLoop => _continuousLoop;
   String? get speakingMessageId => _speakingMessageId;
   bool get isConfigured => _apiKey.trim().isNotEmpty;
 
@@ -52,6 +56,7 @@ class VoiceService extends ChangeNotifier {
     _ttsEnabled = prefs.getBool(_kTtsEnabled) ?? true;
     _ttsHeadsetOnly = prefs.getBool(_kTtsHeadsetOnly) ?? true;
     _speechRate = (prefs.getDouble(_kSpeechRate) ?? 1.0).clamp(0.8, 1.75);
+    _continuousLoop = prefs.getBool(_kContinuousLoop) ?? false;
     notifyListeners();
   }
 
@@ -63,6 +68,7 @@ class VoiceService extends ChangeNotifier {
     bool? ttsEnabled,
     bool? ttsHeadsetOnly,
     double? speechRate,
+    bool? continuousLoop,
   }) async {
     if (apiUrl != null) _apiUrl = _nonEmptyOr(apiUrl, defaultApiUrl);
     if (model != null) _model = _nonEmptyOr(model, defaultModel);
@@ -71,6 +77,7 @@ class VoiceService extends ChangeNotifier {
     if (ttsEnabled != null) _ttsEnabled = ttsEnabled;
     if (ttsHeadsetOnly != null) _ttsHeadsetOnly = ttsHeadsetOnly;
     if (speechRate != null) _speechRate = speechRate.clamp(0.8, 1.75);
+    if (continuousLoop != null) _continuousLoop = continuousLoop;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kApiUrl, _apiUrl);
@@ -80,6 +87,7 @@ class VoiceService extends ChangeNotifier {
     await prefs.setBool(_kTtsEnabled, _ttsEnabled);
     await prefs.setBool(_kTtsHeadsetOnly, _ttsHeadsetOnly);
     await prefs.setDouble(_kSpeechRate, _speechRate);
+    await prefs.setBool(_kContinuousLoop, _continuousLoop);
   }
 
   static String _nonEmptyOr(String? value, String fallback) {
@@ -137,20 +145,33 @@ class VoiceService extends ChangeNotifier {
     String rawMarkdown, {
     bool hadError = false,
   }) async {
-    if (!_ttsEnabled) return;
-    if (_ttsHeadsetOnly) {
+    if (!_ttsEnabled && !_continuousLoop) return;
+    if (_ttsHeadsetOnly && !_continuousLoop) {
       final connected = await NativeBridge.isHeadsetAudioConnected();
       if (!connected) return;
     }
     final summary = hadError
         ? S.t('任务执行遇到错误，请查看详情。', 'Task failed with an error. Please check details.')
         : extractSpokenSummary(rawMarkdown);
-    if (summary.isEmpty) return;
-    await NativeBridge.speakText(
+    if (summary.isEmpty) {
+      if (_continuousLoop) loopListenTick.value++;
+      return;
+    }
+    const autoId = '__auto_reply__';
+    _speakWatchTimer?.cancel();
+    _speakingMessageId = autoId;
+    notifyListeners();
+    final res = await NativeBridge.speakText(
       summary,
       lang: detectSpeechLang(summary),
       rate: _speechRate,
     );
+    if (!res.ok) {
+      _speakingMessageId = null;
+      notifyListeners();
+      return;
+    }
+    _startSpeakWatch(autoId, triggerLoopOnFinish: _continuousLoop);
   }
 
   Future<TtsSpeakResult?> toggleSpeakMessage(
@@ -191,7 +212,7 @@ class VoiceService extends ChangeNotifier {
     }
   }
 
-  void _startSpeakWatch(String messageId) {
+  void _startSpeakWatch(String messageId, {bool triggerLoopOnFinish = false}) {
     _speakWatchTimer?.cancel();
     var ticks = 0;
     _speakWatchTimer = Timer.periodic(const Duration(milliseconds: 500), (t) async {
@@ -206,6 +227,9 @@ class VoiceService extends ChangeNotifier {
         if (_speakingMessageId == messageId) {
           _speakingMessageId = null;
           notifyListeners();
+          if (triggerLoopOnFinish && _continuousLoop) {
+            loopListenTick.value++;
+          }
         }
       }
     });

@@ -578,6 +578,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
     if (!mounted || prompt == null || prompt.trim().isEmpty) return;
+    if (prompt.startsWith('DRAFT:')) {
+      final draft = prompt.substring('DRAFT:'.length);
+      _insertTemplateText(draft);
+      setState(() => _voiceInputMode = false);
+      return;
+    }
     await _send(prompt);
   }
 
@@ -998,6 +1004,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
+                  if (_voiceInputMode) ...[
+                    ListenableBuilder(
+                      listenable: VoiceService.instance,
+                      builder: (_, _) {
+                        final on = VoiceService.instance.continuousLoop;
+                        return _composerChip(
+                          p,
+                          icon: LucideIcons.repeat,
+                          iconColor: on ? p.brandStart : p.textSecondary,
+                          label: on
+                              ? S.t('连说已开', 'Loop On')
+                              : S.t('连说模式', 'Voice Loop'),
+                          accent: on,
+                          subtle: !on,
+                          onTap: () {
+                            AppPreferences.instance.hapticSelection();
+                            VoiceService.instance.saveConfig(continuousLoop: !on);
+                          },
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (models.isNotEmpty || _selectedModel.isNotEmpty) ...[
                     _composerChip(
                       p,
@@ -1197,16 +1226,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       const SizedBox(width: 4),
                       Expanded(
                         child: _voiceInputMode
-                            ? VoiceHoldToTalkBar(
-                                height: 36,
-                                disabled: false,
-                                onTranscribed: _onVoiceTranscribed,
-                                onError: (msg) {
-                                  if (!mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(msg)),
-                                  );
-                                },
+                            ? ListenableBuilder(
+                                listenable: VoiceService.instance,
+                                builder: (_, _) => VoiceHoldToTalkBar(
+                                  height: 36,
+                                  autoListen: VoiceService.instance.continuousLoop,
+                                  disabled: false,
+                                  onTranscribed: _onVoiceTranscribed,
+                                  onError: (msg) {
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(msg)),
+                                    );
+                                  },
+                                ),
                               )
                             : ConstrainedBox(
                                 constraints: const BoxConstraints(minHeight: 36),
@@ -1400,7 +1433,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _onVoiceTranscribed(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    if (VoiceService.instance.autoSend) {
+    if (VoiceService.instance.autoSend || VoiceService.instance.continuousLoop) {
       if (mounted) {
         final preview = clean.length > 26 ? '${clean.substring(0, 26)}…' : clean;
         ScaffoldMessenger.of(context).showSnackBar(

@@ -264,6 +264,41 @@ func (s *Server) currentRelayEndpoint() string {
 	return strings.TrimRight(rURL, "/") + "/r/" + nID
 }
 
+func (s *Server) allRelayEndpoints() []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(rawURL, node string) {
+		u := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+		n := strings.TrimSpace(node)
+		if u == "" || n == "" {
+			return
+		}
+		ep := u + "/r/" + n
+		if !seen[ep] {
+			seen[ep] = true
+			out = append(out, ep)
+		}
+	}
+	s.mu.RLock()
+	curURL, curNode, rs := s.relayURL, s.nodeID, s.relayStore
+	s.mu.RUnlock()
+	add(curURL, curNode)
+	if rs != nil {
+		_, items := rs.List()
+		for _, it := range items {
+			nid := strings.TrimSpace(it.NodeID)
+			if nid == "" {
+				nid = curNode
+			}
+			add(it.URL, nid)
+		}
+	}
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out
+}
+
 func (s *Server) detectLANEndpoints() []string {
 	s.mu.RLock()
 	port := s.listenPort
@@ -339,6 +374,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	if relayEp := s.currentRelayEndpoint(); relayEp != "" {
 		payload["relayEndpoint"] = relayEp
+	}
+	if relayEps := s.allRelayEndpoints(); len(relayEps) > 0 {
+		payload["relayEndpoints"] = relayEps
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, payload)
 }

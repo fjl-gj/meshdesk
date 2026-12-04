@@ -132,7 +132,7 @@ class DirectBridgeClient {
       return res;
     }
     final lanCands = cands.where(EndpointRouter.isLanEndpoint).take(2).toList();
-    final relayCands = cands.where((e) => !EndpointRouter.isLanEndpoint(e)).take(2).toList();
+    final relayCands = cands.where((e) => !EndpointRouter.isLanEndpoint(e)).take(3).toList();
     // Race LAN (fast 900ms) and Relay (6s) concurrently; prefer reachable LAN.
     final lanFutures = [for (final u in lanCands) _probeEndpoint(u, const Duration(milliseconds: 900))];
     final relayFutures = [for (final u in relayCands) _probeEndpoint(u, const Duration(seconds: 6))];
@@ -174,10 +174,15 @@ class DirectBridgeClient {
                 .toList() ??
             const <String>[];
         final relayEp = (data['relayEndpoint'] as String?) ?? '';
+        final relayEps = (data['relayEndpoints'] as List<dynamic>?)
+                ?.whereType<String>()
+                .toList() ??
+            const <String>[];
         unawaited(EndpointRouter.instance.recordDiscoveredRoutes(
           device.id,
           lanEndpoints: lans,
           relayEndpoint: relayEp,
+          relayEndpoints: relayEps,
         ));
         if (_reportedEndpoints.add(base)) {
           unawaited(reportDeviceMeta());

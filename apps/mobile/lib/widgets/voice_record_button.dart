@@ -15,12 +15,14 @@ class VoiceHoldToTalkBar extends StatefulWidget {
     required this.onTranscribed,
     required this.onError,
     this.height = 36,
+    this.autoListen = false,
   });
 
   final bool disabled;
   final ValueChanged<String> onTranscribed;
   final ValueChanged<String> onError;
   final double height;
+  final bool autoListen;
 
   @override
   State<VoiceHoldToTalkBar> createState() => _VoiceHoldToTalkBarState();
@@ -36,10 +38,32 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   int _waveTick = 0;
   Timer? _secTimer;
   Timer? _levelTimer;
+  Timer? _autoListenTimer;
   double _startGlobalY = 0;
 
   @override
+  void initState() {
+    super.initState();
+    VoiceService.instance.loopListenTick.addListener(_onLoopListenTick);
+  }
+
+  void _onLoopListenTick() {
+    if (!mounted || !widget.autoListen || widget.disabled || _recording || _transcribing) {
+      return;
+    }
+    _autoListenTimer?.cancel();
+    _autoListenTimer = Timer(const Duration(milliseconds: 380), () {
+      if (!mounted || !widget.autoListen || widget.disabled || _recording || _transcribing) {
+        return;
+      }
+      unawaited(_beginRecording(handsFree: true));
+    });
+  }
+
+  @override
   void dispose() {
+    VoiceService.instance.loopListenTick.removeListener(_onLoopListenTick);
+    _autoListenTimer?.cancel();
     _stopTimers();
     if (_recording) {
       unawaited(NativeBridge.cancelRecording());
