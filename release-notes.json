@@ -1,27 +1,27 @@
 {
-  "version": "0.12.2",
+  "version": "0.12.3",
   "zh": [
     {
-      "tag": "安全与稳定性",
-      "title": "加固上传目录白名单、E2EE 请求上限与 Relay 隧道防卡死握手",
-      "desc": "图片上传强制校验允许工作区白名单并自动清理 24 小时前临时文件；E2EE 请求体限制 16MB 防异常大包 OOM；Bridge→Relay 隧道握手增加 15s 超时截止与 bufferedConn 包装，杜绝半开连接永久卡死和 yamux 首帧丢字节。"
+      "tag": "安全热修",
+      "title": "修复防爆破限流计数重置漏洞与配对码恒时校验",
+      "desc": "修复 RateLimiter 在失败第 1~4 次时被 IsBlocked 误清零导致 5 次封禁不生效的安全漏洞，配对码校验升级为恒定时间比对，彻底堵住暴力尝试风险。"
     },
     {
-      "tag": "边界修复",
-      "title": "修复审批中文截断乱码、终端长命令 SSE 心跳与冷启动切 5G 路由",
-      "desc": "高风险审批命令改按 UTF-8 字符截断消除中文乱码；远程终端在等待审批或长静默命令执行期间每 15 秒发送 SSE 心跳防断流；移动端冷启动未探路前切 5G 也能直接绕开 LAN 走 Relay。"
+      "tag": "并发与网关",
+      "title": "消除 ACP/Codex 读循环竞态 panic，加固本地 OpenRouter 网关",
+      "desc": "ACP 与 Codex app-server 响应分发改为锁内删除并采用非阻塞投递，消除子进程异常退出时的 channel 竞态；本地 OpenRouter 网关补齐 8MB 请求上限、64KB 思考上限、gwLocks 同步淘汰与原子落盘。"
     }
   ],
   "en": [
     {
-      "tag": "Security & Reliability",
-      "title": "Upload Workdir Whitelist, E2EE Body Limit & Deadlock-Free Relay Handshake",
-      "desc": "Enforced ValidateWorkdir whitelist on attachment uploads with 24h temp cleanup; capped E2EE request decoding at 16MB; added 15s handshake deadline and bufferedConn wrapper in relayclient to prevent hung reconnect loops and dropped yamux frames."
+      "tag": "Security Hotfix",
+      "title": "Fixed Brute-Force RateLimiter Reset Bug & Constant-Time Pairing Check",
+      "desc": "Fixed RateLimiter clearing buckets on failures 1–4 before reaching the 5-attempt block threshold, added 15-minute idle expiry, and switched pairing code verification to subtle.ConstantTimeCompare."
     },
     {
-      "tag": "Stability Hotfixes",
-      "title": "UTF-8 Safe Approval Truncation, Terminal SSE Keepalive & Cold 5G Routing",
-      "desc": "Fixed multi-byte UTF-8 truncation in approval commands, added 15s SSE keepalive heartbeats to terminal execution/approval waits, and fixed EndpointRouter.activeBaseFor to skip LAN immediately on cellular even before initial probe."
+      "tag": "Concurrency & Gateway",
+      "title": "Eliminated ACP/Codex ReadLoop Race & Hardened Local OpenRouter Gateway",
+      "desc": "Moved pending response deletion and non-blocking delivery inside pendingMu for both ACP and Codex app-server clients; added 8MB body limit, 64KB thought cap, gwLocks pruning, and atomic session persistence to local gateway."
     }
   ]
 }

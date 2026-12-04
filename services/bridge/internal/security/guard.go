@@ -49,6 +49,7 @@ func (g *ReplayGuard) Check(tsHeader, nonce string) error {
 
 type failBucket struct {
 	count     int
+	lastFail  time.Time
 	blockedTo time.Time
 }
 
@@ -68,24 +69,33 @@ func (l *RateLimiter) IsBlocked(ip string) bool {
 	if !ok {
 		return false
 	}
-	if time.Now().After(b.blockedTo) {
-		delete(l.buckets, ip)
-		return false
+	now := time.Now()
+	if b.count >= 5 {
+		if now.After(b.blockedTo) {
+			delete(l.buckets, ip)
+			return false
+		}
+		return true
 	}
-	return b.count >= 5
+	if !b.lastFail.IsZero() && now.Sub(b.lastFail) > 15*time.Minute {
+		delete(l.buckets, ip)
+	}
+	return false
 }
 
 func (l *RateLimiter) RecordFailure(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := time.Now()
 	b, ok := l.buckets[ip]
-	if !ok {
+	if !ok || (!b.lastFail.IsZero() && now.Sub(b.lastFail) > 15*time.Minute && b.count < 5) {
 		b = &failBucket{}
 		l.buckets[ip] = b
 	}
 	b.count++
+	b.lastFail = now
 	if b.count >= 5 {
-		b.blockedTo = time.Now().Add(5 * time.Minute)
+		b.blockedTo = now.Add(5 * time.Minute)
 	}
 }
 

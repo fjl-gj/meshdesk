@@ -170,7 +170,7 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	_, err = c.callLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.12.2"},
+		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.12.3"},
 	})
 	if err != nil {
 		c.resetLocked()
@@ -351,11 +351,15 @@ func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			var id int64
 			if json.Unmarshal(msg.ID, &id) == nil {
 				c.pendingMu.Lock()
-				ch := c.pending[id]
-				c.pendingMu.Unlock()
-				if ch != nil {
-					ch <- msg
+				ch, ok := c.pending[id]
+				if ok {
+					delete(c.pending, id)
+					select {
+					case ch <- msg:
+					default:
+					}
 				}
+				c.pendingMu.Unlock()
 			}
 			return
 		}

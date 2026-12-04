@@ -3,6 +3,7 @@ package security
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -85,7 +86,7 @@ func (m *AuthManager) CompletePairing(deviceID, deviceName, clientPub, code, pro
 		m.pairCode = ""
 		return nil, errors.New("配对码已过期，请在电脑端刷新配对码")
 	}
-	if code != m.pairCode {
+	if subtle.ConstantTimeCompare([]byte(code), []byte(m.pairCode)) != 1 {
 		return nil, errors.New("配对码无效")
 	}
 	shared, err := e2ee.DeriveSharedKey(m.privKey, clientPub, code)

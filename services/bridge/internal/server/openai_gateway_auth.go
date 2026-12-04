@@ -141,8 +141,15 @@ func (s *Server) persistGatewaySessionsLocked() {
 			break
 		}
 		delete(s.gwSessions, oldestKey)
+		delete(s.gwLocks, oldestKey)
 	}
 	if raw, err := json.MarshalIndent(s.gwSessions, "", "  "); err == nil {
-		_ = os.WriteFile(s.gwSessPath, raw, 0o600)
+		tmp := s.gwSessPath + ".tmp"
+		if os.WriteFile(tmp, raw, 0o600) == nil {
+			if os.Rename(tmp, s.gwSessPath) != nil {
+				_ = os.Remove(tmp)
+				_ = os.WriteFile(s.gwSessPath, raw, 0o600)
+			}
+		}
 	}
 }

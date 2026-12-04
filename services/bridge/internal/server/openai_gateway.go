@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -162,7 +163,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 		PermissionMode  string          `json:"permission_mode"`
 		Workdir         string          `json:"workdir"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&body); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "invalid json"}})
 		return
 	}
@@ -263,7 +264,9 @@ func (s *Server) executeGatewayTurn(
 		var thoughtBuf strings.Builder
 		res, err := prov.RunTurn(r.Context(), req, func(evt provider.StreamEvent) {
 			if evt.Type == "thought" && evt.Text != "" {
-				thoughtBuf.WriteString(evt.Text)
+				if thoughtBuf.Len() < 64*1024 {
+					thoughtBuf.WriteString(evt.Text)
+				}
 			} else if evt.Type == "session" && evt.RemoteSessionID != "" {
 				s.saveGatewaySession(sessionKey, provID, evt.RemoteSessionID, workdir)
 			}

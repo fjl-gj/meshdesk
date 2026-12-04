@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.3] - 2026-12-05
+- **Bridge Security Hotfix (`RateLimiter` & Pairing)**: Fixed `RateLimiter.IsBlocked` prematurely clearing failure buckets on attempts 1–4 (before `blockedTo` was set), added 15-minute idle bucket expiry (`guard.go`, `guard_test.go`), and switched pairing code validation in `AuthManager.CompletePairing` to `subtle.ConstantTimeCompare` (`auth_manager.go`).
+- **Bridge Concurrency Hotfix (ACP & Codex)**: Moved `pending[id]` deletion and non-blocking channel delivery inside `pendingMu` in both `agyACPClient.readLoop` (`agy_acp.go`) and `codexAppServerClient.readLoop` (`codex_appserver.go`) to eliminate send-on-closed-channel races and read-loop stalls.
+- **Bridge Local Gateway Hardening**: Capped `/local/v1/chat/completions` body at 8MB and non-streaming `thoughtBuf` at 64KB (`openai_gateway.go`); pruned evicted `gwLocks` entries and switched `gateway_sessions.json` persistence to atomic temp-file rename (`openai_gateway_auth.go`).
+
 ## [v0.12.2] - 2026-12-05
 - **Bridge Security & Reliability Hotfixes**: Enforced `security.ValidateWorkdir` on `handleUploadAttachment` with 24h stale upload pruning (`upload_handler.go`); capped `readEncryptedJSON` decoding to 16MB via `io.LimitReader` (`e2ee_io.go`); added 15s handshake deadline + `bufferedConn` wrapper in `relayclient.connectAndServe` (`client.go`) to prevent hung half-open TCP handshakes and dropped yamux initial bytes.
 - **Bridge Encoding & Terminal Keepalive**: Fixed UTF-8 multi-byte rune truncation in `requestApproval` (`approval_broker.go`); added 15s SSE `: keepalive` heartbeat to `handleTerminalExec` (`terminal_handler.go`) to prevent NAT/proxy disconnects during approval waits or silent long commands.

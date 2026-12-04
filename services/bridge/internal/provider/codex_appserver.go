@@ -241,11 +241,15 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			var id int64
 			if json.Unmarshal(msg.ID, &id) == nil {
 				c.pendingMu.Lock()
-				ch := c.pending[id]
-				c.pendingMu.Unlock()
-				if ch != nil {
-					ch <- msg
+				ch, ok := c.pending[id]
+				if ok {
+					delete(c.pending, id)
+					select {
+					case ch <- msg:
+					default:
+					}
 				}
+				c.pendingMu.Unlock()
 			}
 			return
 		}
