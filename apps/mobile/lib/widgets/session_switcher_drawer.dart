@@ -27,7 +27,7 @@ class SessionSwitcherDrawer extends StatefulWidget {
 
 class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
   bool _onlyCurrentProject = true;
-  String? _providerFilter;
+  late String? _providerFilter = widget.currentSession.providerId;
   String _query = '';
 
   @override

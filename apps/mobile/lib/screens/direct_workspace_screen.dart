@@ -15,6 +15,7 @@ import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/project_session_group.dart';
+import '../widgets/provider_workspace_section.dart';
 import '../widgets/session_row_tile.dart';
 import 'bridge_diagnostics_screen.dart';
 import 'chat_screen.dart';
@@ -150,7 +151,11 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     }
     return const [];
   }
-  Future<void> _createSession({String? workdir, String? projectName}) async {
+  Future<void> _createSession({
+    String? workdir,
+    String? projectName,
+    String? providerId,
+  }) async {
     final providers = _health?.providers ?? const [];
     if (providers.isEmpty) return;
     final input = await showModalBottomSheet<CreateSessionInput>(
@@ -163,6 +168,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             ? workdir
             : (_health?.defaultWorkdir ?? ''),
         lockedProjectName: projectName,
+        initialProviderId: providerId ?? _providerFilter,
       ),
     );
     if (input == null || !mounted) return;
@@ -302,6 +308,28 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     });
     return entries;
   }
+
+  List<MapEntry<String, List<MapEntry<String, List<AgentSession>>>>>
+      _groupedByProviderThenProject(
+    List<AgentSession> list,
+    Set<String> streamingIds,
+  ) {
+    final byProv = <String, List<AgentSession>>{};
+    for (final s in list) {
+      byProv.putIfAbsent(s.providerId, () => []).add(s);
+    }
+    final provEntries = byProv.entries.toList()
+      ..sort((a, b) {
+        final aRun = a.value.any((s) => s.running || streamingIds.contains(s.id)) ? 1 : 0;
+        final bRun = b.value.any((s) => s.running || streamingIds.contains(s.id)) ? 1 : 0;
+        if (aRun != bRun) return bRun - aRun;
+        return b.value.first.updatedAt.compareTo(a.value.first.updatedAt);
+      });
+    return [
+      for (final e in provEntries)
+        MapEntry(e.key, _groupedByProject(e.value)),
+    ];
+  }
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
@@ -363,7 +391,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         final normalList = filtered
             .where((s) => !s.running && !streamingIds.contains(s.id))
             .toList();
-        final projects = _groupedByProject(filtered);
+        final providerSections = _providerFilter == null
+            ? _groupedByProviderThenProject(filtered, streamingIds)
+            : const <MapEntry<String, List<MapEntry<String, List<AgentSession>>>>>[];
+        final projects = _providerFilter != null
+            ? _groupedByProject(filtered)
+            : const <MapEntry<String, List<AgentSession>>>[];
+        final totalProjectCount = _providerFilter == null
+            ? providerSections.fold<int>(0, (sum, e) => sum + e.value.length)
+            : projects.length;
 
         return Scaffold(
           appBar: AppBar(
@@ -430,7 +466,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 _buildToolbar(
                   p,
                   filtered.length,
-                  projects.length,
+                  totalProjectCount,
                   visibleSessions.length,
                   providerCounts,
                 ),
@@ -471,17 +507,38 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     if (i < normalList.length - 1)
                       Divider(height: 1, indent: 14, endIndent: 14, color: p.border.withValues(alpha: 0.45)),
                   ],
-                ] else
+                ] else if (_providerFilter == null)
+                  for (final sec in providerSections)
+                    ProviderWorkspaceSection(
+                      key: ValueKey('prov_sec_${sec.key}'),
+                      providerId: sec.key,
+                      projects: sec.value,
+                      pinnedProjectNames: prefs.pinnedProjects,
+                      pinnedSessionIds: prefs.pinnedSessions,
+                      streamingIds: streamingIds,
+                      expandAllProjects: q.isNotEmpty,
+                      onOpenSession: _openChat,
+                      onLongPressProject: _showProjectActions,
+                      onLongPressSession: _showSessionActions,
+                      onCreateInProject: ok
+                          ? (projName, wd) => _createSession(
+                                workdir: wd,
+                                projectName: projName,
+                                providerId: sec.key,
+                              )
+                          : null,
+                    )
+                else
                   for (var i = 0; i < projects.length; i++)
-                      ProjectSessionGroup(
-                        key: ValueKey('proj_${_providerFilter ?? 'all'}_${projects[i].key}'),
-                        projectName: projects[i].key,
-                        sessions: projects[i].value,
-                        isPinned: prefs.isProjectPinned(projects[i].key),
-                        pinnedSessionIds: prefs.pinnedSessions,
-                        streamingIds: streamingIds,
-                        showProviderBadge: _providerFilter == null,
-                        initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
+                    ProjectSessionGroup(
+                      key: ValueKey('proj_${_providerFilter}_${projects[i].key}'),
+                      projectName: projects[i].key,
+                      sessions: projects[i].value,
+                      isPinned: prefs.isProjectPinned(projects[i].key),
+                      pinnedSessionIds: prefs.pinnedSessions,
+                      streamingIds: streamingIds,
+                      showProviderBadge: false,
+                      initiallyExpanded: q.isNotEmpty || projects.length <= 2 || i == 0,
                       onOpenSession: _openChat,
                       onLongPressProject: () => _showProjectActions(projects[i].key),
                       onLongPressSession: _showSessionActions,
@@ -489,6 +546,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                           ? () => _createSession(
                                 workdir: projects[i].value.first.workdir,
                                 projectName: projects[i].key,
+                                providerId: _providerFilter,
                               )
                           : null,
                     ),

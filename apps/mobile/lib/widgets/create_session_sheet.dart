@@ -21,11 +21,13 @@ class CreateSessionSheet extends StatefulWidget {
     required this.providers,
     this.defaultWorkdir = '',
     this.lockedProjectName,
+    this.initialProviderId,
   });
 
   final List<AgentProviderInfo> providers;
   final String defaultWorkdir;
   final String? lockedProjectName;
+  final String? initialProviderId;
 
   @override
   State<CreateSessionSheet> createState() => _CreateSessionSheetState();
@@ -39,9 +41,14 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   @override
   void initState() {
     super.initState();
+    final preferred = widget.initialProviderId;
+    final hasPreferred = preferred != null &&
+        widget.providers.any((p) => p.id == preferred && p.available);
     final firstAvailable = widget.providers.where((p) => p.available).firstOrNull;
-    _selectedId = firstAvailable?.id ??
-        (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex');
+    _selectedId = hasPreferred
+        ? preferred
+        : (firstAvailable?.id ??
+            (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex'));
     _workdirCtrl = TextEditingController(text: widget.defaultWorkdir);
   }
 

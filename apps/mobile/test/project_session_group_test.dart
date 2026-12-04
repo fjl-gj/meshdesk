@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/widgets/project_session_group.dart';
+import 'package:meshdesk_mobile/widgets/provider_workspace_section.dart';
 
 AgentSession _mkSession(String id, String provider, String title) => AgentSession(
       id: id,
@@ -59,5 +60,54 @@ void main() {
     );
     expect(find.text('修复登录'), findsOneWidget);
     expect(find.text('Codex'), findsNothing);
+  });
+
+  testWidgets('ProviderWorkspaceSection separates same project name by app cleanly',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
+        home: Scaffold(
+          body: ListView(
+            children: [
+              ProviderWorkspaceSection(
+                providerId: 'antigravity',
+                projects: [
+                  MapEntry('DemoProj', [_mkSession('a1', 'antigravity', 'AGY 对话')]),
+                ],
+                pinnedProjectNames: const {},
+                pinnedSessionIds: const {},
+                streamingIds: const {},
+                onOpenSession: (_) {},
+                onLongPressProject: (_) {},
+                onLongPressSession: (_) {},
+              ),
+              ProviderWorkspaceSection(
+                providerId: 'codex',
+                projects: [
+                  MapEntry('DemoProj', [_mkSession('c1', 'codex', 'Codex 对话')]),
+                ],
+                pinnedProjectNames: const {},
+                pinnedSessionIds: const {},
+                streamingIds: const {},
+                onOpenSession: (_) {},
+                onLongPressProject: (_) {},
+                onLongPressSession: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Antigravity'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('DemoProj'), findsNWidgets(2));
+    expect(find.text('AGY 对话'), findsOneWidget);
+    expect(find.text('Codex 对话'), findsOneWidget);
+
+    await tester.tap(find.text('Codex'));
+    await tester.pump();
+    expect(find.text('AGY 对话'), findsOneWidget);
+    expect(find.text('Codex 对话'), findsNothing);
   });
 }
