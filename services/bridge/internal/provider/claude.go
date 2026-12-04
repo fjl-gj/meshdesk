@@ -44,7 +44,11 @@ func (p *ClaudeProvider) RunTurn(
 		"--output-format", "stream-json",
 		"--verbose",
 		"--include-partial-messages",
-		"--dangerously-skip-permissions",
+	}
+	if strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly") {
+		args = append(args, "--permission-mode", "plan")
+	} else {
+		args = append(args, "--dangerously-skip-permissions")
 	}
 	if req.RemoteSessionID != "" {
 		args = append(args, "--resume", req.RemoteSessionID)
@@ -94,7 +98,11 @@ func (p *ClaudeProvider) RunTurn(
 						emit(StreamEvent{Type: "delta", Text: txt})
 					}
 				} else if delta != nil && delta["type"] == "thinking_delta" {
-					emit(StreamEvent{Type: "status", Text: "Claude 正在深度推理..."})
+					if think, _ := delta["thinking"].(string); think != "" {
+						emit(StreamEvent{Type: "thought", Text: think})
+					} else {
+						emit(StreamEvent{Type: "status", Text: "Claude 正在深度推理..."})
+					}
 				}
 			}
 		case "assistant":

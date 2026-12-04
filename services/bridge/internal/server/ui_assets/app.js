@@ -61,11 +61,13 @@ async function loadState(notify = false) {
 
   const agyCnt = s.agySessionCount || 0;
   const cdxCnt = s.codexSessionCount || 0;
+  const sessCounts = s.sessionCounts || { antigravity: agyCnt, codex: cdxCnt };
+  window.__gatewayKey = s.gatewayKey || '';
   const provs = s.providers || [];
 
   document.getElementById('provList').innerHTML = provs.map(p => {
     const models = (p.models || []).length;
-    const sess = p.id === 'antigravity' ? agyCnt : (p.id === 'codex' ? cdxCnt : 0);
+    const sess = sessCounts[p.id] || 0;
     const parts = [];
     if (p.protocol) parts.push(p.protocol.toUpperCase());
     if (p.version) parts.push(esc(p.version));
@@ -915,7 +917,14 @@ function copyGatewayUrl() {
   navigator.clipboard.writeText(url).then(() => showToast('已复制网关 Base URL'));
 }
 
+function copyGatewayKey() {
+  const k = window.__gatewayKey || '';
+  if (!k) { showToast('尚未生成本机网关 Key', true); return; }
+  navigator.clipboard.writeText(k).then(() => showToast('已复制本机网关 API Key'));
+}
+
 function copyGatewayCurl() {
-  const cmd = `curl ${location.origin}/local/v1/chat/completions -H "Content-Type: application/json" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
-  navigator.clipboard.writeText(cmd).then(() => showToast('已复制 OpenRouter 网关调用示例'));
+  const k = window.__gatewayKey || '<YOUR_LOCAL_KEY>';
+  const cmd = `curl ${location.origin}/local/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${k}" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
+  navigator.clipboard.writeText(cmd).then(() => showToast('已复制带鉴权的 OpenRouter 网关调用示例'));
 }

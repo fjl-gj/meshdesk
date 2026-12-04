@@ -23,7 +23,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-const bridgeVersion = "0.10.36"
+var bridgeVersion = "0.11.1"
 
 func loadSavedAllowDir(cfgPath string) string {
 	raw, err := os.ReadFile(cfgPath)
@@ -131,6 +131,7 @@ func main() {
 
 	srv := server.New(*name, allowed, bridgeVersion, auth, reg, st)
 	srv.SetCustomACPPath(customACPPath)
+	srv.SetGatewayDataDir(dataDir)
 	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
 	srv.SetRelayManager(relayMgr, rStore, activeNode, filepath.Join(dataDir, "launch.json"))

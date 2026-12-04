@@ -106,7 +106,7 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		}
 		serveEmbedded(w, r, "ui_assets/fonts/"+name, ct, "public, max-age=31536000, immutable")
 	case strings.HasPrefix(p, "/local/v1/") && r.Method == http.MethodOptions:
-		writeGatewayCORS(w)
+		writeGatewayCORS(w, r)
 		w.WriteHeader(http.StatusNoContent)
 	case p == "/local/v1/models" && r.Method == http.MethodGet:
 		s.handleOpenAIModels(w, r)
@@ -235,10 +235,13 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	var (
 		agyCnt  int
 		cdxCnt  int
+		dshCnt  int
+		wbCnt   int
+		cldCnt  int
 		adbList []discovery.ADBDevice
 		wg      sync.WaitGroup
 	)
-	wg.Add(3)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		agyCnt = len(discovery.ListAntigravitySessions(s.brainDir, 100))
@@ -247,6 +250,24 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		defer wg.Done()
 		if s.codexIdx != nil {
 			cdxCnt = len(s.codexIdx.List(100))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if s.dshIdx != nil {
+			dshCnt = len(s.dshIdx.List(100))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if s.workbuddyIdx != nil {
+			wbCnt = len(s.workbuddyIdx.List(100))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if s.claudeIdx != nil {
+			cldCnt = len(s.claudeIdx.List(100))
 		}
 	}()
 	go func() {
@@ -283,5 +304,13 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"expiresUnixMs":     exp.UnixMilli(),
 		"agySessionCount":   agyCnt,
 		"codexSessionCount": cdxCnt,
+		"sessionCounts": map[string]int{
+			"antigravity": agyCnt,
+			"codex":       cdxCnt,
+			"dsh":         dshCnt,
+			"workbuddy":   wbCnt,
+			"claude":      cldCnt,
+		},
+		"gatewayKey": s.getGatewayKey(),
 	})
 }

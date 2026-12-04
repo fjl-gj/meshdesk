@@ -26,10 +26,15 @@ MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通�
 
 ## 核心亮点
 
+- **统一懒启动 ACP 进程池 + 本机 OpenRouter 兼容网关（`/local/v1`）**
+  - **桌面端按需启停**：所有常驻 ACP / App-Server 默认懒启动（开机零额外内存、15 分钟空闲自动回收），可在桌面端「智能体」页一键手动 **启动 / 停止** 常驻进程。
+  - **本机 OpenAI / OpenRouter 兼容网关**：严格限定 `127.0.0.1` 回环并带自动生成的本地 API Key（`~/.meshdesk/gateway_key.txt`）与本机 CORS 防护；支持 `model: "<provider>/<model>"` 统一路由、持久化 `X-MeshDesk-Session-Key` 上下文复用、实时 `reasoning_content` 思考流，以及默认 **`readonly` 硬只读防改盘沙箱**，让你的写作/审校软件安全调用本机全部 Agent。
+  - **零代码扩展自定义 ACP**：在桌面端「添加 ACP」填入一行启动命令（如 `opencode acp`、`claude-code-acp`）即可写入 `~/.meshdesk/acp-agents.json` 热接入。
 - **原生常驻协议对接（不搞脆弱抓屏与假摘要）**
-  - **Antigravity**：通过原生常驻 `agy acp --app-data-dir antigravity --stdio` JSON-RPC 协议直接续接桌面 IDE 原会话，不丢上下文、不产生重复影子会话。
-  - **Codex**：通过官方常驻 `codex app-server` JSON-RPC v2（`thread/resume`、`turn/start`、逐 token 实时流式推送、`turn/interrupt` 优雅中断）零冷启动续聊。
-  - **Claude Code**：支持 `~/.claude/projects` 本地会话发现与 `stream-json` 逐字流式输出、`--resume` 原生续聊。
+  - **Antigravity (`agy`)**：原生 `agy acp --stdio` 续接桌面 IDE 原会话，不丢上下文。
+  - **Codex (`codex`)**：官方常驻 `codex app-server` JSON-RPC v2，支持 `read-only` / `workspace-write` 底层沙箱与逐字流式推送。
+  - **DeepSeek Harness (`dsh`)**：自动发现桌面版内置 `dsh.cmd`，原生常驻 `dsh --profile acp` 并直接解析 `~/.dsh/sessions` 多帧 `zstd` 历史会话。
+  - **WorkBuddy (`codebuddy --acp`) & Claude Code (`claude`)**：原生 ACP / `stream-json` 协议 + 本地历史会话自动同步。
 - **零信任端到端加密（E2EE）**
   - `X25519` 密钥协商 + `HKDF-SHA256` + `AES-256-GCM` 全载荷及 SSE 流式加密 + 防重放签名（`X-MeshDesk-*`）。
   - 120 秒一次性 `meshdesk-pair://` 二维码配对，用完即焚；自建单端口 Linux 云中继只透传密文，**不保存任何密钥**。
@@ -50,8 +55,9 @@ MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通�
 | **Antigravity (`agy`)** | `conversation_summaries.db` + `transcript.jsonl` + 产物预览 | 常驻 ACP JSON-RPC (`agy acp`) | 支持（桌面 IDE & CLI） | 基础模型 + `thought_level` | 实时 SSE |
 | **ChatGPT / Codex (`codex`)** | `~/.codex/sessions/*.jsonl`（尾部读取 + 自动过滤内部子线程） | 常驻 `codex app-server` JSON-RPC v2 | 支持（`thread/resume`） | 读取本机 `models_cache.json` + `effort` | 实时 SSE |
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json`（`--include-partial-messages`） | 支持（`--resume`） | 模型 + `--effort` | 实时 SSE |
-| **Gemini CLI (`gemini`)** | Bridge 会话 | `stream-json`（`--output-format stream-json`） | 支持（`--resume`） | 模型切换（2.5 Pro / Flash / 3 Pro） | 实时 SSE |
-| **DeepSeek (`dsh`)** | Bridge 会话 | `--profile headless --json` | 支持（`--session-id`） | Chat / Reasoner | 实时 SSE |
+| **DeepSeek Harness (`dsh`)** | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | 常驻 ACP JSON-RPC (`dsh --profile acp`) | 支持（`session/resume`） | `DeepSeek-V4.1-Flash` / `V4-Pro` + `off/low/high/max` | 实时 SSE + 思考流 |
+| **WorkBuddy (`codebuddy`)** | `~/.workbuddy/projects/*/*.jsonl` | 常驻 ACP JSON-RPC (`codebuddy --acp`) | 支持（`session/resume`） | 原生 ACP `configOptions` | 实时 SSE + 思考流 |
+| **自定义 ACP Agent** | Bridge / ACP 会话 | 任意标准 ACP CLI（`~/.meshdesk/acp-agents.json`） | 支持（`session/resume`） | 原生 ACP `configOptions` | 实时 SSE + 思考流 |
 
 ## 安全与三端架构
 

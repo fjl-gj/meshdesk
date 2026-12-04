@@ -26,10 +26,15 @@ MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **
 
 ## Highlights
 
+- **Unified Lazy-Spawn ACP Process Pool & Local OpenRouter Gateway (`/local/v1`)**
+  - **On-Demand Process Control**: Persistent ACP / App-Server daemons spawn lazily (0 idle RAM, 15m auto-reap) with 1-click **Start / Stop** controls in the Desktop console.
+  - **Local OpenAI/OpenRouter-Compatible Gateway**: Loopback-only `/local/v1/models` and `/local/v1/chat/completions` secured with an auto-generated local API key (`~/.meshdesk/gateway_key.txt`), supporting `model: "<provider>/<model>"` routing, persistent `X-MeshDesk-Session-Key` context reuse, live `reasoning_content` streaming, and a strict default **`readonly` anti-write sandbox** so external writing/review apps never modify disk files.
+  - **Zero-Code Custom ACP Plugins**: Register any standard ACP CLI (`opencode acp`, `claude-code-acp`, etc.) in Desktop (`~/.meshdesk/acp-agents.json`) with zero code changes.
 - **Native Persistent Agent Protocols (No Fragile Scraping)**
-  - **Antigravity**: Speaks native `agy acp --app-data-dir antigravity --stdio` JSON-RPC to resume desktop IDE conversations directly with zero context loss.
-  - **Codex**: Connects over persistent `codex app-server` JSON-RPC v2 (`thread/resume`, `turn/start`, real-time token streaming, `turn/interrupt`).
-  - **Claude Code**: Streams live `stream-json` token deltas and resumes local `~/.claude/projects` sessions natively.
+  - **Antigravity (`agy`)**: Speaks native `agy acp --stdio` JSON-RPC to resume desktop IDE conversations directly with zero context loss.
+  - **Codex (`codex`)**: Connects over persistent `codex app-server` JSON-RPC v2 (`thread/resume`, `turn/start`, real-time token streaming, `read-only` / `workspace-write` sandboxing).
+  - **DeepSeek Harness (`dsh`)**: Auto-detects DeepSeek Harness Desktop's bundled CLI, runs native `dsh --profile acp`, and parses `~/.dsh/sessions/**/session.v4.jsonl.zstd` histories natively.
+  - **WorkBuddy / CodeBuddy (`codebuddy --acp`) & Claude Code (`claude`)**: Native ACP / `stream-json` execution plus local session discovery (`~/.workbuddy/projects` & `~/.claude/projects`).
 - **Zero-Trust End-to-End Encryption (E2EE)**
   - `X25519` key exchange + `HKDF-SHA256` + `AES-256-GCM` payload & SSE encryption + anti-replay signatures (`X-MeshDesk-*`).
   - One-time 120-second `meshdesk-pair://` QR pairing; optional single-port Linux Relay forwards opaque ciphertext only and holds **zero keys**.
@@ -50,8 +55,9 @@ MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **
 | **Antigravity (`agy`)** | `conversation_summaries.db` + `transcript.jsonl` + Artifacts | Persistent ACP JSON-RPC (`agy acp`) | Yes (Desktop IDE & CLI) | Base Model + `thought_level` | Real-time SSE |
 | **ChatGPT / Codex (`codex`)** | `~/.codex/sessions/*.jsonl` (tail reader + subagent filter) | Persistent `codex app-server` JSON-RPC v2 | Yes (`thread/resume`) | Native `models_cache.json` + `effort` | Real-time SSE |
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json` (`--include-partial-messages`) | Yes (`--resume`) | Model + `--effort` | Real-time SSE |
-| **Gemini CLI (`gemini`)** | Bridge sessions | `stream-json` (`--output-format stream-json`) | Yes (`--resume`) | Model picker (2.5 Pro / Flash / 3 Pro) | Real-time SSE |
-| **DeepSeek (`dsh`)** | Bridge sessions | `--profile headless --json` | Yes (`--session-id`) | Chat / Reasoner | Real-time SSE |
+| **DeepSeek Harness (`dsh`)** | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | Persistent ACP JSON-RPC (`dsh --profile acp`) | Yes (`session/resume`) | `DeepSeek-V4.1-Flash` / `V4-Pro` + `off/low/high/max` | Real-time SSE + Thought |
+| **WorkBuddy (`codebuddy`)** | `~/.workbuddy/projects/*/*.jsonl` | Persistent ACP JSON-RPC (`codebuddy --acp`) | Yes (`session/resume`) | Native ACP `configOptions` | Real-time SSE + Thought |
+| **Custom ACP Agents** | Bridge / ACP sessions | Any standard ACP CLI (`~/.meshdesk/acp-agents.json`) | Yes (`session/resume`) | Native ACP `configOptions` | Real-time SSE + Thought |
 
 ## Security Architecture
 

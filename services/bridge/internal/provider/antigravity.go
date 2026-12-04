@@ -53,6 +53,11 @@ func (p *AntigravityProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
+	if strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly") {
+		roClient := getAgyReadonlyACPClient(info.BinaryPath, "antigravity")
+		return roClient.runTurn(ctx, req, emit)
+	}
+
 	// Primary path: native ACP connected directly to Antigravity IDE's app-data-dir (~/.gemini/antigravity).
 	// This natively resumes desktop IDE conversations and syncs new sessions back to the desktop IDE.
 	ideClient := getAgyACPClient(info.BinaryPath, "antigravity")

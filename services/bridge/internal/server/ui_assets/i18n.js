@@ -6,6 +6,7 @@
     '添加 ACP': 'Add ACP',
     '本机 OpenRouter 兼容网关': 'Local OpenRouter Gateway',
     '复制地址': 'Copy URL',
+    '复制 Key': 'Copy Key',
     '复制示例': 'Copy cURL',
     '设备连接': 'Devices',
     '云端中继': 'Cloud Relay',

@@ -1,37 +1,37 @@
 {
-  "version": "0.11.0",
+  "version": "0.11.1",
   "zh": [
     {
-      "tag": "本机 OpenRouter",
-      "title": "统一懒启动 ACP 进程池 + 本机 OpenAI/OpenRouter 兼容网关 (/local/v1)",
-      "desc": "所有 ACP Agent 改为默认懒启动 + 15 分钟空闲自动回收，支持在桌面端「智能体」页一键手动启动/停止常驻进程；同时提供仅限本机回环的 /local/v1/models 与 /local/v1/chat/completions（支持 provider/model 路由、X-MeshDesk-Session-Key 上下文复用、默认 readonly 只读防改盘沙箱与 reasoning_content 思考流）。"
+      "tag": "本机 OpenRouter 加固",
+      "title": "统一懒启动 ACP 进程池 + 鉴权加固版 OpenRouter 本机网关 (/local/v1)",
+      "desc": "新增自动持久化的本机 API Key（~/.meshdesk/gateway_key.txt）与严格本机 Origin CORS 防护，彻底杜绝恶意网页跨站调用；持久化 X-MeshDesk-Session-Key 会话映射并加入按 Key 并发锁，桌面端支持一键复制 Key 与按需启停各 Agent。"
     },
     {
-      "tag": "WorkBuddy & 自定义 ACP",
-      "title": "接入腾讯 WorkBuddy (CodeBuddy ACP) 与零代码自定义 ACP 插件",
-      "desc": "新增 WorkBuddy / CodeBuddy 标准 --acp 对接及 ~/.workbuddy 本地历史会话发现；桌面端新增「添加 ACP」一行配置即可接入 opencode / claude-code-acp 等任意标准 ACP Agent，手机端自动动态识别。"
+      "tag": "全引擎硬只读沙箱",
+      "title": "Antigravity / Codex / Claude / DeepSeek / WorkBuddy 全线真正防改盘",
+      "desc": "Antigravity 只读模式使用独立无跳过权限 ACP 实例，Codex 自动切换 sandbox=read-only，Claude 切换 --permission-mode plan 并透传真实思考流，确保写作/审校类外部应用绝不偷改硬盘。"
     },
     {
-      "tag": "思考流透传",
-      "title": "支持实时 agent_thought_chunk 思考流事件与会话级只读沙箱",
-      "desc": "ACP 思考流实时透传至手机状态栏与 OpenRouter 网关 reasoning_content；只读会话在底层自动拦截一切文件写入与命令执行。"
+      "tag": "跨平台与版本修复",
+      "title": "修复 Linux 路径解析 CI 问题、Bridge 版本号注入失效及全厂商会话统计",
+      "desc": "修复 const bridgeVersion 导致版本一直显示 0.10.36 的问题与 Linux 路径兼容，桌面端同步展示 DeepSeek 与 WorkBuddy 历史会话数量，并同步更新双语 README。"
     }
   ],
   "en": [
     {
-      "tag": "Local OpenRouter",
-      "title": "Lazy-Spawn ACP Process Pool + Local OpenAI-Compatible Gateway (/local/v1)",
-      "desc": "Providers now spawn lazily with 15-minute idle reaping plus manual Start/Stop controls in Desktop. Exposes loopback-only /local/v1/models and /local/v1/chat/completions with provider/model routing, X-MeshDesk-Session-Key context reuse, default readonly anti-write sandbox, and reasoning_content streaming."
+      "tag": "Gateway Security",
+      "title": "Hardened Local OpenRouter Gateway (/local/v1) with Local API Key & Strict CORS",
+      "desc": "Added persistent local Bearer API key (~/.meshdesk/gateway_key.txt), strict localhost-only CORS (no wildcard *), persisted X-MeshDesk-Session-Key mappings with per-key locking, and 1-click Copy Key + Start/Stop controls in Desktop."
     },
     {
-      "tag": "WorkBuddy & Custom ACP",
-      "title": "Added WorkBuddy (CodeBuddy ACP) + Declarative Custom ACP Plugins",
-      "desc": "Integrated WorkBuddy/CodeBuddy (--acp) with ~/.workbuddy session discovery, plus ~/.meshdesk/acp-agents.json so any ACP CLI (opencode, claude-code-acp, etc.) can be added from Desktop with zero code changes."
+      "tag": "True Readonly Sandbox",
+      "title": "Enforced Hardware-Grade Readonly Isolation Across All Agents",
+      "desc": "Antigravity readonly mode spawns a separate ACP instance without --dangerously-skip-permissions, Codex switches to sandbox=read-only, and Claude uses --permission-mode plan with live thought streaming."
     },
     {
-      "tag": "Thought Streaming",
-      "title": "Live agent_thought_chunk Streaming & Per-Session Readonly Sandbox",
-      "desc": "Streams real reasoning chunks to mobile status & OpenAI reasoning_content, while enforcing per-session readonly permission rejection for external text/review apps."
+      "tag": "Fixes & Polish",
+      "title": "Fixed Linux Path Parsing, Bridge Version ldflags Injection & Full Session Counts",
+      "desc": "Changed bridgeVersion from const to var with CI ldflags injection, fixed cross-platform path parsing for WorkBuddy/DSH discovery, and synced bilingual README."
     }
   ]
 }

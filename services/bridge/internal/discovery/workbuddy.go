@@ -237,10 +237,7 @@ func parseWorkBuddyFile(path string, modTime time.Time, includeMsgs bool) (Sessi
 	if title == "" {
 		return SessionSummary{}, nil, true, nil
 	}
-	proj := filepath.Base(strings.TrimRight(cwd, `/\`))
-	if proj == "" || proj == "." {
-		proj = "WorkBuddy"
-	}
+	proj := projectBaseName(cwd, "WorkBuddy")
 	return SessionSummary{
 		ID:              "wb_" + sid,
 		ProviderID:      "workbuddy",

@@ -88,3 +88,53 @@ func TestOpenAIGatewaySessionKeyReadonlyAndStreaming(t *testing.T) {
 		t.Fatalf("unexpected non-stream JSON: %s", rec2.Body.String())
 	}
 }
+
+func TestOpenAIGatewayAuthCORSAndPersistence(t *testing.T) {
+	fake := &fakeGatewayProvider{id: "dsh"}
+	dir := t.TempDir()
+	dataDir := t.TempDir()
+	s := New("test", []string{dir}, "0.11.1", nil, provider.NewRegistry(fake), nil)
+	s.SetGatewayDataDir(dataDir)
+	key := s.getGatewayKey()
+	if !strings.HasPrefix(key, "md-local-") {
+		t.Fatalf("expected generated md-local-* key, got %q", key)
+	}
+
+	// Missing auth -> 401 and evil origin must NOT receive ACAO
+	reqNoAuth := httptest.NewRequest(http.MethodGet, "/local/v1/models", nil)
+	reqNoAuth.RemoteAddr = "127.0.0.1:50010"
+	reqNoAuth.Header.Set("Origin", "https://evil.example.com")
+	recNoAuth := httptest.NewRecorder()
+	s.handleLocalRequest(recNoAuth, reqNoAuth)
+	if recNoAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without key, got %d", recNoAuth.Code)
+	}
+	if recNoAuth.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("evil origin must not be echoed in ACAO")
+	}
+
+	// Valid Bearer key + localhost origin -> 200 and sessionKey persisted across restart
+	reqOk := httptest.NewRequest(http.MethodPost, "/local/v1/chat/completions",
+		bytes.NewBufferString(`{"model":"dsh/fast","stream":false,"session_key":"book9:ch1","messages":[{"role":"user","content":"hi"}]}`))
+	reqOk.RemoteAddr = "127.0.0.1:50011"
+	reqOk.Header.Set("Origin", "http://localhost:3000")
+	reqOk.Header.Set("Authorization", "Bearer "+key)
+	recOk := httptest.NewRecorder()
+	s.handleLocalRequest(recOk, reqOk)
+	if recOk.Code != http.StatusOK || recOk.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
+		t.Fatalf("expected 200 + localhost ACAO, got %d (%q)", recOk.Code, recOk.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// Simulate server restart and verify key + session_key mapping reload
+	s2 := New("test", []string{dir}, "0.11.1", nil, provider.NewRegistry(fake), nil)
+	s2.SetGatewayDataDir(dataDir)
+	if s2.getGatewayKey() != key {
+		t.Fatalf("expected persisted key %q, got %q", key, s2.getGatewayKey())
+	}
+	s2.mu.RLock()
+	persisted := s2.gwSessions["book9:ch1"]
+	s2.mu.RUnlock()
+	if persisted.RemoteSessionID != "acp-sess-1" {
+		t.Fatalf("expected persisted acp-sess-1 after restart, got %+v", persisted)
+	}
+}

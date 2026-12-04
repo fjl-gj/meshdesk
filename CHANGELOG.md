@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.1] - 2026-12-04
+- **Security (Local OpenRouter Gateway)**: Replaced wildcard CORS with strict localhost-only origin allowlist; added auto-generated persistent Bearer API key (`~/.meshdesk/gateway_key.txt`) with constant-time validation, persisted `gateway_sessions.json`, and per-`sessionKey` mutex locking.
+- **Security (Readonly Sandbox)**: Fixed readonly bypasses across all engines — Antigravity readonly uses an isolated ACP instance without `--dangerously-skip-permissions`, Codex passes `sandbox: "read-only"`, and Claude uses `--permission-mode plan` + real `thought` streaming.
+- **Fixes & Desktop**: Fixed Linux `filepath.Base` on Windows `cwd` in WorkBuddy/DSH discovery; changed `bridgeVersion` from `const` to `var` and wired `-X main.bridgeVersion` across `.github/workflows/ci.yml`; added full per-provider session counts and Copy Key button in Desktop UI; updated bilingual README.
+
 ## [v0.11.0] - 2026-12-04
 - **Bridge (Local ACP Router & OpenRouter Gateway)**: Upgraded ACP process pool to lazy-spawn with 15m idle reaping, manual Start/Stop controls in Desktop UI (`/local/providers/start|stop`), per-session `readonly`/`coding` permission isolation, real `thought` streaming (`agent_thought_chunk`), and loopback-only OpenAI-compatible gateway (`/local/v1/models`, `/local/v1/chat/completions` with `X-MeshDesk-Session-Key` reuse and `reasoning_content`).
 - **Bridge & Discovery (WorkBuddy & Custom ACP)**: Added WorkBuddy/CodeBuddy (`codebuddy --acp`) provider, `~/.workbuddy/projects/*.jsonl` session discovery, and `~/.meshdesk/acp-agents.json` declarative custom ACP agent registration.

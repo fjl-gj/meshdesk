@@ -44,7 +44,10 @@ type Server struct {
 	dshIdx          *discovery.DshIndex
 	workbuddyIdx    *discovery.WorkBuddyIndex
 	customACPPath   string
+	gwKey           string
+	gwSessPath      string
 	gwSessions      map[string]gatewaySessionEntry
+	gwLocks         map[string]*sync.Mutex
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
 	queues          map[string][]QueuedTurn
@@ -94,6 +97,7 @@ func New(
 		dshIdx:       discovery.NewDshIndex(""),
 		workbuddyIdx: discovery.NewWorkBuddyIndex(""),
 		gwSessions:   make(map[string]gatewaySessionEntry),
+		gwLocks:      make(map[string]*sync.Mutex),
 		activeRuns:  make(map[string]int),
 		runs:        make(map[string]*detachedRun),
 		queues:      make(map[string][]QueuedTurn),

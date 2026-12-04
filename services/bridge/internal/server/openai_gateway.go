@@ -19,15 +19,12 @@ type gatewaySessionEntry struct {
 	UpdatedAt       time.Time
 }
 
-func writeGatewayCORS(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MeshDesk-Session-Key, X-MeshDesk-Mode, X-MeshDesk-Workdir")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-}
-
 // handleOpenAIModels serves GET /local/v1/models (OpenRouter-compatible local catalog).
 func (s *Server) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {
-	writeGatewayCORS(w)
+	writeGatewayCORS(w, r)
+	if !s.checkGatewayAuth(w, r) {
+		return
+	}
 	now := time.Now().Unix()
 	type modelCard struct {
 		ID      string `json:"id"`
@@ -152,7 +149,10 @@ func buildGatewayPrompt(msgs []openAIChatMsg, reusedSession bool) string {
 
 // handleOpenAIChatCompletions serves POST /local/v1/chat/completions.
 func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Request) {
-	writeGatewayCORS(w)
+	writeGatewayCORS(w, r)
+	if !s.checkGatewayAuth(w, r) {
+		return
+	}
 	var body struct {
 		Model           string          `json:"model"`
 		Messages        []openAIChatMsg `json:"messages"`
@@ -198,6 +198,9 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	unlockKey := s.lockGatewaySession(sessionKey)
+	defer unlockKey()
+
 	var remoteSID string
 	reused := false
 	if sessionKey != "" {
@@ -238,6 +241,7 @@ func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID, workdir strin
 		Workdir:         workdir,
 		UpdatedAt:       time.Now(),
 	}
+	s.persistGatewaySessionsLocked()
 	s.mu.Unlock()
 }
 

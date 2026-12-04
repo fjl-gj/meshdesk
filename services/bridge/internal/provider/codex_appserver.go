@@ -335,9 +335,13 @@ func formatCodexResumeErr(err error) error {
 
 func (c *codexAppServerClient) ensureThread(
 	ctx context.Context,
-	threadID, cwd, model string,
+	threadID, cwd, model, permissionMode string,
 	emit func(StreamEvent),
 ) (string, error) {
+	sandbox := "workspace-write"
+	if strings.EqualFold(strings.TrimSpace(permissionMode), "readonly") {
+		sandbox = "read-only"
+	}
 	if threadID != "" {
 		c.loadedMu.Lock()
 		_, alreadyLoaded := c.loaded[threadID]
@@ -354,7 +358,7 @@ func (c *codexAppServerClient) ensureThread(
 			"cwd":            cwd,
 			"excludeTurns":   true,
 			"approvalPolicy": "never",
-			"sandbox":        "workspace-write",
+			"sandbox":        sandbox,
 		}
 		if model != "" {
 			params["model"] = model
@@ -375,7 +379,7 @@ func (c *codexAppServerClient) ensureThread(
 	params := map[string]any{
 		"cwd":            cwd,
 		"approvalPolicy": "never",
-		"sandbox":        "workspace-write",
+		"sandbox":        sandbox,
 	}
 	if model != "" {
 		params["model"] = model
@@ -427,7 +431,7 @@ func (c *codexAppServerClient) runTurn(
 	effort := normalizeEffort(req.ReasoningEffort)
 
 	reqThreadID := strings.TrimSpace(req.RemoteSessionID)
-	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, emit)
+	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, req.PermissionMode, emit)
 	if err != nil {
 		if reqThreadID != "" && strings.Contains(err.Error(), "占用写入锁") {
 			emit(StreamEvent{Type: "status", Text: "检测到桌面端占用锁，尝试通过 codex queue 排队投递..."})
@@ -606,7 +610,7 @@ func (c *codexAppServerClient) runTurn(
 			c.loadedMu.Lock()
 			delete(c.loaded, threadID)
 			c.loadedMu.Unlock()
-			if _, rerr := c.ensureThread(ctx, threadID, cwd, model, emit); rerr == nil {
+			if _, rerr := c.ensureThread(ctx, threadID, cwd, model, req.PermissionMode, emit); rerr == nil {
 				turnRes, err = c.call(ctx, "turn/start", turnParams)
 			}
 		}

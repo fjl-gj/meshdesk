@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -209,10 +210,7 @@ func parseDshFile(path string, modTime time.Time, includeMsgs bool) (SessionSumm
 	if title == "" {
 		title = "DeepSeek 会话"
 	}
-	proj := filepath.Base(strings.TrimRight(cwd, `/\`))
-	if proj == "" || proj == "." {
-		proj = "DeepSeek"
-	}
+	proj := projectBaseName(cwd, "DeepSeek")
 	sum := SessionSummary{
 		ID:              "dsh_" + sid,
 		ProviderID:      "dsh",
@@ -375,6 +373,18 @@ func joinDshTextParts(parts []struct {
 		sb.WriteString(t)
 	}
 	return strings.TrimSpace(sb.String())
+}
+
+func projectBaseName(cwd, fallback string) string {
+	norm := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(cwd), "\\", "/"), "/")
+	if norm == "" {
+		return fallback
+	}
+	base := path.Base(norm)
+	if base == "" || base == "." || base == "/" {
+		return fallback
+	}
+	return base
 }
 
 func trimRunes(s string, max int) string {

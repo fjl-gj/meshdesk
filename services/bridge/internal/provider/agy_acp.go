@@ -117,6 +117,19 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 	})
 }
 
+// getAgyReadonlyACPClient omits --dangerously-skip-permissions so every write or
+// command triggers session/request_permission and is strictly rejected in readonly mode.
+func getAgyReadonlyACPClient(bin, appDataDir string) *agyACPClient {
+	return getACPClient(acpClientSpec{
+		Key:            "antigravity-ro|" + bin + "|" + appDataDir,
+		ProviderID:     "antigravity",
+		DisplayName:    "Antigravity (Readonly)",
+		Bin:            bin,
+		Args:           []string{"acp", "--app-data-dir", appDataDir, "--stdio"},
+		EffortConfigID: "thought_level",
+	})
+}
+
 func getDshACPClient(bin string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "dsh|" + bin,
