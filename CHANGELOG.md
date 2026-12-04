@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to **MeshDesk** are documented in this file.
+
+## [v0.10.38] - 2026-12-04
+- **Mobile**: Separated projects by agent application (`App → Project → Session`) in `All + Projects` view so same-named repositories under Antigravity / Codex / DeepSeek / Gemini / Claude never mix.
+- **Mobile**: Auto-preselect agent provider when creating a session inside an app section; default chat switcher drawer to the current session's provider.
+- **CI/Release**: Added strict version matching for `release-notes.json` in `.github/workflows/ci.yml` so releases never reuse stale release notes.
+
+## [v0.10.37] - 2026-12-04
+- **Mobile**: Restored top horizontal provider filter bar (`All · Antigravity · Codex · Gemini · DeepSeek · Claude`) with online indicators and session counts in workspace and chat switcher drawer.
+
+## [v0.10.36] - 2026-12-03
+- **Bridge**: Fixed Codex & Claude session discovery across Windows Directory Junctions via recursive `os.ReadDir`.
+- **CI**: Made `macos-desktop-build` non-blocking so macOS runner queue outages do not block Android/Windows/Linux releases.
+
+## [v0.10.35] - 2026-12-03
+- **Bridge & Mobile**: Added unified **Terminal** tab supporting Bridge E2EE streaming shell (`POST /api/v1/terminal/exec` & `/cancel`) and AES-256-GCM encrypted standard SSH (`dartssh2`), plus 1-tap project terminal shortcut in chat.
+
+## [v0.10.33 - v0.10.34] - 2026-12-03
+- **Mobile**: Streamlined `Me` / Settings screen into 3 clean groups (`AI & Workflow`, `Appearance`, `System`) and moved Cloud Relay management out of the bottom dock.
+
+## [v0.10.32] - 2026-12-03
+- **Mobile (Android)**: Fixed TTS preview & voice playback (`TTS_SERVICE` manifest query visibility, init deadlock fix, `AudioAttributes`, media volume warning, and 1-tap system TTS settings shortcut).
+
+## [v0.10.26 - v0.10.31] - 2026-12-03
+- **Mobile & Bridge**: Shipped E2EE Git Diff review & discard, global SSE event bus, cross-device HITL high-risk approval cards, custom prompt templates, E2EE Bridge diagnostics viewer, and atomic run/queue hardening.

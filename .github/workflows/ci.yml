@@ -186,7 +186,13 @@ jobs:
           changelog = None
           if os.path.exists("release-notes.json"):
               with open("release-notes.json", "r", encoding="utf-8") as f:
-                  changelog = json.load(f)
+                  cand = json.load(f)
+              note_ver = str(cand.get("version", "")).strip().lstrip("v")
+              cur_ver = str(versions.get("release", ver_fallback)).strip().lstrip("v")
+              if note_ver and note_ver in (cur_ver, ver_fallback):
+                  changelog = cand
+              else:
+                  print(f"Skipping stale release-notes.json (note_ver={note_ver!r}, cur_ver={cur_ver!r})")
 
           if changelog and (changelog.get("zh") or changelog.get("en")):
               zh_lines = [f"- **[{it.get('tag', '更新')}] {it.get('title', '')}**：{it.get('desc', '')}" for it in changelog.get("zh", [])]

@@ -1,26 +1,47 @@
 {
+  "version": "0.10.38",
   "zh": [
     {
-      "tag": "Codex 协议升级",
-      "title": "升级 Codex 官方常驻 app-server JSON-RPC 协议（T3 Code 同级架构）",
-      "desc": "Codex 由单次 CLI 冷启全面升级为常驻 codex app-server JSON-RPC 通道：支持 thread/resume 原生续聊桌面 Codex 会话、逐字打字机流式吐字（item/agentMessage/delta）、原生 effort 推理强度控制与 turn/interrupt 优雅中断。"
+      "tag": "应用分组重构",
+      "title": "按应用彻底隔离工作区（应用 → 项目 → 会话）并恢复顶部横向切换栏",
+      "desc": "顶部恢复「全部 / Antigravity / Codex / Gemini / DeepSeek / Claude」横排筛选栏（带在线绿点与会话数）；「全部 + 项目」视图按应用独立分区，同名项目不再混在一起，新建会话与聊天抽屉同步自动匹配所属应用。"
     },
     {
-      "tag": "多智能体统一",
-      "title": "Antigravity ACP + Codex app-server + Claude 推理档位全线对齐",
-      "desc": "Antigravity（agy acp）与 Codex（codex app-server）均已切换为常驻原生协议，Claude Code 同步补齐 --effort 推理强度与模型选项，三端体验彻底统一。"
+      "tag": "Codex 扫描修复",
+      "title": "修复 Windows 目录联接（Junction）下 Codex / Claude 会话漏扫问题",
+      "desc": "Bridge 改用递归目录扫描，完美兼容将 .codex/sessions 或 .claude/projects 迁移至其他盘符的 Windows 联接目录，历史会话全量找回。"
+    },
+    {
+      "tag": "远程终端 & SSH",
+      "title": "全新统一「终端」标签页：支持 Bridge 端到端加密 Shell 与标准 SSH",
+      "desc": "新增 Bridge E2EE 流式远程终端与本地 AES-256-GCM 加密标准 SSH 主机库，聊天页顶栏支持一键直达当前项目目录终端。"
+    },
+    {
+      "tag": "体验与语音修复",
+      "title": "修复 Android TTS 语音朗读与试听失败，精简「我的」设置页",
+      "desc": "补齐 Android 11+ TTS 服务可见性声明与媒体通道音频焦点，新增一键跳转系统语音设置；设置页精简为三大清晰分组，导航栏回归四键平衡布局。"
     }
   ],
   "en": [
     {
-      "tag": "Codex App-Server",
-      "title": "Upgraded Codex to Persistent app-server JSON-RPC (T3 Code Architecture)",
-      "desc": "Upgraded Codex from one-shot exec to persistent `codex app-server` JSON-RPC with native thread/resume, token-by-token streaming (item/agentMessage/delta), native effort levels, and graceful turn/interrupt."
+      "tag": "App-Separated Workspaces",
+      "title": "Separate Projects by Agent App (App → Project → Session) + Top Filter Bar",
+      "desc": "Restored horizontal provider filter chips (All / Antigravity / Codex / Gemini / DeepSeek / Claude) with live status dots and counts. In All + Projects view, workspaces are cleanly partitioned by agent app so same-named repos never mix."
     },
     {
-      "tag": "Unified Agents",
-      "title": "Aligned Antigravity ACP, Codex app-server & Claude Effort Controls",
-      "desc": "Both Antigravity (agy acp) and Codex (codex app-server) now run over persistent native protocols, with Claude Code --effort and model options aligned."
+      "tag": "Discovery Fix",
+      "title": "Fixed Codex & Claude Session Discovery Across Windows Directory Junctions",
+      "desc": "Replaced WalkDir with recursive ReadDir so relocated .codex/sessions and .claude/projects junction paths on Windows are fully discovered."
+    },
+    {
+      "tag": "Unified Terminal & SSH",
+      "title": "New Terminal Tab with Bridge E2EE Shell and Encrypted Standard SSH Vault",
+      "desc": "Added streaming E2EE project shell via Bridge plus local AES-256-GCM encrypted SSH host profiles, with a 1-tap project terminal shortcut in ChatScreen."
+    },
+    {
+      "tag": "TTS & UI Polish",
+      "title": "Fixed Android TTS Playback/Preview and Streamlined Settings Screen",
+      "desc": "Added Android 11+ TTS_SERVICE query visibility, proper media audio attributes, and real error feedback; reorganized Settings into 3 clean groups."
     }
   ]
 }
