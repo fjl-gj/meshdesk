@@ -1,17 +1,37 @@
 {
-  "version": "0.11.8",
+  "version": "0.11.10",
   "zh": [
     {
-      "tag": "界面重设计",
-      "title": "云端中继卡片全新排版：消除重复地址、对齐错位与杂乱标识",
-      "desc": "重做「云端中继」服务器卡片：自动剥离名称中冗余的 (IP:PORT) 不再与下方地址重复；提炼协议徽章（HTTP/HTTPS）+ 一键复制纯净地址；将延迟、版本、口令校验状态收敛进统一图标指标条；在线主机使用清晰电脑图标徽章展示，删除操作增加二次确认，360px 窄屏零溢出。"
+      "tag": "零抖动加载",
+      "title": "全面消除工作区与聊天页加载抖动、横幅闪跳与二次滚动",
+      "desc": "修复进页时 SSE 首连瞬间闪现断线横幅顶开列表、历史快照与网络同步触发多次弹性滚动、以及工作区头部图标与重复 setState 引起的界面抽动；页面进入与刷新丝滑稳定。"
+    },
+    {
+      "tag": "微信风语音",
+      "title": "重做微信风格丝滑按住说话与零延迟上滑取消",
+      "desc": "放大自然上滑取消热区并加入边界迟滞防抖（右手拇指自然右偏上滑不再误触转文字）；松手取消 0ms 秒撤浮层无卡顿，取消气泡清晰显示撤销图标与震动反馈，防止滑动取消时被外层手势中断。"
+    },
+    {
+      "tag": "输入区升级",
+      "title": "整体调高输入框、语音条、图片与发送按钮高度",
+      "desc": "胶囊输入框与语音/图片/发送圆钮由 36dp 升级至 44dp（整体胶囊高度 56dp），字号与图标同步饱满放大，拇指点按更舒适且多行输入像素级底对齐。"
     }
   ],
   "en": [
     {
-      "tag": "UI Polish",
-      "title": "Redesigned Cloud Relay Card Layout & Deduplicated Address Display",
-      "desc": "Rebuilt RelayServerCard to strip redundant (host:port) suffixes from titles, separate HTTP/HTTPS protocol badges with tap-to-copy endpoints, consolidate latency/version/auth status into a clean icon metric strip, label online hosts clearly, and add delete confirmation with zero overflow at 360px width."
+      "tag": "Smooth Loading",
+      "title": "Eliminated Workspace & Chat Loading Jitter and Banner Flash",
+      "desc": "Fixed initial SSE handshake flashing the disconnected banner, duplicate bounce scroll animations during cache-to-network hydration, and redundant workspace setState/AppBar shifts."
+    },
+    {
+      "tag": "WeChat-Style Voice",
+      "title": "Fluid Hold-to-Talk & Zero-Latency Slide-Up Cancel",
+      "desc": "Widened the cancel drag zone with hysteresis (preventing accidental edit-text triggers on natural right-thumb arcs), added instant 0ms overlay dismissal on cancel, smooth fade-in, and gesture arena protection against scroll hijacking."
+    },
+    {
+      "tag": "Taller Composer",
+      "title": "Increased Input, Voice, Image & Send Button Heights",
+      "desc": "Upgraded circular action buttons and VoiceHoldToTalkBar from 36dp to 44dp inside a 56dp pill capsule with larger typography and icons for comfortable thumb reach."
     }
   ]
 }

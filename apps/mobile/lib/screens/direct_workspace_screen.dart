@@ -80,11 +80,41 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     super.dispose();
   }
 
+  String _sessionsSig(List<AgentSession> list) {
+    if (list.isEmpty) return '';
+    final buf = StringBuffer();
+    for (final s in list) {
+      buf
+        ..write(s.id)
+        ..write('|')
+        ..write(s.title)
+        ..write('|')
+        ..write(s.running ? '1' : '0')
+        ..write('|')
+        ..write(s.updatedAt.millisecondsSinceEpoch)
+        ..write(';');
+    }
+    return buf.toString();
+  }
+
+  bool _sameHealth(BridgeHealthResult? a, BridgeHealthResult? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    return a.reachable == b.reachable &&
+        a.routeKind == b.routeKind &&
+        a.providers.length == b.providers.length &&
+        a.message == b.message;
+  }
+
   void _onWatchUpdate() {
     if (!mounted) return;
     final wHealth = SessionWatchService.instance.healthOf(widget.device.id);
     final wSessions = SessionWatchService.instance.sessionsOf(widget.device.id);
     if (wHealth == null && wSessions == null) return;
+    final healthChanged = wHealth != null && !_sameHealth(_health, wHealth);
+    final sessionsChanged =
+        wSessions != null && _sessionsSig(_sessions) != _sessionsSig(wSessions);
+    if (!healthChanged && !sessionsChanged && !_loading) return;
     setState(() {
       if (wHealth != null) _health = wHealth;
       if (wSessions != null) _sessions = wSessions;
@@ -106,6 +136,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       await _refresh(silent: true);
       return;
     }
+    var seededCache = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cacheKey);
@@ -114,14 +145,20 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             .whereType<Map<String, dynamic>>()
             .map(AgentSession.fromJson)
             .toList();
-        if (list.isNotEmpty) setState(() => _sessions = list);
+        if (list.isNotEmpty) {
+          seededCache = true;
+          setState(() {
+            _sessions = list;
+            _loading = false;
+          });
+        }
       }
     } catch (_) {}
-    await _refresh();
+    await _refresh(silent: seededCache);
   }
 
   Future<void> _refresh({bool silent = false}) async {
-    if (!silent) setState(() => _loading = true);
+    if (!silent && !_loading) setState(() => _loading = true);
     final healthFuture = _client.checkHealth();
     final sessionsFuture = _client.listSessions().then<List<AgentSession>?>(
           (v) => v,
@@ -141,6 +178,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       } catch (_) {}
     }
     if (!mounted) return;
+    final changed = !_sameHealth(_health, health) ||
+        _sessionsSig(_sessions) != _sessionsSig(sessions) ||
+        _loading;
+    if (!changed) {
+      _health = health;
+      return;
+    }
     setState(() {
       _health = health;
       _sessions = sessions;
@@ -488,25 +532,33 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               ],
             ),
             actions: [
-              if (ok) ...[
-                IconButton(
-                  tooltip: S.t('主机诊断日志', 'Bridge Diagnostics'),
-                  onPressed: () {
-                    AppPreferences.instance.hapticLight();
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => BridgeDiagnosticsScreen(client: _client),
-                      ),
-                    );
-                  },
-                  icon: Icon(LucideIcons.activity, size: 19, color: p.textSecondary),
+              IconButton(
+                tooltip: S.t('主机诊断日志', 'Bridge Diagnostics'),
+                onPressed: ok
+                    ? () {
+                        AppPreferences.instance.hapticLight();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => BridgeDiagnosticsScreen(client: _client),
+                          ),
+                        );
+                      }
+                    : null,
+                icon: Icon(
+                  LucideIcons.activity,
+                  size: 19,
+                  color: ok ? p.textSecondary : p.textSecondary.withValues(alpha: 0.35),
                 ),
-                IconButton(
-                  tooltip: S.t('新建会话', 'New Session'),
-                  onPressed: () => _createSession(),
-                  icon: Icon(Icons.edit_square, size: 20, color: p.textPrimary),
+              ),
+              IconButton(
+                tooltip: S.t('新建会话', 'New Session'),
+                onPressed: ok ? () => _createSession() : null,
+                icon: Icon(
+                  Icons.edit_square,
+                  size: 20,
+                  color: ok ? p.textPrimary : p.textSecondary.withValues(alpha: 0.35),
                 ),
-              ],
+              ),
               IconButton(
                 tooltip: S.t('刷新', 'Refresh'),
                 onPressed: _loading ? null : _refresh,
@@ -517,6 +569,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           body: RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
+              key: PageStorageKey<String>('workspace_list_${widget.device.id}'),
               padding: EdgeInsets.fromLTRB(6, 4, 6, widget.embedded ? 108 : 28),
               children: [
                 const ApprovalBanner(),

@@ -170,7 +170,7 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	_, err = c.callLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.11.8"},
+		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.11.9"},
 	})
 	if err != nil {
 		c.resetLocked()

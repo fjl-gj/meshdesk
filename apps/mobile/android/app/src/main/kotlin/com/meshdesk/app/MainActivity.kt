@@ -147,15 +147,20 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopRecording" -> {
-                        try {
-                            result.success(voice.stopRecording())
-                        } catch (e: Exception) {
-                            result.error("REC_ERR", e.message, null)
-                        }
+                        Thread {
+                            try {
+                                val data = voice.stopRecording()
+                                runOnUiThread { result.success(data) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("REC_ERR", e.message, null) }
+                            }
+                        }.start()
                     }
                     "cancelRecording" -> {
-                        voice.cancelRecording()
-                        result.success(true)
+                        Thread {
+                            voice.cancelRecording()
+                            runOnUiThread { result.success(true) }
+                        }.start()
                     }
                     "getRecordingLevel" -> result.success(voice.getRecordingLevel())
                     "isSpeaking" -> result.success(voice.isSpeaking())

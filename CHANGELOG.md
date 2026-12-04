@@ -2,6 +2,14 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.10] - 2026-12-04
+- **Mobile (Zero-Jitter Page Loading)**: Added `BridgeEventBus.disconnectedBannerNotifier` (only shows disconnect banner after a real failure rather than flashing on initial handshake); switched initial snapshot/history settle in `ChatScreen` to instant `jumpTo` + tail-signature dedup (`SessionStreamManager.seedHistory` skips redundant notifications); added session/health diff checks, stable AppBar action slots, and `PageStorageKey` in `DirectWorkspaceScreen`.
+- **Mobile (WeChat-Style Smooth Voice Cancel)**: Refined `resolveVoiceDragAction` with generous cancel zone (`44px` upward enter, `dx >= 68` required for editText) and hysteresis to stop boundary flickering; added smooth `130ms` overlay fade-in, distinct red cancel icon bubble, zero-latency cancel even while `AudioRecord` warms up, and drag gesture capture so outer scroll views never hijack cancel drags.
+- **Mobile (Taller Composer & Controls)**: Raised `ChatScreen` pill composer buttons (voice/keyboard, attach image, send/stop/queue), `VoiceHoldToTalkBar`, and `TextField` minimum height from `36dp` to `44dp` (total pill height `56dp`) with `21.5dp` icons and `15.5sp` input text.
+
+## [v0.11.9] - 2026-12-04
+- **Mobile & Android (WeChat-Style Ultra-Smooth Voice Input)**: Replaced 500ms `GestureDetector.onLongPress` with 0ms raw-pointer `Listener` hold-to-talk in `VoiceHoldToTalkBar` with cached mic permission and race-safe sequence guard (`_sessionSeq`); added fullscreen translucent `VoiceRecordingOverlay` (`voice_recording_overlay.dart`) featuring 15-bar EMA-smoothed symmetric waveform bubble, left-up Cancel (`×`) and right-up Edit-Text (`文`) enlarged haptic targets, bottom WeChat arc release zone, dedicated hands-free button, and off-main-thread Android `stopRecording`/`cancelRecording` in `MainActivity.kt`.
+
 ## [v0.11.8] - 2026-12-04
 - **Mobile (Cloud Relay Card Redesign)**: Extracted and redesigned `RelayServerCard` (`relay_server_card.dart`) wired into `RelayManageScreen`: strips redundant `(host:port)` suffixes from display titles (`cleanRelayDisplayName`), splits `HTTP`/`HTTPS` into a crisp protocol badge + tap-to-copy endpoint, replaces scattered status text with a dedicated icon metric strip (latency, version, auth check / error callout), displays online hosts with monitor-icon badges, adds delete confirmation dialog, and removes redundant `(host)` suffix from default Bridge `RelayStore` naming (`relay_store.go`). Verified zero overflow at 360px width.
 

@@ -7,19 +7,22 @@ import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/native_bridge.dart';
 import '../services/voice_service.dart';
+import 'voice_recording_overlay.dart';
 
 class VoiceHoldToTalkBar extends StatefulWidget {
   const VoiceHoldToTalkBar({
     super.key,
     required this.disabled,
     required this.onTranscribed,
+    this.onTranscribedForEdit,
     required this.onError,
-    this.height = 36,
+    this.height = 44,
     this.autoListen = false,
   });
 
   final bool disabled;
   final ValueChanged<String> onTranscribed;
+  final ValueChanged<String>? onTranscribedForEdit;
   final ValueChanged<String> onError;
   final double height;
   final bool autoListen;
@@ -29,17 +32,27 @@ class VoiceHoldToTalkBar extends StatefulWidget {
 }
 
 class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
+  static bool _permGrantedCache = false;
+
   bool _recording = false;
+  bool _starting = false;
   bool _handsFree = false;
-  bool _cancelHover = false;
   bool _transcribing = false;
   int _seconds = 0;
   double _level = 0.0;
   int _waveTick = 0;
+  int _sessionSeq = 0;
+  int? _activePointerId;
+  Offset _pressStartPos = Offset.zero;
+  VoiceReleaseAction _dragAction = VoiceReleaseAction.send;
+  VoiceReleaseAction? _pendingFinishAction;
+
   Timer? _secTimer;
   Timer? _levelTimer;
   Timer? _autoListenTimer;
-  double _startGlobalY = 0;
+  OverlayEntry? _overlayEntry;
+  final ValueNotifier<VoiceOverlayState> _overlayState =
+      ValueNotifier<VoiceOverlayState>(const VoiceOverlayState());
 
   @override
   void initState() {
@@ -48,12 +61,22 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   }
 
   void _onLoopListenTick() {
-    if (!mounted || !widget.autoListen || widget.disabled || _recording || _transcribing) {
+    if (!mounted ||
+        !widget.autoListen ||
+        widget.disabled ||
+        _recording ||
+        _starting ||
+        _transcribing) {
       return;
     }
     _autoListenTimer?.cancel();
     _autoListenTimer = Timer(const Duration(milliseconds: 380), () {
-      if (!mounted || !widget.autoListen || widget.disabled || _recording || _transcribing) {
+      if (!mounted ||
+          !widget.autoListen ||
+          widget.disabled ||
+          _recording ||
+          _starting ||
+          _transcribing) {
         return;
       }
       unawaited(_beginRecording(handsFree: true));
@@ -64,11 +87,44 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   void dispose() {
     VoiceService.instance.loopListenTick.removeListener(_onLoopListenTick);
     _autoListenTimer?.cancel();
+    _removeOverlay();
     _stopTimers();
-    if (_recording) {
+    _overlayState.dispose();
+    if (_recording || _starting) {
       unawaited(NativeBridge.cancelRecording());
     }
     super.dispose();
+  }
+
+  void _showOverlay() {
+    _removeOverlay();
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _overlayState.value = VoiceOverlayState(
+      seconds: _seconds,
+      level: _level,
+      waveTick: _waveTick,
+      action: _dragAction,
+    );
+    _overlayEntry = OverlayEntry(
+      builder: (_) => VoiceRecordingOverlay(stateListenable: _overlayState),
+    );
+    overlay.insert(_overlayEntry!);
+  }
+
+  void _syncOverlay() {
+    if (_overlayEntry == null) return;
+    _overlayState.value = VoiceOverlayState(
+      seconds: _seconds,
+      level: _level,
+      waveTick: _waveTick,
+      action: _dragAction,
+    );
+  }
+
+  void _removeOverlay() {
+    _overlayEntry?.remove();
+    _overlayEntry = null;
   }
 
   void _stopTimers() {
@@ -78,105 +134,204 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     _levelTimer = null;
   }
 
-  Future<bool> _beginRecording({required bool handsFree, double startY = 0}) async {
-    if (widget.disabled || _transcribing || _recording) return false;
+  Future<bool> _beginRecording({required bool handsFree}) async {
+    if (widget.disabled || _transcribing || _recording || _starting) return false;
     if (!VoiceService.instance.isConfigured) {
+      _removeOverlay();
       final ok = await showQuickVoiceKeySheet(context);
       if (!ok || !mounted) return false;
     }
-    await VoiceService.instance.stopSpeaking();
-    final granted = await NativeBridge.requestAudioPermission();
-    if (!granted) {
-      widget.onError(S.t('需要麦克风权限才能语音输入', 'Microphone permission is required'));
-      return false;
+
+    final seq = ++_sessionSeq;
+    _starting = true;
+    _pendingFinishAction = null;
+    _handsFree = handsFree;
+    _seconds = 0;
+    _level = 0.0;
+    _waveTick = 0;
+    _dragAction = VoiceReleaseAction.send;
+
+    AppPreferences.instance.hapticMedium();
+    if (!handsFree && mounted) {
+      _showOverlay();
+      setState(() {});
     }
+
+    unawaited(VoiceService.instance.stopSpeaking());
+
+    if (!_permGrantedCache) {
+      final granted = await NativeBridge.requestAudioPermission();
+      if (!mounted || seq != _sessionSeq) {
+        _starting = false;
+        _removeOverlay();
+        return false;
+      }
+      if (!granted) {
+        _starting = false;
+        _removeOverlay();
+        if (mounted) setState(() {});
+        widget.onError(S.t('需要麦克风权限才能语音输入', 'Microphone permission is required'));
+        return false;
+      }
+      _permGrantedCache = true;
+    }
+
     try {
       await NativeBridge.startRecording();
-      AppPreferences.instance.hapticMedium();
-      _startGlobalY = startY;
-      _stopTimers();
-      _secTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted || !_recording) return;
-        setState(() => _seconds++);
-        if (_seconds >= 118) {
-          unawaited(_finishRecording(cancelled: false));
-        }
-      });
-      _levelTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
-        if (!mounted || !_recording) return;
-        final lvl = await NativeBridge.getRecordingLevel();
-        if (mounted && _recording) {
-          setState(() {
-            _level = lvl;
-            _waveTick++;
-          });
-        }
-      });
-      if (mounted) {
-        setState(() {
-          _recording = true;
-          _handsFree = handsFree;
-          _cancelHover = false;
-          _seconds = 0;
-          _level = 0.0;
-        });
+      if (!mounted || seq != _sessionSeq) {
+        unawaited(NativeBridge.cancelRecording());
+        _starting = false;
+        _removeOverlay();
+        return false;
+      }
+      _starting = false;
+      _recording = true;
+      _startTimers();
+      if (mounted) setState(() {});
+
+      // User already released while AudioRecord was warming up.
+      final pending = _pendingFinishAction;
+      if (pending != null) {
+        _pendingFinishAction = null;
+        unawaited(_finishRecording(action: pending));
       }
       return true;
     } catch (e) {
+      _starting = false;
+      _recording = false;
+      _removeOverlay();
+      if (mounted) setState(() {});
       widget.onError(S.t('启动录音失败：$e', 'Failed to start recording: $e'));
       return false;
     }
   }
 
-  Future<void> _onLongPressStart(LongPressStartDetails d) async {
-    await _beginRecording(handsFree: false, startY: d.globalPosition.dy);
+  void _startTimers() {
+    _stopTimers();
+    _secTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_recording) return;
+      _seconds++;
+      if (_handsFree) {
+        setState(() {});
+      } else {
+        _syncOverlay();
+      }
+      if (_seconds >= 118) {
+        unawaited(_finishRecording(action: _dragAction));
+      }
+    });
+    _levelTimer = Timer.periodic(const Duration(milliseconds: 55), (_) async {
+      if (!mounted || !_recording) return;
+      final raw = await NativeBridge.getRecordingLevel();
+      if (!mounted || !_recording) return;
+      _level = (_level * 0.42 + raw * 0.58).clamp(0.0, 1.0);
+      _waveTick++;
+      if (_handsFree) {
+        setState(() {});
+      } else {
+        _syncOverlay();
+      }
+    });
   }
 
-  void _onLongPressMove(LongPressMoveUpdateDetails d) {
-    if (!_recording || _handsFree) return;
-    final shouldCancel = (_startGlobalY - d.globalPosition.dy) > 56;
-    if (shouldCancel != _cancelHover) {
-      AppPreferences.instance.hapticSelection();
-      setState(() => _cancelHover = shouldCancel);
+  void _onPointerDown(PointerDownEvent e) {
+    if (widget.disabled || _transcribing || _recording || _starting) return;
+    _activePointerId = e.pointer;
+    _pressStartPos = e.position;
+    unawaited(_beginRecording(handsFree: false));
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (e.pointer != _activePointerId || _handsFree) return;
+    if (!_recording && !_starting) return;
+    final next = resolveVoiceDragAction(
+      e.position - _pressStartPos,
+      previous: _dragAction,
+    );
+    if (next != _dragAction) {
+      _dragAction = next;
+      if (next == VoiceReleaseAction.cancel) {
+        AppPreferences.instance.hapticMedium();
+      } else {
+        AppPreferences.instance.hapticSelection();
+      }
+      _syncOverlay();
     }
   }
 
-  Future<void> _onLongPressEnd(LongPressEndDetails _) async {
-    if (!_recording || _handsFree) return;
-    await _finishRecording(cancelled: _cancelHover);
+  void _onPointerEnd(int pointerId, {required bool cancelled}) {
+    if (pointerId != _activePointerId) return;
+    _activePointerId = null;
+    if (_handsFree) return;
+    final action = cancelled ? VoiceReleaseAction.cancel : _dragAction;
+    _removeOverlay();
+    if (action == VoiceReleaseAction.cancel) {
+      // Immediate zero-latency WeChat-style cancel, even while AudioRecord is warming up.
+      _sessionSeq++;
+      _pendingFinishAction = null;
+      _starting = false;
+      _stopTimers();
+      final wasRec = _recording;
+      setState(() {
+        _recording = false;
+        _handsFree = false;
+        _dragAction = VoiceReleaseAction.send;
+        _level = 0.0;
+      });
+      if (wasRec || cancelled) {
+        unawaited(NativeBridge.cancelRecording());
+      } else {
+        unawaited(NativeBridge.cancelRecording());
+      }
+      return;
+    }
+    if (_starting) {
+      _pendingFinishAction = action;
+      return;
+    }
+    if (_recording) {
+      unawaited(_finishRecording(action: action));
+    }
   }
 
-  Future<void> _finishRecording({required bool cancelled}) async {
+  Future<void> _finishRecording({required VoiceReleaseAction action}) async {
     if (!_recording) return;
     _stopTimers();
+    _removeOverlay();
+    final isCancel = action == VoiceReleaseAction.cancel;
     setState(() {
       _recording = false;
       _handsFree = false;
-      _cancelHover = false;
+      _dragAction = VoiceReleaseAction.send;
       _level = 0.0;
     });
-    if (cancelled) {
+    if (isCancel) {
       await NativeBridge.cancelRecording();
       return;
     }
     try {
       final rec = await NativeBridge.stopRecording();
-      if (rec == null || rec.durationMs < 350) {
-        widget.onError(S.t('说话时间太短，请重试', 'Recording too short, please try again'));
+      if (rec == null || rec.durationMs < 320) {
+        widget.onError(S.t('说话时间太短', 'Recording too short'));
         return;
       }
       if (rec.peakLevel < 0.012) {
-        widget.onError(S.t('未检测到人声，请靠近麦克风说话', 'No voice detected — speak closer to mic'));
+        widget.onError(S.t('未检测到人声，请靠近麦克风', 'No voice detected'));
         return;
       }
       if (mounted) setState(() => _transcribing = true);
       final text = await VoiceService.instance.transcribeFile(rec.path);
       if (!mounted) return;
       if (text.isEmpty) {
-        widget.onError(S.t('未识别到有效语音内容', 'No speech detected'));
+        widget.onError(S.t('未识别到有效语音', 'No speech detected'));
       } else {
         AppPreferences.instance.hapticLight();
-        widget.onTranscribed(text);
+        if (action == VoiceReleaseAction.editText &&
+            widget.onTranscribedForEdit != null) {
+          widget.onTranscribedForEdit!(text);
+        } else {
+          widget.onTranscribed(text);
+        }
       }
     } catch (e) {
       if (mounted) widget.onError('$e');
@@ -199,15 +354,15 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
         for (var i = 0; i < count; i++) ...[
           if (i > 0) const SizedBox(width: 2.5),
           AnimatedContainer(
-            duration: const Duration(milliseconds: 85),
+            duration: const Duration(milliseconds: 55),
             width: 3,
             height: 6 +
                 14 *
                     (_level *
                             (0.55 +
                                 0.45 *
-                                    math.sin((_waveTick * 0.9) + i * 0.95).abs()))
-                        .clamp(0.08, 1.0),
+                                    math.sin((_waveTick * 0.8) + i * 0.9).abs()))
+                        .clamp(0.10, 1.0),
             decoration: BoxDecoration(
               color: color,
               borderRadius: BorderRadius.circular(999),
@@ -234,7 +389,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
           children: [
             InkWell(
               borderRadius: BorderRadius.circular(999),
-              onTap: () => _finishRecording(cancelled: true),
+              onTap: () => _finishRecording(action: VoiceReleaseAction.cancel),
               child: Container(
                 height: widget.height - 8,
                 alignment: Alignment.center,
@@ -271,7 +426,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
             const SizedBox(width: 8),
             InkWell(
               borderRadius: BorderRadius.circular(999),
-              onTap: () => _finishRecording(cancelled: false),
+              onTap: () => _finishRecording(action: VoiceReleaseAction.send),
               child: Container(
                 height: widget.height - 8,
                 alignment: Alignment.center,
@@ -291,81 +446,99 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       );
     }
 
-    final bg = _recording
-        ? (_cancelHover
-            ? p.danger.withValues(alpha: 0.16)
-            : p.brandStart.withValues(alpha: 0.16))
-        : p.surfaceElevated;
-    final borderColor = _recording
-        ? (_cancelHover ? p.danger : p.brandStart)
-        : p.border;
-    final fg = _recording
-        ? (_cancelHover ? p.danger : p.brandStart)
-        : p.textPrimary;
-
+    final pressed = (_recording || _starting) && !_handsFree;
     final label = _transcribing
         ? S.t('正在转写语音...', 'Transcribing...')
-        : _recording
-            ? (_cancelHover
-                ? S.t('松开取消', 'Release to cancel')
-                : '${_fmtSec(_seconds)} · ${S.t('上滑取消', 'Slide up')}')
-            : S.t('轻点自由说 · 按住速说', 'Tap to talk · Hold for quick');
+        : pressed
+            ? S.t('松开 发送', 'Release to send')
+            : S.t('按住 说话', 'Hold to Talk');
 
-    return GestureDetector(
-      onLongPressStart: _onLongPressStart,
-      onLongPressMoveUpdate: _onLongPressMove,
-      onLongPressEnd: _onLongPressEnd,
-      onTap: () {
-        if (!widget.disabled && !_transcribing && !_recording) {
-          unawaited(_beginRecording(handsFree: true));
-        }
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        height: widget.height,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: _recording ? bg : p.surface.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(widget.height / 2),
-          border: Border.all(
-            color: _recording ? borderColor : p.border.withValues(alpha: 0.65),
-            width: _recording ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (_transcribing)
-              SizedBox(
-                width: 15,
-                height: 15,
-                child: CircularProgressIndicator(strokeWidth: 2, color: p.brandStart),
-              )
-            else if (_recording && !_cancelHover)
-              _buildWaveBars(fg)
-            else
-              Icon(
-                _cancelHover ? Icons.delete_outline_rounded : LucideIcons.mic,
-                size: 16,
-                color: fg,
-              ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+    return Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) {},
+            onHorizontalDragStart: (_) {},
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _onPointerDown,
+              onPointerMove: _onPointerMove,
+              onPointerUp: (e) => _onPointerEnd(e.pointer, cancelled: false),
+              onPointerCancel: (e) => _onPointerEnd(e.pointer, cancelled: true),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 90),
+                height: widget.height,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: pressed
+                      ? p.textPrimary.withValues(alpha: 0.12)
+                      : p.surface.withValues(alpha: 0.90),
+                  borderRadius: BorderRadius.circular(widget.height / 2),
+                  border: Border.all(
+                    color: pressed ? p.brandStart : p.border.withValues(alpha: 0.78),
+                    width: pressed ? 1.25 : 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_transcribing) ...[
+                      SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: p.brandStart,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: pressed ? p.brandStart : p.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(width: 5),
+        Tooltip(
+          message: S.t('免提自由说', 'Hands-free talk'),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: (widget.disabled || _transcribing || _recording || _starting)
+                ? null
+                : () => unawaited(_beginRecording(handsFree: true)),
+            child: Container(
+              width: widget.height,
+              height: widget.height,
+              decoration: BoxDecoration(
+                color: p.surface.withValues(alpha: 0.85),
+                shape: BoxShape.circle,
+                border: Border.all(color: p.border.withValues(alpha: 0.72)),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                LucideIcons.audioLines,
+                size: 16,
+                color: p.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

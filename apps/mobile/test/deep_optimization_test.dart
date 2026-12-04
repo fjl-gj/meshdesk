@@ -13,6 +13,7 @@ import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_search_bar.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
 import 'package:meshdesk_mobile/widgets/relay_server_card.dart';
+import 'package:meshdesk_mobile/widgets/voice_recording_overlay.dart';
 import 'package:meshdesk_mobile/widgets/tool_trace_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -347,6 +348,43 @@ void main() {
     expect(find.text('109ms'), findsOneWidget);
     expect(find.text('v0.10.3'), findsOneWidget);
     expect(find.text('workstation'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('resolveVoiceDragAction maps WeChat drag zones accurately', () {
+    expect(resolveVoiceDragAction(const Offset(0, -10)), VoiceReleaseAction.send);
+    expect(resolveVoiceDragAction(const Offset(-30, -80)), VoiceReleaseAction.cancel);
+    expect(resolveVoiceDragAction(const Offset(0, -70)), VoiceReleaseAction.cancel);
+    // Natural right-thumb upward arc still cancels cleanly instead of misfiring.
+    expect(resolveVoiceDragAction(const Offset(40, -50)), VoiceReleaseAction.cancel);
+    expect(
+      resolveVoiceDragAction(const Offset(10, -36), previous: VoiceReleaseAction.cancel),
+      VoiceReleaseAction.cancel,
+    );
+    expect(resolveVoiceDragAction(const Offset(80, -80)), VoiceReleaseAction.editText);
+  });
+
+  testWidgets('VoiceRecordingOverlay renders wave bubble and drag targets cleanly',
+      (tester) async {
+    final notifier = ValueNotifier<VoiceOverlayState>(
+      const VoiceOverlayState(
+        seconds: 4,
+        level: 0.65,
+        waveTick: 3,
+        action: VoiceReleaseAction.editText,
+      ),
+    );
+    addTearDown(notifier.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: VoiceRecordingOverlay(stateListenable: notifier),
+        ),
+      ),
+    );
+    expect(find.text('00:04'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

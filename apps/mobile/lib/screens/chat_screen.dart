@@ -448,11 +448,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _mgr.stop(_session.id, client: widget.client);
   }
 
+  String _tailSig(List<ChatMessage> msgs) {
+    if (msgs.isEmpty) return '0';
+    final last = msgs.last;
+    return '${msgs.length}:${last.id}:${last.content.length}:${last.thought.length}';
+  }
+
   Future<void> _loadHistory() async {
     final targetId = _session.id;
+    var snapSig = '';
     if (!_st.loadedOnce) {
       final snap = await SessionSnapshotCache.instance.load(targetId);
       if (snap != null && mounted && _session.id == targetId && !_st.loadedOnce) {
+        snapSig = _tailSig(snap.messages);
         _mgr.seedHistory(
           targetId,
           snap.messages,
@@ -465,7 +473,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _loading = false;
           _lastMsgCount = _st.messages.length;
         });
-        _scrollToBottom(force: true);
+        _scrollToBottom(force: true, jump: true);
       }
     }
     try {
@@ -473,6 +481,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
+      final nextSig = _tailSig(full.messages);
+      final sameMessages = snapSig.isNotEmpty && snapSig == nextSig;
       _mgr.seedHistory(
         targetId,
         full.messages,
@@ -509,7 +519,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           },
         );
       }
-      _scrollToBottom(force: true);
+      if (!sameMessages) {
+        _scrollToBottom(force: true, jump: true);
+      }
     } catch (_) {
       if (mounted && _session.id == targetId) setState(() => _loading = false);
     }
@@ -650,13 +662,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _scrollToBottom({bool force = false}) {
+  void _scrollToBottom({bool force = false, bool jump = false}) {
     if (!force && !_stickToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtrl.hasClients) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final max = _scrollCtrl.position.maxScrollExtent;
+      if (jump) {
+        _scrollCtrl.jumpTo(max);
+        // Settle once more after lazy markdown widgets finish measuring height.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollCtrl.hasClients) return;
+          final nextMax = _scrollCtrl.position.maxScrollExtent;
+          if ((nextMax - _scrollCtrl.position.pixels).abs() > 2) {
+            _scrollCtrl.jumpTo(nextMax);
+          }
+        });
+      } else {
+        if ((max - _scrollCtrl.position.pixels).abs() <= 2) return;
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 180),
+          max,
+          duration: const Duration(milliseconds: 160),
           curve: Curves.easeOut,
         );
       }
@@ -876,9 +901,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   remoteSessionId: _session.remoteSessionId,
                 ),
                 ValueListenableBuilder<bool>(
-                  valueListenable: BridgeEventBus.instance.connectedNotifier,
-                  builder: (_, connected, _) {
-                    if (connected || _loading) return const SizedBox.shrink();
+                  valueListenable: BridgeEventBus.instance.disconnectedBannerNotifier,
+                  builder: (_, showDisconnected, _) {
+                    if (!showDisconnected || _loading) return const SizedBox.shrink();
                     return Material(
                       color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
                       child: InkWell(
@@ -1329,10 +1354,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               builder: (context, val, _) {
                 final hasDraft = val.text.trim().isNotEmpty || _pendingImage != null;
                 return Container(
-                  padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
+                  padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
                     color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(28),
                     border: Border.all(color: p.border.withValues(alpha: 0.9)),
                   ),
                   child: Row(
@@ -1350,6 +1375,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             final ok = await showQuickVoiceKeySheet(context);
                             if (!ok || !mounted) return;
                           }
+                          if (!_voiceInputMode) {
+                            FocusScope.of(context).unfocus();
+                          }
                           setState(() => _voiceInputMode = !_voiceInputMode);
                         },
                       ),
@@ -1366,10 +1394,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ? ListenableBuilder(
                                 listenable: VoiceService.instance,
                                 builder: (_, _) => VoiceHoldToTalkBar(
-                                  height: 36,
+                                  height: 44,
                                   autoListen: VoiceService.instance.continuousLoop,
                                   disabled: false,
-                                  onTranscribed: _onVoiceTranscribed,
+                                  onTranscribed: (text) => _onVoiceTranscribed(text, forceSend: true),
+                                  onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
                                   onError: (msg) {
                                     if (!mounted) return;
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1379,7 +1408,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 ),
                               )
                             : ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 36),
+                                constraints: const BoxConstraints(minHeight: 44),
                                 child: Align(
                                   alignment: Alignment.centerLeft,
                                   child: TextField(
@@ -1388,8 +1417,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     maxLines: 5,
                                     style: TextStyle(
                                       color: p.textPrimary,
-                                      fontSize: 14.5,
-                                      height: 1.35,
+                                      fontSize: 15.5,
+                                      height: 1.4,
                                     ),
                                     textInputAction: TextInputAction.send,
                                     onSubmitted: (_) => _send(),
@@ -1400,15 +1429,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                       enabledBorder: InputBorder.none,
                                       focusedBorder: InputBorder.none,
                                       contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 8,
+                                        horizontal: 8,
+                                        vertical: 11,
                                       ),
                                       hintText: streaming
                                           ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
                                           : S.t('输入任务指令...', 'Enter prompt...'),
                                       hintStyle: TextStyle(
                                         color: p.textSecondary.withValues(alpha: 0.78),
-                                        fontSize: 14,
+                                        fontSize: 15,
                                       ),
                                     ),
                                   ),
@@ -1529,11 +1558,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             child: Icon(
               icon,
-              size: 19,
+              size: 21.5,
               color: active ? p.brandStart : p.textSecondary,
             ),
           ),
@@ -1547,7 +1576,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     required Color bg,
     required Color fg,
     required IconData icon,
-    double iconSize = 19,
+    double iconSize = 21.5,
     VoidCallback? onTap,
   }) {
     return Tooltip(
@@ -1559,18 +1588,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             child: Icon(icon, size: iconSize, color: fg),
           ),
         ),
       ),
     );
   }
-  void _onVoiceTranscribed(String text) {
+  void _onVoiceTranscribed(
+    String text, {
+    bool forceSend = false,
+    bool forceEdit = false,
+  }) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    if (VoiceService.instance.autoSend || VoiceService.instance.continuousLoop) {
+    final shouldSend = !forceEdit &&
+        (forceSend ||
+            VoiceService.instance.autoSend ||
+            VoiceService.instance.continuousLoop);
+    if (shouldSend) {
       if (mounted) {
         final preview = clean.length > 26 ? '${clean.substring(0, 26)}…' : clean;
         ScaffoldMessenger.of(context).showSnackBar(

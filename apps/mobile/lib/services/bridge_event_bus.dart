@@ -14,6 +14,7 @@ class BridgeEventBus {
 
   final _ctrl = StreamController<BridgeHubEvent>.broadcast();
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> disconnectedBannerNotifier = ValueNotifier<bool>(false);
 
   Stream<BridgeHubEvent> get events => _ctrl.stream;
   bool get connected => connectedNotifier.value;
@@ -56,9 +57,13 @@ class BridgeEventBus {
     _setConnected(false);
   }
 
-  void _setConnected(bool val) {
+  void _setConnected(bool val, {bool fromFailure = false}) {
     if (connectedNotifier.value != val) {
       connectedNotifier.value = val;
+    }
+    final showBanner = !val && fromFailure && _device != null;
+    if (disconnectedBannerNotifier.value != showBanner) {
+      disconnectedBannerNotifier.value = showBanner;
     }
   }
 
@@ -93,7 +98,7 @@ class BridgeEventBus {
   void _scheduleReconnect(int gen) {
     if (gen != _generation || _device == null) return;
     _sub = null;
-    _setConnected(false);
+    _setConnected(false, fromFailure: true);
     final delay = Duration(seconds: _backoffSec);
     _backoffSec = (_backoffSec * 2).clamp(2, 15);
     _reconnectTimer?.cancel();

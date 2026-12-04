@@ -164,6 +164,12 @@ class SessionStreamManager extends ChangeNotifier {
     bool? hasMore,
   }) {
     final st = stateOf(sessionId);
+    final prevLen = st.messages.length;
+    final prevLastId = prevLen > 0 ? st.messages.last.id : '';
+    final prevLastContent = prevLen > 0 ? st.messages.last.content : '';
+    final prevArtLen = st.artifacts.length;
+    final wasLoaded = st.loadedOnce;
+
     st.loadedOnce = true;
     st.artifacts
       ..clear()
@@ -176,7 +182,17 @@ class SessionStreamManager extends ChangeNotifier {
       if (totalMessages != null) st.totalMessages = totalMessages;
       if (hasMore != null) st.hasMore = hasMore;
     }
-    _emitSession(sessionId, immediate: true);
+    final nextLen = st.messages.length;
+    final unchanged = wasLoaded &&
+        !st.streaming &&
+        prevLen == nextLen &&
+        prevArtLen == st.artifacts.length &&
+        (nextLen == 0 ||
+            (st.messages.last.id == prevLastId &&
+                st.messages.last.content == prevLastContent));
+    if (!unchanged) {
+      _emitSession(sessionId, immediate: true);
+    }
   }
 
   void prependOlderHistory(
