@@ -177,16 +177,49 @@ class DirectBridgeClient {
     }
   }
 
+  Future<({http.Response resp, SignedContext ctx})> _signedGetWithCtxRetry(
+    String path, {
+    Map<String, String>? queryParameters,
+    Duration timeout = const Duration(seconds: 10),
+    int retries = 1,
+  }) async {
+    Object? lastErr;
+    for (var attempt = 0; attempt <= retries; attempt++) {
+      try {
+        final ctx = await _sign('GET', path);
+        final uri = Uri.parse('$_base$path').replace(
+          queryParameters: (queryParameters == null || queryParameters.isEmpty)
+              ? null
+              : queryParameters,
+        );
+        final resp = await _http.get(uri, headers: ctx.headers).timeout(timeout);
+        if ((resp.statusCode == 502 ||
+                resp.statusCode == 503 ||
+                resp.statusCode == 504) &&
+            attempt < retries) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        return (resp: resp, ctx: ctx);
+      } catch (e) {
+        lastErr = e;
+        if (attempt < retries) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw lastErr ?? Exception('GET $path failed');
+  }
+
   Future<List<AgentSession>> listSessions() async {
-    final ctx = await _sign('GET', '/api/v1/sessions');
-    final resp = await _http
-        .get(Uri.parse('$_base/api/v1/sessions'), headers: ctx.headers)
-        .timeout(const Duration(seconds: 10));
-    if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
+    final res = await _signedGetWithCtxRetry('/api/v1/sessions');
+    if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
-      resp: resp,
+      resp: res.resp,
       sharedKey: device.sharedKey!,
-      aad: ctx.aad,
+      aad: res.ctx.aad,
     );
     final raw = (data['sessions'] as List<dynamic>?) ?? const [];
     return raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList();
@@ -196,12 +229,18 @@ class DirectBridgeClient {
     required String providerId,
     required String title,
     String workdir = '',
+    String model = '',
   }) async {
     const path = '/api/v1/sessions';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'providerId': providerId, 'title': title, 'workdir': workdir},
+      payload: {
+        'providerId': providerId,
+        'title': title,
+        'workdir': workdir,
+        if (model.isNotEmpty) 'model': model,
+      },
       aad: ctx.aad,
     );
     final resp = await _http
@@ -220,20 +259,15 @@ class DirectBridgeClient {
 
   Future<AgentSession> getSession(String id, {int? limit, int? before}) async {
     final path = '/api/v1/sessions/$id';
-    final ctx = await _sign('GET', path);
     final qp = <String, String>{};
     if (limit != null && limit > 0) qp['limit'] = '$limit';
     if (before != null && before >= 0) qp['before'] = '$before';
-    final uri = Uri.parse('$_base$path')
-        .replace(queryParameters: qp.isEmpty ? null : qp);
-    final resp = await _http
-        .get(uri, headers: ctx.headers)
-        .timeout(const Duration(seconds: 10));
-    if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
+    final res = await _signedGetWithCtxRetry(path, queryParameters: qp);
+    if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
-      resp: resp,
+      resp: res.resp,
       sharedKey: device.sharedKey!,
-      aad: ctx.aad,
+      aad: res.ctx.aad,
     );
     return AgentSession.fromJson(
       data['session'] as Map<String, dynamic>,
@@ -458,7 +492,7 @@ class DirectBridgeClient {
         }
       }
     } catch (e) {
-      yield BridgeStreamEvent(type: 'error', text: 'E2EE 通道中断：$e');
+      yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
       client.close();
     }
@@ -494,8 +528,8 @@ class DirectBridgeClient {
           yield BridgeStreamEvent.fromJson(plain);
         } catch (_) {}
       }
-    } catch (_) {
-      yield const BridgeStreamEvent(type: 'idle');
+    } catch (e) {
+      yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
       client.close();
     }

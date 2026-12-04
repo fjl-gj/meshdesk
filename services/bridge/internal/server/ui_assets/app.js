@@ -253,6 +253,7 @@ function renderRelays() {
               ? '<button class="btn sm" onclick="activateRelay(\'\')">断开</button>'
               : `<button class="btn primary sm" onclick="activateRelay('${esc(it.id)}')">启用</button>`}
             ${updBtn}
+            <button class="btn sm" onclick="openRelaySshPanel('${esc(it.id)}')">SSH 运维</button>
             <button class="btn sm" onclick="probeRelay('${esc(it.id)}', true)">测速</button>
             <button class="btn sm" onclick="openRelayForm('${esc(it.id)}')">编辑</button>
             <button class="btn danger sm" onclick="deleteRelay('${esc(it.id)}')">删除</button>
@@ -309,6 +310,10 @@ function openRelayForm(id = '') {
   document.getElementById('relayUrlInput').value = it ? it.url : '';
   document.getElementById('relaySecretInput').value = '';
   document.getElementById('relayNodeInput').value = it ? (it.nodeId || '') : (document.getElementById('metaHost').textContent || '').toLowerCase();
+  document.getElementById('relaySshHostInput').value = it ? (it.sshHost || '') : '';
+  document.getElementById('relaySshUserInput').value = it ? (it.sshUser || '') : '';
+  document.getElementById('relaySshPortInput').value = it && it.sshPort ? String(it.sshPort) : '';
+  document.getElementById('relaySshKeyInput').value = it ? (it.sshKeyPath || '') : '';
   document.getElementById('relayProbeDiag').textContent = '';
 }
 
@@ -343,6 +348,10 @@ async function saveRelayForm() {
       url: document.getElementById('relayUrlInput').value.trim(),
       secret: document.getElementById('relaySecretInput').value.trim(),
       nodeId: document.getElementById('relayNodeInput').value.trim(),
+      sshHost: document.getElementById('relaySshHostInput').value.trim(),
+      sshUser: document.getElementById('relaySshUserInput').value.trim(),
+      sshPort: parseInt(document.getElementById('relaySshPortInput').value.trim(), 10) || 0,
+      sshKeyPath: document.getElementById('relaySshKeyInput').value.trim(),
     }),
   });
   const r = await res.json();
@@ -927,4 +936,145 @@ function copyGatewayCurl() {
   const k = window.__gatewayKey || '<YOUR_LOCAL_KEY>';
   const cmd = `curl ${location.origin}/local/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer ${k}" -H "X-MeshDesk-Session-Key: demo:1" -H "X-MeshDesk-Mode: readonly" -d "{\\"model\\":\\"dsh/deepseek-v4-pro\\",\\"stream\\":true,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`;
   navigator.clipboard.writeText(cmd).then(() => showToast('已复制带鉴权的 OpenRouter 网关调用示例'));
+}
+
+let relaySshBusy = false;
+
+function relayHostFromUrl(rawUrl) {
+  try { return new URL(rawUrl).hostname; } catch (_) { return ''; }
+}
+
+async function openRelaySshPanel(id) {
+  const it = relayItems.find(x => x.id === id);
+  if (!it) return;
+  const box = document.getElementById('relaySshBox');
+  if (!box) return;
+  box.style.display = 'block';
+  document.getElementById('relaySshId').value = it.id;
+  document.getElementById('relaySshTitle').textContent = `线上 Relay SSH 运维 · ${it.name}`;
+  const host = it.sshHost || relayHostFromUrl(it.url) || '未配置主机';
+  const user = it.sshUser || 'root';
+  const port = it.sshPort || 22;
+  document.getElementById('relaySshTargetLabel').textContent = `${user}@${host}:${port}`;
+  document.getElementById('relaySshSetupRow').style.display = 'none';
+  document.getElementById('relaySshPassInput').value = '';
+  document.getElementById('relaySshOut').textContent = '就绪：点击上方按钮即可免密查看状态、拉取日志、重启或一键部署 Relay。';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  await loadLocalSshKeyInfo(it.sshKeyPath || '');
+}
+
+function closeRelaySshPanel() {
+  const box = document.getElementById('relaySshBox');
+  if (box) box.style.display = 'none';
+}
+
+function toggleRelaySshSetup() {
+  const row = document.getElementById('relaySshSetupRow');
+  if (!row) return;
+  row.style.display = row.style.display === 'none' ? 'block' : 'none';
+  if (row.style.display === 'block') {
+    document.getElementById('relaySshPassInput')?.focus();
+  }
+}
+
+async function loadLocalSshKeyInfo(keyPath = '') {
+  const el = document.getElementById('relaySshKeyStatus');
+  const genBtn = document.getElementById('relaySshKeygenBtn');
+  if (!el) return;
+  try {
+    const q = keyPath ? `?keyPath=${encodeURIComponent(keyPath)}` : '';
+    const r = await (await fetch('/local/relays/ssh/pubkey' + q)).json();
+    if (r.exists) {
+      el.textContent = `本机密钥已就绪: ${r.privateKey} (${r.fingerprint})`;
+      if (genBtn) genBtn.style.display = 'none';
+    } else {
+      el.textContent = `未检测到本机密钥 (${r.privateKey || '~/.ssh/id_ed25519'})，可先一键生成`;
+      if (genBtn) genBtn.style.display = '';
+    }
+  } catch (e) {
+    el.textContent = '读取本机密钥失败: ' + e;
+  }
+}
+
+async function generateLocalSshKey() {
+  const id = document.getElementById('relaySshId').value;
+  const it = relayItems.find(x => x.id === id);
+  const res = await fetch('/local/relays/ssh/keygen', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keyPath: it?.sshKeyPath || '' }),
+  });
+  const r = await res.json();
+  if (!res.ok || !r.ok) return toast(r.error || '生成密钥失败');
+  toast('已生成 Ed25519 密钥对');
+  await loadLocalSshKeyInfo(it?.sshKeyPath || '');
+}
+
+async function setupRelaySshPasswordless() {
+  if (relaySshBusy) return;
+  const id = document.getElementById('relaySshId').value;
+  const passEl = document.getElementById('relaySshPassInput');
+  const password = passEl?.value || '';
+  if (!password) return toast('请先输入一次性服务器 SSH 密码');
+  const outEl = document.getElementById('relaySshOut');
+  relaySshBusy = true;
+  outEl.textContent = '正在通过 SSH 推送本机公钥并验证免密登录...';
+  try {
+    const res = await fetch('/local/relays/ssh/setup-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, password }),
+    });
+    const r = await res.json();
+    if (passEl) passEl.value = '';
+    if (!res.ok || !r.ok) {
+      outEl.textContent = `[失败] ${r.error || '配置免密失败'}\n${r.output || ''}`.trim();
+      toast(r.error || '配置免密失败');
+    } else {
+      outEl.textContent = `${r.verified ? '✅ 免密配置并验证成功' : '⚠️ 公钥已写入但复测未通过'}\n指纹: ${r.fingerprint || ''}\n${r.output || ''}`.trim();
+      toast(r.verified ? 'SSH 免密配置成功' : '公钥已写入，请查看输出');
+      if (r.verified) document.getElementById('relaySshSetupRow').style.display = 'none';
+      const it = relayItems.find(x => x.id === id);
+      await loadLocalSshKeyInfo(it?.sshKeyPath || '');
+    }
+  } catch (e) {
+    outEl.textContent = '请求异常: ' + e;
+  } finally {
+    relaySshBusy = false;
+  }
+}
+
+async function runRelaySshAction(action) {
+  if (relaySshBusy) return toast('上一条 SSH 运维任务正在执行...');
+  const id = document.getElementById('relaySshId').value;
+  if (!id) return;
+  if (action === 'stop' && !confirm('确定停止线上 meshdesk-relay 服务？停止后通过该中继的远程连接将断开。')) return;
+  if (action === 'deploy' && !confirm('确定通过 SSH 一键安装/重装线上 Relay？将自动绑定当前配置的端口和通道口令。')) return;
+  const outEl = document.getElementById('relaySshOut');
+  relaySshBusy = true;
+  outEl.textContent = `[${action}] 正在通过 SSH 免密执行，请稍候...`;
+  try {
+    const res = await fetch('/local/relays/ssh/exec', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, action }),
+    });
+    const r = await res.json();
+    const head = r.ok ? `✅ [${action}] ${r.target || ''}` : `❌ [${action}] ${r.error || '执行失败'}`;
+    outEl.textContent = `${head}\n\n${r.output || '(无输出)'}`;
+    if (r.ok && (action === 'restart' || action === 'deploy' || action === 'stop')) {
+      setTimeout(() => probeRelay(id, false), 1500);
+    }
+  } catch (e) {
+    outEl.textContent = '执行异常: ' + e;
+  } finally {
+    relaySshBusy = false;
+  }
+}
+
+function copyRelaySshOutput() {
+  const txt = document.getElementById('relaySshOut')?.textContent || '';
+  if (!txt) return;
+  navigator.clipboard.writeText(txt);
+  toast('已复制 SSH 输出');
 }

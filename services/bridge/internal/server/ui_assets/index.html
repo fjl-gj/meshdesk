@@ -214,6 +214,15 @@
             <input id="relaySecretInput" class="mono" type="password" placeholder="编辑时留空保持原口令" />
             <label>节点名称</label>
             <input id="relayNodeInput" class="mono" placeholder="如 chrisfang" />
+            <label>SSH 主机（可选）</label>
+            <input id="relaySshHostInput" class="mono" placeholder="留空自动使用中继地址中的 IP/域名" />
+            <label>SSH 用户 / 端口</label>
+            <div style="display:flex;gap:8px">
+              <input id="relaySshUserInput" class="mono" placeholder="root" style="flex:1" />
+              <input id="relaySshPortInput" class="mono" type="number" placeholder="22" style="width:92px" />
+            </div>
+            <label>SSH 私钥路径</label>
+            <input id="relaySshKeyInput" class="mono" placeholder="留空自动使用 ~/.ssh/id_ed25519" />
           </div>
           <div class="actions" style="margin-top:14px">
             <button class="btn" onclick="testRelayForm()">测试连接</button>
@@ -230,6 +239,41 @@
           <div id="relayList" class="rows">
             <div class="empty">加载中...</div>
           </div>
+        </div>
+
+        <div class="box" id="relaySshBox" style="display:none;margin-top:16px">
+          <div class="box-hd">
+            <span id="relaySshTitle">线上 Relay SSH 运维</span>
+            <div class="actions">
+              <span class="muted mono" id="relaySshTargetLabel"></span>
+              <button class="btn sm" onclick="closeRelaySshPanel()">收起</button>
+            </div>
+          </div>
+          <input type="hidden" id="relaySshId" />
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--bg-soft,rgba(128,128,128,0.08));margin-bottom:12px">
+            <div class="mono" id="relaySshKeyStatus" style="font-size:12px;color:var(--muted)">正在检查本机 SSH 密钥...</div>
+            <div class="actions">
+              <button class="btn sm" id="relaySshKeygenBtn" onclick="generateLocalSshKey()">一键生成 Ed25519 密钥</button>
+              <button class="btn primary sm" onclick="toggleRelaySshSetup()">一键配置免密</button>
+            </div>
+          </div>
+          <div id="relaySshSetupRow" style="display:none;margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:8px">输入一次服务器 SSH 密码，自动写入本机公钥到 ~/.ssh/authorized_keys 并立即验证免密（密码仅内存使用一次，绝不保存）：</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input id="relaySshPassInput" type="password" class="mono" placeholder="服务器一次性 SSH 密码" style="flex:1;min-width:180px" />
+              <button class="btn primary sm" onclick="setupRelaySshPasswordless()">推送公钥并验证免密</button>
+            </div>
+          </div>
+          <div class="actions" style="flex-wrap:wrap;margin-bottom:12px">
+            <button class="btn sm" onclick="runRelaySshAction('test')">测试免密</button>
+            <button class="btn sm" onclick="runRelaySshAction('status')">服务状态</button>
+            <button class="btn sm" onclick="runRelaySshAction('logs')">查看日志</button>
+            <button class="btn sm" onclick="runRelaySshAction('restart')">重启服务</button>
+            <button class="btn primary sm" onclick="runRelaySshAction('deploy')">一键部署/重装</button>
+            <button class="btn danger sm" onclick="runRelaySshAction('stop')">停止服务</button>
+            <button class="btn sm" onclick="copyRelaySshOutput()" style="margin-left:auto">复制输出</button>
+          </div>
+          <pre id="relaySshOut" class="mono" style="margin:0;padding:12px;border-radius:10px;background:#0d1117;color:#e6edf3;font-size:11.5px;line-height:1.5;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-all">点击上方按钮开始免密远程管理线上 Relay...</pre>
         </div>
       </section>
     </main>

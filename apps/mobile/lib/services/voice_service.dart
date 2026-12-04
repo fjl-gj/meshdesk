@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ class VoiceService extends ChangeNotifier {
   static const _kAutoSend = 'meshdesk_voice_auto_send_v1';
   static const _kTtsEnabled = 'meshdesk_voice_tts_enabled_v1';
   static const _kTtsHeadsetOnly = 'meshdesk_voice_tts_headset_only_v1';
+  static const _kSpeechRate = 'meshdesk_voice_speech_rate_v1';
 
   String _apiUrl = defaultApiUrl;
   String _model = defaultModel;
@@ -27,6 +29,9 @@ class VoiceService extends ChangeNotifier {
   bool _autoSend = false;
   bool _ttsEnabled = true;
   bool _ttsHeadsetOnly = true;
+  double _speechRate = 1.0;
+  String? _speakingMessageId;
+  Timer? _speakWatchTimer;
 
   String get apiUrl => _apiUrl;
   String get model => _model;
@@ -34,6 +39,8 @@ class VoiceService extends ChangeNotifier {
   bool get autoSend => _autoSend;
   bool get ttsEnabled => _ttsEnabled;
   bool get ttsHeadsetOnly => _ttsHeadsetOnly;
+  double get speechRate => _speechRate;
+  String? get speakingMessageId => _speakingMessageId;
   bool get isConfigured => _apiKey.trim().isNotEmpty;
 
   Future<void> load() async {
@@ -44,6 +51,7 @@ class VoiceService extends ChangeNotifier {
     _autoSend = prefs.getBool(_kAutoSend) ?? false;
     _ttsEnabled = prefs.getBool(_kTtsEnabled) ?? true;
     _ttsHeadsetOnly = prefs.getBool(_kTtsHeadsetOnly) ?? true;
+    _speechRate = (prefs.getDouble(_kSpeechRate) ?? 1.0).clamp(0.8, 1.75);
     notifyListeners();
   }
 
@@ -54,6 +62,7 @@ class VoiceService extends ChangeNotifier {
     bool? autoSend,
     bool? ttsEnabled,
     bool? ttsHeadsetOnly,
+    double? speechRate,
   }) async {
     if (apiUrl != null) _apiUrl = _nonEmptyOr(apiUrl, defaultApiUrl);
     if (model != null) _model = _nonEmptyOr(model, defaultModel);
@@ -61,6 +70,7 @@ class VoiceService extends ChangeNotifier {
     if (autoSend != null) _autoSend = autoSend;
     if (ttsEnabled != null) _ttsEnabled = ttsEnabled;
     if (ttsHeadsetOnly != null) _ttsHeadsetOnly = ttsHeadsetOnly;
+    if (speechRate != null) _speechRate = speechRate.clamp(0.8, 1.75);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kApiUrl, _apiUrl);
@@ -69,6 +79,7 @@ class VoiceService extends ChangeNotifier {
     await prefs.setBool(_kAutoSend, _autoSend);
     await prefs.setBool(_kTtsEnabled, _ttsEnabled);
     await prefs.setBool(_kTtsHeadsetOnly, _ttsHeadsetOnly);
+    await prefs.setDouble(_kSpeechRate, _speechRate);
   }
 
   static String _nonEmptyOr(String? value, String fallback) {
@@ -83,7 +94,7 @@ class VoiceService extends ChangeNotifier {
     final key = _apiKey.trim();
     if (key.isEmpty) {
       throw StateError(S.t(
-        '请先在「我的 → 语音助手」填写 SiliconFlow API Key',
+        '请先在「设置 → 语音助手」填写 SiliconFlow API Key',
         'Please configure your SiliconFlow API Key in Settings → Voice Assistant',
       ));
     }
@@ -135,7 +146,69 @@ class VoiceService extends ChangeNotifier {
         ? S.t('任务执行遇到错误，请查看详情。', 'Task failed with an error. Please check details.')
         : extractSpokenSummary(rawMarkdown);
     if (summary.isEmpty) return;
-    await NativeBridge.speakText(summary, lang: detectSpeechLang(summary));
+    await NativeBridge.speakText(
+      summary,
+      lang: detectSpeechLang(summary),
+      rate: _speechRate,
+    );
+  }
+
+  Future<TtsSpeakResult?> toggleSpeakMessage(
+    String messageId,
+    String rawMarkdown, {
+    int maxChars = 260,
+  }) async {
+    if (_speakingMessageId == messageId) {
+      await stopSpeaking();
+      return null;
+    }
+    final summary = extractSpokenSummary(rawMarkdown, maxChars: maxChars);
+    if (summary.isEmpty) return null;
+    _speakWatchTimer?.cancel();
+    _speakingMessageId = messageId;
+    notifyListeners();
+    final res = await NativeBridge.speakText(
+      summary,
+      lang: detectSpeechLang(summary),
+      rate: _speechRate,
+    );
+    if (!res.ok) {
+      _speakingMessageId = null;
+      notifyListeners();
+      return res;
+    }
+    _startSpeakWatch(messageId);
+    return res;
+  }
+
+  Future<void> stopSpeaking() async {
+    _speakWatchTimer?.cancel();
+    _speakWatchTimer = null;
+    await NativeBridge.stopSpeaking();
+    if (_speakingMessageId != null) {
+      _speakingMessageId = null;
+      notifyListeners();
+    }
+  }
+
+  void _startSpeakWatch(String messageId) {
+    _speakWatchTimer?.cancel();
+    var ticks = 0;
+    _speakWatchTimer = Timer.periodic(const Duration(milliseconds: 500), (t) async {
+      ticks++;
+      if (_speakingMessageId != messageId) {
+        t.cancel();
+        return;
+      }
+      final active = await NativeBridge.isSpeaking();
+      if (!active && ticks >= 2) {
+        t.cancel();
+        if (_speakingMessageId == messageId) {
+          _speakingMessageId = null;
+          notifyListeners();
+        }
+      }
+    });
   }
 
   static String detectSpeechLang(String text) {

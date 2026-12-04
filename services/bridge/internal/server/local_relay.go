@@ -138,12 +138,16 @@ func (s *Server) handleLocalRelaysList(w http.ResponseWriter) {
 	sanitized := make([]map[string]any, 0, len(items))
 	for _, it := range items {
 		sanitized = append(sanitized, map[string]any{
-			"id":        it.ID,
-			"name":      it.Name,
-			"url":       it.URL,
-			"nodeId":    it.NodeID,
-			"hasSecret": it.Secret != "",
-			"ghProxy":   it.GhProxy,
+			"id":         it.ID,
+			"name":       it.Name,
+			"url":        it.URL,
+			"nodeId":     it.NodeID,
+			"hasSecret":  it.Secret != "",
+			"ghProxy":    it.GhProxy,
+			"sshHost":    it.SSHHost,
+			"sshPort":    it.SSHPort,
+			"sshUser":    it.SSHUser,
+			"sshKeyPath": it.SSHKeyPath,
 		})
 	}
 	writePlainJSON(w, http.StatusOK, map[string]any{

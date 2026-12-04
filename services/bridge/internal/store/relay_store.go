@@ -12,12 +12,16 @@ import (
 )
 
 type RelayProfile struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Secret  string `json:"secret"`
-	NodeID  string `json:"nodeId"`
-	GhProxy string `json:"ghProxy,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Secret     string `json:"secret"`
+	NodeID     string `json:"nodeId"`
+	GhProxy    string `json:"ghProxy,omitempty"`
+	SSHHost    string `json:"sshHost,omitempty"`
+	SSHPort    int    `json:"sshPort,omitempty"`
+	SSHUser    string `json:"sshUser,omitempty"`
+	SSHKeyPath string `json:"sshKeyPath,omitempty"`
 }
 
 type relayFile struct {
@@ -136,6 +140,12 @@ func (s *RelayStore) Upsert(in RelayProfile) (RelayProfile, error) {
 	in.NodeID = strings.TrimSpace(in.NodeID)
 	in.Secret = strings.TrimSpace(in.Secret)
 	in.GhProxy = strings.TrimSpace(in.GhProxy)
+	in.SSHHost = strings.TrimSpace(in.SSHHost)
+	in.SSHUser = strings.TrimSpace(in.SSHUser)
+	in.SSHKeyPath = strings.TrimSpace(in.SSHKeyPath)
+	if in.SSHPort < 0 || in.SSHPort > 65535 {
+		in.SSHPort = 0
+	}
 	if in.Name == "" {
 		in.Name = in.URL
 	}

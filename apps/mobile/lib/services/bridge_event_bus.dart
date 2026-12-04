@@ -40,6 +40,12 @@ class BridgeEventBus {
     _startStream();
   }
 
+  void reconnectNow() {
+    if (_device == null) return;
+    _backoffSec = 2;
+    _startStream();
+  }
+
   void disconnect() {
     _generation++;
     _device = null;

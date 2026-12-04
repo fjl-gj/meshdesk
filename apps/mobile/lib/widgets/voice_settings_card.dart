@@ -71,7 +71,11 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
       '语音播报已就绪，AI 完成任务后会自动为你播报摘要。',
       'Voice playback is ready. Completed replies will be read aloud.',
     );
-    final res = await NativeBridge.speakText(sample, lang: S.isEn ? 'en' : 'zh');
+    final res = await NativeBridge.speakText(
+      sample,
+      lang: S.isEn ? 'en' : 'zh',
+      rate: _svc.speechRate,
+    );
     if (!mounted) return;
     setState(() {
       _testingTts = false;
@@ -291,6 +295,66 @@ class _VoiceSettingsCardState extends State<VoiceSettingsCard> {
               ),
               value: _svc.ttsHeadsetOnly,
               onChanged: (v) => _svc.saveConfig(ttsHeadsetOnly: v),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        S.t('播报语速', 'Speech Speed'),
+                        style: TextStyle(color: p.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        S.t('推荐 1.25x，快速听完长回复摘要', '1.25x is crisp for long AI summaries'),
+                        style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: p.bg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final r in const [0.9, 1.0, 1.25, 1.5])
+                        GestureDetector(
+                          onTap: () => _svc.saveConfig(speechRate: r),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: (_svc.speechRate - r).abs() < 0.05
+                                  ? p.surfaceElevated
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              '${r}x',
+                              style: TextStyle(
+                                color: (_svc.speechRate - r).abs() < 0.05
+                                    ? p.textPrimary
+                                    : p.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: (_svc.speechRate - r).abs() < 0.05
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),

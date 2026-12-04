@@ -66,10 +66,11 @@ type agyACPClient struct {
 	loaded   map[string]*agyLoadedSession
 	inFlight map[string]chan struct{}
 
-	permMu       sync.RWMutex
-	sessionPerms map[string]string
-	lastActive   time.Time
-	pinned       bool
+	permMu            sync.RWMutex
+	sessionPerms      map[string]string
+	lastActive        time.Time
+	pinned            bool
+	preferSessionLoad atomic.Bool
 }
 
 var (
@@ -164,10 +165,12 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	c.stdin = stdin
 	go c.readLoop(cmd, stdout)
 
-	_, err = c.callLocked(ctx, "initialize", map[string]any{
+	initCtx, initCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer initCancel()
+	_, err = c.callLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.10.41"},
+		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.11.3"},
 	})
 	if err != nil {
 		c.resetLocked()
@@ -573,11 +576,26 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		if emit != nil {
 			emit(StreamEvent{Type: "status", Text: fmt.Sprintf("正在连接原 %s 会话...", c.displayName)})
 		}
-		res, err := c.call(ctx, "session/resume", map[string]any{
+		params := map[string]any{
 			"sessionId":  sessionID,
 			"cwd":        cwd,
 			"mcpServers": []any{},
-		})
+		}
+		var res json.RawMessage
+		var err error
+		if c.preferSessionLoad.Load() {
+			res, err = c.call(ctx, "session/load", params)
+		} else {
+			res, err = c.call(ctx, "session/resume", params)
+			if err != nil && isACPMethodUnsupported(err) {
+				if loadRes, lerr := c.call(ctx, "session/load", params); lerr == nil {
+					c.preferSessionLoad.Store(true)
+					res, err = loadRes, nil
+				} else {
+					err = lerr
+				}
+			}
+		}
 		var st *agyLoadedSession
 		if err == nil {
 			m, eff, mmap := parseACPConfigState(res)
@@ -738,6 +756,34 @@ func (c *agyACPClient) runTurn(
 				},
 			})
 		}
+	} else if err != nil && ctx.Err() == nil && isACPTransportClosed(err) {
+		textMu.Lock()
+		noOutput := fullText.Len() == 0
+		textMu.Unlock()
+		if noOutput {
+			emit(StreamEvent{Type: "status", Text: fmt.Sprintf("%s 进程断开，正在自动恢复会话...", c.displayName)})
+			c.mu.Lock()
+			c.resetLocked()
+			c.mu.Unlock()
+			if newSID, _, rerr := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit); rerr == nil {
+				if newSID != sessionID {
+					c.subMu.Lock()
+					delete(c.subs, sessionID)
+					sessionID = newSID
+					c.subs[sessionID] = func(msg acpRPCMsg) {
+						handleACPUpdate(msg.Params, &textMu, &fullText, emit)
+					}
+					c.subMu.Unlock()
+				}
+				c.setSessionPerm(sessionID, req.PermissionMode)
+				_, err = c.call(ctx, "session/prompt", map[string]any{
+					"sessionId": sessionID,
+					"prompt": []map[string]any{
+						{"type": "text", "text": req.Prompt},
+					},
+				})
+			}
+		}
 	}
 	textMu.Lock()
 	out := strings.TrimSpace(fullText.String())
@@ -784,4 +830,26 @@ func handleACPUpdate(raw json.RawMessage, textMu *sync.Mutex, fullText *strings.
 			emit(StreamEvent{Type: "tool", ToolName: name, Text: title})
 		}
 	}
+}
+
+func isACPMethodUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "-32601") ||
+		strings.Contains(msg, "method not found") ||
+		strings.Contains(msg, "not supported") ||
+		strings.Contains(msg, "unknown method")
+}
+
+func isACPTransportClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "acp connection closed") ||
+		strings.Contains(msg, "acp stdin closed") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "pipe has been ended")
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
+import 'agent_brand_logo.dart';
 import 'session_row_tile.dart';
 
 class ProviderFilterOption {
@@ -45,7 +46,6 @@ class ProviderFilterDropdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final cur = _current;
-    final accent = cur.id == null ? p.brandStart : providerAccentColor(cur.id!, p);
 
     return Material(
       color: p.surface,
@@ -62,22 +62,7 @@ class ProviderFilterDropdown extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: cur.id == null
-                    ? Icon(LucideIcons.layoutGrid, size: 14, color: accent)
-                    : Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                      ),
-              ),
+              AgentBrandLogo(providerId: cur.id, size: 26),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -210,26 +195,13 @@ class ProviderFilterDropdown extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: opt.id == null
-                      ? Icon(LucideIcons.layoutGrid, size: 15, color: accent)
-                      : Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-                        ),
-                ),
+                AgentBrandLogo(providerId: opt.id, size: 30),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     opt.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: p.textPrimary,
                       fontSize: 14.5,
@@ -237,31 +209,40 @@ class ProviderFilterDropdown extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (opt.online) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: p.onlineGreen.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
+                SizedBox(
+                  width: 46,
+                  child: opt.online
+                      ? Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: p.onlineGreen.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              S.t('在线', 'Online'),
+                              style: TextStyle(
+                                color: p.onlineGreen,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 32,
+                  child: Text(
+                    '${opt.count}',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.5,
+                      fontFamily: AppTheme.monoFamily,
+                      fontWeight: FontWeight.w600,
                     ),
-                    child: Text(
-                      S.t('在线', 'Online'),
-                      style: TextStyle(
-                        color: p.onlineGreen,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  '${opt.count}',
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 12.5,
-                    fontFamily: AppTheme.monoFamily,
-                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(width: 10),

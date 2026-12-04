@@ -7,6 +7,7 @@ import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
 import 'voice_service.dart';
+import 'workspace_prefs.dart';
 
 class ToolTraceStep {
   const ToolTraceStep({
@@ -461,6 +462,8 @@ class SessionStreamManager extends ChangeNotifier {
     final buf = StringBuffer();
     var hadError = false;
     var wasQueued = false;
+    var transportLost = false;
+    String? lostDetail;
     st._sub = client
         .streamPrompt(
           session.id,
@@ -472,6 +475,10 @@ class SessionStreamManager extends ChangeNotifier {
       (evt) {
         var immediate = true;
         switch (evt.type) {
+          case 'transport_lost':
+            transportLost = true;
+            lostDetail = evt.text;
+            st.statusHint = S.t('网络波动，正在无感重连实时流...', 'Network hiccup, reconnecting live stream...');
           case 'queued':
             wasQueued = true;
             st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
@@ -512,6 +519,19 @@ class SessionStreamManager extends ChangeNotifier {
       },
       onDone: () {
         st._sub = null;
+        if (transportLost && !hadError) {
+          st.streaming = false;
+          _syncStreamingIds();
+          _emitSession(session.id, immediate: true);
+          _scheduleStreamRecovery(
+            client: client,
+            session: session,
+            existingAssistantId: assistantId,
+            attempt: 1,
+            lastError: lostDetail,
+          );
+          return;
+        }
         st.streaming = false;
         st.statusHint = null;
         if (wasQueued) {
@@ -527,21 +547,27 @@ class SessionStreamManager extends ChangeNotifier {
           return;
         }
         final elapsed = DateTime.now().difference(startedAt).inSeconds;
-        final shouldNotify = appInBackground ||
-            activeVisibleSessionId != session.id ||
-            elapsed >= 6;
+        final isImportant = WorkspacePrefs.instance.isSessionWatched(session.id);
+        final notViewing = appInBackground || activeVisibleSessionId != session.id;
+        final shouldNotify = isImportant
+            ? notViewing
+            : (notViewing || elapsed >= 6);
         if (activeVisibleSessionId != session.id) {
           DockAlertCenter.instance.markSessionCompletedUnread(session.id);
         }
-        if (shouldNotify && AppPreferences.instance.taskNotificationsEnabled) {
+        if (shouldNotify && (isImportant || AppPreferences.instance.taskNotificationsEnabled)) {
           final summary = hadError
               ? S.t('任务执行遇到错误，点击查看详情', 'Task failed — tap to inspect')
               : (buf.toString().trim().isEmpty
                   ? S.t('任务已执行完成', 'Task completed')
                   : buf.toString().trim().replaceAll('\n', ' '));
+          if (isImportant) AppPreferences.instance.hapticMedium();
           NativeBridge.notifyTask(
-            '${session.projectName} · ${session.title}',
+            isImportant
+                ? S.t('⭐ 重要会话已完成 · ${session.projectName}', '⭐ Important Session Done · ${session.projectName}')
+                : '${session.projectName} · ${session.title}',
             summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
+            important: isImportant,
           );
         }
         unawaited(
@@ -573,10 +599,41 @@ class SessionStreamManager extends ChangeNotifier {
     );
   }
 
+  void _scheduleStreamRecovery({
+    required DirectBridgeClient client,
+    required AgentSession session,
+    required String existingAssistantId,
+    required int attempt,
+    String? lastError,
+    VoidCallback? onSettled,
+  }) {
+    final st = stateOf(session.id);
+    st.statusHint = S.t(
+      '网络波动，正在恢复实时流 ($attempt/3)...',
+      'Reconnecting live stream ($attempt/3)...',
+    );
+    _emitSession(session.id, immediate: true);
+    final delaySec = attempt == 1 ? 1 : (attempt == 2 ? 2 : 4);
+    Future.delayed(Duration(seconds: delaySec), () {
+      if (st.streaming || st._sub != null) return;
+      attachLiveStream(
+        client: client,
+        session: session,
+        reuseAssistantId: existingAssistantId,
+        recoverAttempt: attempt,
+        lastError: lastError,
+        onSettled: onSettled,
+      );
+    });
+  }
+
   /// Attaches to an in-flight Bridge detached run (e.g., started on desktop or before phone lock).
   void attachLiveStream({
     required DirectBridgeClient client,
     required AgentSession session,
+    String? reuseAssistantId,
+    int recoverAttempt = 0,
+    String? lastError,
     VoidCallback? onSettled,
   }) {
     final st = stateOf(session.id);
@@ -585,10 +642,12 @@ class SessionStreamManager extends ChangeNotifier {
     if (st.streaming || st._sub != null) return;
 
     final now = DateTime.now();
-    final assistantId = 'opt_a_live_${now.microsecondsSinceEpoch}';
+    final assistantId = reuseAssistantId ?? 'opt_a_live_${now.microsecondsSinceEpoch}';
     final buf = StringBuffer();
     var attachedLive = false;
     var hadError = false;
+    var transportLost = false;
+    String? nextErr = lastError;
 
     void ensureLiveStarted() {
       if (attachedLive) return;
@@ -602,6 +661,11 @@ class SessionStreamManager extends ChangeNotifier {
     st._sub = client.attachSessionStream(session.id).listen(
       (evt) {
         if (evt.type == 'idle') return;
+        if (evt.type == 'transport_lost') {
+          transportLost = true;
+          nextErr = evt.text;
+          return;
+        }
         ensureLiveStarted();
         var immediate = true;
         switch (evt.type) {
@@ -654,6 +718,60 @@ class SessionStreamManager extends ChangeNotifier {
       },
       onDone: () {
         st._sub = null;
+        if (transportLost && !hadError) {
+          st.streaming = false;
+          _syncStreamingIds();
+          if (recoverAttempt > 0 && recoverAttempt < 3) {
+            _scheduleStreamRecovery(
+              client: client,
+              session: session,
+              existingAssistantId: assistantId,
+              attempt: recoverAttempt + 1,
+              lastError: nextErr,
+              onSettled: onSettled,
+            );
+            return;
+          }
+          if (recoverAttempt >= 3) {
+            st.statusHint = null;
+            if (buf.isEmpty) {
+              _replaceLast(
+                st,
+                assistantId,
+                'error',
+                S.t('网络中断且自动重连失败，点击重试或下拉刷新查看最新结果', 'Network lost and reconnect failed. Tap retry or pull to refresh.'),
+                now,
+              );
+            }
+            _emitSession(session.id, immediate: true);
+            onSettled?.call();
+            return;
+          }
+        }
+        if (!attachedLive && recoverAttempt > 0) {
+          // Detached turn already finished on desktop while we reconnected; sync final history!
+          st.statusHint = null;
+          _emitSession(session.id, immediate: true);
+          unawaited(() async {
+            try {
+              final full = await client.getSession(
+                session.id,
+                limit: AppPreferences.instance.initialMessageLimit,
+              );
+              seedHistory(
+                session.id,
+                full.messages,
+                full.artifacts,
+                startIndex: full.startIndex,
+                totalMessages: full.totalMessages,
+                hasMore: full.hasMore,
+              );
+              syncServerQueue(session.id, full.serverQueue);
+            } catch (_) {}
+            onSettled?.call();
+          }());
+          return;
+        }
         if (attachedLive) {
           st.streaming = false;
           st.statusHint = null;

@@ -11,11 +11,13 @@ class RecordedAudio {
     required this.path,
     required this.durationMs,
     required this.size,
+    this.peakLevel = 1.0,
   });
 
   final String path;
   final int durationMs;
   final int size;
+  final double peakLevel;
 }
 
 class TtsSpeakResult {
@@ -48,9 +50,17 @@ class NativeBridge {
     );
   }
 
-  static Future<void> notifyTask(String title, String body) async {
+  static Future<void> notifyTask(
+    String title,
+    String body, {
+    bool important = false,
+  }) async {
     try {
-      await _ch.invokeMethod('showNotification', {'title': title, 'body': body});
+      await _ch.invokeMethod('showNotification', {
+        'title': title,
+        'body': body,
+        'important': important,
+      });
     } catch (_) {}
   }
 
@@ -75,7 +85,24 @@ class NativeBridge {
       path: path,
       durationMs: (res['durationMs'] as num?)?.toInt() ?? 0,
       size: (res['size'] as num?)?.toInt() ?? 0,
+      peakLevel: (res['peakLevel'] as num?)?.toDouble() ?? 1.0,
     );
+  }
+
+  static Future<double> getRecordingLevel() async {
+    try {
+      return (await _ch.invokeMethod<num>('getRecordingLevel'))?.toDouble() ?? 0.0;
+    } catch (_) {
+      return 0.0;
+    }
+  }
+
+  static Future<bool> isSpeaking() async {
+    try {
+      return (await _ch.invokeMethod<bool>('isSpeaking')) == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> cancelRecording() async {
@@ -84,11 +111,15 @@ class NativeBridge {
     } catch (_) {}
   }
 
-  static Future<TtsSpeakResult> speakText(String text, {String lang = 'zh'}) async {
+  static Future<TtsSpeakResult> speakText(
+    String text, {
+    String lang = 'zh',
+    double rate = 1.0,
+  }) async {
     try {
       final raw = await _ch.invokeMethod<dynamic>(
         'speakText',
-        {'text': text, 'lang': lang},
+        {'text': text, 'lang': lang, 'rate': rate},
       );
       if (raw is Map) {
         return TtsSpeakResult(

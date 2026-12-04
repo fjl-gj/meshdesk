@@ -1,18 +1,33 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import 'agent_brand_logo.dart';
 import 'gradient_button.dart';
+import 'session_row_tile.dart';
 
 class CreateSessionInput {
   const CreateSessionInput({
     required this.providerId,
     required this.title,
     required this.workdir,
+    this.model = '',
   });
 
   final String providerId;
   final String title;
+  final String workdir;
+  final String model;
+}
+
+class CreateProjectOption {
+  const CreateProjectOption({
+    required this.name,
+    required this.workdir,
+  });
+
+  final String name;
   final String workdir;
 }
 
@@ -23,12 +38,14 @@ class CreateSessionSheet extends StatefulWidget {
     this.defaultWorkdir = '',
     this.lockedProjectName,
     this.initialProviderId,
+    this.recentProjects = const [],
   });
 
   final List<AgentProviderInfo> providers;
   final String defaultWorkdir;
   final String? lockedProjectName;
   final String? initialProviderId;
+  final List<CreateProjectOption> recentProjects;
 
   @override
   State<CreateSessionSheet> createState() => _CreateSessionSheetState();
@@ -36,8 +53,11 @@ class CreateSessionSheet extends StatefulWidget {
 
 class _CreateSessionSheetState extends State<CreateSessionSheet> {
   late String _selectedId;
+  String _selectedModel = '';
   final _titleCtrl = TextEditingController();
   late final TextEditingController _workdirCtrl;
+  bool _showUnavailable = false;
+  bool _showTitleInput = false;
 
   @override
   void initState() {
@@ -50,7 +70,30 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         ? preferred
         : (firstAvailable?.id ??
             (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex'));
+    _syncDefaultModelFor(_selectedId);
     _workdirCtrl = TextEditingController(text: widget.defaultWorkdir);
+  }
+
+  AgentProviderInfo? _providerById(String id) {
+    for (final p in widget.providers) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  List<ModelOption> get _activeModels => _providerById(_selectedId)?.models ?? const [];
+
+  void _syncDefaultModelFor(String providerId) {
+    final models = _providerById(providerId)?.models ?? const [];
+    _selectedModel = models.isNotEmpty ? models.first.id : '';
+  }
+
+  void _selectProvider(String id) {
+    if (_selectedId == id) return;
+    setState(() {
+      _selectedId = id;
+      _syncDefaultModelFor(id);
+    });
   }
 
   @override
@@ -60,116 +103,712 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     super.dispose();
   }
 
+  List<AgentProviderInfo> get _availableProviders =>
+      widget.providers.where((p) => p.available).toList();
+
+  List<AgentProviderInfo> get _unavailableProviders =>
+      widget.providers.where((p) => !p.available).toList();
+
+  String get _selectedShortName => providerShortLabel(_selectedId);
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-
+    final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
     final locked = (widget.lockedProjectName ?? '').trim().isNotEmpty;
+    final avail = _availableProviders;
+    final unavail = _unavailableProviders;
+
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      padding: EdgeInsets.fromLTRB(20, 18, 20, bottom + 22),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            locked
-                ? S.t('在 ${widget.lockedProjectName} 新建对话', 'New Chat in ${widget.lockedProjectName}')
-                : S.t('新建会话', 'New Session'),
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
+      child: SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          18,
+          10,
+          18,
+          (viewInsets > 0 ? viewInsets : safeBottom) + 18,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: p.border,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final prov in widget.providers) _providerChip(p, prov),
+            _buildHeader(p, locked),
+            const SizedBox(height: 16),
+            _sectionHeader(
+              p,
+              S.t('选择智能体', 'Agent'),
+              trailing: S.t('${avail.length} 个可用', '${avail.length} ready'),
+            ),
+            const SizedBox(height: 8),
+            _buildProviderGrid(p, avail),
+            if (unavail.isNotEmpty) _buildUnavailableToggle(p, unavail),
+            if (_activeModels.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _buildModelDropdown(p),
             ],
-          ),
-          if (!locked) ...[
-            const SizedBox(height: 14),
-            TextField(
-              controller: _workdirCtrl,
-              decoration: InputDecoration(
-                labelText: S.t('电脑项目目录', 'Project Directory on Host'),
-                hintText: S.t(r'如：E:\apps\my-project', r'e.g. /home/user/my-project'),
+            if (!locked) ...[
+              const SizedBox(height: 14),
+              _buildWorkdirSection(p),
+            ],
+            const SizedBox(height: 12),
+            _buildTitleSection(p),
+            const SizedBox(height: 18),
+            GradientActionButton(
+              label: S.t('使用 $_selectedShortName 开始对话', 'Start with $_selectedShortName'),
+              icon: LucideIcons.sparkles,
+              height: 48,
+              onTap: () => Navigator.of(context).pop(
+                CreateSessionInput(
+                  providerId: _selectedId,
+                  title: _titleCtrl.text.trim(),
+                  workdir: _workdirCtrl.text.trim(),
+                  model: _selectedModel,
+                ),
               ),
             ),
           ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: _titleCtrl,
-            decoration: InputDecoration(
-              labelText: S.t('会话标题（可留空）', 'Session Title (Optional)'),
-              hintText: S.t('留空将自动使用首条消息作为标题', 'Leave blank to use your first message'),
-            ),
-          ),
-          const SizedBox(height: 18),
-          GradientActionButton(
-            label: S.t('开始对话', 'Start Chat'),
-            icon: Icons.bolt_rounded,
-            height: 46,
-            onTap: () => Navigator.of(context).pop(
-              CreateSessionInput(
-                providerId: _selectedId,
-                title: _titleCtrl.text.trim(),
-                workdir: _workdirCtrl.text.trim(),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _providerChip(AppPalette p, AgentProviderInfo prov) {
-    final active = _selectedId == prov.id;
-    final accent = prov.available ? p.brandStart : p.textSecondary;
-    return GestureDetector(
-      onTap: prov.available ? () => setState(() => _selectedId = prov.id) : null,
-      child: Opacity(
-        opacity: prov.available ? 1 : 0.45,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+  Widget _buildHeader(AppPalette p, bool locked) {
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? accent.withValues(alpha: 0.16) : p.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: active ? accent : p.border),
+            color: p.brandStart.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Icon(
+            locked ? LucideIcons.folderPlus : LucideIcons.messageSquarePlus,
+            size: 17,
+            color: p.brandStart,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: prov.available ? p.onlineGreen : p.textSecondary,
-                  shape: BoxShape.circle,
+              Text(
+                locked
+                    ? S.t('在 ${widget.lockedProjectName} 新建', 'New in ${widget.lockedProjectName}')
+                    : S.t('新建会话', 'New Session'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 7),
+              if (locked && widget.defaultWorkdir.isNotEmpty)
+                Text(
+                  widget.defaultWorkdir,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11,
+                    fontFamily: AppTheme.monoFamily,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Material(
+          color: p.surfaceElevated,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => Navigator.of(context).pop(),
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(LucideIcons.x, size: 15, color: p.textSecondary),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader(AppPalette p, String label, {String? trailing}) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: p.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const Spacer(),
+        if (trailing != null)
+          Text(
+            trailing,
+            style: TextStyle(
+              color: p.textSecondary.withValues(alpha: 0.78),
+              fontSize: 11.5,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildProviderGrid(AppPalette p, List<AgentProviderInfo> avail) {
+    final list = avail.isNotEmpty ? avail : widget.providers;
+    // <= 3 agents: crisp single even row (no orphan card); > 3: balanced 2-col grid.
+    if (list.length <= 3) {
+      return Row(
+        children: [
+          for (var i = 0; i < list.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: _providerTileVertical(p, list[i])),
+          ],
+        ],
+      );
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < list.length; i += 2) {
+      final first = list[i];
+      final second = i + 1 < list.length ? list[i + 1] : null;
+      if (i > 0) rows.add(const SizedBox(height: 8));
+      rows.add(
+        Row(
+          children: [
+            Expanded(child: _providerCard(p, first)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: second != null
+                  ? _providerCard(p, second)
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+
+  Widget _providerTileVertical(AppPalette p, AgentProviderInfo prov) {
+    final active = _selectedId == prov.id;
+    final accent = providerAccentColor(prov.id, p);
+    final shortName = providerShortLabel(prov.id);
+
+    return Material(
+      color: active
+          ? accent.withValues(alpha: 0.11)
+          : p.surfaceElevated.withValues(alpha: 0.65),
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: prov.available ? () => _selectProvider(prov.id) : null,
+        child: Opacity(
+          opacity: prov.available ? 1 : 0.45,
+          child: Container(
+            height: 70,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: active ? accent : p.border.withValues(alpha: 0.72),
+                width: active ? 1.5 : 1,
+              ),
+            ),
+            child: Stack(
+              children: [
+                if (active)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: Icon(LucideIcons.circleCheck, size: 13.5, color: accent),
+                  ),
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AgentBrandLogo(providerId: prov.id, size: 30),
+                      const SizedBox(height: 5),
+                      Text(
+                        shortName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? accent : p.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _providerCard(AppPalette p, AgentProviderInfo prov) {
+    final active = _selectedId == prov.id;
+    final accent = providerAccentColor(prov.id, p);
+    final shortName = providerShortLabel(prov.id);
+
+    return Material(
+      color: active
+          ? accent.withValues(alpha: 0.11)
+          : p.surfaceElevated.withValues(alpha: 0.65),
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: prov.available ? () => _selectProvider(prov.id) : null,
+        child: Opacity(
+          opacity: prov.available ? 1 : 0.45,
+          child: Container(
+            height: 50,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: active ? accent : p.border.withValues(alpha: 0.72),
+                width: active ? 1.5 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                AgentBrandLogo(providerId: prov.id, size: 28),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    shortName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: active ? accent : p.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (active)
+                  Icon(LucideIcons.circleCheck, size: 15, color: accent),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModelDropdown(AppPalette p) {
+    final models = _activeModels;
+    final cur = models.firstWhere(
+      (m) => m.id == _selectedModel,
+      orElse: () => models.first,
+    );
+    final accent = providerAccentColor(_selectedId, p);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(
+          p,
+          S.t('选择模型', 'Model'),
+          trailing: S.t('${models.length} 个可选', '${models.length} available'),
+        ),
+        const SizedBox(height: 8),
+        Material(
+          color: p.surfaceElevated.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _openModelPicker(p, models, accent),
+            child: Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border.withValues(alpha: 0.8)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(LucideIcons.cpu, size: 14, color: accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      cur.name.isNotEmpty ? cur.name : cur.id,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Icon(LucideIcons.chevronDown, size: 17, color: p.textSecondary),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openModelPicker(
+    AppPalette p,
+    List<ModelOption> models,
+    Color accent,
+  ) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: p.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 10),
+                  child: Row(
+                    children: [
+                      AgentBrandLogo(providerId: _selectedId, size: 22),
+                      const SizedBox(width: 8),
+                      Text(
+                        S.t('选择 $_selectedShortName 模型', 'Select $_selectedShortName Model'),
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: models.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (_, i) {
+                      final m = models[i];
+                      final active = m.id == _selectedModel;
+                      return Material(
+                        color: active
+                            ? accent.withValues(alpha: 0.11)
+                            : p.surfaceElevated.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => Navigator.of(ctx).pop(m.id),
+                          child: Container(
+                            height: 48,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: active
+                                    ? accent.withValues(alpha: 0.45)
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    m.name.isNotEmpty ? m.name : m.id,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: active ? accent : p.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                if (i == 0)
+                                  Container(
+                                    margin: const EdgeInsets.only(right: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: p.surface,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: p.border),
+                                    ),
+                                    child: Text(
+                                      S.t('默认', 'Default'),
+                                      style: TextStyle(color: p.textSecondary, fontSize: 10),
+                                    ),
+                                  ),
+                                SizedBox(
+                                  width: 18,
+                                  child: active
+                                      ? Icon(LucideIcons.check, size: 16, color: accent)
+                                      : null,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedModel = picked);
+    }
+  }
+
+  Widget _buildUnavailableToggle(AppPalette p, List<AgentProviderInfo> unavail) {
+    final names = unavail.map((e) => providerShortLabel(e.id)).join('、');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _showUnavailable = !_showUnavailable),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              children: [
+                Icon(
+                  _showUnavailable ? LucideIcons.chevronDown : LucideIcons.chevronRight,
+                  size: 14,
+                  color: p.textSecondary,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    S.t('另有 ${unavail.length} 个未安装（$names）', '${unavail.length} not installed ($names)'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showUnavailable) ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final prov in unavail)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border.withValues(alpha: 0.6)),
+                  ),
+                  child: Text(
+                    '${providerShortLabel(prov.id)} · ${S.t('电脑端未安装', 'Not installed')}',
+                    style: TextStyle(color: p.textSecondary, fontSize: 11),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildWorkdirSection(AppPalette p) {
+    final cur = _workdirCtrl.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(
+          p,
+          S.t('电脑项目目录', 'Project Directory'),
+          trailing: widget.recentProjects.isNotEmpty
+              ? S.t('点选常用项目', 'Tap a recent project')
+              : null,
+        ),
+        if (widget.recentProjects.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: widget.recentProjects.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final item = widget.recentProjects[i];
+                final selected = cur.isNotEmpty &&
+                    cur.toLowerCase() == item.workdir.trim().toLowerCase();
+                return InkWell(
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () => setState(() => _workdirCtrl.text = item.workdir),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? p.brandStart.withValues(alpha: 0.13)
+                          : p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(
+                        color: selected
+                            ? p.brandStart.withValues(alpha: 0.55)
+                            : p.border.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.folder,
+                          size: 12.5,
+                          color: selected ? p.brandStart : p.textSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          item.name,
+                          style: TextStyle(
+                            color: selected ? p.brandStart : p.textPrimary,
+                            fontSize: 12,
+                            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        TextField(
+          controller: _workdirCtrl,
+          onChanged: (_) => setState(() {}),
+          style: TextStyle(
+            color: p.textPrimary,
+            fontSize: 12.5,
+            fontFamily: AppTheme.monoFamily,
+          ),
+          decoration: InputDecoration(
+            hintText: S.t(r'例如 E:\apps\my-project', r'e.g. /home/user/my-project'),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            prefixIcon: Icon(LucideIcons.folderOpen, size: 16, color: p.textSecondary),
+            prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+            suffixIcon: cur.isEmpty
+                ? null
+                : IconButton(
+                    icon: Icon(LucideIcons.x, size: 15, color: p.textSecondary),
+                    onPressed: () => setState(() => _workdirCtrl.clear()),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTitleSection(AppPalette p) {
+    if (!_showTitleInput) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => setState(() => _showTitleInput = true),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          child: Row(
+            children: [
+              Icon(LucideIcons.plus, size: 14, color: p.brandStart),
+              const SizedBox(width: 5),
               Text(
-                prov.available
-                    ? prov.name
-                    : S.t('${prov.name} (未装)', '${prov.name} (Not Installed)'),
+                S.t('自定义会话标题（可选，默认取首条消息）', 'Add custom title (optional)'),
                 style: TextStyle(
-                  color: active ? accent : p.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                  color: p.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
           ),
         ),
-      ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(p, S.t('会话标题（可选）', 'Session Title (Optional)')),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _titleCtrl,
+          autofocus: true,
+          style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+          decoration: InputDecoration(
+            hintText: S.t('留空则自动使用首条消息作为标题', 'Leave blank to use first message'),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          ),
+        ),
+      ],
     );
   }
 }

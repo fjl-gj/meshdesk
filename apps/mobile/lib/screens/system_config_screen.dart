@@ -45,13 +45,19 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
           title: Text(S.t('通用、动线与缓存', 'General, Navigation & Cache')),
         ),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          physics: const ClampingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            6,
+            16,
+            MediaQuery.paddingOf(context).bottom + 16,
+          ),
           children: [
             _label(p, S.t('启动与动线', 'NAVIGATION & ALERTS')),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             ShadCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              radius: BorderRadius.circular(16),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+              radius: BorderRadius.circular(14),
               child: Column(
                 children: [
                   _segRow<StartTabPref>(
@@ -66,7 +72,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     ],
                     onSelect: (v) => prefs.update(startTab: v),
                   ),
-                  Divider(height: 18, color: p.border),
+                  Divider(height: 10, color: p.border),
                   _segRow<bool>(
                     p,
                     icon: LucideIcons.folderKanban,
@@ -78,7 +84,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     ],
                     onSelect: (v) => prefs.update(defaultProjectsView: v),
                   ),
-                  Divider(height: 18, color: p.border),
+                  Divider(height: 10, color: p.border),
                   Row(
                     children: [
                       Icon(LucideIcons.bell, size: 17, color: p.textPrimary),
@@ -98,12 +104,12 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 11),
             _label(p, S.t('同步与性能', 'SYNC & PERFORMANCE')),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             ShadCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              radius: BorderRadius.circular(16),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+              radius: BorderRadius.circular(14),
               child: Column(
                 children: [
                   _segRow<int>(
@@ -114,7 +120,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     options: const [(5, '5s'), (10, '10s'), (30, '30s')],
                     onSelect: (v) => prefs.update(syncIntervalSeconds: v),
                   ),
-                  Divider(height: 18, color: p.border),
+                  Divider(height: 10, color: p.border),
                   _segRow<int>(
                     p,
                     icon: LucideIcons.listOrdered,
@@ -123,7 +129,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     options: const [(5, '5'), (15, '15'), (30, '30')],
                     onSelect: (v) => prefs.update(initialMessageLimit: v),
                   ),
-                  Divider(height: 18, color: p.border),
+                  Divider(height: 10, color: p.border),
                   Row(
                     children: [
                       Icon(LucideIcons.vibrate, size: 17, color: p.textPrimary),
@@ -143,12 +149,12 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 11),
             _label(p, S.t('存储与缓存维护', 'STORAGE & CACHE')),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             ShadCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              radius: BorderRadius.circular(16),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+              radius: BorderRadius.circular(14),
               child: Column(
                 children: [
                   _actionRow(
@@ -186,12 +192,12 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 11),
             _label(p, S.t('设备与协议诊断', 'DIAGNOSTICS')),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             ShadCard(
-              padding: const EdgeInsets.all(14),
-              radius: BorderRadius.circular(16),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+              radius: BorderRadius.circular(14),
               child: Column(
                 children: [
                   _kv(p, S.t('客户端版本', 'App Version'), 'v${AppUpdater.currentVersion}'),
@@ -241,7 +247,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 7.5),
           child: Row(
             children: [
               Icon(icon, size: 17, color: p.textPrimary),
@@ -251,8 +257,8 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: TextStyle(color: p.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 2),
-                    Text(subtitle, style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                    const SizedBox(height: 1),
+                    Text(subtitle, style: TextStyle(color: p.textSecondary, fontSize: 11)),
                   ],
                 ),
               ),
@@ -263,7 +269,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
       );
 
   Widget _kv(AppPalette p, String k, String v) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 2.5),
         child: Row(
           children: [
             Text(k, style: TextStyle(color: p.textSecondary, fontSize: 12.5)),
@@ -294,16 +300,16 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
     required ValueChanged<T> onSelect,
   }) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           children: [
             Icon(icon, size: 17, color: p.textPrimary),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(title, style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+              child: Text(title, style: TextStyle(color: p.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w500)),
             ),
             Container(
-              padding: const EdgeInsets.all(2.5),
+              padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
                 color: p.bg,
                 borderRadius: BorderRadius.circular(10),
@@ -317,7 +323,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                       onTap: () => onSelect(opt.$1),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 140),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
                           color: value == opt.$1 ? p.surfaceElevated : Colors.transparent,
                           borderRadius: BorderRadius.circular(7.5),

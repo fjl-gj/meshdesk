@@ -99,21 +99,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) {
         final relayCount = widget.relayRepo?.relays.length ?? 0;
         final updTag = alerts.availableUpdateTag;
+        final bottomPad =
+            MediaQuery.paddingOf(context).bottom + (widget.embedded ? 84.0 : 20.0);
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,
-            title: Text(widget.embedded ? S.t('我的', 'Me') : S.t('设置', 'Settings')),
+            title: Text(S.t('设置', 'Settings')),
           ),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, widget.embedded ? 108 : 28),
+            physics: const ClampingScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
             children: [
               _buildBrandCard(context, p, updTag),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               ShadCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                radius: BorderRadius.circular(16),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+                radius: BorderRadius.circular(14),
                 child: Column(
                   children: [
                     _navRow(
@@ -139,12 +142,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               _sectionLabel(p, S.t('外观与语言', 'APPEARANCE')),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               ShadCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                radius: BorderRadius.circular(16),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                radius: BorderRadius.circular(14),
                 child: Column(
                   children: [
                     _segmentRow<ThemeMode>(
@@ -159,7 +162,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                       onSelect: widget.repo.setThemeMode,
                     ),
-                    Divider(height: 16, color: p.border),
+                    Divider(height: 10, color: p.border),
                     _segmentRow<AppLanguage>(
                       p,
                       icon: LucideIcons.languages,
@@ -175,12 +178,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               _sectionLabel(p, S.t('偏好与系统', 'SYSTEM')),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               ShadCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                radius: BorderRadius.circular(16),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+                radius: BorderRadius.circular(14),
                 child: Column(
                   children: [
                     _navRow(
@@ -228,7 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 12),
               _buildFooter(p),
             ],
           ),
@@ -252,23 +255,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildBrandCard(BuildContext context, AppPalette p, String? updTag) {
     return ShadCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      radius: BorderRadius.circular(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      radius: BorderRadius.circular(14),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         onTap: () => _openUpdateSheet(context),
         child: Row(
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(9),
               child: Image.asset(
                 'assets/images/meshdesk_logo.png',
-                width: 44,
-                height: 44,
+                width: 36,
+                height: 36,
                 fit: BoxFit.cover,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,13 +282,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'MeshDesk',
                         style: TextStyle(
                           color: p.textPrimary,
-                          fontSize: 16.5,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 7),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
                         decoration: BoxDecoration(
                           color: p.surfaceElevated,
                           borderRadius: BorderRadius.circular(999),
@@ -295,17 +298,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'v${AppUpdater.currentVersion}',
                           style: TextStyle(
                             color: p.textSecondary,
-                            fontSize: 10.5,
+                            fontSize: 10,
                             fontFamily: AppTheme.monoFamily,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 1),
                   Text(
                     S.t('端到端加密 AI 智能体控制面', 'Zero-Knowledge E2EE Control Plane'),
-                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.textSecondary, fontSize: 11.5),
                   ),
                 ],
               ),
@@ -346,11 +351,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 7.5),
           child: Row(
             children: [
               Icon(icon, size: 17, color: p.textPrimary),
-              const SizedBox(width: 11),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -359,16 +364,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title,
                       style: TextStyle(
                         color: p.textPrimary,
-                        fontSize: 14,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                      style: TextStyle(color: p.textSecondary, fontSize: 11),
                     ),
                   ],
                 ),
@@ -416,17 +421,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required ValueChanged<T> onSelect,
   }) =>
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           children: [
             Icon(icon, size: 17, color: p.textPrimary),
             const SizedBox(width: 10),
             Expanded(
               child: Text(title,
-                  style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+                  style: TextStyle(color: p.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w500)),
             ),
             Container(
-              padding: const EdgeInsets.all(2.5),
+              padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(
                 color: p.bg,
                 borderRadius: BorderRadius.circular(10),
@@ -440,7 +445,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: () => onSelect(opt.$1),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 140),
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
                           color: value == opt.$1 ? p.surfaceElevated : Colors.transparent,
                           borderRadius: BorderRadius.circular(7.5),

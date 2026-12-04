@@ -21,6 +21,7 @@ class ProjectSessionGroup extends StatefulWidget {
     this.onLongPressSession,
     this.isPinned = false,
     this.pinnedSessionIds = const {},
+    this.watchedSessionIds = const {},
     this.streamingIds = const {},
     this.initiallyExpanded = false,
     this.showProviderBadge = true,
@@ -35,6 +36,7 @@ class ProjectSessionGroup extends StatefulWidget {
   final ValueChanged<AgentSession>? onLongPressSession;
   final bool isPinned;
   final Set<String> pinnedSessionIds;
+  final Set<String> watchedSessionIds;
   final Set<String> streamingIds;
   final bool initiallyExpanded;
   final bool showProviderBadge;
@@ -223,6 +225,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                     compact: true,
                     isStreaming: widget.streamingIds.contains(widget.sessions[i].id),
                     isPinned: widget.pinnedSessionIds.contains(widget.sessions[i].id),
+                    isWatched: widget.watchedSessionIds.contains(widget.sessions[i].id),
                     onTap: () => widget.onOpenSession(widget.sessions[i]),
                     onLongPress: widget.onLongPressSession == null
                         ? null

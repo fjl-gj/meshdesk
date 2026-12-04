@@ -2,9 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/services/workspace_prefs.dart';
+import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
 import 'package:meshdesk_mobile/widgets/project_session_group.dart';
 import 'package:meshdesk_mobile/widgets/provider_filter_dropdown.dart';
 import 'package:meshdesk_mobile/widgets/provider_workspace_section.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 AgentSession _mkSession(String id, String provider, String title) => AgentSession(
       id: id,
@@ -155,5 +158,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, 'dsh');
     expect(find.text('DeepSeek'), findsOneWidget);
+  });
+
+  testWidgets('CreateSessionSheet hides uninstalled agents by default and fills recent project workdir',
+      (tester) async {
+    CreateSessionInput? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                result = await showModalBottomSheet<CreateSessionInput>(
+                  context: ctx,
+                  isScrollControlled: true,
+                  builder: (_) => const CreateSessionSheet(
+                    providers: [
+                      AgentProviderInfo(
+                        id: 'antigravity',
+                        name: 'Antigravity',
+                        available: true,
+                        models: [
+                          ModelOption(id: 'm1', name: 'M1'),
+                          ModelOption(id: 'm2', name: 'M2'),
+                        ],
+                      ),
+                      AgentProviderInfo(
+                        id: 'codex',
+                        name: 'ChatGPT / Codex',
+                        available: true,
+                        models: [
+                          ModelOption(id: 'm3', name: 'M3'),
+                        ],
+                      ),
+                      AgentProviderInfo(
+                        id: 'claude',
+                        name: 'Claude Code',
+                        available: false,
+                        models: [],
+                      ),
+                    ],
+                    recentProjects: [
+                      CreateProjectOption(
+                        name: 'meshdesk',
+                        workdir: r'E:\apps\meshdesk',
+                      ),
+                    ],
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Antigravity'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.textContaining('Claude ·'), findsNothing);
+
+    await tester.tap(find.text('Codex'));
+    await tester.pumpAndSettle();
+    expect(find.text('M3'), findsOneWidget);
+    await tester.tap(find.text('meshdesk'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('Codex').last);
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.providerId, 'codex');
+    expect(result!.model, 'm3');
+    expect(result!.workdir, r'E:\apps\meshdesk');
+  });
+
+  test('WorkspacePrefs persists watched important sessions', () async {
+    SharedPreferences.setMockInitialValues({});
+    await WorkspacePrefs.instance.ensureLoaded();
+    expect(WorkspacePrefs.instance.isSessionWatched('s_imp'), isFalse);
+    await WorkspacePrefs.instance.toggleWatchSession('s_imp');
+    expect(WorkspacePrefs.instance.isSessionWatched('s_imp'), isTrue);
+    await WorkspacePrefs.instance.toggleWatchSession('s_imp');
+    expect(WorkspacePrefs.instance.isSessionWatched('s_imp'), isFalse);
   });
 }

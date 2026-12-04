@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import 'app_preferences.dart';
@@ -9,6 +10,7 @@ import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'native_bridge.dart';
 import 'session_stream_manager.dart';
+import 'workspace_prefs.dart';
 
 /// Foreground background watcher that polls the active bridge every 10s,
 /// tracks remote running sessions, and notifies when computer-side tasks finish.
@@ -47,7 +49,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onHubEvent(BridgeHubEvent evt) {
-    if (!_foreground || _device == null) return;
+    if ((!_foreground && !_hasActiveWatchedSession()) || _device == null) return;
     if (evt.type == 'session_started' ||
         evt.type == 'session_finished' ||
         evt.type == 'session_created' ||
@@ -60,7 +62,20 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool _hasActiveWatchedSession() {
+    final watched = WorkspacePrefs.instance.watchedSessions;
+    if (watched.isEmpty) return false;
+    for (final id in watched) {
+      if (_remoteRunningIds.contains(id) ||
+          SessionStreamManager.instance.isStreaming(id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   int _desiredIntervalSec() {
+    if (!_foreground) return 15;
     final base = AppPreferences.instance.syncIntervalSeconds;
     if (BridgeEventBus.instance.connected) {
       final relaxed = base * 3;
@@ -115,8 +130,13 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       BridgeEventBus.instance.connect(_device);
       ApprovalCenter.instance.attachDevice(_device);
       unawaited(ApprovalCenter.instance.refresh());
+      _stopTimer();
       _ensureTimer();
       unawaited(pollNow());
+    } else if (_hasActiveWatchedSession()) {
+      // Keep lightweight watch alive while an important session is still running.
+      _stopTimer();
+      _ensureTimer();
     } else {
       BridgeEventBus.instance.disconnect();
       _stopTimer();
@@ -124,7 +144,11 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _ensureTimer() {
-    if (!_foreground || _device == null || _timer != null) return;
+    if ((!_foreground && !_hasActiveWatchedSession()) ||
+        _device == null ||
+        _timer != null) {
+      return;
+    }
     _timerIntervalSec = _desiredIntervalSec();
     _timer = Timer.periodic(Duration(seconds: _timerIntervalSec), (_) {
       unawaited(pollNow());
@@ -180,12 +204,21 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       if (s.running) nextRunning.add(s.id);
       final wasRunning = _prevRunningBySession[s.id] == true;
       if (wasRunning && !s.running && !localStreaming.contains(s.id)) {
-        if (visibleId != s.id) {
+        final isImportant = WorkspacePrefs.instance.isSessionWatched(s.id);
+        final shouldAlert = visibleId != s.id || !_foreground;
+        if (shouldAlert) {
           DockAlertCenter.instance.markSessionCompletedUnread(s.id);
-          if (AppPreferences.instance.taskNotificationsEnabled) {
+          if (isImportant) {
+            AppPreferences.instance.hapticMedium();
+            NativeBridge.notifyTask(
+              S.t('⭐ 重要会话已完成 · ${s.projectName}', '⭐ Important Session Done · ${s.projectName}'),
+              S.t('${s.title} 已执行结束，点击查看结果', '${s.title} has finished — tap to review'),
+              important: true,
+            );
+          } else if (AppPreferences.instance.taskNotificationsEnabled) {
             NativeBridge.notifyTask(
               '${s.projectName} · ${s.title}',
-              '电脑端智能体任务已完成',
+              S.t('电脑端智能体任务已完成', 'Desktop agent task completed'),
             );
           }
         }
@@ -194,6 +227,10 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
     _remoteRunningIds = nextRunning;
     _syncCombinedRunningCount();
+    if (!_foreground && !_hasActiveWatchedSession()) {
+      BridgeEventBus.instance.disconnect();
+      _stopTimer();
+    }
   }
 
   void _syncCombinedRunningCount() {

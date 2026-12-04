@@ -116,11 +116,17 @@ class ChatBubble extends StatelessWidget {
                             onTap: () => _copyAll(context),
                           ),
                           const SizedBox(width: 10),
-                          _QuickActionChip(
-                            icon: LucideIcons.volume2,
-                            label: S.t('朗读', 'Speak'),
-                            color: p.textSecondary,
-                            onTap: () => _speakMessage(context),
+                          ListenableBuilder(
+                            listenable: VoiceService.instance,
+                            builder: (_, _) {
+                              final speaking = VoiceService.instance.speakingMessageId == message.id;
+                              return _QuickActionChip(
+                                icon: speaking ? LucideIcons.square : LucideIcons.volume2,
+                                label: speaking ? S.t('停止', 'Stop') : S.t('朗读', 'Speak'),
+                                color: speaking ? p.brandStart : p.textSecondary,
+                                onTap: () => _speakMessage(context),
+                              );
+                            },
                           ),
                           if (onQuote != null) ...[
                             const SizedBox(width: 10),
@@ -143,13 +149,12 @@ class ChatBubble extends StatelessWidget {
 
   Future<void> _speakMessage(BuildContext context) async {
     AppPreferences.instance.hapticSelection();
-    final summary = VoiceService.extractSpokenSummary(message.content, maxChars: 240);
-    if (summary.isEmpty) return;
-    final res = await NativeBridge.speakText(
-      summary,
-      lang: VoiceService.detectSpeechLang(summary),
+    final res = await VoiceService.instance.toggleSpeakMessage(
+      message.id,
+      message.content,
+      maxChars: 260,
     );
-    if (!context.mounted) return;
+    if (res == null || !context.mounted) return;
     if (!res.ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

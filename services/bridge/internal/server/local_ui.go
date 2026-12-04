@@ -142,6 +142,14 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalRelaysActivate(w, r)
 	case p == "/local/relays/probe" && r.Method == http.MethodPost:
 		s.handleLocalRelaysProbe(w, r)
+	case p == "/local/relays/ssh/pubkey" && r.Method == http.MethodGet:
+		s.handleLocalRelaySSHPubKey(w, r)
+	case p == "/local/relays/ssh/keygen" && r.Method == http.MethodPost:
+		s.handleLocalRelaySSHKeygen(w, r)
+	case p == "/local/relays/ssh/setup-key" && r.Method == http.MethodPost:
+		s.handleLocalRelaySSHSetupKey(w, r)
+	case p == "/local/relays/ssh/exec" && r.Method == http.MethodPost:
+		s.handleLocalRelaySSHExec(w, r)
 	case p == "/local/window/show" && r.Method == http.MethodPost:
 		s.mu.RLock()
 		fn := s.onShowWindow

@@ -24,6 +24,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
   double? _progress;
   String? _status;
   CachedApkInfo? _cachedApk;
+  AppReleaseInfo? _knownUpdate;
   String? _pendingInstallPath;
 
   @override
@@ -33,6 +34,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     _refreshVersion();
     _loadSavedProxy();
     _scanCachedApk();
+    final memo = AppUpdater.recentReleaseInfo;
+    if (memo != null && memo.hasUpdate) {
+      _knownUpdate = memo;
+    }
   }
 
   Future<void> _refreshVersion() async {
@@ -99,40 +104,52 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
     });
   }
 
-  Future<void> _check() async {
+  Future<void> _check({bool forceRefresh = true}) async {
     setState(() {
       _checking = true;
-      _status = null;
+      _status = S.t('正在并发测速多条线路...', 'Racing mirrors & GitHub...');
     });
+    final sw = Stopwatch()..start();
     try {
       final info = await AppUpdater.checkLatest(
         useMirror: _useMirror,
         ghProxy: _proxyCtrl.text.trim(),
+        forceRefresh: forceRefresh,
       );
+      sw.stop();
       if (!mounted) return;
-      setState(() => _checking = false);
+      setState(() {
+        _checking = false;
+        _knownUpdate = info.hasUpdate ? info : null;
+      });
+      final via = info.sourceLabel.isNotEmpty ? ' · ${info.sourceLabel}' : '';
       if (!info.hasUpdate) {
         setState(() => _status = S.t(
-              '当前已是最新版本 (v${AppUpdater.currentVersion})',
-              'Already up to date (v${AppUpdater.currentVersion})',
+              '当前已是最新版本 (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
+              'Already up to date (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
             ));
         return;
       }
-      final hasCached = info.cachedApkPath != null;
-      final go = await _showReleaseDialog(info, hasCached);
-      if (go == true && mounted) {
-        if (hasCached) {
-          await _triggerInstall(info.cachedApkPath!);
-        } else {
-          await _downloadAndInstall(info);
-        }
-      }
+      setState(() => _status = null);
+      await _promptInstallOrDownload(info);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _checking = false;
         _status = e.toString().replaceFirst('Exception: ', '');
       });
+    }
+  }
+
+  Future<void> _promptInstallOrDownload(AppReleaseInfo info) async {
+    final hasCached = info.cachedApkPath != null;
+    final go = await _showReleaseDialog(info, hasCached);
+    if (go == true && mounted) {
+      if (hasCached) {
+        await _triggerInstall(info.cachedApkPath!);
+      } else {
+        await _downloadAndInstall(info);
+      }
     }
   }
   Future<bool?> _showReleaseDialog(AppReleaseInfo info, bool hasCached) {
@@ -238,7 +255,7 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
               ShadButton.outline(
                 size: ShadButtonSize.sm,
                 enabled: !(_checking || _downloading),
-                onPressed: _check,
+                onPressed: () => _check(),
                 child: Text(
                   _checking
                       ? S.t('检查中...', 'Checking...')
@@ -303,7 +320,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                 ShadSwitch(
                   value: _useMirror,
                   enabled: !_downloading,
-                  onChanged: (v) => setState(() => _useMirror = v),
+                  onChanged: (v) {
+                    AppUpdater.invalidateCache();
+                    setState(() => _useMirror = v);
+                  },
                 ),
               ],
             ),
@@ -312,7 +332,10 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
               ShadInput(
                 controller: _proxyCtrl,
                 enabled: !_downloading,
-                onChanged: AppUpdater.saveGhProxy,
+                onChanged: (v) {
+                  AppUpdater.invalidateCache();
+                  AppUpdater.saveGhProxy(v);
+                },
                 placeholder: Text(S.t(
                   '加速/代理地址 (https://gh-proxy.org/)',
                   'Mirror URL (e.g. https://gh-proxy.org/)',
@@ -325,6 +348,43 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                 ),
               ),
             ],
+          ],
+          if (_knownUpdate != null && cached == null && !_downloading) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: p.brandStart.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: p.brandStart.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.sparkles, size: 15, color: p.brandStart),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      S.t(
+                        '发现新版本 v${_knownUpdate!.mobileVersion}${_knownUpdate!.sourceLabel.isNotEmpty ? ' · ${_knownUpdate!.sourceLabel}' : ''}',
+                        'New v${_knownUpdate!.mobileVersion} available',
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  ShadButton(
+                    size: ShadButtonSize.sm,
+                    onPressed: () => _promptInstallOrDownload(_knownUpdate!),
+                    child: Text(S.t('查看更新', 'Update')),
+                  ),
+                ],
+              ),
+            ),
           ],
           if (cached != null && !_downloading) ...[
             const SizedBox(height: 10),

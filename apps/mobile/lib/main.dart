@@ -8,6 +8,7 @@ import 'services/app_updater.dart';
 import 'services/device_repository.dart';
 import 'services/relay_repository.dart';
 import 'services/voice_service.dart';
+import 'services/workspace_prefs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,6 +17,7 @@ Future<void> main() async {
     AppStrings.instance.load(),
     AppPreferences.instance.load(),
     VoiceService.instance.load(),
+    WorkspacePrefs.instance.ensureLoaded(),
   ]);
   final repo = DeviceRepository()..load();
   final relayRepo = RelayRepository()..load();

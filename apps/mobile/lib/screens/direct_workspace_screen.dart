@@ -47,6 +47,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   String? _providerFilter;
   String _query = '';
   bool _loading = true;
+  bool _showAllRecent = false;
+  static const int _recentLimit = 5;
 
   String get _cacheKey => 'meshdesk_sessions_${widget.device.id}';
 
@@ -152,6 +154,22 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     }
     return const [];
   }
+  List<CreateProjectOption> _recentProjectOptions() {
+    final sorted = List<AgentSession>.from(_sessions)
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final seen = <String>{};
+    final out = <CreateProjectOption>[];
+    for (final s in sorted) {
+      final wd = s.workdir.trim();
+      if (wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
+      final key = wd.toLowerCase();
+      if (!seen.add(key)) continue;
+      out.add(CreateProjectOption(name: s.projectName, workdir: wd));
+      if (out.length >= 8) break;
+    }
+    return out;
+  }
+
   Future<void> _createSession({
     String? workdir,
     String? projectName,
@@ -170,6 +188,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             : (_health?.defaultWorkdir ?? ''),
         lockedProjectName: projectName,
         initialProviderId: providerId ?? _providerFilter,
+        recentProjects: _recentProjectOptions(),
       ),
     );
     if (input == null || !mounted) return;
@@ -178,6 +197,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         providerId: input.providerId,
         title: input.title,
         workdir: input.workdir,
+        model: input.model,
       );
       if (!mounted) return;
       setState(() => _sessions = [sess, ..._sessions]);
@@ -253,6 +273,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   Future<void> _showSessionActions(AgentSession sess) async {
     final p = context.palette;
     final pinned = WorkspacePrefs.instance.isSessionPinned(sess.id);
+    final watched = WorkspacePrefs.instance.isSessionWatched(sess.id);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: p.surface,
@@ -265,6 +286,27 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ListTile(
+                leading: Icon(
+                  watched ? LucideIcons.bellOff : LucideIcons.bellRing,
+                  color: const Color(0xFFF59E0B),
+                ),
+                title: Text(
+                  watched
+                      ? S.t('取消重要结束提醒', 'Disable Important Alert')
+                      : S.t('设为重要会话（结束强提醒）', 'Mark Important (Strong Alert)'),
+                  style: TextStyle(color: p.textPrimary, fontSize: 14.5),
+                ),
+                subtitle: Text(
+                  S.t('任务结束后高优横幅提醒并支持后台监听', 'High-priority heads-up notification when done'),
+                  style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  WorkspacePrefs.instance.toggleWatchSession(sess.id);
+                  AppPreferences.instance.hapticLight();
+                },
+              ),
               ListTile(
                 leading: Icon(Icons.push_pin_outlined, color: p.brandStart),
                 title: Text(
@@ -492,30 +534,32 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     ),
                   )
                 else if (_view == _WorkspaceView.recent) ...[
-                  if (runningList.isNotEmpty) ...[
-                    _sectionLabel(p, S.t('进行中 (${runningList.length})', 'Running (${runningList.length})')),
-                    for (final s in runningList)
-                      SessionRowTile(
-                        session: s,
-                        showProvider: _providerFilter == null,
-                        isStreaming: streamingIds.contains(s.id),
-                        isPinned: prefs.isSessionPinned(s.id),
-                        onTap: () => _openChat(s),
-                        onLongPress: () => _showSessionActions(s),
-                      ),
-                    _sectionLabel(p, S.t('最近对话', 'Recent Chats')),
-                  ],
-                  for (var i = 0; i < normalList.length; i++) ...[
-                    SessionRowTile(
-                      session: normalList[i],
-                      showProvider: _providerFilter == null,
-                      isPinned: prefs.isSessionPinned(normalList[i].id),
-                      onTap: () => _openChat(normalList[i]),
-                      onLongPress: () => _showSessionActions(normalList[i]),
+                  if (runningList.isNotEmpty)
+                    _buildRecentCard(
+                      p,
+                      title: S.t('进行中', 'Running'),
+                      badge: '${runningList.length}',
+                      accent: p.onlineGreen,
+                      items: runningList,
+                      streamingIds: streamingIds,
+                      prefs: prefs,
                     ),
-                    if (i < normalList.length - 1)
-                      Divider(height: 1, indent: 14, endIndent: 14, color: p.border.withValues(alpha: 0.45)),
-                  ],
+                  if (normalList.isNotEmpty)
+                    _buildRecentCard(
+                      p,
+                      title: S.t('最近对话', 'Recent Chats'),
+                      badge: q.isEmpty && !_showAllRecent && normalList.length > _recentLimit
+                          ? '$_recentLimit / ${normalList.length}'
+                          : '${normalList.length}',
+                      accent: p.brandStart,
+                      items: (q.isNotEmpty || _showAllRecent)
+                          ? normalList
+                          : normalList.take(_recentLimit).toList(),
+                      streamingIds: streamingIds,
+                      prefs: prefs,
+                      totalCount: normalList.length,
+                      canToggleExpand: q.isEmpty && normalList.length > _recentLimit,
+                    ),
                 ] else if (_providerFilter == null)
                   for (final sec in providerSections)
                     ProviderWorkspaceSection(
@@ -524,6 +568,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                       projects: sec.value,
                       pinnedProjectNames: prefs.pinnedProjects,
                       pinnedSessionIds: prefs.pinnedSessions,
+                      watchedSessionIds: prefs.watchedSessions,
                       streamingIds: streamingIds,
                       expandAllProjects: q.isNotEmpty,
                       onOpenSession: _openChat,
@@ -559,6 +604,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                               sessions: projects[i].value,
                               isPinned: prefs.isProjectPinned(projects[i].key),
                               pinnedSessionIds: prefs.pinnedSessions,
+                              watchedSessionIds: prefs.watchedSessions,
                               streamingIds: streamingIds,
                               showProviderBadge: false,
                               showDivider: i < projects.length - 1,
@@ -679,7 +725,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
             child: Row(
               children: [
                 _segBtn(p, _WorkspaceView.projects, S.t('项目 ($projectCount)', 'Projects ($projectCount)')),
-                _segBtn(p, _WorkspaceView.recent, S.t('最近 ($sessionCount)', 'Recent ($sessionCount)')),
+                _segBtn(
+                  p,
+                  _WorkspaceView.recent,
+                  _query.isEmpty && !_showAllRecent && sessionCount > _recentLimit
+                      ? S.t('最近 ($_recentLimit)', 'Recent ($_recentLimit)')
+                      : S.t('最近 ($sessionCount)', 'Recent ($sessionCount)'),
+                ),
               ],
             ),
           ),
@@ -712,16 +764,117 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     );
   }
 
-  Widget _sectionLabel(AppPalette p, String text) {
+  Widget _buildRecentCard(
+    AppPalette p, {
+    required String title,
+    required String badge,
+    required Color accent,
+    required List<AgentSession> items,
+    required Set<String> streamingIds,
+    required WorkspacePrefs prefs,
+    int? totalCount,
+    bool canToggleExpand = false,
+  }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: p.textSecondary,
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-        ),
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 7),
+            child: Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  badge,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11.5,
+                    fontFamily: AppTheme.monoFamily,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: p.border.withValues(alpha: 0.72)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  SessionRowTile(
+                    session: items[i],
+                    showProvider: _providerFilter == null,
+                    isStreaming: streamingIds.contains(items[i].id),
+                    isPinned: prefs.isSessionPinned(items[i].id),
+                    isWatched: prefs.isSessionWatched(items[i].id),
+                    onTap: () => _openChat(items[i]),
+                    onLongPress: () => _showSessionActions(items[i]),
+                  ),
+                  if (i < items.length - 1 || canToggleExpand)
+                    Divider(
+                      height: 1,
+                      indent: 14,
+                      endIndent: 14,
+                      color: p.border.withValues(alpha: 0.45),
+                    ),
+                ],
+                if (canToggleExpand)
+                  InkWell(
+                    onTap: () => setState(() => _showAllRecent = !_showAllRecent),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _showAllRecent
+                                ? LucideIcons.chevronUp
+                                : LucideIcons.chevronDown,
+                            size: 14,
+                            color: p.brandStart,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _showAllRecent
+                                ? S.t('收起为最近 $_recentLimit 条', 'Show Top $_recentLimit Only')
+                                : S.t(
+                                    '展开全部最近对话（共 ${totalCount ?? items.length} 条）',
+                                    'Show All Recent (${totalCount ?? items.length})',
+                                  ),
+                            style: TextStyle(
+                              color: p.brandStart,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

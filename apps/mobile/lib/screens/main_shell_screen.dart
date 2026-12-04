@@ -230,9 +230,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       activeIcon: LucideIcons.terminal,
                     ),
                     DockTabItem(
-                      label: S.t('我的', 'Me'),
-                      icon: LucideIcons.user,
-                      activeIcon: LucideIcons.user,
+                      label: S.t('设置', 'Settings'),
+                      icon: LucideIcons.settings,
+                      activeIcon: LucideIcons.settings,
                       badgeDot: alerts.hasUpdateNotice,
                       badgeTone: DockBadgeTone.info,
                     ),

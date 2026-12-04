@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -20,19 +21,31 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class VoiceController(private val context: Context) {
     private val sampleRate = 16000
+    private val maxRecordBytes = sampleRate * 2 * 120 // 120s safety cap
     private val recording = AtomicBoolean(false)
     private var recordThread: Thread? = null
     private var pcmBuffer = ByteArrayOutputStream()
     private var startedAtMs: Long = 0L
+    @Volatile private var currentLevel: Float = 0f
+    @Volatile private var peakLevel: Float = 0f
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitializing = false
-    private var pendingSpeak: Triple<String, String, (Map<String, Any>) -> Unit>? = null
+    private val speaking = AtomicBoolean(false)
+    private var pendingSpeak: PendingSpeak? = null
+
+    private data class PendingSpeak(
+        val text: String,
+        val lang: String,
+        val rate: Float,
+        val cb: (Map<String, Any>) -> Unit,
+    )
 
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
@@ -57,18 +70,30 @@ class VoiceController(private val context: Context) {
         }
         pcmBuffer = ByteArrayOutputStream(64 * 1024)
         startedAtMs = System.currentTimeMillis()
+        currentLevel = 0f
+        peakLevel = 0f
         recording.set(true)
         recorder.startRecording()
         recordThread = Thread {
             val chunk = ByteArray(2048)
+            var totalBytes = 0
             try {
                 while (recording.get()) {
                     val n = recorder.read(chunk, 0, chunk.size)
                     if (n > 0) {
+                        val lvl = computeRmsLevel(chunk, n)
+                        currentLevel = lvl
+                        if (lvl > peakLevel) peakLevel = lvl
                         synchronized(pcmBuffer) { pcmBuffer.write(chunk, 0, n) }
+                        totalBytes += n
+                        if (totalBytes >= maxRecordBytes) {
+                            recording.set(false)
+                            break
+                        }
                     }
                 }
             } finally {
+                currentLevel = 0f
                 try {
                     recorder.stop()
                 } catch (_: Exception) {}
@@ -81,8 +106,30 @@ class VoiceController(private val context: Context) {
         return true
     }
 
+    private fun computeRmsLevel(buf: ByteArray, len: Int): Float {
+        val samples = len / 2
+        if (samples <= 0) return 0f
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < len) {
+            val lo = buf[i].toInt() and 0xFF
+            val hi = buf[i + 1].toInt() shl 8
+            val sample = (hi or lo).toShort().toDouble() / 32768.0
+            sumSq += sample * sample
+            i += 2
+        }
+        val rms = sqrt(sumSq / samples)
+        // Boost normal voice RMS (~0.02..0.25) into a vivid 0..1 UI meter range.
+        return (rms * 4.5).coerceIn(0.0, 1.0).toFloat()
+    }
+
+    fun getRecordingLevel(): Double = if (recording.get()) currentLevel.toDouble() else 0.0
+
+    fun isSpeaking(): Boolean = speaking.get() || (tts?.isSpeaking == true)
+
     fun stopRecording(): Map<String, Any>? {
-        if (!recording.compareAndSet(true, false)) return null
+        val wasRec = recording.compareAndSet(true, false)
+        if (!wasRec && recordThread == null) return null
         try {
             recordThread?.join(1500)
         } catch (_: Exception) {}
@@ -90,6 +137,9 @@ class VoiceController(private val context: Context) {
         val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         val pcm = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
         pcmBuffer = ByteArrayOutputStream()
+        val peak = peakLevel.toDouble()
+        currentLevel = 0f
+        peakLevel = 0f
         if (pcm.size < 3200) return null
         val outFile = File(context.cacheDir, "meshdesk_voice_${System.currentTimeMillis()}.wav")
         writeWavFile(outFile, pcm, sampleRate)
@@ -97,6 +147,7 @@ class VoiceController(private val context: Context) {
             "path" to outFile.absolutePath,
             "durationMs" to durationMs.toInt(),
             "size" to outFile.length().toInt(),
+            "peakLevel" to peak,
         )
     }
 
@@ -110,12 +161,13 @@ class VoiceController(private val context: Context) {
         }
     }
 
-    fun speakText(text: String, lang: String, onResult: (Map<String, Any>) -> Unit) {
+    fun speakText(text: String, lang: String, rate: Float = 1.0f, onResult: (Map<String, Any>) -> Unit) {
         val clean = text.trim()
         if (clean.isEmpty()) {
             onResult(mapOf("ok" to false, "error" to "播报内容为空"))
             return
         }
+        val clampedRate = rate.coerceIn(0.6f, 2.0f)
         val replied = AtomicBoolean(false)
         fun finish(res: Map<String, Any>) {
             if (replied.compareAndSet(false, true)) {
@@ -123,11 +175,11 @@ class VoiceController(private val context: Context) {
             }
         }
         if (tts != null && ttsReady) {
-            finish(doSpeak(clean, lang))
+            finish(doSpeak(clean, lang, clampedRate))
             return
         }
-        pendingSpeak?.third?.invoke(mapOf("ok" to false, "error" to "已被新的播报请求替换"))
-        pendingSpeak = Triple(clean, lang, ::finish)
+        pendingSpeak?.cb?.invoke(mapOf("ok" to false, "error" to "已被新的播报请求替换"))
+        pendingSpeak = PendingSpeak(clean, lang, clampedRate, ::finish)
         if (ttsInitializing) return
         try {
             tts?.shutdown()
@@ -140,7 +192,7 @@ class VoiceController(private val context: Context) {
                 ttsInitializing = false
                 val p = pendingSpeak
                 pendingSpeak = null
-                p?.third?.invoke(
+                p?.cb?.invoke(
                     mapOf(
                         "ok" to false,
                         "error" to "系统语音引擎响应超时，请到系统「文字转语音」设置中启用或下载中文语音包",
@@ -159,7 +211,7 @@ class VoiceController(private val context: Context) {
                     tts?.shutdown()
                 } catch (_: Exception) {}
                 tts = null
-                pending?.third?.invoke(
+                pending?.cb?.invoke(
                     mapOf(
                         "ok" to false,
                         "error" to "系统 TTS 引擎初始化失败 (code=$status)，请检查系统「文字转语音(TTS)」是否已安装引擎",
@@ -167,19 +219,35 @@ class VoiceController(private val context: Context) {
                 )
                 return@TextToSpeech
             }
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    speaking.set(true)
+                }
+                override fun onDone(utteranceId: String?) {
+                    speaking.set(false)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    speaking.set(false)
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    speaking.set(false)
+                }
+            })
             if (pending != null) {
-                pending.third(doSpeak(pending.first, pending.second))
+                pending.cb(doSpeak(pending.text, pending.lang, pending.rate))
             }
         }
     }
 
-    private fun doSpeak(text: String, lang: String): Map<String, Any> {
+    private fun doSpeak(text: String, lang: String, rate: Float): Map<String, Any> {
         val engine = tts ?: return mapOf("ok" to false, "error" to "TTS 引擎未就绪")
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         engine.setAudioAttributes(attrs)
+        engine.setSpeechRate(rate)
 
         val candidates = if (lang.startsWith("en", ignoreCase = true)) {
             listOf(Locale.US, Locale.ENGLISH, Locale.getDefault())
@@ -199,6 +267,9 @@ class VoiceController(private val context: Context) {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
         val ret = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "md_${System.currentTimeMillis()}")
+        if (ret == TextToSpeech.SUCCESS) {
+            speaking.set(true)
+        }
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val muted = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
         val engineName = engine.defaultEngine ?: ""
@@ -224,6 +295,7 @@ class VoiceController(private val context: Context) {
 
     fun stopSpeaking() {
         pendingSpeak = null
+        speaking.set(false)
         try {
             tts?.stop()
         } catch (_: Exception) {}

@@ -75,7 +75,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
-	if (sess.ProviderID == "antigravity" || sess.ProviderID == "dsh") && sess.RemoteSessionID != "" {
+	if sess.RemoteSessionID != "" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir)
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
@@ -285,10 +285,21 @@ func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, r
 	if done {
 		return
 	}
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-keepalive.C:
+			sseMu.Lock()
+			if !sseClosed {
+				_, _ = fmt.Fprint(w, ": keepalive\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			sseMu.Unlock()
 		case evt, ok := <-ch:
 			if !ok {
 				return

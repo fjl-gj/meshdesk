@@ -14,6 +14,7 @@ import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
 import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
+import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/create_session_sheet.dart';
@@ -231,7 +232,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    unawaited(NativeBridge.stopSpeaking());
+    unawaited(VoiceService.instance.stopSpeaking());
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _hubSub?.cancel();
@@ -359,6 +360,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         providers: widget.providers,
         defaultWorkdir: _session.workdir.isNotEmpty ? _session.workdir : widget.defaultWorkdir,
         lockedProjectName: _session.projectName,
+        initialProviderId: _session.providerId,
       ),
     );
     if (input == null || !mounted) return;
@@ -367,6 +369,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         providerId: input.providerId,
         title: input.title,
         workdir: input.workdir,
+        model: input.model,
       );
       if (!mounted) return;
       _allSessions = [created, ..._allSessions];
@@ -638,6 +641,40 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ? S.t('对话', 'Chat')
                   : S.t('产物(${artifacts.length})', 'Files(${artifacts.length})')),
             ),
+          ListenableBuilder(
+            listenable: WorkspacePrefs.instance,
+            builder: (context, _) {
+              final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
+              return IconButton(
+                tooltip: watched
+                    ? S.t('已开启重要结束提醒（点击关闭）', 'Important alert on (tap to disable)')
+                    : S.t('设为重要会话（结束强提醒）', 'Alert me strongly when finished'),
+                onPressed: () async {
+                  await WorkspacePrefs.instance.toggleWatchSession(_session.id);
+                  AppPreferences.instance.hapticLight();
+                  if (!context.mounted) return;
+                  final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 2),
+                        content: Text(
+                          nowOn
+                              ? S.t('已设为重要会话：结束后将弹窗强提醒', 'Marked important: high-priority alert when done')
+                              : S.t('已取消重要会话提醒', 'Important alert disabled'),
+                        ),
+                      ),
+                    );
+                },
+                icon: Icon(
+                  watched ? LucideIcons.bellRing : LucideIcons.bell,
+                  size: 19,
+                  color: watched ? const Color(0xFFF59E0B) : p.textPrimary,
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: S.t('代码变更', 'Git Diff'),
             onPressed: _openGitDiff,
@@ -688,6 +725,82 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ApprovalBanner(
                   sessionId: _session.id,
                   remoteSessionId: _session.remoteSessionId,
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: BridgeEventBus.instance.connectedNotifier,
+                  builder: (_, connected, _) {
+                    if (connected || _loading) return const SizedBox.shrink();
+                    return Material(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                      child: InkWell(
+                        onTap: () {
+                          AppPreferences.instance.hapticLight();
+                          BridgeEventBus.instance.reconnectNow();
+                          unawaited(_pollLiveFollow());
+                          _mgr.attachLiveStream(client: widget.client, session: _session);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                          child: Row(
+                            children: [
+                              const Icon(LucideIcons.wifiOff, size: 14, color: Color(0xFFD97706)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  S.t('实时通道已断开，点击立即重连同步', 'Live channel disconnected — tap to reconnect'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFFD97706),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const Icon(LucideIcons.refreshCw, size: 13.5, color: Color(0xFFD97706)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                ListenableBuilder(
+                  listenable: VoiceService.instance,
+                  builder: (_, _) {
+                    if (VoiceService.instance.speakingMessageId == null) {
+                      return const SizedBox.shrink();
+                    }
+                    return Material(
+                      color: p.brandStart.withValues(alpha: 0.12),
+                      child: InkWell(
+                        onTap: () {
+                          AppPreferences.instance.hapticLight();
+                          unawaited(VoiceService.instance.stopSpeaking());
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.volume2, size: 14, color: p.brandStart),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  S.t('正在语音播报回复摘要 · 点击停止', 'Speaking reply summary — tap to stop'),
+                                  style: TextStyle(
+                                    color: p.brandStart,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Icon(LucideIcons.square, size: 13, color: p.brandStart),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 if (statusHint != null)
                   Container(
@@ -806,13 +919,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     bottom: 14,
                                     child: FloatingActionButton.small(
                                       heroTag: 'scroll_bottom',
-                                      backgroundColor: p.surfaceElevated,
-                                      foregroundColor: p.textPrimary,
+                                      backgroundColor: streaming ? p.brandStart : p.surfaceElevated,
+                                      foregroundColor: streaming ? Colors.white : p.textPrimary,
                                       onPressed: () {
+                                        AppPreferences.instance.hapticLight();
                                         setState(() => _stickToBottom = true);
                                         _scrollToBottom(force: true);
                                       },
-                                      child: const Icon(Icons.arrow_downward_rounded, size: 18),
+                                      child: Icon(
+                                        streaming ? LucideIcons.chevronsDown : Icons.arrow_downward_rounded,
+                                        size: 18,
+                                      ),
                                     ),
                                   ),
                               ],

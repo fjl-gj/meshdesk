@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:cryptography/cryptography.dart';
@@ -50,6 +51,7 @@ class AppReleaseInfo {
     this.expectedSize = 0,
     this.expectedSha256,
     this.cachedApkPath,
+    this.sourceLabel = '',
   });
 
   final String tagName;
@@ -64,6 +66,7 @@ class AppReleaseInfo {
   final int expectedSize;
   final String? expectedSha256;
   final String? cachedApkPath;
+  final String sourceLabel;
 }
 
 class AppUpdater {
@@ -76,9 +79,29 @@ class AppUpdater {
 
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
+  static const fallbackMirrors = <String>[
+    'https://gh-proxy.org/',
+    'https://ghfast.top/',
+    'https://ghproxy.net/',
+  ];
   static const _proxyPrefKey = 'meshdesk_gh_proxy';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
   static const _minApkBytes = 5 * 1024 * 1024;
+  static const _cacheTtl = Duration(minutes: 5);
+
+  static AppReleaseInfo? _cachedInfo;
+  static DateTime? _cachedAt;
+
+  static AppReleaseInfo? get recentReleaseInfo {
+    if (_cachedInfo == null || _cachedAt == null) return null;
+    if (DateTime.now().difference(_cachedAt!) > _cacheTtl) return null;
+    return _cachedInfo;
+  }
+
+  static void invalidateCache() {
+    _cachedInfo = null;
+    _cachedAt = null;
+  }
 
   /// Default to direct official GitHub in English locales; mirror in Chinese locales.
   static bool get defaultUseMirror => !S.isEn;
@@ -147,15 +170,29 @@ class AppUpdater {
     final cleaned = lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
     return cleaned.isEmpty ? '包含功能更新、体验优化与问题修复。' : cleaned;
   }
+  static String _normProxy(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return '';
+    return s.endsWith('/') ? s : '$s/';
+  }
+
+  static String _labelForPrefix(String prefix) {
+    if (prefix.isEmpty) return 'GitHub Direct';
+    final uri = Uri.tryParse(prefix);
+    return (uri != null && uri.host.isNotEmpty) ? uri.host : prefix;
+  }
+
   static Future<Map<String, dynamic>?> _fetchManifest(
     String rawUrl,
-    String proxyPrefix,
-  ) async {
-    final url = proxyPrefix.isNotEmpty ? '$proxyPrefix$rawUrl' : rawUrl;
+    String proxyPrefix, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final norm = _normProxy(proxyPrefix);
+    final url = norm.isNotEmpty ? '$norm$rawUrl' : rawUrl;
     try {
       final resp = await http
           .get(Uri.parse(url), headers: const {'User-Agent': 'meshdesk-android'})
-          .timeout(const Duration(seconds: 8));
+          .timeout(timeout);
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
         if (decoded is Map<String, dynamic>) return decoded;
@@ -255,6 +292,7 @@ class AppUpdater {
     final cached =
         await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
 
+    final normPrefix = _normProxy(proxyPrefix);
     return AppReleaseInfo(
       tagName: tag,
       mobileVersion: mobileVer,
@@ -263,25 +301,74 @@ class AppUpdater {
       notes: notes,
       notesZh: zh.isNotEmpty ? zh : parseReadableNotes(notes, english: false),
       notesEn: en.isNotEmpty ? en : parseReadableNotes(notes, english: true),
-      apkUrl: proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl,
+      apkUrl: normPrefix.isNotEmpty ? '$normPrefix$rawApkUrl' : rawApkUrl,
       hasUpdate: isNewer(mobileVer, currentVersion),
       expectedSize: expectedSize,
       expectedSha256: expectedSha,
       cachedApkPath: cached?.filePath,
+      sourceLabel: _labelForPrefix(normPrefix),
     );
+  }
+
+  static Future<AppReleaseInfo?> _raceManifestCheck(List<String> prefixes) async {
+    final unique = <String>[];
+    for (final raw in prefixes) {
+      final norm = _normProxy(raw);
+      if (!unique.contains(norm)) unique.add(norm);
+    }
+    if (unique.isEmpty) return null;
+    final completer = Completer<AppReleaseInfo?>();
+    var remaining = unique.length;
+    for (final p in unique) {
+      _checkViaMirrorManifest(p).then((info) {
+        if (info != null && !completer.isCompleted) {
+          completer.complete(info);
+          return;
+        }
+        remaining--;
+        if (remaining <= 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      }, onError: (_) {
+        remaining--;
+        if (remaining <= 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      });
+    }
+    return completer.future;
   }
 
   static Future<AppReleaseInfo> checkLatest({
     bool? useMirror,
     String? ghProxy,
+    bool forceRefresh = false,
   }) async {
     await resolveCurrentVersion();
+    if (!forceRefresh) {
+      final memo = recentReleaseInfo;
+      if (memo != null) return memo;
+    }
     final effectiveMirror = useMirror ?? defaultUseMirror;
     final savedProxy = ghProxy ?? await loadGhProxy();
-    final proxyPrefix = effectiveMirror ? savedProxy.trim() : '';
+    final primaryPrefix = effectiveMirror ? _normProxy(savedProxy) : '';
 
-    final fast = await _checkViaMirrorManifest(proxyPrefix);
-    if (fast != null) return fast;
+    // Parallel first-win race across custom proxy, backup mirrors & direct GitHub.
+    final candidates = effectiveMirror
+        ? <String>[
+            if (primaryPrefix.isNotEmpty) primaryPrefix,
+            ...fallbackMirrors,
+            '',
+          ]
+        : <String>[''];
+    final fast = await _raceManifestCheck(candidates);
+    if (fast != null) {
+      _cachedInfo = fast;
+      _cachedAt = DateTime.now();
+      return fast;
+    }
+
+    final proxyPrefix = primaryPrefix;
 
     final resp = await http
         .get(
@@ -346,7 +433,7 @@ class AppUpdater {
 
     final cached = await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
     final finalUrl = proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl;
-    return AppReleaseInfo(
+    final result = AppReleaseInfo(
       tagName: tag,
       mobileVersion: mobileVer,
       bridgeVersion: bridgeVer,
@@ -359,7 +446,11 @@ class AppUpdater {
       expectedSize: expectedSize,
       expectedSha256: expectedSha,
       cachedApkPath: cached?.filePath,
+      sourceLabel: _labelForPrefix(proxyPrefix),
     );
+    _cachedInfo = result;
+    _cachedAt = DateTime.now();
+    return result;
   }
   static Future<CachedApkInfo?> findCachedUpdate({
     String? targetVersion,

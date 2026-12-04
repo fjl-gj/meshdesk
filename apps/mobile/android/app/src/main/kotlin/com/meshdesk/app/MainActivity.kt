@@ -52,7 +52,8 @@ class MainActivity : FlutterActivity() {
                     "showNotification" -> {
                         val title = call.argument<String>("title") ?: "MeshDesk"
                         val body = call.argument<String>("body") ?: ""
-                        showTaskNotification(title, body)
+                        val important = call.argument<Boolean>("important") ?: false
+                        showTaskNotification(title, body, important)
                         result.success(true)
                     }
                     "requestAudioPermission" -> requestAudioPermission(result)
@@ -78,10 +79,13 @@ class MainActivity : FlutterActivity() {
                         voice.cancelRecording()
                         result.success(true)
                     }
+                    "getRecordingLevel" -> result.success(voice.getRecordingLevel())
+                    "isSpeaking" -> result.success(voice.isSpeaking())
                     "speakText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val lang = call.argument<String>("lang") ?: "zh"
-                        voice.speakText(text, lang) { res ->
+                        val rate = (call.argument<Number>("rate")?.toFloat()) ?: 1.0f
+                        voice.speakText(text, lang, rate) { res ->
                             result.success(res)
                         }
                     }
@@ -185,8 +189,23 @@ class MainActivity : FlutterActivity() {
 
     private fun ensureNotifyChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel("meshdesk_tasks", "任务状态通知", NotificationManager.IMPORTANCE_DEFAULT)
-            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+            val nm = getSystemService(NotificationManager::class.java)
+            val normal = NotificationChannel(
+                "meshdesk_tasks",
+                "任务状态通知",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            )
+            val important = NotificationChannel(
+                "meshdesk_important",
+                "重要会话结束强提醒",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 220, 120, 260)
+                description = "标记为重要关注的智能体会话完成时横幅弹窗并提示音震动"
+            }
+            nm?.createNotificationChannel(normal)
+            nm?.createNotificationChannel(important)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             val perm = Manifest.permission.POST_NOTIFICATIONS
@@ -196,7 +215,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun showTaskNotification(title: String, body: String) {
+    private fun showTaskNotification(title: String, body: String, important: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -206,14 +225,21 @@ class MainActivity : FlutterActivity() {
         val pi = if (launch != null) {
             PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         } else null
-        val notif = NotificationCompat.Builder(this, "meshdesk_tasks")
+        val channelId = if (important) "meshdesk_important" else "meshdesk_tasks"
+        val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
-        getSystemService(NotificationManager::class.java)?.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+        if (important) {
+            builder
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        getSystemService(NotificationManager::class.java)?.notify((System.currentTimeMillis() % 100000).toInt(), builder.build())
     }
 
     private fun installApkFile(path: String) {

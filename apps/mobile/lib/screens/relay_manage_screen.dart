@@ -176,7 +176,12 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
               : RefreshIndicator(
                   onRefresh: _probeAll,
                   child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      12,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 24,
+                    ),
                     itemCount: list.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (_, i) => _buildCard(list[i], p),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import 'agent_brand_logo.dart';
 import 'project_session_group.dart';
 import 'session_row_tile.dart';
 
@@ -12,6 +13,7 @@ class ProviderWorkspaceSection extends StatefulWidget {
     required this.projects,
     required this.pinnedProjectNames,
     required this.pinnedSessionIds,
+    this.watchedSessionIds = const {},
     required this.streamingIds,
     required this.onOpenSession,
     required this.onLongPressProject,
@@ -25,6 +27,7 @@ class ProviderWorkspaceSection extends StatefulWidget {
   final List<MapEntry<String, List<AgentSession>>> projects;
   final Set<String> pinnedProjectNames;
   final Set<String> pinnedSessionIds;
+  final Set<String> watchedSessionIds;
   final Set<String> streamingIds;
   final ValueChanged<AgentSession> onOpenSession;
   final ValueChanged<String> onLongPressProject;
@@ -92,6 +95,7 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
                       isPinned: widget.pinnedProjectNames
                           .contains(widget.projects[i].key),
                       pinnedSessionIds: widget.pinnedSessionIds,
+                      watchedSessionIds: widget.watchedSessionIds,
                       streamingIds: widget.streamingIds,
                       showProviderBadge: false,
                       showDivider: i < widget.projects.length - 1,
@@ -132,14 +136,7 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
         padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
         child: Row(
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: accent,
-                shape: BoxShape.circle,
-              ),
-            ),
+            AgentBrandLogo(providerId: widget.providerId, size: 22),
             const SizedBox(width: 8),
             Text(
               providerShortLabel(widget.providerId),

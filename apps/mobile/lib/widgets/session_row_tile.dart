@@ -79,6 +79,7 @@ class SessionRowTile extends StatelessWidget {
     this.onLongPress,
     this.isStreaming = false,
     this.isPinned = false,
+    this.isWatched = false,
     this.selected = false,
     this.showProject = true,
     this.showProvider = true,
@@ -90,6 +91,7 @@ class SessionRowTile extends StatelessWidget {
   final VoidCallback? onLongPress;
   final bool isStreaming;
   final bool isPinned;
+  final bool isWatched;
   final bool selected;
   final bool showProject;
   final bool showProvider;
@@ -127,6 +129,16 @@ class SessionRowTile extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(right: 5),
                       child: Icon(Icons.push_pin_rounded, size: 12, color: p.textSecondary),
+                    ),
+                  ],
+                  if (isWatched) ...[
+                    const Padding(
+                      padding: EdgeInsets.only(right: 5),
+                      child: Icon(
+                        Icons.notifications_active_rounded,
+                        size: 13,
+                        color: Color(0xFFF59E0B),
+                      ),
                     ),
                   ],
                   Expanded(

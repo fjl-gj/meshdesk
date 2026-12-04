@@ -67,3 +67,19 @@ func TestFormatCodexResumeErrActiveWriter(t *testing.T) {
 		t.Fatalf("expected user-friendly active-writer message, got: %v", err)
 	}
 }
+
+
+func TestACPResumeFallbackAndTransportErrors(t *testing.T) {
+	if !isACPMethodUnsupported(fmt.Errorf("acp error (-32601): Method not found")) {
+		t.Fatalf("expected -32601 to trigger session/load fallback")
+	}
+	if isACPMethodUnsupported(fmt.Errorf("acp error (-32000): trajectory not found")) {
+		t.Fatalf("did not expect trajectory error to trigger method fallback")
+	}
+	if !isACPTransportClosed(fmt.Errorf("acp connection closed")) {
+		t.Fatalf("expected acp connection closed to trigger auto-restart")
+	}
+	if !isACPTransportClosed(fmt.Errorf("write |1: broken pipe")) {
+		t.Fatalf("expected broken pipe to trigger auto-restart")
+	}
+}

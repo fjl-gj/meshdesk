@@ -2,6 +2,12 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.11.3] - 2026-12-04
+- **Mobile (UI & Settings)**: Renamed "Me" tab to "Settings" (`LucideIcons.settings`) and compacted `SettingsScreen` & `SystemConfigScreen` to fit standard phone viewports with `maxScrollExtent == 0.0`; fixed stray bottom padding in `RelayManageScreen`; introduced unified `AgentBrandLogo` vector marks with aligned dropdown columns; redesigned `CreateSessionSheet` with even agent cards, model dropdown picker (wired to `POST /api/v1/sessions`), and recent project chips; cardified "Recent" view defaulting to top 5 items with expand toggle.
+- **Mobile & Android (Important Alerts & Voice)**: Added per-session important alert toggle (Chat AppBar bell & long-press menu) with Android `IMPORTANCE_HIGH` channel (`meshdesk_important`) and background watch while important runs are active; upgraded voice input with tap-for-hands-free & hold-to-talk dual modes, real-time RMS 7-bar waveform, silence detection, 120s cap, TTS speed selector (`0.9x–1.5x`), and live one-tap stop bar.
+- **Mobile & Bridge (Network & ACP)**: Added 15s SSE keepalive heartbeats in `pipeRunToEncryptedSSE`, seamless `transport_lost` live-stream recovery + GET retry on mobile, chat disconnect banner, parallel multi-mirror first-win update racing with 5m cache, ACP `session/resume` → `session/load` fallback, universal ACP session warm-up, and subprocess crash auto-recovery.
+- **Bridge Desktop (Relay SSH Ops)**: Added pure-Go `golang.org/x/crypto/ssh` Relay management panel in Desktop UI (`/local/relays/ssh/*`) with local Ed25519 keygen, 1-click passwordless `authorized_keys` setup & verification, and whitelisted remote actions (`test`, `status`, `logs`, `restart`, `deploy`, `stop`).
+
 ## [v0.11.2] - 2026-12-04
 - **Mobile (Agent Filter Dropdown)**: Replaced cramped horizontal agent chips in `DirectWorkspaceScreen` and `SessionSwitcherDrawer` with a spacious `ProviderFilterDropdown` (44px trigger + clean bottom-sheet picker showing online badge, session count, and active checkmark).
 - **Mobile (Eye-Friendly Project Cards)**: Redesigned `ProviderWorkspaceSection` and `ProjectSessionGroup` with soft rounded grouped cards, tinted 34×34 rounded icon badges (replacing cramped `> 📁` double icons), softer `w600` typography, right-aligned `+` / chevron actions, and inset tinted session containers.

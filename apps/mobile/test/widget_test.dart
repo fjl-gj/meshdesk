@@ -1,6 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/main.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/screens/system_config_screen.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,7 +99,7 @@ void main() {
     expect(find.text('Terminal'), findsOneWidget);
     expect(find.text('Self-Hosted'), findsOneWidget);
     expect(find.text('Official'), findsOneWidget);
-    expect(find.text('Me'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
 
     await tester.tap(find.text('Official'));
@@ -109,10 +111,57 @@ void main() {
     await AppStrings.instance.setLanguage(AppLanguage.zh);
     await tester.pumpAndSettle();
     expect(find.text('主机'), findsOneWidget);
+    expect(find.text('设置'), findsOneWidget);
     expect(find.text('自建主机'), findsOneWidget);
     expect(find.text('官方远控'), findsOneWidget);
     expect(find.text('Codex 官方 Remote'), findsOneWidget);
     expect(find.text('Antigravity 官方账号远控'), findsOneWidget);
+
+    await AppStrings.instance.setLanguage(AppLanguage.system);
+  });
+
+  testWidgets('Settings and SystemConfig fit on a single phone screen without scrolling', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AppStrings.instance.load();
+    await AppStrings.instance.setLanguage(AppLanguage.zh);
+    final repo = DeviceRepository();
+    await repo.load();
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 40, bottom: 20);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+    });
+
+    await tester.pumpWidget(MeshDeskApp(repo: repo));
+    await tester.pumpAndSettle();
+
+    // Open Settings tab and verify zero vertical scroll overflow.
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsNWidgets(2)); // AppBar + bottom dock
+    final settingsScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ).last,
+    );
+    expect(settingsScroll.position.maxScrollExtent, 0.0);
+
+    // Open SystemConfigScreen and verify zero vertical scroll overflow.
+    await tester.tap(find.text('通用、动线与缓存'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SystemConfigScreen), findsOneWidget);
+    final configScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(SystemConfigScreen),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(configScroll.position.maxScrollExtent, 0.0);
 
     await AppStrings.instance.setLanguage(AppLanguage.system);
   });
