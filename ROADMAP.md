@@ -12,14 +12,17 @@
   - **统一远程终端 & SSH**：新增独立「终端」Tab，支持 Bridge E2EE 流式 Shell（含跨平台整棵进程树 `Ctrl+C` 清理）与本地 AES-256-GCM 加密标准 SSH 客户端。
   - **移动端体验与语音打磨**：四栏精简布局（会话 · 主机 · 终端 · 我的）、按应用彻底隔离工作区（应用 → 项目 → 会话）+ 顶部横向筛选栏、按住说话（ASR）与 Android TTS 语音朗读修复、双语国际化。
 
-## Next: MeshDesk 2.0 — 本地工作流与自动化中枢（`v0.11.x`）
+- **v0.11.x – v0.12.6（当前 · 生产级体验与安全加固）**：
+  - **移动端极致交互与防白屏**：微信级 0ms 按住说话与滑手取消、横屏代码/Diff 审阅与逐文件本地安全 Commit、会话内搜索与 Markdown 导出、独立 `SelectionArea` 跨段划选复制、Android Skia 抗白屏与轻量丝滑动效（呼吸灯、波浪点、冷启动骨架屏、空会话快捷引导、底栏滑动胶囊）。
+  - **桌面端 & 多智能体生态**：新增 `OpenCode` 与 `WorkBuddyAI` 探测、WindowsApps Codex Desktop CLI 自动优先识别、桌面端品牌分类筛选与三栏设备列表重构、Desktop ↔ APK 双向工作区同步与原子缓存落盘。
+  - **全栈安全与稳定性**：E2EE GCM Nonce 校验、常量时间配对码比对、`RateLimiter` 暴力破解防护、上传白名单与 16MB 载荷上限、ACP 回合后防误重载冷却与手机端 4 秒重连宽限。
+  - **官方门面上线**：启用官方域名 **[meshdeskai.com](https://meshdeskai.com)**，提供独立静态下载着陆页与白名单下载加速 Worker（`dl.meshdeskai.com`）。
 
-- **M1 (`v0.11.0`) 声明式本地工作流引擎**
-  - Bridge 端轻量 Workflow Store & 顺序编排执行器，支持 `shell`、`agent`（调用本地 AGY / Codex / Claude）、`approval`（复用跨端 HITL 审批卡）、`notify` 节点与 `{{prev.output}}` 上下文传参。
-  - 手机端 & 桌面端提供工作流列表、一键触发与实时 SSE 步骤日志查看。
-- **M2 (`v0.11.1`) 定时调度（Cron）与执行日报**
-  - 内置持久化 Cron 调度器、运行历史与结构化结果报告，任务完成后自动推送摘要到手机。
-- **M3 (`v0.11.2`) 事件触发器与开箱模板库**
-  - 目录文件监听 / Git Hook / Webhook 触发器 + 预置高频工作流模板（夜间测试自愈、提交前自动 Code Review、VPS 健康巡检等）。
-- **Open-Core 商业化与生态演进**
-  - 保持客户端、Bridge 与单机 Relay 开源透明；面向无自建服务器用户规划托管 Cloud Relay、iOS 客户端与多机 Pro 同步服务。
+## Next: MeshDesk Cloud & 2.0 演进（`v0.12.x` → `v0.13.x`）
+
+- **Open-Core 官方托管中继（MeshDesk Cloud）**
+  - 为 `services/relay` 增加轻量无状态 Token 鉴权（`uid` / `exp` / `max_nodes`），桌面端与 APK 拆分「官方云中继（30 秒零配置）」与「Self-Host 自建（永久开源免登录）」双模式，坚持全链路零知识端到端加密。
+- **跨平台移动 Web / PWA（支持 iPhone / iPad）**
+  - 基于浏览器原生 WebCrypto（`X25519` / `AES-GCM`）构建零知识移动端 PWA，解决 iOS 用户零安装秒开需求。
+- **声明式本地工作流与定时调度**
+  - Bridge 端轻量 Workflow 执行器（`shell` / `agent` / `approval` / `notify`）与持久化 Cron 定时日报，配合手机端跨端审批卡实现无人值守自动化。

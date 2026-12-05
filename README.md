@@ -6,13 +6,14 @@
 
 **Open-Source, Zero-Trust, End-to-End Encrypted Mobile Control Plane for Local AI Coding Agents**
 
+[![Website](https://img.shields.io/badge/Website-meshdeskai.com-22c55e?style=flat-square)](https://meshdeskai.com)
 [![Release](https://img.shields.io/github/v/release/fjl-gj/meshdesk?style=flat-square&color=18181b)](https://github.com/fjl-gj/meshdesk/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
-[![Mobile](https://img.shields.io/badge/Mobile-Android%20arm64-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
+[![Platform](https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://meshdeskai.com/#download)
+[![Mobile](https://img.shields.io/badge/Mobile-Android%20arm64-27272a?style=flat-square)](https://meshdeskai.com/#download)
 [![Security](https://img.shields.io/badge/Crypto-X25519%20%2B%20AES--256--GCM-16a34a?style=flat-square)](#security-architecture)
 
-**English** · [简体中文](README.zh-CN.md)
+**English** · [简体中文](README.zh-CN.md) · [meshdeskai.com](https://meshdeskai.com)
 
 <br/>
 
@@ -22,7 +23,7 @@
 
 ---
 
-MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **ChatGPT / Codex (`codex`)**, **Gemini CLI (`gemini`)**, **DeepSeek (`dsh`)**, and **Claude Code (`claude`)** coding sessions from your Android phone — by text or **hold-to-talk voice** — over LAN or 4G/5G via a self-hosted zero-knowledge relay, without ever exposing plaintext prompts, code, or keys.
+MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **ChatGPT / Codex (`codex`)**, **Claude Code (`claude`)**, **DeepSeek (`dsh`)**, **WorkBuddy (`codebuddy`)**, **OpenCode (`opencode`)**, and **Gemini CLI (`gemini`)** coding sessions from your Android phone — by text or **hold-to-talk voice** — over LAN or 4G/5G via a self-hosted or managed zero-knowledge relay, without ever exposing plaintext prompts, code, or keys.
 
 ## Highlights
 
@@ -57,6 +58,7 @@ MeshDesk lets you monitor, steer, and continue local **Antigravity (`agy`)**, **
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json` (`--include-partial-messages`) | Yes (`--resume`) | Model + `--effort` | Real-time SSE |
 | **DeepSeek Harness (`dsh`)** | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | Persistent ACP JSON-RPC (`dsh --profile acp`) | Yes (`session/resume`) | `DeepSeek-V4.1-Flash` / `V4-Pro` + `off/low/high/max` | Real-time SSE + Thought |
 | **WorkBuddy (`codebuddy`)** | `~/.workbuddy/projects/*/*.jsonl` | Persistent ACP JSON-RPC (`codebuddy --acp`) | Yes (`session/resume`) | Native ACP `configOptions` | Real-time SSE + Thought |
+| **OpenCode (`opencode`)** | Desktop & Bridge ACP sessions | Persistent ACP JSON-RPC (`opencode acp`) | Yes (`session/resume`) | Native ACP `configOptions` | Real-time SSE + Thought |
 | **Custom ACP Agents** | Bridge / ACP sessions | Any standard ACP CLI (`~/.meshdesk/acp-agents.json`) | Yes (`session/resume`) | Native ACP `configOptions` | Real-time SSE + Thought |
 
 ## Security Architecture
@@ -80,8 +82,8 @@ flowchart LR
 ## Quick Start
 
 ### 1. Run Desktop App or Bridge on Your Computer
-Download the latest binary from [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
-- **Windows Desktop**: Launch `MeshDesk-windows-amd64.exe` directly — native UI, system tray, auto-start, and instant QR pairing.
+Download the latest binary from **[meshdeskai.com](https://meshdeskai.com/#download)** (supports accelerated mirror) or [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
+- **Windows Desktop**: Launch `MeshDesk-windows-amd64.exe` directly — native UI, system tray, auto-start, and instant QR pairing. *(First launch on unsigned open-source builds: click **More info → Run anyway** if SmartScreen prompts.)*
 - **macOS Desktop**: Unzip `MeshDesk-macos-arm64.zip` (Apple Silicon) or `MeshDesk-macos-amd64.zip` (Intel) and move `MeshDesk.app` to `/Applications` (first launch on unsigned builds: run `xattr -cr /Applications/MeshDesk.app` or right-click → **Open**).
 - **Linux Desktop**: Run `MeshDesk-linux-amd64` (requires GTK3 / WebKit2GTK 4.1) for the native GUI, or use `meshdesk-bridge-linux-amd64` / `arm64` for headless servers.
 - **CLI / Headless (All OS)**:
