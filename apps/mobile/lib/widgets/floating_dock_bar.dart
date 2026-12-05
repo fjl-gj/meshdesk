@@ -80,7 +80,7 @@ class FloatingDockBar extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(32),
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       decoration: BoxDecoration(
@@ -88,16 +88,46 @@ class FloatingDockBar extends StatelessWidget {
                         borderRadius: BorderRadius.circular(32),
                         border: Border.all(color: pillBorder),
                       ),
-                      child: Row(
+                      child: Stack(
                         children: [
-                          for (var i = 0; i < items.length; i++)
-                            Expanded(
-                              child: _DockTabButton(
-                                item: items[i],
-                                selected: i == currentIndex,
-                                onTap: () => onSelect(i),
+                          if (items.isNotEmpty)
+                            Positioned.fill(
+                              child: AnimatedAlign(
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                                alignment: Alignment(
+                                  items.length <= 1
+                                      ? 0.0
+                                      : -1.0 + (2.0 * currentIndex / (items.length - 1)),
+                                  0.0,
+                                ),
+                                child: FractionallySizedBox(
+                                  widthFactor: 1 / items.length,
+                                  heightFactor: 1.0,
+                                  child: Container(
+                                    margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.12)
+                                          : Colors.black.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
+                          Row(
+                            children: [
+                              for (var i = 0; i < items.length; i++)
+                                Expanded(
+                                  child: _DockTabButton(
+                                    item: items[i],
+                                    selected: i == currentIndex,
+                                    onTap: () => onSelect(i),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -140,7 +170,7 @@ class _ScanOrbButton extends StatelessWidget {
       ),
       child: ClipOval(
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: Material(
             color: bg,
             child: InkWell(
@@ -190,27 +220,24 @@ class _DockTabButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeBg = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.black.withValues(alpha: 0.08);
     final color = selected ? p.textPrimary : p.textSecondary;
     return InkWell(
       borderRadius: BorderRadius.circular(24),
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+      child: Container(
         margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-        decoration: BoxDecoration(
-          color: selected ? activeBg : Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
-        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Stack(
               clipBehavior: Clip.none,
               children: [
-                Icon(selected ? item.activeIcon : item.icon, size: 21, color: color),
+                AnimatedScale(
+                  scale: selected ? 1.07 : 1.0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(selected ? item.activeIcon : item.icon, size: 21, color: color),
+                ),
                 if (item.badgeCount > 0)
                   Positioned(
                     right: -9,

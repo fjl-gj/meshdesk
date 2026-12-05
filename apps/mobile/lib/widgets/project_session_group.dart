@@ -3,6 +3,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import 'motion_widgets.dart';
 import 'session_row_tile.dart';
 
 bool isUngroupedProjectName(String name) {
@@ -148,14 +149,9 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(
-                                    width: 5.5,
-                                    height: 5.5,
-                                    margin: const EdgeInsets.only(right: 4),
-                                    decoration: BoxDecoration(
-                                      color: p.onlineGreen,
-                                      shape: BoxShape.circle,
-                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 2),
+                                    child: PulsingDot(color: p.onlineGreen, size: 5),
                                   ),
                                   Text(
                                     S.t('运行中', 'Running'),
@@ -196,52 +192,63 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                   ),
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(
-                    _expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
-                    size: 16,
-                    color: p.textSecondary.withValues(alpha: 0.72),
+                  child: AnimatedRotation(
+                    turns: _expanded ? 0.25 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: p.textSecondary.withValues(alpha: 0.72),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        if (_expanded)
-          Container(
-            margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            decoration: BoxDecoration(
-              color: p.surfaceElevated.withValues(alpha: 0.52),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < widget.sessions.length; i++) ...[
-                  SessionRowTile(
-                    session: widget.sessions[i],
-                    showProject: false,
-                    showProvider: widget.showProviderBadge,
-                    compact: true,
-                    isStreaming: widget.streamingIds.contains(widget.sessions[i].id),
-                    isPinned: widget.pinnedSessionIds.contains(widget.sessions[i].id),
-                    isWatched: widget.watchedSessionIds.contains(widget.sessions[i].id),
-                    onTap: () => widget.onOpenSession(widget.sessions[i]),
-                    onLongPress: widget.onLongPressSession == null
-                        ? null
-                        : () => widget.onLongPressSession!(widget.sessions[i]),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _expanded
+              ? Container(
+                  margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated.withValues(alpha: 0.52),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  if (i < widget.sessions.length - 1)
-                    Divider(
-                      height: 1,
-                      indent: 10,
-                      endIndent: 10,
-                      color: p.border.withValues(alpha: 0.35),
-                    ),
-                ],
-              ],
-            ),
-          ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < widget.sessions.length; i++) ...[
+                        SessionRowTile(
+                          session: widget.sessions[i],
+                          showProject: false,
+                          showProvider: widget.showProviderBadge,
+                          compact: true,
+                          isStreaming: widget.streamingIds.contains(widget.sessions[i].id),
+                          isPinned: widget.pinnedSessionIds.contains(widget.sessions[i].id),
+                          isWatched: widget.watchedSessionIds.contains(widget.sessions[i].id),
+                          onTap: () => widget.onOpenSession(widget.sessions[i]),
+                          onLongPress: widget.onLongPressSession == null
+                              ? null
+                              : () => widget.onLongPressSession!(widget.sessions[i]),
+                        ),
+                        if (i < widget.sessions.length - 1)
+                          Divider(
+                            height: 1,
+                            indent: 10,
+                            endIndent: 10,
+                            color: p.border.withValues(alpha: 0.35),
+                          ),
+                      ],
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
         if (widget.showDivider)
           Divider(
             height: 1,
