@@ -1,37 +1,17 @@
 {
-  "version": "0.12.6",
+  "version": "0.12.7",
   "zh": [
     {
-      "tag": "稳定性修复",
-      "title": "修复 Codex 远程发送报错与 Antigravity 回合结束手机掉线",
-      "desc": "优先探测 WindowsApps 新版 Codex Desktop CLI 并保留原桌面线程的模型/推理/沙箱配置；为 Antigravity 回合结束加入 6 秒防误重载冷却与手机端 4 秒重连宽限窗口，彻底告别回合一结束就断连。"
-    },
-    {
-      "tag": "聊天区修复",
-      "title": "消除断线重连重复气泡、空助手气泡与工具步骤双倍显示",
-      "desc": "桥接端与移动端双重去重 ACP 工具调用步骤，修复重连后重复出现带光标的用户气泡和空助手白框，并压缩顶栏产物胶囊与按钮间距，避免标题被挤没。"
-    },
-    {
-      "tag": "移动端体验升级",
-      "title": "全面接入轻量丝滑动效、冷启动骨架屏、空会话引导与 OpenCode 品牌",
-      "desc": "新增运行态呼吸光点、流式思考波浪点、项目/思考卡平滑折叠、复制按钮原地变绿勾选、底部悬浮栏滑动指示胶囊与 240ms 横滑转场（完整适配系统减少动画模式），并补全 OpenCode Logo 与筛选。"
+      "tag": "桌面端热修",
+      "title": "修复跨工作区会话从手机发送图片报“上传目录不在允许白名单内”",
+      "desc": "当多工作区或外部桌面会话的 workdir 不在白名单目录时，Bridge 不再误拦 403，而是保持零越权写入并自动安全降级落盘至受控 .meshdesk_uploads 沙箱目录，确保任意会话发图稳定成功。"
     }
   ],
   "en": [
     {
-      "tag": "Stability",
-      "title": "Fix Codex Mobile Execution Errors & Post-Turn Disconnects",
-      "desc": "Prioritizes WindowsApps Codex Desktop CLI detection while preserving existing desktop thread model/effort/sandbox settings; adds a 6s post-turn cooldown for Antigravity ACP reload checks and a 4s mobile reconnect grace window."
-    },
-    {
-      "tag": "Chat UI Fix",
-      "title": "Eliminate Duplicate Bubbles, Empty Assistant Cards & Doubled Tool Steps",
-      "desc": "Deduplicates ACP tool_call/tool_call_update steps across Bridge and Mobile, prevents duplicate streaming user bubbles and blank assistant placeholders on reconnect, and compacts the chat AppBar so titles never get crushed."
-    },
-    {
-      "tag": "Mobile Polish",
-      "title": "Micro-Interactions, Workspace Skeleton, Empty Starter & OpenCode Branding",
-      "desc": "Adds pulsing live indicators, streaming wave dots, smooth collapsible project/trace cards, inline morphing copy confirmation, sliding FloatingDockBar pill indicator, 240ms slide transitions with reduced-motion support, and OpenCode brand parity."
+      "tag": "Bridge Hotfix",
+      "title": "Fix Mobile Image Upload 403 in Multi-Workspace & External Desktop Sessions",
+      "desc": "When a session workdir falls outside allowedDirs, Bridge now safely falls back to the first allowed .meshdesk_uploads sandbox (or temp sandbox) without ever writing into untrusted paths, fixing false-positive upload rejections."
     }
   ]
 }

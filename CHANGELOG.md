@@ -2,6 +2,9 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.7] - 2026-12-06
+- **Bridge Hotfix (Safe Image Upload Fallback)**: Updated `handleUploadAttachment` (`upload_handler.go`, `hotfix_test.go`) so when a multi-workspace or external desktop session reports a `workdir` outside `allowedDirs`, Bridge never writes into the untrusted path and instead safely falls back to the first allowed directory's `.meshdesk_uploads/` (or system temp sandbox), eliminating false-positive `403 上传目录不在允许白名单内` image upload failures from mobile.
+
 ## [v0.12.6] - 2026-12-05
 - **Bridge Codex Reliability & Thread Fidelity**: Raised `detectBinary` `--version` timeout (`3s` → `10s`) with short error TTL (`cli_helper.go`) and WindowsApps MSIX priority (`codex_detect_windows.go`) so desktop `codex-cli 0.174+` is selected cleanly over stale CLI copies; added multi-fallback retry in `codex.go`, emitted Codex reasoning summaries as `thought` events, and stopped overwriting existing desktop thread `sandbox`/`model`/`effort` unless explicitly chosen by the user (`codex_appserver.go`, `sessions_handler.go`, `chat_screen.dart`).
 - **Bridge & Mobile Post-Turn Stability**: Added a 6s post-turn cooldown to `isSessionDiskStale` and prevented passive `WarmSession` from calling `resetLocked()` (`agy_acp.go`, `acp_reload_test.go`) so Antigravity sessions stay online right after finishing a turn; added a 4s disconnect grace timer in `BridgeEventBus` and 2-consecutive-failure gating + cached `providers`/`defaultWorkdir` preservation in `SessionWatchService`.
