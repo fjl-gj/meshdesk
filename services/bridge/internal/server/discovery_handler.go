@@ -173,6 +173,7 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	s.sessionsCache = append([]discovery.SessionSummary(nil), all...)
 	s.sessionsAt = time.Now()
 	s.mu.Unlock()
+	go s.flushSessionsCacheDisk(append([]discovery.SessionSummary(nil), all...), false)
 	return all
 }
 

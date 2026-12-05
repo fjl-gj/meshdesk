@@ -45,6 +45,7 @@ func (s *Server) SetGatewayDataDir(dataDir string) {
 		s.gwLocks = make(map[string]*sync.Mutex)
 	}
 	s.mu.Unlock()
+	s.initSyncAndCaches(dataDir)
 }
 
 func (s *Server) getGatewayKey() string {

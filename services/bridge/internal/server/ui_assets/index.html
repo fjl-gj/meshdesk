@@ -56,10 +56,10 @@
     <div class="layout" id="appLayout">
       <aside class="sidebar">
         <nav class="nav" aria-label="主导航">
-          <button class="nav-item" id="nav-sessions" onclick="switchTab('sessions')">会话</button>
-          <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')">智能体</button>
-          <button class="nav-item" id="nav-conn" onclick="switchTab('conn')">设备连接</button>
-          <button class="nav-item" id="nav-relay" onclick="switchTab('relay')">云端中继</button>
+          <button class="nav-item" id="nav-sessions" onclick="switchTab('sessions')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>会话</span></button>
+          <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg><span>智能体</span></button>
+          <button class="nav-item" id="nav-conn" onclick="switchTab('conn')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg><span>设备连接</span></button>
+          <button class="nav-item" id="nav-relay" onclick="switchTab('relay')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span>云端中继</span></button>
         </nav>
 
         <div class="side-meta mono" id="metaHost"></div>
@@ -73,15 +73,19 @@
               <input id="sessSearch" placeholder="搜索项目或会话..." oninput="renderDesktopSessions()" />
               <button class="btn sm" onclick="loadDesktopSessions(true)">刷新</button>
             </div>
+            <div class="sess-tabs" id="desktopSessTabs" role="tablist"></div>
             <div class="sess-items" id="desktopSessList">
               <div class="empty">加载会话中...</div>
             </div>
           </div>
           <div class="sess-chat-col box">
             <div class="sess-chat-hd">
-              <div style="min-width:0">
-                <div class="row-title" id="deskChatTitle">选择一个会话实时同屏</div>
-                <div class="muted mono" id="deskChatMeta">手机端与桌面端共享同一条 Bridge 实时事件流</div>
+              <div class="sess-chat-hd-main">
+                <div id="deskChatAvatar" class="sess-chat-avatar" style="display:none"></div>
+                <div style="min-width:0;flex:1">
+                  <div class="row-title" id="deskChatTitle">选择一个会话实时同屏</div>
+                  <div class="sess-meta-pills" id="deskChatMeta">手机端与桌面端共享同一条 Bridge 实时事件流</div>
+                </div>
               </div>
               <span class="live-badge" id="deskLiveBadge" style="display:none"><i class="dot ok"></i>运行中</span>
             </div>
@@ -119,7 +123,7 @@
           </div>
         </div>
 
-        <div class="sec-hd" style="margin-top:24px"><h2>本机 OpenRouter 兼容网关</h2></div>
+        <div class="sec-hd" style="margin-top:14px"><h2>本机 OpenRouter 兼容网关</h2></div>
         <div class="box">
           <div class="row">
             <div class="row-main" style="min-width:0">
@@ -132,14 +136,14 @@
               <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
             </div>
           </div>
-          <div class="row">
-            <div class="muted" style="font-size:12px;line-height:1.5">
-              兼容 OpenAI <code>/chat/completions</code> 与 <code>/models</code>（仅限本机回环）：支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 会话复用、默认 <code>readonly</code> 只读防改盘模式。
+          <div class="row" style="padding:5px 0 1px">
+            <div class="muted" style="font-size:11.5px;line-height:1.45">
+              仅限本机回环 · 兼容 <code>/chat/completions</code> &amp; <code>/models</code> · 支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 复用与默认只读模式
             </div>
           </div>
         </div>
 
-        <div class="sec-hd" style="margin-top:24px"><h2>允许目录</h2></div>
+        <div class="sec-hd" style="margin-top:14px"><h2>允许目录</h2></div>
         <div class="box">
           <div id="dirList" class="rows"></div>
           <div class="add-row">
@@ -174,17 +178,17 @@
             <div class="box">
               <div class="box-hd">
                 <span>已绑定设备</span>
-                <span class="muted mono" id="kpiDev">0</span>
+                <span class="count-pill mono" id="kpiDev">0</span>
               </div>
-              <div id="devList" class="rows"></div>
+              <div id="devList" class="dev-list"></div>
             </div>
 
             <div class="box" id="adbBox" style="display:none">
               <div class="box-hd">
                 <span>本机 ADB 设备</span>
-                <span class="muted mono" id="kpiAdb">0</span>
+                <span class="count-pill mono" id="kpiAdb">0</span>
               </div>
-              <div id="adbList" class="rows"></div>
+              <div id="adbList" class="dev-list"></div>
             </div>
           </div>
         </div>

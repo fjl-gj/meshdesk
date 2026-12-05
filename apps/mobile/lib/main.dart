@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'app_theme.dart';
@@ -12,6 +13,30 @@ import 'services/workspace_prefs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('Uncaught async error: $error');
+    return true;
+  };
+  ErrorWidget.builder = (details) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: ColoredBox(
+          color: const Color(0xFF18181B),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              S.t('⚠ 该块渲染异常，已自动隔离以免影响对话', '⚠ Block render error isolated'),
+              style: const TextStyle(
+                color: Color(0xFFFAFAFA),
+                fontSize: 12,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ),
+        ),
+      );
   await Future.wait([
     AppUpdater.resolveCurrentVersion(),
     AppStrings.instance.load(),
@@ -40,6 +65,8 @@ class MeshDeskApp extends StatefulWidget {
 
 class _MeshDeskAppState extends State<MeshDeskApp>
     with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -61,12 +88,16 @@ class _MeshDeskAppState extends State<MeshDeskApp>
   Widget build(BuildContext context) {
     final relays = widget.relayRepo ?? RelayRepository();
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.repo, AppStrings.instance]),
+      listenable: Listenable.merge([
+        widget.repo.themeModeNotifier,
+        AppStrings.instance,
+      ]),
       builder: (context, _) => ShadApp.custom(
         themeMode: widget.repo.themeMode,
         theme: AppTheme.shadLight(),
         darkTheme: AppTheme.shadDark(),
         appBuilder: (context) => MaterialApp(
+          navigatorKey: _navKey,
           title: 'MeshDesk',
           debugShowCheckedModeBanner: false,
           locale: AppStrings.instance.materialLocale,

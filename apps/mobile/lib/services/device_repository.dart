@@ -10,6 +10,8 @@ class DeviceRepository extends ChangeNotifier {
 
   final List<RemoteDevice> _devices = [];
   ThemeMode _themeMode = ThemeMode.dark;
+  final ValueNotifier<ThemeMode> themeModeNotifier =
+      ValueNotifier<ThemeMode>(ThemeMode.dark);
   bool _loaded = false;
 
   List<RemoteDevice> get devices => List.unmodifiable(_sortedDevices());
@@ -34,6 +36,7 @@ class DeviceRepository extends ChangeNotifier {
       'system' => ThemeMode.system,
       _ => ThemeMode.dark,
     };
+    themeModeNotifier.value = _themeMode;
 
     _loaded = true;
     notifyListeners();
@@ -41,6 +44,7 @@ class DeviceRepository extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
+    themeModeNotifier.value = mode;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     final value = switch (mode) {

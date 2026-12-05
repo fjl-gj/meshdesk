@@ -51,6 +51,25 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   static const int _recentLimit = 5;
 
   String get _cacheKey => 'meshdesk_sessions_${widget.device.id}';
+  String get _providersCacheKey => 'meshdesk_providers_${widget.device.id}';
+
+  BridgeHealthResult _preserveCachedProviders(BridgeHealthResult incoming) {
+    if (incoming.providers.isNotEmpty) return incoming;
+    final prev = _health;
+    if (prev == null || prev.providers.isEmpty) return incoming;
+    return BridgeHealthResult(
+      reachable: incoming.reachable,
+      message: incoming.message,
+      e2eeVerified: incoming.e2eeVerified,
+      latencyMs: incoming.latencyMs,
+      remoteDeviceName: incoming.remoteDeviceName ?? prev.remoteDeviceName,
+      defaultWorkdir: incoming.defaultWorkdir ?? prev.defaultWorkdir,
+      version: incoming.version ?? prev.version,
+      providers: prev.providers,
+      routeKind: incoming.routeKind,
+      activeEndpoint: incoming.activeEndpoint,
+    );
+  }
 
   @override
   void initState() {
@@ -111,12 +130,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final wHealth = SessionWatchService.instance.healthOf(widget.device.id);
     final wSessions = SessionWatchService.instance.sessionsOf(widget.device.id);
     if (wHealth == null && wSessions == null) return;
-    final healthChanged = wHealth != null && !_sameHealth(_health, wHealth);
+    final effHealth = wHealth != null ? _preserveCachedProviders(wHealth) : null;
+    final healthChanged = effHealth != null && !_sameHealth(_health, effHealth);
     final sessionsChanged =
         wSessions != null && _sessionsSig(_sessions) != _sessionsSig(wSessions);
     if (!healthChanged && !sessionsChanged && !_loading) return;
     setState(() {
-      if (wHealth != null) _health = wHealth;
+      if (effHealth != null) _health = effHealth;
       if (wSessions != null) _sessions = wSessions;
       _loading = false;
     });
@@ -139,19 +159,40 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     var seededCache = false;
     try {
       final prefs = await SharedPreferences.getInstance();
+      final rawProv = prefs.getString(_providersCacheKey);
+      BridgeHealthResult? cachedHealth;
+      if (rawProv != null && rawProv.isNotEmpty) {
+        final pm = jsonDecode(rawProv) as Map<String, dynamic>;
+        final provs = ((pm['providers'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(AgentProviderInfo.fromJson)
+            .toList();
+        if (provs.isNotEmpty) {
+          cachedHealth = BridgeHealthResult(
+            reachable: false,
+            message: S.t('已加载本地缓存，正在连接主机...', 'Loaded local cache, connecting...'),
+            remoteDeviceName: pm['remoteDeviceName'] as String?,
+            defaultWorkdir: pm['defaultWorkdir'] as String?,
+            version: pm['version'] as String?,
+            providers: provs,
+          );
+        }
+      }
       final raw = prefs.getString(_cacheKey);
-      if (raw != null && raw.isNotEmpty && mounted) {
-        final list = (jsonDecode(raw) as List<dynamic>)
+      List<AgentSession> list = const [];
+      if (raw != null && raw.isNotEmpty) {
+        list = (jsonDecode(raw) as List<dynamic>)
             .whereType<Map<String, dynamic>>()
             .map(AgentSession.fromJson)
             .toList();
-        if (list.isNotEmpty) {
-          seededCache = true;
-          setState(() {
-            _sessions = list;
-            _loading = false;
-          });
-        }
+      }
+      if ((list.isNotEmpty || cachedHealth != null) && mounted) {
+        seededCache = true;
+        setState(() {
+          if (cachedHealth != null) _health = cachedHealth;
+          if (list.isNotEmpty) _sessions = list;
+          _loading = false;
+        });
       }
     } catch (_) {}
     await _refresh(silent: seededCache);
@@ -164,9 +205,33 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           (v) => v,
           onError: (_) => null,
         );
-    final health = await healthFuture;
+    final rawHealth = await healthFuture;
+    final health = _preserveCachedProviders(rawHealth);
     final fetched = await sessionsFuture;
     var sessions = _sessions;
+    if (rawHealth.reachable && rawHealth.providers.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _providersCacheKey,
+          jsonEncode({
+            'remoteDeviceName': rawHealth.remoteDeviceName,
+            'defaultWorkdir': rawHealth.defaultWorkdir,
+            'version': rawHealth.version,
+            'providers': [for (final p in rawHealth.providers) p.toJson()],
+          }),
+        );
+      } catch (_) {}
+      _client.getWorkspaceSync().then((syncData) {
+        if (syncData == null) return;
+        final watched = ((syncData['watchedSessions'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList();
+        if (watched.isNotEmpty) {
+          WorkspacePrefs.instance.mergeWatchedFromSync(watched);
+        }
+      });
+    }
     if (fetched != null) {
       sessions = fetched;
       try {

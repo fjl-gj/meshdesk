@@ -268,7 +268,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
-    if (!_mgr.appInBackground) {
+    if (_mgr.appInBackground && _st.messages.isNotEmpty) {
+      unawaited(SessionSnapshotCache.instance.save(
+        _session.id,
+        _st.messages,
+        startIndex: _st.startIndex,
+        totalMessages: _st.totalMessages,
+        hasMore: _st.hasMore,
+      ));
+    } else if (!_mgr.appInBackground) {
       BridgeEventBus.instance.connect(widget.client.device);
       unawaited(ApprovalCenter.instance.refresh());
       if (!_st.streaming) {
@@ -546,8 +554,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
       final firstLine = rawText.split('\n').first.trim();
-      final nextTitle = firstLine.length > 26
-          ? '${firstLine.substring(0, 26)}...'
+      final runes = firstLine.runes;
+      final nextTitle = runes.length > 26
+          ? '${String.fromCharCodes(runes.take(26))}...'
           : firstLine;
       final updated = AgentSession(
         id: _session.id,
@@ -769,6 +778,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     : S.t('设为重要会话（结束强提醒）', 'Alert me strongly when finished'),
                 onPressed: () async {
                   await WorkspacePrefs.instance.toggleWatchSession(_session.id);
+                  unawaited(widget.client.putWorkspaceSync({
+                    'watchedSessions': WorkspacePrefs.instance.watchedSessions.toList(),
+                  }));
                   AppPreferences.instance.hapticLight();
                   if (!context.mounted) return;
                   final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
@@ -1115,7 +1127,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                             padding: const EdgeInsets.all(2),
                                             child: contentCol,
                                           );
-                                    return RepaintBoundary(
+                                    return KeyedSubtree(
                                       key: ValueKey('msg_${msg.id}'),
                                       child: wrapped,
                                     );
@@ -1615,7 +1627,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             VoiceService.instance.continuousLoop);
     if (shouldSend) {
       if (mounted) {
-        final preview = clean.length > 26 ? '${clean.substring(0, 26)}…' : clean;
+        final runes = clean.runes;
+        final preview = runes.length > 26
+            ? '${String.fromCharCodes(runes.take(26))}…'
+            : clean;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             duration: const Duration(milliseconds: 2200),

@@ -14,33 +14,48 @@ function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function agentLogoSvg(id) {
+function agentDisplayName(id) {
   const k = (id || '').toLowerCase();
+  if (k === 'antigravity') return 'Antigravity';
+  if (k === 'codex') return 'Codex';
+  if (k === 'dsh' || k === 'deepseek') return 'DeepSeek';
+  if (k === 'workbuddy') return 'WorkBuddy';
+  if (k === 'claude') return 'Claude';
+  if (k === 'opencode') return 'OpenCode';
+  return id || 'ACP';
+}
+
+function agentLogoSvg(id, size = 22) {
+  const k = (id || '').toLowerCase();
+  const icon = Math.max(11, Math.round(size * 0.62));
+  const rad = Math.max(4, Math.round(size * 0.28));
   const box = (bg, fg, inner) =>
-    `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:${bg};color:${fg};flex-shrink:0">${inner}</span>`;
+    `<span class="agent-logo" style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:${rad}px;background:${bg};color:${fg};flex-shrink:0">${inner}</span>`;
   if (k === 'antigravity') {
     return box('rgba(59,130,246,.14)', '#3B82F6',
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.6" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>');
+      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.6" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>`);
   }
   if (k === 'codex') {
     return box('rgba(16,185,129,.14)', '#10B981',
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>');
+      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>`);
   }
-  if (k === 'deepseek') {
+  if (k === 'dsh' || k === 'deepseek') {
     return box('rgba(14,165,233,.14)', '#0EA5E9',
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".22"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>');
+      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".22"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>`);
   }
   if (k === 'workbuddy') {
     return box('rgba(139,92,246,.14)', '#8B5CF6',
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>');
+      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>`);
   }
   if (k === 'claude') {
     return box('rgba(217,119,6,.14)', '#D97706',
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>');
+      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>`);
   }
   return box('rgba(99,102,241,.14)', '#6366F1',
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><line x1="10" y1="12" x2="14" y2="12"/></svg>');
+    `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`);
 }
+window.agentLogoSvg = agentLogoSvg;
+window.agentDisplayName = agentDisplayName;
 
 function switchTab(tab) {
   if (!['sessions', 'agents', 'conn', 'relay'].includes(tab)) tab = 'agents';
@@ -165,26 +180,59 @@ async function loadState(notify = false) {
     </div>`).join('');
 
   const devs = s.devices || [];
+  const phoneSvg = '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+  const usbSvg = '<svg viewBox="0 0 24 24"><circle cx="10" cy="7" r="1.5"/><circle cx="4" cy="20" r="1.5"/><path d="M4.7 19.3 19 5m2-2-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>';
+  const fmtRelTime = (iso) => {
+    if (!iso) return '';
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t) || t <= 0) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (diff < 90) return '刚刚活跃';
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+    const dt = new Date(t);
+    return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  };
   document.getElementById('devList').innerHTML = devs.length ? devs.map(d => {
     const m = d.meta || {};
-    const title = [d.name || d.id, m.androidVer].filter(Boolean).join(' · ');
-    const info = [];
-    if (m.model) info.push(`model:${m.model}`);
-    if (m.device && m.device !== m.model) info.push(`device:${m.device}`);
-    if (m.mac) info.push(`MAC:${m.mac}`);
-    else if (m.lastIp) info.push(`IP:${m.lastIp}`);
-    if (m.adbSerial) info.push(`ADB:${m.adbSerial}`);
-    if (m.androidId) info.push(`AID:${m.androidId.slice(0, 8)}`);
-    else info.push(`ID:${d.id}`);
+    const name = (d.name || d.id || '').trim();
+    const rawOs = (m.androidVer || '').trim();
+    const shortOs = rawOs.replace(/\s*\(API\s*\d+\)\s*$/i, '').trim();
+    const lastSeenMs = d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0;
+    const activeNow = Number.isFinite(lastSeenMs) && lastSeenMs > 0 && (Date.now() - lastSeenMs) < 10 * 60 * 1000;
+    const rel = fmtRelTime(d.lastSeenAt || d.pairedAt);
+    const kv = [];
+    if (m.model && !name.toLowerCase().includes(String(m.model).toLowerCase())) {
+      kv.push(['型号', m.model]);
+    }
+    if (m.device && m.device !== m.model) kv.push(['代号', m.device]);
+    if (m.mac) kv.push(['MAC', m.mac]);
+    else if (m.lastIp) kv.push(['IP', m.lastIp]);
+    if (m.adbSerial) kv.push(['ADB', m.adbSerial]);
+    kv.push(['ID', m.androidId ? m.androidId.slice(0, 8) : String(d.id || '').slice(0, 8)]);
+    if (rel && !activeNow) kv.push(['活跃', rel]);
     return `
-      <div class="row">
-        <div style="min-width:0">
-          <div class="row-title">${esc(title)}</div>
-          <div class="muted mono" style="word-break:break-all">${esc(info.join(' · '))}</div>
+      <div class="dev-row">
+        <div class="dev-avatar" title="${esc(rawOs || name)}">
+          ${phoneSvg}
+          ${activeNow ? '<span class="dev-online" title="近期活跃"></span>' : ''}
         </div>
-        <button class="btn danger sm" onclick="revokeDev('${esc(d.id)}')">吊销</button>
+        <div class="dev-body">
+          <div class="dev-head">
+            <span class="dev-name" title="${esc(name)}">${esc(name)}</span>
+            ${shortOs ? `<span class="dev-badge" title="${esc(rawOs)}">${esc(shortOs)}</span>` : ''}
+            ${m.appVersion ? `<span class="dev-badge mono">v${esc(String(m.appVersion).replace(/^v/i, ''))}</span>` : ''}
+            ${activeNow ? `<span class="dev-badge ok">${esc(rel || '在线')}</span>` : ''}
+          </div>
+          <div class="dev-sub mono">
+            ${kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('')}
+          </div>
+        </div>
+        <div class="dev-actions">
+          <button class="btn-revoke" data-id="${esc(d.id)}" data-name="${esc(name)}" onclick="revokeDev(this.dataset.id, this.dataset.name)">吊销</button>
+        </div>
       </div>`;
-  }).join('') : '<div class="empty">暂无已绑定设备</div>';
+  }).join('') : `<div class="dev-empty">${phoneSvg}<div>暂无已绑定设备，请使用手机端扫码配对</div></div>`;
 
   const adbs = s.adbDevices || [];
   const adbBox = document.getElementById('adbBox');
@@ -192,18 +240,28 @@ async function loadState(notify = false) {
     adbBox.style.display = adbs.length ? 'block' : 'none';
     document.getElementById('kpiAdb').textContent = adbs.length;
     document.getElementById('adbList').innerHTML = adbs.map(a => {
-      const meta = [
-        a.model ? `model:${a.model}` : '',
-        a.device ? `device:${a.device}` : '',
-        a.product ? `product:${a.product}` : '',
-      ].filter(Boolean).join(' · ');
+      const kv = [];
+      if (a.model) kv.push(['型号', a.model]);
+      if (a.device) kv.push(['代号', a.device]);
+      if (a.product) kv.push(['产品', a.product]);
+      const ok = a.state === 'device';
       return `
-        <div class="row">
-          <div style="min-width:0">
-            <div class="row-title mono">${esc(a.serial)}</div>
-            <div class="muted mono">${esc(meta || a.state)}</div>
+        <div class="dev-row">
+          <div class="dev-avatar">
+            ${usbSvg}
+            ${ok ? '<span class="dev-online"></span>' : ''}
           </div>
-          <span class="muted mono ${a.state === 'device' ? 'state-ok' : ''}">${esc(a.state)}</span>
+          <div class="dev-body">
+            <div class="dev-head">
+              <span class="dev-name mono">${esc(a.serial)}</span>
+            </div>
+            <div class="dev-sub mono">
+              ${kv.length ? kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('') : `<span class="dev-kv">${esc(a.state)}</span>`}
+            </div>
+          </div>
+          <div class="dev-actions">
+            <span class="dev-badge mono ${ok ? 'ok' : ''}">${esc(a.state)}</span>
+          </div>
         </div>`;
     }).join('');
   }
@@ -440,7 +498,9 @@ async function removeDir(dir) {
   toast(r && r.ok === false ? (r.error || '至少需保留一个允许目录') : '已移除目录');
 }
 
-async function revokeDev(id) {
+async function revokeDev(id, name) {
+  const label = name || id;
+  if (!confirm(`确定要吊销「${label}」的授权吗？吊销后需重新扫码配对。`)) return;
   await fetch('/local/devices/revoke', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: id })
   });

@@ -184,11 +184,14 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
     if (widget.item.kind == 'doc' && _bytes != null) {
       final text = utf8.decode(_bytes!, allowMalformed: true);
       if (widget.item.name.toLowerCase().endsWith('.md')) {
-        return Markdown(
-          data: text,
-          selectable: true,
-          padding: const EdgeInsets.all(16),
-          styleSheet: buildAppMarkdownStyle(p),
+        return SelectionArea(
+          child: Markdown(
+            data: text,
+            selectable: false,
+            softLineBreak: true,
+            padding: const EdgeInsets.all(16),
+            styleSheet: buildAppMarkdownStyle(p),
+          ),
         );
       }
       return SingleChildScrollView(

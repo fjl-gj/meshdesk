@@ -124,6 +124,12 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalDeleteCustomACP(w, r, strings.TrimPrefix(p, "/local/acp-agents/"))
 	case p == "/local/state" && r.Method == http.MethodGet:
 		s.handleLocalState(w)
+	case p == "/local/sync" && r.Method == http.MethodGet:
+		s.handleLocalGetSync(w)
+	case p == "/local/sync" && r.Method == http.MethodPut:
+		s.handleLocalPutSync(w, r)
+	case p == "/local/cache/flush" && r.Method == http.MethodPost:
+		s.handleLocalFlushCache(w)
 	case p == "/local/logs" && r.Method == http.MethodGet:
 		s.handleLocalLogs(w)
 	case p == "/local/update/check" && r.Method == http.MethodGet:

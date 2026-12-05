@@ -19,6 +19,13 @@ class ModelOption {
       defaultReasoning: j['defaultReasoning'] as String? ?? '',
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        if (reasoningLevels.isNotEmpty) 'reasoningLevels': reasoningLevels,
+        if (defaultReasoning.isNotEmpty) 'defaultReasoning': defaultReasoning,
+      };
 }
 
 class AgentProviderInfo {
@@ -52,6 +59,15 @@ class AgentProviderInfo {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'available': available,
+        if (version != null) 'version': version,
+        if (description.isNotEmpty) 'description': description,
+        'models': [for (final m in models) m.toJson()],
+      };
 }
 
 class ArtifactItem {

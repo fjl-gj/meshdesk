@@ -1,17 +1,37 @@
 {
-  "version": "0.12.4",
+  "version": "0.12.5",
   "zh": [
     {
-      "tag": "安全加固",
-      "title": "加固 E2EE 解密 Nonce 长度校验，消除畸形密文触发 GCM panic",
-      "desc": "在 e2ee.Decrypt 调用 AES-256-GCM Open 前显式校验 nonce 长度必须等于 12 字节，收到畸形包时规范返回 error 而不触发标准库 panic，并补齐单元测试。"
+      "tag": "移动端修复",
+      "title": "彻底修复会话中无法划选/复制文字与会话页易白屏问题",
+      "desc": "移除气泡外层长按手势抢占，改为气泡独立 SelectionArea + MarkdownBody(selectable: false) 与缓存样式表，支持跨段落与代码块流畅拖选复制；Android 切回稳定 Skia 渲染（EnableImpeller=false），补齐安全图片/横向表格/超长文本降级与全局错误隔离，根治白屏。"
+    },
+    {
+      "tag": "桌面端体验",
+      "title": "会话列表新增智能体分类筛选与品牌 Logo，重构已绑定设备列表",
+      "desc": "桌面端会话页新增全部/Antigravity/Codex/DeepSeek/WorkBuddy/Claude/OpenCode 分类标签栏、对应品牌 Logo、可折叠项目分组与顶栏胶囊信息；设备连接页重构为三栏不换行列表，元数据去重并增加吊销二次确认。"
+    },
+    {
+      "tag": "同步与可靠性",
+      "title": "Desktop ↔ APK 双向同步、缓存落盘与多智能体自动探测",
+      "desc": "新增工作区同步与缓存原子刷盘（workspace_sync.json / sessions_cache.json）、Antigravity 磁盘变更防覆盖重载、APK 离线保留智能体缓存与退后台快照落盘；新增 OpenCode 与 WorkBuddyAI 桌面端自动探测及 Bridge 崩溃日志落盘。"
     }
   ],
   "en": [
     {
-      "tag": "Security Hardening",
-      "title": "Validate E2EE Nonce Length Before AES-GCM Open",
-      "desc": "Explicitly validates 12-byte GCM nonce length in e2ee.Decrypt before calling gcm.Open to return a clean error instead of panicking on malformed envelopes."
+      "tag": "Mobile Fix",
+      "title": "Fix Chat Text Selection/Copy & Prevent Chat White-Screen Glitches",
+      "desc": "Replaced competing outer long-press and fragmented SelectableText widgets with per-bubble SelectionArea + MarkdownBody(selectable: false) and cached stylesheets for smooth cross-paragraph copying; disabled Android Impeller Vulkan, added safe Markdown image/table/oversized fallbacks and global ErrorWidget isolation."
+    },
+    {
+      "tag": "Desktop UX",
+      "title": "Categorized Sessions with Brand Logos & Redesigned Paired Device List",
+      "desc": "Added provider filter tabs with brand SVG logos, collapsible project groups, structured chat header pills, and fixed CSS dividers on the Desktop Sessions view; redesigned Paired Devices & ADB lists into clean single-line rows with deduplicated metadata and revoke confirmation."
+    },
+    {
+      "tag": "Sync & Reliability",
+      "title": "Desktop-APK Sync, Disk Cache Flush, OpenCode/WorkBuddy Detection & Crash Logs",
+      "desc": "Added atomic workspace_sync.json & sessions_cache.json disk persistence and flush APIs, Antigravity disk-mtime anti-overwrite reload guard, APK offline-resilient provider caching & background snapshot flush, OpenCode/WorkBuddyAI auto-detection, and persistent Bridge crash logs."
     }
   ]
 }

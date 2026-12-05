@@ -22,7 +22,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-var bridgeVersion = "0.12.4"
+var bridgeVersion = "0.12.5"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -61,6 +61,7 @@ func main() {
 
 	home, _ := os.UserHomeDir()
 	dataDir := filepath.Join(home, ".meshdesk")
+	setupBridgeLogging(dataDir)
 	launchCfgPath := filepath.Join(dataDir, "launch.json")
 	savedCfg := loadLaunchConfig(launchCfgPath)
 	listenPort := *port
@@ -111,6 +112,7 @@ func main() {
 		provider.NewDshProvider(),
 		provider.NewWorkBuddyProvider(),
 		provider.NewClaudeProvider(),
+		provider.NewOpenCodeProvider(),
 	)
 	customACPPath := filepath.Join(dataDir, "acp-agents.json")
 	for _, cfg := range provider.LoadCustomACPAgentsFile(customACPPath) {

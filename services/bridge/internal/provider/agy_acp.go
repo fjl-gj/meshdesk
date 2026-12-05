@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ type agyLoadedSession struct {
 	effort        string
 	modelValueMap map[string]string
 	lastUsed      time.Time
+	diskMtime     time.Time
 }
 
 type acpClientSpec struct {
@@ -41,6 +43,7 @@ type acpClientSpec struct {
 	Bin            string
 	Args           []string
 	EffortConfigID string
+	DiskMtimeFn    func(sessionID string) time.Time
 }
 
 type agyACPClient struct {
@@ -49,6 +52,7 @@ type agyACPClient struct {
 	bin            string
 	args           []string
 	effortConfigID string
+	diskMtimeFn    func(sessionID string) time.Time
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
@@ -96,6 +100,7 @@ func getACPClient(spec acpClientSpec) *agyACPClient {
 		bin:            spec.Bin,
 		args:           append([]string(nil), spec.Args...),
 		effortConfigID: spec.EffortConfigID,
+		diskMtimeFn:    spec.DiskMtimeFn,
 		pending:        make(map[int64]chan acpRPCMsg),
 		subs:           make(map[string]func(acpRPCMsg)),
 		loaded:         make(map[string]*agyLoadedSession),
@@ -107,6 +112,44 @@ func getACPClient(spec acpClientSpec) *agyACPClient {
 	return c
 }
 
+func agyDiskMtime(appDataDir, sessionID string) time.Time {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return time.Time{}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return time.Time{}
+	}
+	base := filepath.Join(home, ".gemini", appDataDir)
+	paths := []string{
+		filepath.Join(base, "conversations", sid+".pb"),
+		filepath.Join(base, "brain", sid, ".system_generated", "logs", "transcript.jsonl"),
+	}
+	var latest time.Time
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().After(latest) {
+			latest = fi.ModTime()
+		}
+	}
+	return latest
+}
+
+func (c *agyACPClient) probeSessionDiskMtime(sessionID string) time.Time {
+	if c.diskMtimeFn == nil {
+		return time.Time{}
+	}
+	return c.diskMtimeFn(sessionID)
+}
+
+func (c *agyACPClient) isSessionDiskStale(sessionID string, cached *agyLoadedSession) bool {
+	if cached == nil || cached.diskMtime.IsZero() {
+		return false
+	}
+	nowMtime := c.probeSessionDiskMtime(sessionID)
+	return !nowMtime.IsZero() && nowMtime.After(cached.diskMtime)
+}
+
 func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "antigravity|" + bin + "|" + appDataDir,
@@ -115,6 +158,7 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 		Bin:            bin,
 		Args:           []string{"acp", "--app-data-dir", appDataDir, "--dangerously-skip-permissions", "--stdio"},
 		EffortConfigID: "thought_level",
+		DiskMtimeFn:    func(sid string) time.Time { return agyDiskMtime(appDataDir, sid) },
 	})
 }
 
@@ -128,6 +172,7 @@ func getAgyReadonlyACPClient(bin, appDataDir string) *agyACPClient {
 		Bin:            bin,
 		Args:           []string{"acp", "--app-data-dir", appDataDir, "--stdio"},
 		EffortConfigID: "thought_level",
+		DiskMtimeFn:    func(sid string) time.Time { return agyDiskMtime(appDataDir, sid) },
 	})
 }
 
@@ -170,7 +215,7 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	_, err = c.callLocked(initCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
-		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.12.4"},
+		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.12.5"},
 	})
 	if err != nil {
 		c.resetLocked()
@@ -557,9 +602,25 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 	for {
 		c.loadedMu.Lock()
 		if cached := c.loaded[sessionID]; cached != nil {
-			cached.lastUsed = time.Now()
+			if !c.isSessionDiskStale(sessionID, cached) {
+				cached.lastUsed = time.Now()
+				c.loadedMu.Unlock()
+				return cached, nil
+			}
+			delete(c.loaded, sessionID)
 			c.loadedMu.Unlock()
-			return cached, nil
+			if emit != nil {
+				emit(StreamEvent{Type: "status", Text: fmt.Sprintf("检测到 PC 端已更新 %s 会话，正在重载最新磁盘上下文防覆盖...", c.displayName)})
+			}
+			c.subMu.RLock()
+			busySubs := len(c.subs)
+			c.subMu.RUnlock()
+			if busySubs == 0 {
+				c.mu.Lock()
+				c.resetLocked()
+				c.mu.Unlock()
+			}
+			continue
 		}
 		if waitCh, busy := c.inFlight[sessionID]; busy {
 			c.loadedMu.Unlock()
@@ -603,7 +664,13 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		var st *agyLoadedSession
 		if err == nil {
 			m, eff, mmap := parseACPConfigState(res)
-			st = &agyLoadedSession{model: m, effort: eff, modelValueMap: mmap, lastUsed: time.Now()}
+			st = &agyLoadedSession{
+				model:         m,
+				effort:        eff,
+				modelValueMap: mmap,
+				lastUsed:      time.Now(),
+				diskMtime:     c.probeSessionDiskMtime(sessionID),
+			}
 		}
 		c.loadedMu.Lock()
 		if st != nil {
@@ -674,7 +741,16 @@ func (c *agyACPClient) runTurn(
 		return TurnResult{}, err
 	}
 	c.setSessionPerm(sessionID, req.PermissionMode)
-	defer c.touch()
+	defer func() {
+		c.touch()
+		if mtime := c.probeSessionDiskMtime(sessionID); !mtime.IsZero() {
+			c.loadedMu.Lock()
+			if st := c.loaded[sessionID]; st != nil {
+				st.diskMtime = mtime
+			}
+			c.loadedMu.Unlock()
+		}
+	}()
 
 	// Only push model / thought_level config changes when they actually differ from active session state
 	baseModel := strings.TrimSpace(req.Model)

@@ -39,112 +39,226 @@ class ChatBubble extends StatelessWidget {
     final userBg = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF18181B);
     final userFg = isDark ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
 
+    final Widget bodyContent = isUser || isError
+        ? _buildPlainBody(context, p, display, isUser: isUser, isError: isError, userFg: userFg)
+        : _buildAssistantBody(context, p, display);
+
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: () => _showActions(context, p),
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.82 : 0.94),
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.84 : 0.94),
+        ),
+        margin: const EdgeInsets.only(bottom: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        decoration: BoxDecoration(
+          color: isUser
+              ? userBg
+              : isError
+                  ? p.danger.withValues(alpha: 0.12)
+                  : p.surface,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(14),
+            topRight: const Radius.circular(14),
+            bottomLeft: Radius.circular(isUser ? 14 : 4),
+            bottomRight: Radius.circular(isUser ? 4 : 14),
           ),
-          margin: const EdgeInsets.only(bottom: 11),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-          decoration: BoxDecoration(
-            color: isUser
-                ? userBg
-                : isError
-                    ? p.danger.withValues(alpha: 0.12)
-                    : p.surface,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(14),
-              topRight: const Radius.circular(14),
-              bottomLeft: Radius.circular(isUser ? 14 : 4),
-              bottomRight: Radius.circular(isUser ? 4 : 14),
-            ),
-            border: isUser
-                ? null
-                : Border.all(
-                    color: isError ? p.danger.withValues(alpha: 0.45) : p.border,
-                  ),
-          ),
-          child: isUser || isError
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SelectableText(
-                      display,
-                      style: TextStyle(
-                        color: isUser ? userFg : p.danger,
-                        fontSize: 13.5,
-                        height: 1.5,
-                      ),
-                    ),
-                    if (isError && onRetry != null) ...[
-                      const SizedBox(height: 8),
-                      _QuickActionChip(
-                        icon: LucideIcons.rotateCcw,
-                        label: S.t('重试', 'Retry'),
-                        color: p.danger,
-                        onTap: () {
-                          AppPreferences.instance.hapticSelection();
-                          onRetry!();
-                        },
-                      ),
-                    ],
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    MarkdownBody(
-                      data: display,
-                      selectable: true,
-                      builders: {'pre': CodeBlockBuilder(p, onQuote: onQuote)},
-                      styleSheet: buildAppMarkdownStyle(p),
-                    ),
-                    if (!isStreaming && message.content.trim().isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _QuickActionChip(
-                            icon: LucideIcons.copy,
-                            label: S.t('复制', 'Copy'),
-                            color: p.textSecondary,
-                            onTap: () => _copyAll(context),
-                          ),
-                          const SizedBox(width: 10),
-                          ListenableBuilder(
-                            listenable: VoiceService.instance,
-                            builder: (_, _) {
-                              final speaking = VoiceService.instance.speakingMessageId == message.id;
-                              return _QuickActionChip(
-                                icon: speaking ? LucideIcons.square : LucideIcons.volume2,
-                                label: speaking ? S.t('停止', 'Stop') : S.t('朗读', 'Speak'),
-                                color: speaking ? p.brandStart : p.textSecondary,
-                                onTap: () => _speakMessage(context),
-                              );
-                            },
-                          ),
-                          if (onQuote != null) ...[
-                            const SizedBox(width: 10),
-                            _QuickActionChip(
-                              icon: LucideIcons.quote,
-                              label: S.t('引用', 'Quote'),
-                              color: p.textSecondary,
-                              onTap: _quoteText,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ],
+          border: isUser
+              ? null
+              : Border.all(
+                  color: isError ? p.danger.withValues(alpha: 0.45) : p.border,
                 ),
+        ),
+        child: bodyContent,
+      ),
+    );
+  }
+
+  Widget _buildPlainBody(
+    BuildContext context,
+    AppPalette p,
+    String display, {
+    required bool isUser,
+    required bool isError,
+    required Color userFg,
+  }) {
+    final textWidget = Text(
+      display,
+      style: TextStyle(
+        color: isUser ? userFg : p.danger,
+        fontSize: 13.5,
+        height: 1.5,
+      ),
+    );
+    final chipColor = isUser ? userFg.withValues(alpha: 0.68) : p.danger;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        isStreaming ? textWidget : SelectionArea(child: textWidget),
+        if (!isStreaming && message.content.trim().isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _QuickActionChip(
+                icon: LucideIcons.copy,
+                label: S.t('复制', 'Copy'),
+                color: chipColor,
+                onTap: () => _copyAll(context),
+              ),
+              if (isError && onRetry != null) ...[
+                const SizedBox(width: 10),
+                _QuickActionChip(
+                  icon: LucideIcons.rotateCcw,
+                  label: S.t('重试', 'Retry'),
+                  color: p.danger,
+                  onTap: () {
+                    AppPreferences.instance.hapticSelection();
+                    onRetry!();
+                  },
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAssistantBody(
+    BuildContext context,
+    AppPalette p,
+    String display,
+  ) {
+    final usePlainText =
+        (isStreaming && display.length > 12000) || display.length > 40000;
+    final Widget content = usePlainText
+        ? Text(
+            display,
+            style: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
+          )
+        : MarkdownBody(
+            data: display,
+            selectable: false,
+            softLineBreak: true,
+            builders: {
+              'pre': CodeBlockBuilder(
+                p,
+                onQuote: onQuote,
+                insideSelectionArea: true,
+              ),
+            },
+            imageBuilder: (uri, title, alt) => _buildSafeMarkdownImage(p, uri, alt),
+            onTapLink: (text, href, _) => _handleLinkTap(context, href ?? text),
+            styleSheet: buildAppMarkdownStyle(p),
+          );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        isStreaming ? content : SelectionArea(child: content),
+        if (!isStreaming && message.content.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _QuickActionChip(
+                icon: LucideIcons.copy,
+                label: S.t('复制', 'Copy'),
+                color: p.textSecondary,
+                onTap: () => _copyAll(context),
+              ),
+              const SizedBox(width: 10),
+              ListenableBuilder(
+                listenable: VoiceService.instance,
+                builder: (_, _) {
+                  final speaking = VoiceService.instance.speakingMessageId == message.id;
+                  return _QuickActionChip(
+                    icon: speaking ? LucideIcons.square : LucideIcons.volume2,
+                    label: speaking ? S.t('停止', 'Stop') : S.t('朗读', 'Speak'),
+                    color: speaking ? p.brandStart : p.textSecondary,
+                    onTap: () => _speakMessage(context),
+                  );
+                },
+              ),
+              if (onQuote != null) ...[
+                const SizedBox(width: 10),
+                _QuickActionChip(
+                  icon: LucideIcons.quote,
+                  label: S.t('引用', 'Quote'),
+                  color: p.textSecondary,
+                  onTap: _quoteText,
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSafeMarkdownImage(AppPalette p, Uri uri, String? alt) {
+    final label = (alt != null && alt.trim().isNotEmpty) ? alt.trim() : uri.toString();
+    final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
+    if (!isHttp) {
+      return SelectionContainer.disabled(
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: p.surfaceElevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: p.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.image_outlined, size: 15, color: p.textSecondary),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return SelectionContainer.disabled(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.network(
+          uri.toString(),
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => Text(
+            '[$label]',
+            style: TextStyle(color: p.textSecondary, fontSize: 12),
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _handleLinkTap(BuildContext context, String raw) async {
+    final link = raw.trim();
+    if (link.isEmpty) return;
+    AppPreferences.instance.hapticSelection();
+    await Clipboard.setData(ClipboardData(text: link));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(S.t('已复制链接：$link', 'Copied link: $link')),
+        ),
+      );
   }
 
   Future<void> _speakMessage(BuildContext context) async {
@@ -188,46 +302,6 @@ class ChatBubble extends StatelessWidget {
     final snippet = message.content.trim().split('\n').take(3).join('\n');
     onQuote?.call('> $snippet\n\n');
   }
-
-  void _showActions(BuildContext context, AppPalette p) {
-    HapticFeedback.selectionClick();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.copy_rounded, color: p.textPrimary),
-              title: Text('复制全文', style: TextStyle(color: p.textPrimary)),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await Clipboard.setData(ClipboardData(text: message.content));
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制消息内容')),
-                );
-              },
-            ),
-            if (onQuote != null && message.content.trim().isNotEmpty)
-              ListTile(
-                leading: Icon(Icons.format_quote_rounded, color: p.brandStart),
-                title: Text('引用追问', style: TextStyle(color: p.textPrimary)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  final snippet = message.content.trim().split('\n').take(3).join('\n');
-                  onQuote!('> $snippet\n\n');
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _QuickActionChip extends StatelessWidget {
@@ -270,8 +344,17 @@ class _QuickActionChip extends StatelessWidget {
   }
 }
 
+MarkdownStyleSheet? _darkMdStyle;
+MarkdownStyleSheet? _lightMdStyle;
+
 MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
-  return MarkdownStyleSheet(
+  if (identical(p, AppPalette.dark) && _darkMdStyle != null) {
+    return _darkMdStyle!;
+  }
+  if (identical(p, AppPalette.light) && _lightMdStyle != null) {
+    return _lightMdStyle!;
+  }
+  final sheet = MarkdownStyleSheet(
     p: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
     h1: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
     h2: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
@@ -284,6 +367,9 @@ MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
       borderRadius: BorderRadius.circular(8),
       border: Border(left: BorderSide(color: p.brandStart, width: 3)),
     ),
+    tableColumnWidth: const IntrinsicColumnWidth(),
+    tableBorder: TableBorder.all(color: p.border, width: 0.8),
+    tableCellsPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     code: TextStyle(
       color: p.textPrimary,
       backgroundColor: p.surfaceElevated,
@@ -298,4 +384,10 @@ MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
     ),
     codeblockPadding: const EdgeInsets.all(12),
   );
+  if (identical(p, AppPalette.dark)) {
+    _darkMdStyle = sheet;
+  } else if (identical(p, AppPalette.light)) {
+    _lightMdStyle = sheet;
+  }
+  return sheet;
 }

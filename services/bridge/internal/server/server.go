@@ -71,10 +71,13 @@ type Server struct {
 	onBeforeRestart func()
 	adbCache        []discovery.ADBDevice
 	adbCachedAt     time.Time
-	sessionsFetchMu sync.Mutex
-	sessionsCache   []discovery.SessionSummary
-	sessionsAt      time.Time
-	mux             *http.ServeMux
+	sessionsFetchMu   sync.Mutex
+	sessionsCache     []discovery.SessionSummary
+	sessionsAt        time.Time
+	sessionsCachePath string
+	sessionsFlushedAt time.Time
+	syncStore         *store.SyncStore
+	mux               *http.ServeMux
 }
 
 func New(
@@ -228,6 +231,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.handleSessionGitCommit)
 	s.mux.HandleFunc("GET /api/v1/relays", s.handleListRelaysE2EE)
 	s.mux.HandleFunc("POST /api/v1/device/meta", s.handleReportDeviceMeta)
+	s.mux.HandleFunc("GET /api/v1/sync", s.handleGetSyncE2EE)
+	s.mux.HandleFunc("PUT /api/v1/sync", s.handlePutSyncE2EE)
+	s.mux.HandleFunc("POST /api/v1/cache/flush", s.handleFlushCacheE2EE)
 }
 
 func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) {

@@ -857,4 +857,58 @@ class DirectBridgeClient {
       return false;
     }
   }
+
+  Future<Map<String, dynamic>?> getWorkspaceSync() async {
+    try {
+      const path = '/api/v1/sync';
+      final ctx = await _sign('GET', path);
+      final resp = await _http
+          .get(Uri.parse('$_base$path'), headers: ctx.headers)
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return null;
+      return await E2eeHttp.decodeResponse(
+        resp: resp,
+        sharedKey: device.sharedKey!,
+        aad: ctx.aad,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> putWorkspaceSync(Map<String, dynamic> patch) async {
+    try {
+      const path = '/api/v1/sync';
+      final ctx = await _sign('PUT', path, body: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: patch,
+        aad: ctx.aad,
+      );
+      final resp = await _http
+          .put(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(const Duration(seconds: 6));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> flushBridgeCache() async {
+    try {
+      const path = '/api/v1/cache/flush';
+      final ctx = await _sign('POST', path, body: true);
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: const <String, dynamic>{},
+        aad: ctx.aad,
+      );
+      final resp = await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(const Duration(seconds: 10));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
 }

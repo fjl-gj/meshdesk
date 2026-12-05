@@ -1,6 +1,8 @@
 (() => {
   let deskSessions = [];
   let activeSessId = '';
+  let activeProviderFilter = 'all';
+  const collapsedProjects = new Set();
   let deskMsgs = [];
   let deskQueue = [];
   let liveES = null;
@@ -108,17 +110,94 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  const folderSvg = '<svg class="sess-proj-ic" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>';
+  const chevSvg = '<svg class="sess-proj-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>';
+  const miniFolderSvg = '<svg viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>';
+  const PROV_ORDER = ['antigravity', 'codex', 'dsh', 'workbuddy', 'claude'];
+
+  function logoOf(id, sz) {
+    return typeof window.agentLogoSvg === 'function' ? window.agentLogoSvg(id, sz) : '';
+  }
+  function nameOf(id) {
+    return typeof window.agentDisplayName === 'function' ? window.agentDisplayName(id) : (id || 'ACP');
+  }
+  function fmtSessTime(iso) {
+    if (!iso) return '';
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t) || t <= 0) return '';
+    const d = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (d < 60) return '刚刚';
+    if (d < 3600) return Math.floor(d / 60) + 'm';
+    if (d < 86400) return Math.floor(d / 3600) + 'h';
+    const dt = new Date(t);
+    return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  window.setDesktopProviderFilter = function (pid) {
+    activeProviderFilter = pid || 'all';
+    window.renderDesktopSessions();
+  };
+
+  window.toggleDesktopProject = function (proj) {
+    if (collapsedProjects.has(proj)) collapsedProjects.delete(proj);
+    else collapsedProjects.add(proj);
+    window.renderDesktopSessions();
+    fetch('/local/sync', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collapsedProjects: Array.from(collapsedProjects) }),
+    }).catch(() => {});
+  };
+
+  async function loadDesktopSyncPrefs() {
+    try {
+      const r = await fetch('/local/sync');
+      if (!r.ok) return;
+      const d = await r.json();
+      if (Array.isArray(d.collapsedProjects)) {
+        collapsedProjects.clear();
+        for (const p of d.collapsedProjects) collapsedProjects.add(String(p));
+      }
+    } catch (_) {}
+  }
+
+  function renderProviderTabs() {
+    const tabBox = document.getElementById('desktopSessTabs');
+    if (!tabBox) return;
+    const counts = new Map();
+    for (const s of deskSessions) {
+      const k = (s.providerId || 'other').toLowerCase();
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const ordered = [];
+    for (const p of PROV_ORDER) if (counts.has(p)) ordered.push(p);
+    for (const k of counts.keys()) if (!ordered.includes(k)) ordered.push(k);
+    if (activeProviderFilter !== 'all' && !counts.has(activeProviderFilter)) {
+      activeProviderFilter = 'all';
+    }
+    let html = `<button class="sess-tab ${activeProviderFilter === 'all' ? 'active' : ''}" onclick="setDesktopProviderFilter('all')"><span>全部</span><span class="sess-tab-cnt">${deskSessions.length}</span></button>`;
+    for (const pid of ordered) {
+      const active = activeProviderFilter === pid ? 'active' : '';
+      html += `<button class="sess-tab ${active}" onclick="setDesktopProviderFilter('${escHtml(pid)}')">${logoOf(pid, 15)}<span>${escHtml(nameOf(pid))}</span><span class="sess-tab-cnt">${counts.get(pid)}</span></button>`;
+    }
+    tabBox.innerHTML = html;
+  }
+
   window.renderDesktopSessions = function () {
     const el = document.getElementById('desktopSessList');
     if (!el) return;
+    renderProviderTabs();
     const q = (document.getElementById('sessSearch')?.value || '').trim().toLowerCase();
     const list = deskSessions.filter(s => {
+      const pid = (s.providerId || '').toLowerCase();
+      if (activeProviderFilter !== 'all' && pid !== activeProviderFilter) return false;
       if (!q) return true;
       return (s.title || '').toLowerCase().includes(q) ||
         (s.projectName || '').toLowerCase().includes(q) ||
-        (s.providerId || '').toLowerCase().includes(q);
+        pid.includes(q) ||
+        nameOf(pid).toLowerCase().includes(q);
     });
-    if (!list.length) { el.innerHTML = '<div class="empty">暂无匹配会话</div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="empty" style="text-align:center;padding:24px 8px">暂无匹配会话</div>'; return; }
     const groups = new Map();
     for (const s of list) {
       const proj = s.projectName || '默认工作区';
@@ -127,13 +206,19 @@
     }
     let html = '';
     for (const [proj, items] of groups.entries()) {
-      html += `<div class="sess-proj-hd">${escHtml(proj)} (${items.length})</div>`;
+      const isCol = !q && collapsedProjects.has(proj);
+      html += `<button class="sess-proj-hd ${isCol ? 'collapsed' : ''}" data-proj="${escHtml(proj)}" onclick="toggleDesktopProject(this.dataset.proj)">${chevSvg}${folderSvg}<span class="sess-proj-name" title="${escHtml(proj)}">${escHtml(proj)}</span><span class="sess-proj-cnt">${items.length}</span></button>`;
+      if (isCol) continue;
       for (const s of items) {
         const active = s.id === activeSessId ? 'active' : '';
         const live = s.running ? '<span class="live-badge"><i class="dot ok"></i>运行中</span>' : '';
+        const when = fmtSessTime(s.updatedAt);
         html += `<div class="sess-item ${active}" onclick="openDesktopSession('${escHtml(s.id)}')">
-          <div class="sess-item-top"><span class="sess-item-title">${escHtml(s.title || s.id)}</span>${live}</div>
-          <div class="muted mono" style="font-size:11px;margin-top:2px">${escHtml(s.providerId || '')}</div>
+          ${logoOf(s.providerId, 22)}
+          <div class="sess-item-body">
+            <div class="sess-item-top"><span class="sess-item-title" title="${escHtml(s.title || s.id)}">${escHtml(s.title || s.id)}</span>${live}</div>
+            <div class="sess-item-sub"><span>${escHtml(nameOf(s.providerId))}</span>${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}</div>
+          </div>
         </div>`;
       }
     }
@@ -142,12 +227,16 @@
 
   window.loadDesktopSessions = async function (notify = false) {
     try {
+      if (notify) {
+        await fetch('/local/cache/flush', { method: 'POST' }).catch(() => {});
+      }
+      await loadDesktopSyncPrefs();
       const r = await fetch('/local/sessions');
       if (!r.ok) return;
       const d = await r.json();
       deskSessions = d.sessions || [];
       window.renderDesktopSessions();
-      if (notify && typeof toast === 'function') toast('会话列表已刷新');
+      if (notify && typeof toast === 'function') toast('会话已刷盘并刷新');
     } catch (_) {}
   };
 
@@ -215,8 +304,25 @@
       const d = await r.json();
       const s = d.session || {};
       document.getElementById('deskChatTitle').textContent = s.title || id;
-      document.getElementById('deskChatMeta').textContent = [s.projectName, s.providerId, s.model].filter(Boolean).join(' · ');
-      deskMsgs = (s.messages || []).map(m => ({ role: m.role, content: m.content }));
+      const avatarEl = document.getElementById('deskChatAvatar');
+      if (avatarEl) {
+        avatarEl.style.display = 'flex';
+        avatarEl.innerHTML = logoOf(s.providerId, 30);
+      }
+      const metaEl = document.getElementById('deskChatMeta');
+      if (metaEl) {
+        const pills = [];
+        if (s.projectName) pills.push(`<span class="sess-pill" title="${escHtml(s.workdir || s.projectName)}">${miniFolderSvg}${escHtml(s.projectName)}</span>`);
+        if (s.providerId) pills.push(`<span class="sess-pill">${escHtml(nameOf(s.providerId))}</span>`);
+        if (s.model) pills.push(`<span class="sess-pill mono" title="${escHtml(s.model)}">${escHtml(s.model)}</span>`);
+        metaEl.innerHTML = pills.join('');
+      }
+      deskMsgs = (s.messages || []).map(m => ({
+        role: m.role,
+        content: m.content,
+        thought: m.thought || '',
+        toolSteps: Array.isArray(m.toolSteps) ? m.toolSteps : [],
+      }));
       deskQueue = d.queue || [];
       renderMsgs();
       renderQueue();

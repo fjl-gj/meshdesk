@@ -4,8 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 )
 
 // WorkBuddyProvider integrates Tencent WorkBuddy / CodeBuddy Code CLI via
@@ -16,9 +21,9 @@ func NewWorkBuddyProvider() *WorkBuddyProvider { return &WorkBuddyProvider{} }
 
 func (w *WorkBuddyProvider) ID() string { return "workbuddy" }
 
-func (w *WorkBuddyProvider) detect() (string, string) {
+func (w *WorkBuddyProvider) detectCommand() (string, []string, string) {
 	if p, v := detectBinary("codebuddy", "codebuddy.cmd", "codebuddy.exe", "workbuddy", "workbuddy.cmd"); p != "" {
-		return p, v
+		return p, nil, v
 	}
 	var cands []string
 	home, _ := os.UserHomeDir()
@@ -41,38 +46,74 @@ func (w *WorkBuddyProvider) detect() (string, string) {
 		if p != "" {
 			if _, err := os.Stat(p); err == nil {
 				if bin, ver := detectBinary(p); bin != "" {
-					return bin, ver
+					return bin, nil, ver
 				}
-				return p, ""
+				return p, nil, ""
 			}
 		}
 	}
-	return "", ""
+	if runtime.GOOS == "windows" {
+		if nodeBin, err := exec.LookPath("node"); err == nil && nodeBin != "" {
+			localApp := os.Getenv("LOCALAPPDATA")
+			rel := filepath.Join("resources", "app.asar.unpacked", "cli", "dist", "codebuddy-lite-wb.mjs")
+			mjsCands := []string{
+				filepath.Join(`D:\app_install\Tencent\WorkBuddyAI`, rel),
+				filepath.Join(`C:\Program Files\Tencent\WorkBuddyAI`, rel),
+				filepath.Join(localApp, "Programs", "WorkBuddyAI", rel),
+				filepath.Join(localApp, "Programs", "Tencent", "WorkBuddyAI", rel),
+			}
+			for _, mjs := range mjsCands {
+				if _, err := os.Stat(mjs); err == nil {
+					cacheKey := "wb_mjs|" + nodeBin + "|" + mjs
+					binCacheMu.RLock()
+					e, hit := binCache[cacheKey]
+					binCacheMu.RUnlock()
+					if hit && time.Since(e.checkedAt) < binCacheTTL {
+						return nodeBin, []string{mjs}, e.ver
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					out, _ := procutil.HideWindow(exec.CommandContext(ctx, nodeBin, mjs, "--version")).CombinedOutput()
+					cancel()
+					ver := strings.TrimSpace(strings.Split(string(out), "\n")[0])
+					binCacheMu.Lock()
+					binCache[cacheKey] = binCacheEntry{path: mjs, ver: ver, checkedAt: time.Now()}
+					binCacheMu.Unlock()
+					return nodeBin, []string{mjs}, ver
+				}
+			}
+		}
+	}
+	return "", nil, ""
 }
 
 func (w *WorkBuddyProvider) ACPClient() (*agyACPClient, error) {
-	bin, _ := w.detect()
+	bin, extra, _ := w.detectCommand()
 	if bin == "" {
 		return nil, fmt.Errorf("未检测到 codebuddy / workbuddy CLI，请先安装: npm i -g @tencent-ai/codebuddy-code")
 	}
+	args := append(append([]string(nil), extra...), "--acp")
 	return getACPClient(acpClientSpec{
-		Key:            "workbuddy|" + bin,
+		Key:            "workbuddy|" + bin + "|" + strings.Join(extra, "|"),
 		ProviderID:     "workbuddy",
 		DisplayName:    "WorkBuddy",
 		Bin:            bin,
-		Args:           []string{"--acp"},
+		Args:           args,
 		EffortConfigID: "reasoning_effort",
 	}), nil
 }
 
 func (w *WorkBuddyProvider) Info() ProviderInfo {
-	bin, ver := w.detect()
+	bin, extra, ver := w.detectCommand()
+	dispPath := bin
+	if len(extra) > 0 {
+		dispPath = extra[0]
+	}
 	return ProviderInfo{
 		ID:          "workbuddy",
 		Name:        "WorkBuddy (CodeBuddy ACP)",
 		Available:   bin != "",
 		Protocol:    "acp",
-		BinaryPath:  bin,
+		BinaryPath:  dispPath,
 		Version:     ver,
 		Description: "腾讯 WorkBuddy / CodeBuddy 原生常驻 ACP 协议（codebuddy --acp + ~/.workbuddy 历史会话）",
 		Models: []ModelOption{

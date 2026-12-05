@@ -24,9 +24,15 @@ class SessionSnapshotCache {
 
   static const _indexKey = 'meshdesk_chat_snap_index_v1';
   static const _prefix = 'meshdesk_chat_snap_v1_';
-  static const int _maxSessions = 12;
-  static const int _maxMessages = 25;
-  static const int _maxContentChars = 6000;
+  static const int _maxSessions = 24;
+  static const int _maxMessages = 40;
+  static const int _maxContentChars = 8000;
+
+  static String _safeTrim(String raw, int maxRunes) {
+    final runes = raw.runes;
+    if (runes.length <= maxRunes) return raw;
+    return String.fromCharCodes(runes.take(maxRunes));
+  }
 
   Future<SessionSnapshot?> load(String sessionId) async {
     if (sessionId.trim().isEmpty) return null;
@@ -75,13 +81,9 @@ class SessionSnapshotCache {
             {
               'id': m.id,
               'role': m.role,
-              'content': m.content.length > _maxContentChars
-                  ? m.content.substring(0, _maxContentChars)
-                  : m.content,
+              'content': _safeTrim(m.content, _maxContentChars),
               if (m.thought.isNotEmpty)
-                'thought': m.thought.length > 1600
-                    ? m.thought.substring(0, 1600)
-                    : m.thought,
+                'thought': _safeTrim(m.thought, 2000),
               if (m.toolSteps.isNotEmpty)
                 'toolSteps': [for (final s in m.toolSteps) s.toJson()],
               'createdAt': m.createdAt.toUtc().toIso8601String(),

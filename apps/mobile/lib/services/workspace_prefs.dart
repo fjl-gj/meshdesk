@@ -58,6 +58,17 @@ class WorkspacePrefs extends ChangeNotifier {
     await prefs.setStringList(_kWatchedSessions, _watchedSessions.toList());
   }
 
+  Future<void> mergeWatchedFromSync(Iterable<String> ids) async {
+    var added = false;
+    for (final id in ids) {
+      if (id.isNotEmpty && _watchedSessions.add(id)) added = true;
+    }
+    if (!added) return;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kWatchedSessions, _watchedSessions.toList());
+  }
+
   Future<void> hideSession(String id) async {
     _hiddenSessions.add(id);
     _pinnedSessions.remove(id);
