@@ -60,17 +60,18 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	allowedDirs := s.getAllowedDirs()
 	baseDir := strings.TrimSpace(body.Workdir)
-	if baseDir == "" {
-		if len(allowedDirs) > 0 {
-			baseDir = allowedDirs[0]
+	if baseDir != "" {
+		if safeDir, vErr := security.ValidateWorkdir(baseDir, allowedDirs); vErr == nil {
+			baseDir = safeDir
+		} else {
+			// Outside allowedDirs (e.g. multi-workspace or external desktop session):
+			// never write into the untrusted target; safely fall back to the first
+			// allowed directory or system temp upload sandbox.
+			baseDir = ""
 		}
-	} else {
-		safeDir, vErr := security.ValidateWorkdir(baseDir, allowedDirs)
-		if vErr != nil {
-			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "上传目录不在允许白名单内"})
-			return
-		}
-		baseDir = safeDir
+	}
+	if baseDir == "" && len(allowedDirs) > 0 {
+		baseDir = allowedDirs[0]
 	}
 	if baseDir == "" {
 		baseDir = os.TempDir()

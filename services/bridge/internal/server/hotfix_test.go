@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
-func TestUploadAttachmentRejectsOutsideAllowedWorkdir(t *testing.T) {
+func TestUploadAttachmentFallsBackSafelyForOutsideWorkdir(t *testing.T) {
 	allowed := t.TempDir()
 	outside := t.TempDir()
 	s := &Server{allowedDirs: []string{allowed}}
@@ -40,8 +42,31 @@ func TestUploadAttachmentRejectsOutsideAllowedWorkdir(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handleUploadAttachment(rec, req.WithContext(ctx))
 
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for outside workdir, got %d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 safe fallback for outside workdir, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var respEnv e2ee.Envelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &respEnv); err != nil {
+		t.Fatalf("unmarshal response envelope: %v", err)
+	}
+	respPlain, err := e2ee.Decrypt(key, respEnv, aad)
+	if err != nil {
+		t.Fatalf("decrypt response: %v", err)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(respPlain, &resp); err != nil {
+		t.Fatalf("unmarshal response payload: %v", err)
+	}
+	savedPath, _ := resp["path"].(string)
+	wantPrefix := filepath.Join(allowed, ".meshdesk_uploads") + string(filepath.Separator)
+	if !strings.HasPrefix(savedPath, wantPrefix) {
+		t.Fatalf("expected saved path under %q, got %q", wantPrefix, savedPath)
+	}
+	if _, err := os.Stat(savedPath); err != nil {
+		t.Fatalf("expected uploaded file to exist at %q: %v", savedPath, err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("outside dir must remain untouched, got entries=%d err=%v", len(entries), err)
 	}
 }
 
