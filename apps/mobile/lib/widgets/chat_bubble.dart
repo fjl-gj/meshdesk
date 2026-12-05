@@ -9,6 +9,7 @@ import '../services/app_preferences.dart';
 import '../services/native_bridge.dart';
 import '../services/voice_service.dart';
 import 'code_block_builder.dart';
+import 'motion_widgets.dart';
 
 class ChatBubble extends StatelessWidget {
   const ChatBubble({
@@ -101,11 +102,10 @@ class ChatBubble extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _QuickActionChip(
-                icon: LucideIcons.copy,
-                label: S.t('复制', 'Copy'),
+              _CopyActionChip(
+                text: message.content,
                 color: chipColor,
-                onTap: () => _copyAll(context),
+                doneColor: isUser ? userFg : p.onlineGreen,
               ),
               if (isError && onRetry != null) ...[
                 const SizedBox(width: 10),
@@ -131,14 +131,31 @@ class ChatBubble extends StatelessWidget {
     AppPalette p,
     String display,
   ) {
+    final isWaitingFirstToken = isStreaming && message.content.isEmpty;
     final usePlainText =
         (isStreaming && display.length > 12000) || display.length > 40000;
-    final Widget content = usePlainText
-        ? Text(
-            display,
-            style: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
+    final Widget content = isWaitingFirstToken
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ThinkingWaveDots(color: p.brandStart),
+              const SizedBox(width: 9),
+              Text(
+                S.t('思考中...', 'Thinking...'),
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           )
-        : MarkdownBody(
+        : usePlainText
+            ? Text(
+                display,
+                style: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
+              )
+            : MarkdownBody(
             data: display,
             selectable: false,
             softLineBreak: true,
@@ -164,11 +181,10 @@ class ChatBubble extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _QuickActionChip(
-                icon: LucideIcons.copy,
-                label: S.t('复制', 'Copy'),
+              _CopyActionChip(
+                text: message.content,
                 color: p.textSecondary,
-                onTap: () => _copyAll(context),
+                doneColor: p.onlineGreen,
               ),
               const SizedBox(width: 10),
               ListenableBuilder(
@@ -288,19 +304,81 @@ class ChatBubble extends StatelessWidget {
     }
   }
 
-  Future<void> _copyAll(BuildContext context) async {
-    AppPreferences.instance.hapticSelection();
-    await Clipboard.setData(ClipboardData(text: message.content));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(S.t('已复制消息内容', 'Copied to clipboard'))),
-    );
-  }
-
   void _quoteText() {
     HapticFeedback.selectionClick();
     final snippet = message.content.trim().split('\n').take(3).join('\n');
     onQuote?.call('> $snippet\n\n');
+  }
+}
+
+class _CopyActionChip extends StatefulWidget {
+  const _CopyActionChip({
+    required this.text,
+    required this.color,
+    required this.doneColor,
+  });
+
+  final String text;
+  final Color color;
+  final Color doneColor;
+
+  @override
+  State<_CopyActionChip> createState() => _CopyActionChipState();
+}
+
+class _CopyActionChipState extends State<_CopyActionChip> {
+  bool _copied = false;
+
+  Future<void> _onTap() async {
+    AppPreferences.instance.hapticSelection();
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    Future.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = _copied ? widget.doneColor : widget.color;
+    return InkWell(
+      onTap: _onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.9, end: 1.0).animate(anim),
+              child: child,
+            ),
+          ),
+          child: Row(
+            key: ValueKey(_copied),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                _copied ? Icons.check_rounded : LucideIcons.copy,
+                size: 12.5,
+                color: fg,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _copied ? S.t('已复制', 'Copied') : S.t('复制', 'Copy'),
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

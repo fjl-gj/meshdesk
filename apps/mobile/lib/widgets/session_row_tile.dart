@@ -3,6 +3,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/dock_alert_center.dart';
+import 'motion_widgets.dart';
 
 String formatRelativeTime(DateTime t) {
   final diff = DateTime.now().difference(t);
@@ -28,6 +29,8 @@ String providerShortLabel(String id) {
       return 'DeepSeek';
     case 'workbuddy':
       return 'WorkBuddy';
+    case 'opencode':
+      return 'OpenCode';
     default:
       return id;
   }
@@ -47,6 +50,8 @@ String providerCompactTag(String id) {
       return 'DeepSeek';
     case 'workbuddy':
       return 'WorkBuddy';
+    case 'opencode':
+      return 'OpenCode';
     default:
       return id;
   }
@@ -66,6 +71,8 @@ Color providerAccentColor(String id, AppPalette p) {
       return const Color(0xFF06B6D4);
     case 'workbuddy':
       return const Color(0xFF7C3AED);
+    case 'opencode':
+      return const Color(0xFF6366F1);
     default:
       return p.textSecondary;
   }
@@ -165,14 +172,9 @@ class SessionRowTile extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            margin: const EdgeInsets.only(right: 5),
-                            decoration: BoxDecoration(
-                              color: p.onlineGreen,
-                              shape: BoxShape.circle,
-                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 3),
+                            child: PulsingDot(color: p.onlineGreen, size: 5.5),
                           ),
                           Text(
                             S.t('运行中', 'Running'),

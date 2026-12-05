@@ -14,6 +14,7 @@ import '../services/session_watch_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/create_session_sheet.dart';
+import '../widgets/motion_widgets.dart';
 import '../widgets/project_session_group.dart';
 import '../widgets/provider_filter_dropdown.dart';
 import '../widgets/provider_workspace_section.dart';
@@ -323,8 +324,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }) async {
     DockAlertCenter.instance.markSessionRead(sess.id);
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
+      buildSlidePageRoute(
+        ChatScreen(
           client: _client,
           session: sess,
           availableModels: _modelsFor(sess.providerId),
@@ -645,14 +646,14 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   visibleSessions.length,
                   providerCounts,
                 ),
-                if (filtered.isEmpty)
+                if (filtered.isEmpty && _loading)
+                  const WorkspaceSkeletonList(itemCount: 4)
+                else if (filtered.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 64),
                     child: Center(
                       child: Text(
-                        _loading
-                            ? S.t('正在加载会话...', 'Loading sessions...')
-                            : S.t('暂无匹配的会话', 'No matching sessions'),
+                        S.t('暂无匹配的会话', 'No matching sessions'),
                         style: TextStyle(color: p.textSecondary, fontSize: 13.5),
                       ),
                     ),
@@ -773,6 +774,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       ('codex', 'Codex'),
       ('dsh', 'DeepSeek'),
       ('workbuddy', 'WorkBuddy'),
+      ('opencode', 'OpenCode'),
       ('claude', 'Claude'),
     ];
     final knownIds = {for (final a in agents) if (a.$1 != null) a.$1!};
