@@ -16,10 +16,10 @@ func TestHandleACPUpdateStreamsTextAndTools(t *testing.T) {
 	)
 	emit := func(e StreamEvent) { events = append(events, e) }
 
-	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_thought_chunk"}}`), &mu, &buf, emit)
-	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"tool_call","kind":"bash","title":"go test"}}`), &mu, &buf, emit)
-	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Hello "}}}`), &mu, &buf, emit)
-	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"World"}}}`), &mu, &buf, emit)
+	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_thought_chunk"}}`), &mu, &buf, nil, nil, emit)
+	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"tool_call","kind":"bash","title":"go test"}}`), &mu, &buf, nil, nil, emit)
+	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Hello "}}}`), &mu, &buf, nil, nil, emit)
+	handleACPUpdate(json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"World"}}}`), &mu, &buf, nil, nil, emit)
 
 	if buf.String() != "Hello World" {
 		t.Fatalf("unexpected text: %q", buf.String())

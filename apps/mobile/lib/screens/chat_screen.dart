@@ -74,6 +74,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       : List<AgentSession>.from(widget.allSessions);
   late String _selectedModel = '';
   String _selectedEffort = '';
+  bool _userPickedModel = false;
+  bool _userPickedEffort = false;
   PickedImage? _pendingImage;
   bool _voiceInputMode = false;
   bool _voiceDraftReview = false;
@@ -154,6 +156,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _applyModelString(widget.session.model);
     if (widget.initialReasoningEffort.trim().isNotEmpty) {
       _selectedEffort = widget.initialReasoningEffort.trim();
+      _userPickedEffort = true;
     }
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
@@ -357,6 +360,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
+      _userPickedModel = false;
+      _userPickedEffort = false;
       _applyModelString(next.model);
       _remoteRunning = next.running;
       _pendingImage = null;
@@ -582,13 +587,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _pendingImage = null;
       _stickToBottom = true;
     });
+    final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
+    final sendModel = (!hasRemote || _userPickedModel) ? _selectedModel : '';
+    final sendEffort = (!hasRemote || _userPickedEffort) ? _selectedEffort : '';
     final queued = await _mgr.enqueueOrSend(
       client: widget.client,
       session: _session,
       rawText: rawText,
       image: img,
-      model: _selectedModel,
-      reasoningEffort: _selectedEffort,
+      model: sendModel,
+      reasoningEffort: sendEffort,
     );
     if (queued) {
       AppPreferences.instance.hapticLight();
@@ -758,21 +766,56 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
         actions: [
           if (artifacts.isNotEmpty)
-            TextButton.icon(
-              onPressed: () => setState(() => _showArtifacts = !_showArtifacts),
-              icon: Icon(
-                _showArtifacts ? Icons.chat_bubble_outline_rounded : Icons.folder_open_rounded,
-                size: 16,
+            Padding(
+              padding: const EdgeInsets.only(right: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _showArtifacts = !_showArtifacts),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _showArtifacts
+                        ? p.brandStart.withValues(alpha: 0.14)
+                        : p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _showArtifacts
+                          ? p.brandStart.withValues(alpha: 0.4)
+                          : p.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _showArtifacts
+                            ? Icons.chat_bubble_outline_rounded
+                            : Icons.folder_open_rounded,
+                        size: 14,
+                        color: p.brandStart,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '${artifacts.length}',
+                        style: TextStyle(
+                          color: p.brandStart,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              label: Text(_showArtifacts
-                  ? S.t('对话', 'Chat')
-                  : S.t('产物(${artifacts.length})', 'Files(${artifacts.length})')),
             ),
           ListenableBuilder(
             listenable: WorkspacePrefs.instance,
             builder: (context, _) {
               final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
               return IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 tooltip: watched
                     ? S.t('已开启重要结束提醒（点击关闭）', 'Important alert on (tap to disable)')
                     : S.t('设为重要会话（结束强提醒）', 'Alert me strongly when finished'),
@@ -799,18 +842,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 },
                 icon: Icon(
                   watched ? LucideIcons.bellRing : LucideIcons.bell,
-                  size: 19,
+                  size: 18,
                   color: watched ? const Color(0xFFF59E0B) : p.textPrimary,
                 ),
               );
             },
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('代码变更', 'Git Diff'),
             onPressed: _openGitDiff,
-            icon: Icon(LucideIcons.gitBranch, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.gitBranch, size: 18, color: p.textPrimary),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('项目终端', 'Project Terminal'),
             onPressed: () {
               AppPreferences.instance.hapticLight();
@@ -824,15 +873,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               );
             },
-            icon: Icon(LucideIcons.terminal, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.terminal, size: 18, color: p.textPrimary),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('切换会话', 'Switch Session'),
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                Icon(Icons.forum_outlined, size: 20, color: p.textPrimary),
+                Icon(Icons.forum_outlined, size: 19, color: p.textPrimary),
                 if (otherRunning > 0)
                   Positioned(
                     right: -3,
@@ -847,8 +899,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ),
           ),
           PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
             tooltip: S.t('更多操作', 'More'),
-            icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
             onSelected: (action) {
               if (action == 'search') {
                 setState(() {
@@ -1075,8 +1128,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     final thought = liveThought.isNotEmpty
                                         ? liveThought
                                         : msg.thought.trim();
-                                    final isLastStreaming =
-                                        streaming && i == messages.length - 1;
+                                    final isLastStreaming = streaming &&
+                                        msg.role == 'assistant' &&
+                                        i == messages.length - 1;
+                                    final hideEmptyAssistantBubble =
+                                        msg.role == 'assistant' &&
+                                        msg.content.trim().isEmpty &&
+                                        !isLastStreaming &&
+                                        (traces.isNotEmpty || thought.isNotEmpty);
                                     final bubble = ChatBubble(
                                       message: msg,
                                       isStreaming: isLastStreaming,
@@ -1111,7 +1170,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                 thought: thought,
                                                 running: isLastStreaming,
                                               ),
-                                              bubble,
+                                              if (!hideEmptyAssistantBubble) bubble,
                                             ],
                                           );
                                     final wrapped = !isSearchFocus
@@ -1671,6 +1730,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (picked != null && mounted) {
       setState(() {
         _selectedModel = picked;
+        _userPickedModel = true;
         final opt = _activeModelOption;
         final levels = opt?.reasoningLevels ?? const <String>[];
         if (levels.isEmpty) {
@@ -1696,7 +1756,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (picked != null && mounted) {
       AppPreferences.instance.hapticSelection();
-      setState(() => _selectedEffort = picked);
+      setState(() {
+        _selectedEffort = picked;
+        _userPickedEffort = true;
+      });
     }
   }
 

@@ -521,13 +521,12 @@ class SessionStreamManager extends ChangeNotifier {
             st.statusHint = detail.isNotEmpty
                 ? S.t('执行 $name: $detail', 'Running $name: $detail')
                 : S.t('执行 $name', 'Running $name');
-            st.toolTraces.putIfAbsent(assistantId, () => []).add(
-                  ToolTraceStep(
-                    toolName: name.isEmpty ? 'tool' : name,
-                    detail: detail,
-                    timestamp: DateTime.now(),
-                  ),
-                );
+            _appendToolTraceDedup(
+              st,
+              assistantId,
+              name.isEmpty ? 'tool' : name,
+              detail,
+            );
           case 'delta':
             immediate = false;
             buf.write(evt.text ?? '');
@@ -680,6 +679,10 @@ class SessionStreamManager extends ChangeNotifier {
       st.streaming = true;
       st.loadedOnce = true;
       st.statusHint = S.t('已接管实时执行流...', 'Attached to live stream...');
+      if (reuseAssistantId != null) {
+        st.thoughts[assistantId]?.clear();
+        st.toolTraces[assistantId]?.clear();
+      }
       _syncStreamingIds();
     }
 
@@ -696,10 +699,12 @@ class SessionStreamManager extends ChangeNotifier {
         switch (evt.type) {
           case 'user_prompt':
             final prompt = (evt.text ?? '').trim();
-            final lastUser = st.messages.isNotEmpty && st.messages.last.role == 'user'
-                ? st.messages.last.content.trim()
-                : '';
-            if (prompt.isNotEmpty && lastUser != prompt) {
+            final hasExistingAssistant =
+                st.messages.any((m) => m.id == assistantId);
+            final alreadyInTail = st.messages
+                .skip(st.messages.length > 3 ? st.messages.length - 3 : 0)
+                .any((m) => m.role == 'user' && m.content.trim() == prompt);
+            if (prompt.isNotEmpty && !alreadyInTail && !hasExistingAssistant) {
               st.messages.add(ChatMessage(
                 id: 'opt_u_live_${now.microsecondsSinceEpoch}',
                 role: 'user',
@@ -714,6 +719,14 @@ class SessionStreamManager extends ChangeNotifier {
             if (piece.isNotEmpty) {
               st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
             }
+            if (!st.messages.any((m) => m.id == assistantId)) {
+              st.messages.add(ChatMessage(
+                id: assistantId,
+                role: 'assistant',
+                content: '',
+                createdAt: now,
+              ));
+            }
             final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
             if (raw.isNotEmpty) {
               final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
@@ -725,13 +738,20 @@ class SessionStreamManager extends ChangeNotifier {
             st.statusHint = detail.isNotEmpty
                 ? S.t('执行 $name: $detail', 'Running $name: $detail')
                 : S.t('执行 $name', 'Running $name');
-            st.toolTraces.putIfAbsent(assistantId, () => []).add(
-                  ToolTraceStep(
-                    toolName: name.isEmpty ? 'tool' : name,
-                    detail: detail,
-                    timestamp: DateTime.now(),
-                  ),
-                );
+            if (!st.messages.any((m) => m.id == assistantId)) {
+              st.messages.add(ChatMessage(
+                id: assistantId,
+                role: 'assistant',
+                content: '',
+                createdAt: now,
+              ));
+            }
+            _appendToolTraceDedup(
+              st,
+              assistantId,
+              name.isEmpty ? 'tool' : name,
+              detail,
+            );
           case 'delta':
             immediate = false;
             buf.write(evt.text ?? '');
@@ -839,6 +859,35 @@ class SessionStreamManager extends ChangeNotifier {
         onSettled?.call();
       },
     );
+  }
+
+  static String _normToolDetail(String raw) {
+    final s = raw.trim();
+    if (s.startsWith('File /') && s.length > 8 && s[7] == ':') {
+      return 'File ${s.substring(6)}';
+    }
+    return s;
+  }
+
+  void _appendToolTraceDedup(
+    ActiveSessionState st,
+    String assistantId,
+    String toolName,
+    String detail,
+  ) {
+    final list = st.toolTraces.putIfAbsent(assistantId, () => []);
+    final norm = _normToolDetail(detail);
+    if (list.isNotEmpty) {
+      final prev = list.last;
+      if (prev.toolName == toolName && _normToolDetail(prev.detail) == norm) {
+        return;
+      }
+    }
+    list.add(ToolTraceStep(
+      toolName: toolName,
+      detail: norm,
+      timestamp: DateTime.now(),
+    ));
   }
 
   void _replaceLast(

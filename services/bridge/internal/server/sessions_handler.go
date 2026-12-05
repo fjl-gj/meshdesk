@@ -372,7 +372,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	prompt := strings.TrimSpace(body.Prompt)
 	model := strings.TrimSpace(body.Model)
 	effort := strings.TrimSpace(body.ReasoningEffort)
-	if model == "" {
+	if model == "" && sess.RemoteSessionID == "" {
 		model = sess.Model
 	}
 	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, effort, "mobile")

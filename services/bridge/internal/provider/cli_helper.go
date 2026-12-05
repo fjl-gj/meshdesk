@@ -18,6 +18,7 @@ type binCacheEntry struct {
 	path      string
 	ver       string
 	checkedAt time.Time
+	ttl       time.Duration
 }
 
 var (
@@ -25,32 +26,49 @@ var (
 	binCache   = make(map[string]binCacheEntry)
 )
 
-const binCacheTTL = 5 * time.Minute
+const (
+	binCacheTTL      = 5 * time.Minute
+	binCacheShortTTL = 15 * time.Second
+)
 
 func detectBinary(names ...string) (string, string) {
 	key := strings.Join(names, "|")
 	binCacheMu.RLock()
-	if e, ok := binCache[key]; ok && time.Since(e.checkedAt) < binCacheTTL {
-		binCacheMu.RUnlock()
-		return e.path, e.ver
+	if e, ok := binCache[key]; ok {
+		ttl := e.ttl
+		if ttl <= 0 {
+			ttl = binCacheTTL
+		}
+		if time.Since(e.checkedAt) < ttl {
+			binCacheMu.RUnlock()
+			return e.path, e.ver
+		}
 	}
 	binCacheMu.RUnlock()
 
 	foundPath, foundVer := "", ""
+	verErr := false
 	for _, name := range names {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		out, _ := procutil.HideWindow(exec.CommandContext(ctx, path, "--version")).CombinedOutput()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, cerr := procutil.HideWindow(exec.CommandContext(ctx, path, "--version")).CombinedOutput()
 		cancel()
 		foundPath = path
 		foundVer = strings.TrimSpace(strings.Split(string(out), "\n")[0])
+		if cerr != nil || foundVer == "" {
+			verErr = true
+		}
 		break
 	}
+	ttl := binCacheTTL
+	if foundPath != "" && verErr {
+		ttl = binCacheShortTTL
+	}
 	binCacheMu.Lock()
-	binCache[key] = binCacheEntry{path: foundPath, ver: foundVer, checkedAt: time.Now()}
+	binCache[key] = binCacheEntry{path: foundPath, ver: foundVer, checkedAt: time.Now(), ttl: ttl}
 	binCacheMu.Unlock()
 	return foundPath, foundVer
 }
