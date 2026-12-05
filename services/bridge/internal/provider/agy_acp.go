@@ -146,6 +146,10 @@ func (c *agyACPClient) isSessionDiskStale(sessionID string, cached *agyLoadedSes
 	if cached == nil || cached.diskMtime.IsZero() {
 		return false
 	}
+	// Ignore our own async post-turn .pb flush within the short cooldown window.
+	if !cached.lastUsed.IsZero() && time.Since(cached.lastUsed) < 6*time.Second {
+		return false
+	}
 	nowMtime := c.probeSessionDiskMtime(sessionID)
 	return !nowMtime.IsZero() && nowMtime.After(cached.diskMtime)
 }
@@ -607,11 +611,14 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 				c.loadedMu.Unlock()
 				return cached, nil
 			}
+			if emit == nil {
+				// Passive WarmSession must never tear down an active ACP process.
+				c.loadedMu.Unlock()
+				return cached, nil
+			}
 			delete(c.loaded, sessionID)
 			c.loadedMu.Unlock()
-			if emit != nil {
-				emit(StreamEvent{Type: "status", Text: fmt.Sprintf("检测到 PC 端已更新 %s 会话，正在重载最新磁盘上下文防覆盖...", c.displayName)})
-			}
+			emit(StreamEvent{Type: "status", Text: fmt.Sprintf("检测到 PC 端已更新 %s 会话，正在重载最新磁盘上下文防覆盖...", c.displayName)})
 			c.subMu.RLock()
 			busySubs := len(c.subs)
 			c.subMu.RUnlock()
@@ -790,10 +797,12 @@ func (c *agyACPClient) runTurn(
 	var (
 		textMu   sync.Mutex
 		fullText strings.Builder
+		seenTool = make(map[string]struct{})
+		lastTool string
 	)
 	c.subMu.Lock()
 	c.subs[sessionID] = func(msg acpRPCMsg) {
-		handleACPUpdate(msg.Params, &textMu, &fullText, emit)
+		handleACPUpdate(msg.Params, &textMu, &fullText, seenTool, &lastTool, emit)
 	}
 	c.subMu.Unlock()
 	defer func() {
@@ -851,7 +860,7 @@ func (c *agyACPClient) runTurn(
 					delete(c.subs, sessionID)
 					sessionID = newSID
 					c.subs[sessionID] = func(msg acpRPCMsg) {
-						handleACPUpdate(msg.Params, &textMu, &fullText, emit)
+						handleACPUpdate(msg.Params, &textMu, &fullText, seenTool, &lastTool, emit)
 					}
 					c.subMu.Unlock()
 				}
@@ -874,7 +883,23 @@ func (c *agyACPClient) runTurn(
 	return TurnResult{AssistantText: out, RemoteSessionID: sessionID}, nil
 }
 
-func handleACPUpdate(raw json.RawMessage, textMu *sync.Mutex, fullText *strings.Builder, emit func(StreamEvent)) {
+func normalizeACPToolTitle(raw string) string {
+	s := strings.TrimSpace(raw)
+	// Normalize "/e:/path" -> "e:/path" so tool_call and tool_call_update deduplicate cleanly.
+	if strings.HasPrefix(s, "File /") && len(s) > 8 && s[7] == ':' {
+		s = "File " + s[6:]
+	}
+	return s
+}
+
+func handleACPUpdate(
+	raw json.RawMessage,
+	textMu *sync.Mutex,
+	fullText *strings.Builder,
+	seenTool map[string]struct{},
+	lastTool *string,
+	emit func(StreamEvent),
+) {
 	var p struct {
 		Update map[string]any `json:"update"`
 	}
@@ -901,12 +926,35 @@ func handleACPUpdate(raw json.RawMessage, textMu *sync.Mutex, fullText *strings.
 		}
 		emit(StreamEvent{Type: "status", Text: "正在深度推理..."})
 	case "tool_call", "tool_call_update":
-		title, _ := p.Update["title"].(string)
+		title := normalizeACPToolTitle(fmt.Sprint(p.Update["title"]))
+		if p.Update["title"] == nil {
+			title = ""
+		}
 		name, _ := p.Update["kind"].(string)
 		if name == "" {
 			name = "tool"
 		}
-		if title != "" {
+		if title == "" {
+			return
+		}
+		callID, _ := p.Update["toolCallId"].(string)
+		sig := name + "|" + title
+		textMu.Lock()
+		dup := false
+		if callID != "" && seenTool != nil {
+			if _, ok := seenTool[callID]; ok {
+				dup = true
+			} else {
+				seenTool[callID] = struct{}{}
+			}
+		}
+		if !dup && lastTool != nil && *lastTool == sig {
+			dup = true
+		} else if !dup && lastTool != nil {
+			*lastTool = sig
+		}
+		textMu.Unlock()
+		if !dup {
 			emit(StreamEvent{Type: "tool", ToolName: name, Text: title})
 		}
 	}

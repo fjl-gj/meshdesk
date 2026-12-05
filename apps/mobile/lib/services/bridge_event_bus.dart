@@ -22,8 +22,9 @@ class BridgeEventBus {
   RemoteDevice? _device;
   StreamSubscription<BridgeHubEvent>? _sub;
   Timer? _reconnectTimer;
+  Timer? _bannerDelayTimer;
   int _generation = 0;
-  int _backoffSec = 2;
+  int _backoffSec = 1;
 
   void connect(RemoteDevice? device) {
     if (device == null ||
@@ -37,13 +38,13 @@ class BridgeEventBus {
         _device?.sharedKey == device.sharedKey;
     _device = device;
     if (same && (_sub != null || _reconnectTimer != null)) return;
-    _backoffSec = 2;
+    _backoffSec = 1;
     _startStream();
   }
 
   void reconnectNow() {
     if (_device == null) return;
-    _backoffSec = 2;
+    _backoffSec = 1;
     _startStream();
   }
 
@@ -52,6 +53,8 @@ class BridgeEventBus {
     _device = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _bannerDelayTimer?.cancel();
+    _bannerDelayTimer = null;
     _sub?.cancel();
     _sub = null;
     _setConnected(false);
@@ -61,9 +64,23 @@ class BridgeEventBus {
     if (connectedNotifier.value != val) {
       connectedNotifier.value = val;
     }
-    final showBanner = !val && fromFailure && _device != null;
-    if (disconnectedBannerNotifier.value != showBanner) {
-      disconnectedBannerNotifier.value = showBanner;
+    if (val || !fromFailure || _device == null) {
+      _bannerDelayTimer?.cancel();
+      _bannerDelayTimer = null;
+      if (disconnectedBannerNotifier.value) {
+        disconnectedBannerNotifier.value = false;
+      }
+      return;
+    }
+    // Grace period: hide transient 1-3s SSE reconnects after turn completion.
+    if (_bannerDelayTimer == null && !disconnectedBannerNotifier.value) {
+      final gen = _generation;
+      _bannerDelayTimer = Timer(const Duration(seconds: 4), () {
+        _bannerDelayTimer = null;
+        if (gen == _generation && !connectedNotifier.value && _device != null) {
+          disconnectedBannerNotifier.value = true;
+        }
+      });
     }
   }
 
@@ -80,7 +97,7 @@ class BridgeEventBus {
       (evt) {
         if (gen != _generation) return;
         if (evt.type == 'connected') {
-          _backoffSec = 2;
+          _backoffSec = 1;
           _setConnected(true);
         } else if (evt.type == 'heartbeat') {
           _setConnected(true);

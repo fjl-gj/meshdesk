@@ -337,6 +337,15 @@ func formatCodexResumeErr(err error) error {
 	return err
 }
 
+func (c *codexAppServerClient) evictThread(threadID string) {
+	if threadID == "" {
+		return
+	}
+	c.loadedMu.Lock()
+	delete(c.loaded, threadID)
+	c.loadedMu.Unlock()
+}
+
 func (c *codexAppServerClient) ensureThread(
 	ctx context.Context,
 	threadID, cwd, model, permissionMode string,
@@ -362,7 +371,9 @@ func (c *codexAppServerClient) ensureThread(
 			"cwd":            cwd,
 			"excludeTurns":   true,
 			"approvalPolicy": "never",
-			"sandbox":        sandbox,
+		}
+		if strings.EqualFold(strings.TrimSpace(permissionMode), "readonly") {
+			params["sandbox"] = "read-only"
 		}
 		if model != "" {
 			params["model"] = model
@@ -506,7 +517,14 @@ func (c *codexAppServerClient) runTurn(
 				emit(StreamEvent{Type: "delta", Text: sep + d.Delta})
 			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
-			emit(StreamEvent{Type: "status", Text: "Codex 正在深度推理..."})
+			var rd struct {
+				Delta string `json:"delta"`
+			}
+			if json.Unmarshal(params, &rd) == nil && rd.Delta != "" {
+				emit(StreamEvent{Type: "thought", Text: rd.Delta})
+			} else {
+				emit(StreamEvent{Type: "status", Text: "Codex 正在深度推理..."})
+			}
 		case "item/started":
 			var it struct {
 				Item map[string]any `json:"item"`
