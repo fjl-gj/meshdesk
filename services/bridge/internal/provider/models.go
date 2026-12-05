@@ -27,7 +27,7 @@ var (
 	codexModelsSize  int64
 )
 
-var effortOrder = []string{"low", "medium", "high", "xhigh", "max"}
+var effortOrder = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
 
 func normalizeEffort(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -41,8 +41,10 @@ func normalizeEffort(raw string) string {
 		return "high"
 	case "xhigh", "extra_high":
 		return "xhigh"
-	case "max", "ultra":
+	case "max":
 		return "max"
+	case "ultra":
+		return "ultra"
 	default:
 		return ""
 	}

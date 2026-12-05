@@ -4,8 +4,80 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
+
+var semverExtractRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?`)
+
+func parseCodexSemver(raw string) (major, minor, patch int, pre string, ok bool) {
+	m := semverExtractRe.FindStringSubmatch(raw)
+	if len(m) < 4 {
+		return 0, 0, 0, "", false
+	}
+	major, _ = strconv.Atoi(m[1])
+	minor, _ = strconv.Atoi(m[2])
+	patch, _ = strconv.Atoi(m[3])
+	if len(m) >= 5 {
+		pre = m[4]
+	}
+	return major, minor, patch, pre, true
+}
+
+func isNewerCodexVersion(candVer, curVer string) bool {
+	cMaj, cMin, cPat, cPre, cOk := parseCodexSemver(candVer)
+	if !cOk {
+		return false
+	}
+	oMaj, oMin, oPat, oPre, oOk := parseCodexSemver(curVer)
+	if !oOk {
+		return true
+	}
+	if cMaj != oMaj {
+		return cMaj > oMaj
+	}
+	if cMin != oMin {
+		return cMin > oMin
+	}
+	if cPat != oPat {
+		return cPat > oPat
+	}
+	if oPre != "" && cPre == "" {
+		return true
+	}
+	if oPre == "" && cPre != "" {
+		return false
+	}
+	return cPre > oPre
+}
+
+func detectCodexBinary() (string, string) {
+	bestBin, bestVer := detectBinary("codex", "codex.exe")
+	for _, cand := range detectCodexDesktopPaths() {
+		if cand == "" || strings.EqualFold(cand, bestBin) {
+			continue
+		}
+		bin, ver := detectBinary(cand)
+		if bin == "" {
+			continue
+		}
+		if bestBin == "" || isNewerCodexVersion(ver, bestVer) {
+			bestBin, bestVer = bin, ver
+		}
+	}
+	return bestBin, bestVer
+}
+
+func isCodexModelUnsupportedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "model_not_found") ||
+		strings.Contains(s, "model_not_in_accessible_catalog") ||
+		strings.Contains(s, "is not supported when using codex")
+}
 
 type CodexProvider struct{}
 
@@ -14,7 +86,7 @@ func NewCodexProvider() *CodexProvider { return &CodexProvider{} }
 func (p *CodexProvider) ID() string { return "codex" }
 
 func (p *CodexProvider) Info() ProviderInfo {
-	bin, ver := detectBinary("codex", "codex.exe")
+	bin, ver := detectCodexBinary()
 	return ProviderInfo{
 		ID:          p.ID(),
 		Name:        "ChatGPT / Codex",
@@ -44,6 +116,47 @@ func (p *CodexProvider) RunTurn(
 	}
 	if ctx.Err() != nil {
 		return res, err
+	}
+	if strings.TrimSpace(res.AssistantText) == "" && isCodexModelUnsupportedErr(err) {
+		cli := getCodexAppServerClient(info.BinaryPath)
+		failedModel := strings.TrimSpace(req.Model)
+		fallbacks := []string{""}
+		for _, m := range fetchCodexModels() {
+			id := strings.TrimSpace(m.ID)
+			if id != "" && !strings.EqualFold(id, failedModel) {
+				fallbacks = append(fallbacks, id)
+				if len(fallbacks) >= 3 {
+					break
+				}
+			}
+		}
+		if len(fallbacks) < 2 {
+			fallbacks = append(fallbacks, "gpt-6-sol")
+		}
+		for _, candModel := range fallbacks {
+			if candModel == "" && failedModel == "" {
+				continue
+			}
+			label := candModel
+			if label == "" {
+				label = "Codex 默认模型"
+			}
+			emit(StreamEvent{
+				Type: "status",
+				Text: fmt.Sprintf("模型 %s 当前 CLI/账号不可用，已自动切回 %s 重试...", failedModel, label),
+			})
+			cli.evictThread(strings.TrimSpace(req.RemoteSessionID))
+			retryReq := req
+			retryReq.Model = candModel
+			if r2, e2 := cli.runTurn(ctx, retryReq, emit); e2 == nil {
+				return r2, nil
+			} else {
+				res, err = r2, e2
+				if !isCodexModelUnsupportedErr(e2) {
+					break
+				}
+			}
+		}
 	}
 	// Only fall back to one-shot `codex exec` if an older Codex CLI lacks `app-server` support.
 	lowerErr := strings.ToLower(err.Error())

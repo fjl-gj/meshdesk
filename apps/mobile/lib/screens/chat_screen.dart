@@ -19,6 +19,7 @@ import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/chat_bubble.dart';
+import '../widgets/chat_empty_starter.dart';
 import '../widgets/chat_search_bar.dart';
 import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
@@ -74,6 +75,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       : List<AgentSession>.from(widget.allSessions);
   late String _selectedModel = '';
   String _selectedEffort = '';
+  bool _userPickedModel = false;
+  bool _userPickedEffort = false;
   PickedImage? _pendingImage;
   bool _voiceInputMode = false;
   bool _voiceDraftReview = false;
@@ -154,6 +157,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _applyModelString(widget.session.model);
     if (widget.initialReasoningEffort.trim().isNotEmpty) {
       _selectedEffort = widget.initialReasoningEffort.trim();
+      _userPickedEffort = true;
     }
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
@@ -357,6 +361,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
+      _userPickedModel = false;
+      _userPickedEffort = false;
       _applyModelString(next.model);
       _remoteRunning = next.running;
       _pendingImage = null;
@@ -582,13 +588,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _pendingImage = null;
       _stickToBottom = true;
     });
+    final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
+    final sendModel = (!hasRemote || _userPickedModel) ? _selectedModel : '';
+    final sendEffort = (!hasRemote || _userPickedEffort) ? _selectedEffort : '';
     final queued = await _mgr.enqueueOrSend(
       client: widget.client,
       session: _session,
       rawText: rawText,
       image: img,
-      model: _selectedModel,
-      reasoningEffort: _selectedEffort,
+      model: sendModel,
+      reasoningEffort: sendEffort,
     );
     if (queued) {
       AppPreferences.instance.hapticLight();
@@ -758,21 +767,56 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
         actions: [
           if (artifacts.isNotEmpty)
-            TextButton.icon(
-              onPressed: () => setState(() => _showArtifacts = !_showArtifacts),
-              icon: Icon(
-                _showArtifacts ? Icons.chat_bubble_outline_rounded : Icons.folder_open_rounded,
-                size: 16,
+            Padding(
+              padding: const EdgeInsets.only(right: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _showArtifacts = !_showArtifacts),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _showArtifacts
+                        ? p.brandStart.withValues(alpha: 0.14)
+                        : p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _showArtifacts
+                          ? p.brandStart.withValues(alpha: 0.4)
+                          : p.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _showArtifacts
+                            ? Icons.chat_bubble_outline_rounded
+                            : Icons.folder_open_rounded,
+                        size: 14,
+                        color: p.brandStart,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '${artifacts.length}',
+                        style: TextStyle(
+                          color: p.brandStart,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              label: Text(_showArtifacts
-                  ? S.t('对话', 'Chat')
-                  : S.t('产物(${artifacts.length})', 'Files(${artifacts.length})')),
             ),
           ListenableBuilder(
             listenable: WorkspacePrefs.instance,
             builder: (context, _) {
               final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
               return IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
                 tooltip: watched
                     ? S.t('已开启重要结束提醒（点击关闭）', 'Important alert on (tap to disable)')
                     : S.t('设为重要会话（结束强提醒）', 'Alert me strongly when finished'),
@@ -799,18 +843,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 },
                 icon: Icon(
                   watched ? LucideIcons.bellRing : LucideIcons.bell,
-                  size: 19,
+                  size: 18,
                   color: watched ? const Color(0xFFF59E0B) : p.textPrimary,
                 ),
               );
             },
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('代码变更', 'Git Diff'),
             onPressed: _openGitDiff,
-            icon: Icon(LucideIcons.gitBranch, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.gitBranch, size: 18, color: p.textPrimary),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('项目终端', 'Project Terminal'),
             onPressed: () {
               AppPreferences.instance.hapticLight();
@@ -824,15 +874,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               );
             },
-            icon: Icon(LucideIcons.terminal, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.terminal, size: 18, color: p.textPrimary),
           ),
           IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
             tooltip: S.t('切换会话', 'Switch Session'),
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                Icon(Icons.forum_outlined, size: 20, color: p.textPrimary),
+                Icon(Icons.forum_outlined, size: 19, color: p.textPrimary),
                 if (otherRunning > 0)
                   Positioned(
                     right: -3,
@@ -847,8 +900,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ),
           ),
           PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
             tooltip: S.t('更多操作', 'More'),
-            icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: p.textPrimary),
+            icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
             onSelected: (action) {
               if (action == 'search') {
                 setState(() {
@@ -988,27 +1042,57 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     );
                   },
                 ),
-                if (statusHint != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                    color: p.brandStart.withValues(alpha: 0.12),
-                    child: Text(
-                      statusHint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.brandStart, fontSize: 12, fontWeight: FontWeight.w500),
-                    ),
-                  ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: statusHint == null
+                      ? const SizedBox.shrink()
+                      : Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                          color: p.brandStart.withValues(alpha: 0.12),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 160),
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.25),
+                                  end: Offset.zero,
+                                ).animate(CurvedAnimation(
+                                  parent: anim,
+                                  curve: Curves.easeOutCubic,
+                                )),
+                                child: child,
+                              ),
+                            ),
+                            child: Align(
+                              key: ValueKey(statusHint),
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                statusHint,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.brandStart,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
                 Expanded(
                   child: _loading && messages.isEmpty
                       ? const Center(child: CircularProgressIndicator())
                       : messages.isEmpty
-                          ? Center(
-                              child: Text(
-                                '在 ${_session.projectName} 开始对话',
-                                style: TextStyle(color: p.textSecondary, fontSize: 13.5),
-                              ),
+                          ? ChatEmptyStarter(
+                              providerId: _session.providerId,
+                              projectName: _session.projectName,
+                              modelName: _displayModelName(),
+                              onPickPrompt: (prompt) => unawaited(_send(prompt)),
                             )
                           : Stack(
                               children: [
@@ -1075,8 +1159,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     final thought = liveThought.isNotEmpty
                                         ? liveThought
                                         : msg.thought.trim();
-                                    final isLastStreaming =
-                                        streaming && i == messages.length - 1;
+                                    final isLastStreaming = streaming &&
+                                        msg.role == 'assistant' &&
+                                        i == messages.length - 1;
+                                    final hideEmptyAssistantBubble =
+                                        msg.role == 'assistant' &&
+                                        msg.content.trim().isEmpty &&
+                                        !isLastStreaming &&
+                                        (traces.isNotEmpty || thought.isNotEmpty);
                                     final bubble = ChatBubble(
                                       message: msg,
                                       isStreaming: isLastStreaming,
@@ -1111,7 +1201,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                 thought: thought,
                                                 running: isLastStreaming,
                                               ),
-                                              bubble,
+                                              if (!hideEmptyAssistantBubble) bubble,
                                             ],
                                           );
                                     final wrapped = !isSearchFocus
@@ -1133,25 +1223,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     );
                                   },
                                 ),
-                                if (!_stickToBottom)
-                                  Positioned(
-                                    right: 16,
-                                    bottom: 14,
-                                    child: FloatingActionButton.small(
-                                      heroTag: 'scroll_bottom',
-                                      backgroundColor: streaming ? p.brandStart : p.surfaceElevated,
-                                      foregroundColor: streaming ? Colors.white : p.textPrimary,
-                                      onPressed: () {
-                                        AppPreferences.instance.hapticLight();
-                                        setState(() => _stickToBottom = true);
-                                        _scrollToBottom(force: true);
-                                      },
-                                      child: Icon(
-                                        streaming ? LucideIcons.chevronsDown : Icons.arrow_downward_rounded,
-                                        size: 18,
+                                Positioned(
+                                  right: 16,
+                                  bottom: 14,
+                                  child: IgnorePointer(
+                                    ignoring: _stickToBottom,
+                                    child: AnimatedOpacity(
+                                      opacity: _stickToBottom ? 0.0 : 1.0,
+                                      duration: const Duration(milliseconds: 180),
+                                      curve: Curves.easeOutCubic,
+                                      child: AnimatedScale(
+                                        scale: _stickToBottom ? 0.8 : 1.0,
+                                        duration: const Duration(milliseconds: 180),
+                                        curve: Curves.easeOutCubic,
+                                        child: FloatingActionButton.small(
+                                          heroTag: 'scroll_bottom',
+                                          backgroundColor: streaming ? p.brandStart : p.surfaceElevated,
+                                          foregroundColor: streaming ? Colors.white : p.textPrimary,
+                                          onPressed: () {
+                                            AppPreferences.instance.hapticLight();
+                                            setState(() => _stickToBottom = true);
+                                            _scrollToBottom(force: true);
+                                          },
+                                          child: Icon(
+                                            streaming ? LucideIcons.chevronsDown : Icons.arrow_downward_rounded,
+                                            size: 18,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
+                                ),
                               ],
                             ),
                 ),
@@ -1408,88 +1510,116 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: 4),
                       Expanded(
-                        child: _voiceInputMode
-                            ? ListenableBuilder(
-                                listenable: VoiceService.instance,
-                                builder: (_, _) => VoiceHoldToTalkBar(
-                                  height: 44,
-                                  autoListen: VoiceService.instance.continuousLoop,
-                                  disabled: false,
-                                  onTranscribed: (text) => _onVoiceTranscribed(text, forceSend: true),
-                                  onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
-                                  onError: (msg) {
-                                    if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(msg)),
-                                    );
-                                  },
-                                ),
-                              )
-                            : ConstrainedBox(
-                                constraints: const BoxConstraints(minHeight: 44),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextField(
-                                    controller: _inputCtrl,
-                                    minLines: 1,
-                                    maxLines: 5,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 15.5,
-                                      height: 1.4,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          child: _voiceInputMode
+                              ? KeyedSubtree(
+                                  key: const ValueKey('voice_bar'),
+                                  child: ListenableBuilder(
+                                    listenable: VoiceService.instance,
+                                    builder: (_, _) => VoiceHoldToTalkBar(
+                                      height: 44,
+                                      autoListen: VoiceService.instance.continuousLoop,
+                                      disabled: false,
+                                      onTranscribed: (text) => _onVoiceTranscribed(text, forceSend: true),
+                                      onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
+                                      onError: (msg) {
+                                        if (!mounted) return;
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text(msg)),
+                                        );
+                                      },
                                     ),
-                                    textInputAction: TextInputAction.send,
-                                    onSubmitted: (_) => _send(),
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      filled: false,
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 11,
-                                      ),
-                                      hintText: streaming
-                                          ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
-                                          : S.t('输入任务指令...', 'Enter prompt...'),
-                                      hintStyle: TextStyle(
-                                        color: p.textSecondary.withValues(alpha: 0.78),
-                                        fontSize: 15,
+                                  ),
+                                )
+                              : KeyedSubtree(
+                                  key: const ValueKey('text_bar'),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(minHeight: 44),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextField(
+                                        controller: _inputCtrl,
+                                        minLines: 1,
+                                        maxLines: 5,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 15.5,
+                                          height: 1.4,
+                                        ),
+                                        textInputAction: TextInputAction.send,
+                                        onSubmitted: (_) => _send(),
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          filled: false,
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 11,
+                                          ),
+                                          hintText: streaming
+                                              ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
+                                              : S.t('输入任务指令...', 'Enter prompt...'),
+                                          hintStyle: TextStyle(
+                                            color: p.textSecondary.withValues(alpha: 0.78),
+                                            fontSize: 15,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
+                        ),
                       ),
                       const SizedBox(width: 4),
-                      if (streaming) ...[
-                        _composerActionBtn(
-                          tooltip: S.t('停止生成', 'Stop'),
-                          bg: p.danger,
-                          fg: Colors.white,
-                          icon: Icons.stop_rounded,
-                          onTap: _stopStreaming,
-                        ),
-                        if (hasDraft) ...[
-                          const SizedBox(width: 5),
-                          _composerActionBtn(
-                            tooltip: S.t('加入发送队列', 'Add to queue'),
-                            bg: p.brandStart,
-                            fg: Colors.white,
-                            icon: Icons.schedule_send_rounded,
-                            iconSize: 17,
-                            onTap: () => _send(),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        transitionBuilder: (child, anim) => ScaleTransition(
+                          scale: Tween<double>(begin: 0.84, end: 1.0).animate(
+                            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
                           ),
-                        ],
-                      ] else
-                        _composerActionBtn(
-                          tooltip: S.t('发送', 'Send'),
-                          bg: hasDraft ? p.brandStart : p.border.withValues(alpha: 0.8),
-                          fg: hasDraft ? Colors.white : p.textSecondary,
-                          icon: Icons.arrow_upward_rounded,
-                          onTap: hasDraft ? () => _send() : null,
+                          child: FadeTransition(opacity: anim, child: child),
                         ),
+                        child: streaming
+                            ? Row(
+                                key: ValueKey('stop_$hasDraft'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _composerActionBtn(
+                                    tooltip: S.t('停止生成', 'Stop'),
+                                    bg: p.danger,
+                                    fg: Colors.white,
+                                    icon: Icons.stop_rounded,
+                                    onTap: _stopStreaming,
+                                  ),
+                                  if (hasDraft) ...[
+                                    const SizedBox(width: 5),
+                                    _composerActionBtn(
+                                      tooltip: S.t('加入发送队列', 'Add to queue'),
+                                      bg: p.brandStart,
+                                      fg: Colors.white,
+                                      icon: Icons.schedule_send_rounded,
+                                      iconSize: 17,
+                                      onTap: () => _send(),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            : KeyedSubtree(
+                                key: ValueKey('send_$hasDraft'),
+                                child: _composerActionBtn(
+                                  tooltip: S.t('发送', 'Send'),
+                                  bg: hasDraft ? p.brandStart : p.border.withValues(alpha: 0.8),
+                                  fg: hasDraft ? Colors.white : p.textSecondary,
+                                  icon: Icons.arrow_upward_rounded,
+                                  onTap: hasDraft ? () => _send() : null,
+                                ),
+                              ),
+                      ),
                     ],
                   ),
                 );
@@ -1671,6 +1801,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (picked != null && mounted) {
       setState(() {
         _selectedModel = picked;
+        _userPickedModel = true;
         final opt = _activeModelOption;
         final levels = opt?.reasoningLevels ?? const <String>[];
         if (levels.isEmpty) {
@@ -1696,7 +1827,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (picked != null && mounted) {
       AppPreferences.instance.hapticSelection();
-      setState(() => _selectedEffort = picked);
+      setState(() {
+        _selectedEffort = picked;
+        _userPickedEffort = true;
+      });
     }
   }
 

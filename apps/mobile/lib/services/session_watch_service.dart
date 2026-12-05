@@ -151,6 +151,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, BridgeHealthResult> _healthByDevice = {};
   final Map<String, List<AgentSession>> _sessionsByDevice = {};
   final Map<String, bool> _prevRunningBySession = {};
+  final Map<String, int> _healthFailStreak = {};
   Set<String> _remoteRunningIds = const {};
 
   BridgeHealthResult? healthOf(String deviceId) => _healthByDevice[deviceId];
@@ -238,19 +239,40 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
             (v) => v,
             onError: (_) => null,
           );
-      final prevEndpoint = _healthByDevice[target.id]?.activeEndpoint ?? '';
+      final prevHealth = _healthByDevice[target.id];
+      final prevEndpoint = prevHealth?.activeEndpoint ?? '';
       final health = await healthFuture;
-      _healthByDevice[target.id] = health;
-      if (health.reachable &&
-          health.activeEndpoint.isNotEmpty &&
-          prevEndpoint.isNotEmpty &&
-          health.activeEndpoint != prevEndpoint) {
-        BridgeEventBus.instance.reconnectNow();
-      }
       if (!health.reachable) {
+        final streak = (_healthFailStreak[target.id] ?? 0) + 1;
+        _healthFailStreak[target.id] = streak;
+        // Tolerate a single transient probe hiccup (e.g. post-turn disk flush / NAT switch).
+        if (streak < 2 && prevHealth != null && prevHealth.reachable) {
+          return;
+        }
+        _healthByDevice[target.id] = BridgeHealthResult(
+          reachable: false,
+          remoteDeviceName: prevHealth?.remoteDeviceName ?? health.remoteDeviceName,
+          version: prevHealth?.version ?? health.version,
+          providers: (prevHealth != null && prevHealth.providers.isNotEmpty)
+              ? prevHealth.providers
+              : health.providers,
+          defaultWorkdir: (prevHealth?.defaultWorkdir ?? '').isNotEmpty
+              ? prevHealth!.defaultWorkdir
+              : health.defaultWorkdir,
+          activeEndpoint: prevEndpoint,
+          routeKind: prevHealth?.routeKind ?? health.routeKind,
+          message: health.message,
+        );
         DockAlertCenter.instance.reportHostOffline({target.id});
         notifyListeners();
         return;
+      }
+      _healthFailStreak[target.id] = 0;
+      _healthByDevice[target.id] = health;
+      if (health.activeEndpoint.isNotEmpty &&
+          prevEndpoint.isNotEmpty &&
+          health.activeEndpoint != prevEndpoint) {
+        BridgeEventBus.instance.reconnectNow();
       }
       DockAlertCenter.instance.reportHostOffline(const {});
       final list = await listFuture;

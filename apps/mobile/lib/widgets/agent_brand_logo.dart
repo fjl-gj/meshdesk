@@ -73,6 +73,8 @@ class _AgentGlyphPainter extends CustomPainter {
         _paintWorkBuddy(canvas, cx, cy, r);
       case 'claude':
         _paintClaude(canvas, cx, cy, r);
+      case 'opencode':
+        _paintOpenCode(canvas, cx, cy, r);
       default:
         _paintGeneric(canvas, cx, cy, r);
     }
@@ -170,6 +172,22 @@ class _AgentGlyphPainter extends CustomPainter {
         stroke,
       );
     }
+  }
+
+  // Crisp double-frame geometric square mark (OpenCode).
+  void _paintOpenCode(Canvas canvas, double cx, double cy, double r) {
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (r * 0.25).clamp(1.3, 2.2)
+      ..strokeJoin = StrokeJoin.round;
+    final outer = Rect.fromCenter(center: Offset(cx, cy), width: r * 1.56, height: r * 1.56);
+    canvas.drawRRect(RRect.fromRectAndRadius(outer, Radius.circular(r * 0.28)), stroke);
+    final inner = Rect.fromCenter(center: Offset(cx, cy), width: r * 0.68, height: r * 0.68);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(inner, Radius.circular(r * 0.14)),
+      Paint()..color = color,
+    );
   }
 
   // Clean terminal/ACP hex spark for custom agents.

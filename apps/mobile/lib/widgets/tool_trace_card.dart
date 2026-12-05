@@ -5,6 +5,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/session_stream_manager.dart';
+import 'motion_widgets.dart';
 
 class ToolTraceCard extends StatefulWidget {
   const ToolTraceCard({
@@ -105,13 +106,16 @@ class _ToolTraceCardState extends State<ToolTraceCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7.5),
                 child: Row(
                   children: [
-                    Icon(
-                      hasThought && widget.steps.isEmpty
-                          ? LucideIcons.brain
-                          : LucideIcons.terminal,
-                      size: 14,
-                      color: widget.running ? p.brandStart : p.textSecondary,
-                    ),
+                    if (widget.running)
+                      PulsingDot(color: p.brandStart, size: 6)
+                    else
+                      Icon(
+                        hasThought && widget.steps.isEmpty
+                            ? LucideIcons.brain
+                            : LucideIcons.terminal,
+                        size: 14,
+                        color: p.textSecondary,
+                      ),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
@@ -125,18 +129,28 @@ class _ToolTraceCardState extends State<ToolTraceCard> {
                         ),
                       ),
                     ),
-                    Icon(
-                      _expanded
-                          ? Icons.keyboard_arrow_up_rounded
-                          : Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: p.textSecondary,
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: p.textSecondary,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-            if (_expanded) _buildExpandedBody(p, hasThought),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _expanded
+                  ? _buildExpandedBody(p, hasThought)
+                  : const SizedBox.shrink(),
+            ),
           ],
         ),
       ),

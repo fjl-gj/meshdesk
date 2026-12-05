@@ -62,6 +62,7 @@ func main() {
 	home, _ := os.UserHomeDir()
 	dataDir := filepath.Join(home, ".meshdesk")
 	setupBridgeLogging(dataDir)
+	log.Printf("[bridge] starting v%s pid=%d", bridgeVersion, os.Getpid())
 	launchCfgPath := filepath.Join(dataDir, "launch.json")
 	savedCfg := loadLaunchConfig(launchCfgPath)
 	listenPort := *port
