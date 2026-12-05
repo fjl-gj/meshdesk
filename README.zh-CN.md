@@ -6,13 +6,14 @@
 
 **开源、零信任、端到端加密（E2EE）的本地 AI 编程智能体移动总控台**
 
+[![Website](https://img.shields.io/badge/官网-meshdeskai.com-22c55e?style=flat-square)](https://meshdeskai.com)
 [![Release](https://img.shields.io/github/v/release/fjl-gj/meshdesk?style=flat-square&color=18181b)](https://github.com/fjl-gj/meshdesk/releases)
 [![License](https://img.shields.io/badge/协议-Apache--2.0-2563eb?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/桌面端-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
-[![Mobile](https://img.shields.io/badge/移动端-Android%20arm64-27272a?style=flat-square)](https://github.com/fjl-gj/meshdesk/releases)
+[![Platform](https://img.shields.io/badge/桌面端-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://meshdeskai.com/#download)
+[![Mobile](https://img.shields.io/badge/移动端-Android%20arm64-27272a?style=flat-square)](https://meshdeskai.com/#download)
 [![Security](https://img.shields.io/badge/加密协议-X25519%20%2B%20AES--256--GCM-16a34a?style=flat-square)](#安全与三端架构)
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [官网与国内加速下载](https://meshdeskai.com)
 
 <br/>
 
@@ -22,7 +23,7 @@
 
 ---
 
-MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通过文字或**语音**查看、接管并续聊电脑本地运行的 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Gemini CLI (`gemini`)**、**DeepSeek (`dsh`)** 与 **Claude Code (`claude`)** 编程任务——全程端到端加密，中继服务器零密钥、零明文。
+MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通过文字或**语音**查看、接管并续聊电脑本地运行的 **Antigravity (`agy`)**、**ChatGPT / Codex (`codex`)**、**Claude Code (`claude`)**、**DeepSeek (`dsh`)**、**WorkBuddy (`codebuddy`)**、**OpenCode (`opencode`)** 与 **Gemini CLI (`gemini`)** 编程任务——全程端到端加密，中继服务器零密钥、零明文。
 
 ## 核心亮点
 
@@ -57,6 +58,7 @@ MeshDesk 让你通过 Android 手机，在局域网或 4G/5G 外网下随时通�
 | **Claude Code (`claude`)** | `~/.claude/projects/*/*.jsonl` | `stream-json`（`--include-partial-messages`） | 支持（`--resume`） | 模型 + `--effort` | 实时 SSE |
 | **DeepSeek Harness (`dsh`)** | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | 常驻 ACP JSON-RPC (`dsh --profile acp`) | 支持（`session/resume`） | `DeepSeek-V4.1-Flash` / `V4-Pro` + `off/low/high/max` | 实时 SSE + 思考流 |
 | **WorkBuddy (`codebuddy`)** | `~/.workbuddy/projects/*/*.jsonl` | 常驻 ACP JSON-RPC (`codebuddy --acp`) | 支持（`session/resume`） | 原生 ACP `configOptions` | 实时 SSE + 思考流 |
+| **OpenCode (`opencode`)** | 桌面端 & Bridge ACP 会话 | 常驻 ACP JSON-RPC (`opencode acp`) | 支持（`session/resume`） | 原生 ACP `configOptions` | 实时 SSE + 思考流 |
 | **自定义 ACP Agent** | Bridge / ACP 会话 | 任意标准 ACP CLI（`~/.meshdesk/acp-agents.json`） | 支持（`session/resume`） | 原生 ACP `configOptions` | 实时 SSE + 思考流 |
 
 ## 安全与三端架构
@@ -80,8 +82,8 @@ flowchart LR
 ## 三步快速开始
 
 ### 1. 在电脑端启动 MeshDesk 桌面端或 Bridge
-从 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载对应平台版本：
-- **Windows 桌面端**：直接双击运行 `MeshDesk-windows-amd64.exe`，内置极简控制台、系统托盘、开机自启与扫码配对二维码。
+推荐从 **[meshdeskai.com](https://meshdeskai.com/#download)**（内置国内加速下载通道）或 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载对应平台版本：
+- **Windows 桌面端**：直接双击运行 `MeshDesk-windows-amd64.exe`，内置极简控制台、系统托盘、开机自启与扫码配对二维码。（开源版本暂未购 EV 签名证书，首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。）
 - **macOS 桌面端**：下载 `MeshDesk-macos-arm64.zip`（Apple Silicon）或 `MeshDesk-macos-amd64.zip`（Intel），解压拖入「应用程序」即可（未签名版本首次打开可执行 `xattr -cr /Applications/MeshDesk.app` 或右键点击「打开」）。
 - **Linux 桌面端**：直接运行 `MeshDesk-linux-amd64`（需系统已装 GTK3 / WebKit2GTK 4.1），无桌面服务器可继续使用零依赖无头版 `meshdesk-bridge-linux-amd64` / `arm64`。
 - **命令行无头模式（全平台）**：
