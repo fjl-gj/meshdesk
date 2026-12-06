@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产品 — MeshDesk AI</title>
+  <meta name="description" content="MeshDesk AI 产品全览：原生支持 6 款本地 AI 编程应用，桌面端一键装 CLI，手机端离线语音派活、Diff 审批与 5G 预览。" />
+  <meta name="theme-color" content="#030710" />
+  <link rel="canonical" href="https://meshdeskai.com/product" />
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="stylesheet" href="tokens.css?v=12" />
+  <link rel="stylesheet" href="style.css?v=12" />
+</head>
+<body data-surface="dark">
+  <div class="nav-wrap" id="navWrap" data-surface="dark">
+    <header class="nav-bar">
+      <a class="brand" href="/">
+        <img src="assets/icon.png" alt="MeshDesk AI" />
+        <span>MeshDesk AI</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/product" aria-current="page" data-i18n="navProduct">产品</a>
+        <a href="/docs" data-i18n="navDocs">文档</a>
+        <a href="/developers" data-i18n="navDev">开发者</a>
+        <a href="/pricing" data-i18n="navPricing">定价</a>
+      </nav>
+      <div class="nav-right">
+        <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
+        <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="/#download" data-i18n="navDownloadBtn">免费下载</a>
+      </div>
+    </header>
+  </div>
+
+  <main>
+    <section class="sub-hero" data-surface="dark">
+      <div class="wrap reveal is-in">
+        <h1>把电脑上的 AI 编程工作站，<br/>装进手机口袋。</h1>
+        <p>MeshDesk AI 不替代你正在用的编程工具，而是通过零知识端到端加密通道，让你随时随地指挥、审批并验收本机项目。</p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="/#download">免费下载客户端 ↗</a>
+          <a class="btn btn-secondary" href="/docs">30 秒上手文档</a>
+        </div>
+      </div>
+    </section>
+
+    <div id="lightBand" class="surface-band" data-surface="light">
+      <section class="band-pad">
+        <div class="wrap">
+          <div class="sec-head reveal">
+            <h2>原生支持 6 款主流<br/>本地 AI 编程应用</h2>
+            <p class="sec-desc">直接复用电脑已有的登录态、模型额度与历史对话记录；缺的 CLI 工具可在桌面端界面里一键安装与升级。</p>
+          </div>
+          <div class="feat-grid">
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-agy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg></span>
+                <div><h3>Antigravity</h3><span class="app-tag">本地原生桥接</span></div>
+              </div>
+              <p>实时同步工作区会话、流式思考轨迹、工具调用与产物截图，支持多会话无缝续聊。</p>
+            </article>
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-cdx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg></span>
+                <div><h3>OpenAI Codex</h3><span class="app-tag">App-Server 协议</span></div>
+              </div>
+              <p>完整支持模型切换、推理档位控制、命令审批弹窗、文件 Diff 审阅与终端输出流。</p>
+            </article>
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-cld"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg></span>
+                <div><h3>Claude Code</h3><span class="app-tag">Stream-JSON 协议</span></div>
+              </div>
+              <p>直连本机 Claude Code CLI，支持代码上下文编辑、交互式审批与桌面端一键升级。</p>
+            </article>
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-dsh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".2"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+                <div><h3>DeepSeek (dsh)</h3><span class="app-tag">ACP 标准协议</span></div>
+              </div>
+              <p>开箱接入 DeepSeek CLI，支持本地工作目录白名单与全量流式工具执行记录。</p>
+            </article>
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-oc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg></span>
+                <div><h3>OpenCode</h3><span class="app-tag">ACP 标准协议</span></div>
+              </div>
+              <p>兼容开源 OpenCode Agent，支持自定义模型提供方配置与一键环境探测。</p>
+            </article>
+            <article class="feat-card reveal">
+              <div class="app-card-head">
+                <span class="eco-badge eco-c-wb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg></span>
+                <div><h3>WorkBuddy</h3><span class="app-tag">ACP 标准协议</span></div>
+              </div>
+              <p>直连 WorkBuddy Code，并可通过自定义配置扩展更多兼容 ACP 协议的本地智能体。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+      <section class="band-pad band-sep">
+        <div class="wrap">
+          <div class="sec-head reveal">
+            <h2>桌面端与手机端，<br/>每一处都为真开发打磨</h2>
+            <p class="sec-desc">不是卡顿的远程桌面投屏，而是按移动端交互重构的代码审批、语音派活与安全沙箱体验。</p>
+          </div>
+          <div class="feat-grid">
+            <article class="feat-card reveal">
+              <h3>桌面端一键安装与升级 CLI</h3>
+              <p>内置 Agent 管理面板，自动检测 npm / PATH 与版本状态，无需切终端手敲命令，安装完即刻生效。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>手机离线语音派活</h3>
+              <p>内置 SenseVoiceSmall 本地离线识别模型，中英文与代码标识符混说也能精准上屏，不上传云端音频。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>高危命令审批与横屏 Diff</h3>
+              <p>所有 Shell 命令和文件变更必须经由手机端逐条确认，支持横屏高亮查看代码增删并安全提交 Git。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>5G 直接预览电脑 localhost</h3>
+              <p>写完前端页面不必配内网穿透或开公网端口，通过端到端加密隧道直接在手机浏览器验收效果。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>工作区目录白名单沙箱</h3>
+              <p>桌面端严格限制远程只可访问你明确授权的项目目录，敏感系统文件与私密密钥库完全隔离。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>零知识中继与 120 秒扫码配对</h3>
+              <p>X25519 + AES-256-GCM 双向端到端加密，密钥只保存在你的手机和电脑，中继服务器看不到任何明文。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="surface-band band-pad band-sep" data-surface="dark">
+      <div class="wrap cta-split reveal">
+        <div><canvas id="ctaWave" class="cta-wave-box" aria-hidden="true"></canvas></div>
+        <div>
+          <h2>准备好把工作站<br/><span>带在身上了吗？</span></h2>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="/#download">立即免费下载 ↗</a>
+            <a class="btn btn-secondary" href="/pricing">查看自建与香港中继</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="surface-band footer band-sep" data-surface="dark">
+    <div class="wrap">
+      <div class="ghost-wrap" id="ghostWrap" aria-hidden="true">
+        <div class="ghost-word">MESHDESK AI</div>
+        <div class="ghost-glow">MESHDESK AI</div>
+      </div>
+      <div class="foot-legal">
+        <span>© 2026 MeshDesk AI · Apache-2.0</span>
+        <div class="foot-links">
+          <a href="/product">产品</a>
+          <a href="/docs">文档</a>
+          <a href="/developers">开发者</a>
+          <a href="/pricing">定价</a>
+          <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <div id="cmdkMask" class="cmdk-mask" data-surface="dark" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmdk-box">
+      <div class="cmdk-input-row">
+        <span class="cmdk-prompt">&gt;</span>
+        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / product / docs / developers / pricing / download" autocomplete="off" />
+      </div>
+      <ul id="cmdkList" class="cmdk-list"></ul>
+      <div id="cmdkOut" class="cmdk-out"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=12"></script>
+  <script src="geek.js?v=12"></script>
+</body>
+</html>

@@ -105,23 +105,20 @@
     window.addEventListener('beforeunload', () => cancelAnimationFrame(raf));
   }
 
-  /* 2. Infinite Platform Logo Marquee */
+  /* 2. Authentic Supported AI Coding Apps Marquee (Exact 6 Built-in Providers) */
   function initMarquee() {
     const track = document.getElementById('marqueeTrack');
     if (!track) return;
-    const logos = [
-      ['Antigravity', '<svg viewBox="0 0 24 24" fill="none" stroke="#7fc8ff" stroke-width="2"><polygon points="12 3 21 19 3 19"/><circle cx="12" cy="14" r="2" fill="#7fc8ff"/></svg>'],
-      ['OpenAI Codex', '<svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2"><path d="M12 3a4 4 0 0 1 3.5 2A4 4 0 0 1 20 10a4 4 0 0 1-1.5 5.5A4 4 0 0 1 12 21a4 4 0 0 1-3.5-2A4 4 0 0 1 4 14a4 4 0 0 1 1.5-5.5A4 4 0 0 1 12 3Z"/></svg>'],
-      ['Claude Code', '<svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/></svg>'],
-      ['DeepSeek dsh', '<svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 13c1.5 2 6.5 2 8-1"/></svg>'],
-      ['OpenCode', '<svg viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="2"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg>'],
-      ['WorkBuddy', '<svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="10.5" r="1.2" fill="#c084fc"/><circle cx="14.5" cy="10.5" r="1.2" fill="#c084fc"/></svg>'],
-      ['OpenRouter Local', '<svg viewBox="0 0 24 24" fill="none" stroke="#7fc8ff" stroke-width="2"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11 16.5 7M7.5 13 16.5 17"/></svg>'],
-      ['Windows / macOS / Linux', '<svg viewBox="0 0 24 24" fill="none" stroke="#8f9bb0" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>'],
-      ['Android 5G', '<svg viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>'],
+    const apps = [
+      ['Antigravity', 'eco-c-agy', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>'],
+      ['OpenAI Codex', 'eco-c-cdx', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>'],
+      ['Claude Code', 'eco-c-cld', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>'],
+      ['DeepSeek (dsh)', 'eco-c-dsh', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".2"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>'],
+      ['OpenCode', 'eco-c-oc', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg>'],
+      ['WorkBuddy', 'eco-c-wb', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>'],
     ];
-    const html = logos.map(([name, svg]) => `<span class="eco-logo">${svg}<span>${name}</span></span>`).join('');
-    track.innerHTML = html + html;
+    const row = apps.map(([name, cls, svg]) => `<span class="eco-logo"><span class="eco-badge ${cls}">${svg}</span><span>${name}</span></span>`).join('');
+    track.innerHTML = row + row + row;
   }
 
   /* 3. Bilingual Dictionary */
@@ -134,6 +131,11 @@
     stGovern: 'Approve', stDispatch: 'Voice', stSessions: 'Resume', stPreview: 'Preview',
     archTitle: 'One architecture.<br/>Secure and effortless.',
     archDesc: 'Code stays on your computer. Keys stay on your devices. Relays only move ciphertext with zero public ports.',
+    svgPhone: 'Your Phone (5G / Wi-Fi)', svgPhoneAct1: 'Voice · Diff · Approve', svgPhoneAct2: 'Preview desktop localhost',
+    svgPhoneKey: 'Keys stored locally only', svgLink1a: 'E2E Encrypted', svgLink1b: 'Ciphertext only',
+    svgRelay: 'Relay Server', svgRelaySafe: '0 Keys · 0 Code · 0 Plaintext',
+    svgLink2a: 'Outbound Tunnel', svgLink2b: 'No public IP needed',
+    svgDesk: 'Your Workstation', svgBridge: 'MeshDesk AI Desktop', svgMore: 'DeepSeek · More', svgSandbox: 'Authorized workspace dirs only',
     c1Title: 'Direct to your local tools', c1Desc: 'Reuse desktop logins and sessions, or install missing CLIs in one click.',
     c2Title: 'Zero-knowledge encryption', c2Desc: '120s one-time QR key exchange. Relays never store keys or plaintext.',
     c3Title: 'Zero exposed ports', c3Desc: 'Outbound reverse tunnel lets you approve commands, commit diffs, and preview localhost over 5G.',
@@ -159,7 +161,9 @@
   };
 
   const ZH = {};
-  document.querySelectorAll('[data-i18n]').forEach((el) => { ZH[el.dataset.i18n] = el.innerHTML; });
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    ZH[el.dataset.i18n] = el.namespaceURI === 'http://www.w3.org/2000/svg' ? el.textContent : el.innerHTML;
+  });
   let currentLang = localStorage.getItem('meshdesk_lang') || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
   let activeStage = 'govern';
   let demoApproved = false;
@@ -251,7 +255,7 @@
     };
     const sweep = () => {
       const vh = window.innerHeight || 900;
-      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 0.96) activate(el); });
+      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 1.15) activate(el); });
     };
     if ('IntersectionObserver' in window) {
       const io = new IntersectionObserver((entries) => {
@@ -300,7 +304,9 @@
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const val = (lang === 'zh' ? ZH[el.dataset.i18n] : EN[el.dataset.i18n]) || ZH[el.dataset.i18n];
-      if (val) el.innerHTML = val;
+      if (!val) return;
+      if (el.namespaceURI === 'http://www.w3.org/2000/svg') el.textContent = val;
+      else el.innerHTML = val;
     });
     const tog = document.getElementById('langToggle');
     if (tog) tog.textContent = lang === 'zh' ? 'EN' : '中文';
@@ -317,6 +323,18 @@
       btn.textContent = currentLang === 'zh' ? '已复制' : 'Copied';
       setTimeout(() => { btn.textContent = currentLang === 'zh' ? '复制' : 'Copy'; }, 1400);
     } catch (_) {}
+  });
+  document.querySelectorAll('.copy-code').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pre = btn.closest('.code-wrap')?.querySelector('.code-pre');
+      if (!pre) return;
+      try {
+        await navigator.clipboard.writeText(pre.textContent || '');
+        const old = btn.textContent;
+        btn.textContent = currentLang === 'zh' ? '已复制' : 'Copied';
+        setTimeout(() => { btn.textContent = old; }, 1400);
+      } catch (_) {}
+    });
   });
   window.addEventListener('scroll', syncNavTheme, { passive: true });
 

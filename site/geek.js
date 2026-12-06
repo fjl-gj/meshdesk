@@ -79,12 +79,17 @@
       const l2 = dl.ok ? `OK  dl.meshdeskai.com     mirror   ${dl.ms}ms  repo=${dl.data.repo || 'fjl-gj/meshdesk'}` : 'ERR dl.meshdeskai.com unreachable';
       showOut(`${l1}\n${l2}`);
     }},
-    { key: 'download', desc: '下载当前系统对应的 MeshDesk 客户端', run: () => {
+    { key: 'product', desc: '打开产品页（支持全部 6 款本地 AI 编程应用）', run: () => { window.location.href = '/product'; }},
+    { key: 'docs', desc: '打开文档页（快速安装、扫码配对与自建中继）', run: () => { window.location.href = '/docs'; }},
+    { key: 'developers', desc: '打开开发者页（协议适配、ACP 与本地网关）', run: () => { window.location.href = '/developers'; }},
+    { key: 'pricing', desc: '打开定价页（开源自建 vs 官方香港中继）', run: () => { window.location.href = '/pricing'; }},
+    { key: 'download', desc: '下载当前系统对应的 MeshDesk AI 客户端', run: () => {
       const link = document.querySelector('.dl-card.featured .dl-link') || document.querySelector('.dl-link');
-      closeCmdk(); if (link) window.location.href = link.href;
+      closeCmdk(); window.location.href = link ? link.href : '/#download';
     }},
     { key: 'relay', desc: '复制 Ubuntu 零知识中继一键安装命令', run: async () => {
-      const txt = document.getElementById('relayCmd')?.textContent || '';
+      const fallback = 'curl -fSL https://dl.meshdeskai.com/latest/install-relay-ubuntu.sh -o /tmp/r.sh && sudo bash /tmp/r.sh 9443 <SECRET>';
+      const txt = document.getElementById('relayCmd')?.textContent || fallback;
       try { await navigator.clipboard.writeText(txt); } catch (_) {}
       showOut('已复制命令：\n' + txt);
     }},

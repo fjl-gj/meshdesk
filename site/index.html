@@ -8,21 +8,21 @@
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=11" />
-  <link rel="stylesheet" href="style.css?v=11" />
+  <link rel="stylesheet" href="tokens.css?v=12" />
+  <link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
     <header class="nav-bar">
-      <a class="brand" href="#">
+      <a class="brand" href="/">
         <img src="assets/icon.png" alt="MeshDesk AI" />
-        <span>MeshDesk</span>
+        <span>MeshDesk AI</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#lifecycle" data-i18n="navProduct">产品</a>
-        <a href="https://github.com/fjl-gj/meshdesk#readme" target="_blank" rel="noopener" data-i18n="navDocs">文档</a>
-        <a href="#architecture" data-i18n="navDev">开发者</a>
-        <a href="#cloud" data-i18n="navPricing">定价</a>
+        <a href="/product" data-i18n="navProduct">产品</a>
+        <a href="/docs" data-i18n="navDocs">文档</a>
+        <a href="/developers" data-i18n="navDev">开发者</a>
+        <a href="/pricing" data-i18n="navPricing">定价</a>
       </nav>
       <div class="nav-right">
         <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
@@ -90,43 +90,43 @@
           </div>
 
           <div class="arch-master reveal">
-            <div class="arch-pano" aria-label="MeshDesk E2EE Architecture Diagram">
+            <div class="arch-pano" aria-label="MeshDesk AI 工作原理图">
               <svg viewBox="0 0 1080 300" fill="none">
-                <rect x="28" y="44" width="236" height="212" rx="12" fill="#0a1120" stroke="#1e2f4d"/>
-                <text x="146" y="76" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12" font-weight="500">MOBILE · 5G / LAN</text>
-                <rect x="52" y="96" width="188" height="36" rx="8" fill="#a6d8ff"/>
-                <text x="146" y="119" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="12" font-weight="500">Voice · Diff · Approve</text>
-                <rect x="52" y="148" width="188" height="36" rx="8" fill="#101b30" stroke="#2c446e"/>
-                <text x="146" y="171" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="12">Localhost :PORT Preview</text>
-                <text x="146" y="224" text-anchor="middle" fill="#8f9bb0" font-family="JetBrains Mono,monospace" font-size="12">X25519 Keypair (Local)</text>
+                <rect x="28" y="40" width="244" height="220" rx="12" fill="#0a1120" stroke="#1e2f4d"/>
+                <text x="150" y="74" text-anchor="middle" fill="#7fc8ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="14" font-weight="500" data-i18n="svgPhone">你的手机（5G / Wi-Fi）</text>
+                <rect x="52" y="96" width="196" height="36" rx="8" fill="#a6d8ff"/>
+                <text x="150" y="119" text-anchor="middle" fill="#030710" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" font-weight="500" data-i18n="svgPhoneAct1">语音派活 · 看代码差异 · 点审批</text>
+                <rect x="52" y="148" width="196" height="36" rx="8" fill="#101b30" stroke="#2c446e"/>
+                <text x="150" y="171" text-anchor="middle" fill="#e5f4ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgPhoneAct2">手机直接预览电脑开发网页</text>
+                <text x="150" y="226" text-anchor="middle" fill="#8f9bb0" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgPhoneKey">加密密钥仅保存在本机</text>
 
-                <path class="svg-flow" d="M264 150 H396" stroke="#7fc8ff" stroke-width="2"/>
-                <text x="330" y="136" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12">AES-256-GCM</text>
-                <text x="330" y="174" text-anchor="middle" fill="#8f9bb0" font-family="JetBrains Mono,monospace" font-size="12">Ciphertext Only</text>
+                <path class="svg-flow" d="M272 150 H396" stroke="#7fc8ff" stroke-width="2"/>
+                <text x="334" y="134" text-anchor="middle" fill="#7fc8ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" font-weight="500" data-i18n="svgLink1a">全程端到端加密</text>
+                <text x="334" y="174" text-anchor="middle" fill="#8f9bb0" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgLink1b">只传密文</text>
 
-                <rect x="396" y="76" width="248" height="148" rx="12" fill="#0a1120" stroke="#7fc8ff" stroke-width="1.4"/>
-                <text x="520" y="112" text-anchor="middle" fill="#f2faff" font-family="JetBrains Mono,monospace" font-size="14" font-weight="500">0-Key Relay</text>
-                <text x="520" y="140" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12">relay.meshdeskai.com</text>
-                <rect x="424" y="160" width="192" height="36" rx="8" fill="#030710" stroke="#243a5e"/>
-                <text x="520" y="183" text-anchor="middle" fill="#34d399" font-family="JetBrains Mono,monospace" font-size="12">0 Keys · 0 Logs</text>
+                <rect x="396" y="72" width="248" height="156" rx="12" fill="#0a1120" stroke="#7fc8ff" stroke-width="1.4"/>
+                <text x="520" y="108" text-anchor="middle" fill="#f2faff" font-family="Noto Sans SC,Inter,sans-serif" font-size="16" font-weight="500" data-i18n="svgRelay">中转服务器</text>
+                <text x="520" y="136" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12">relay.meshdeskai.com</text>
+                <rect x="420" y="158" width="200" height="36" rx="8" fill="#030710" stroke="#243a5e"/>
+                <text x="520" y="181" text-anchor="middle" fill="#34d399" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" font-weight="500" data-i18n="svgRelaySafe">不存密钥 · 不存代码 · 零明文</text>
 
-                <path class="svg-flow" d="M644 150 H776" stroke="#7fc8ff" stroke-width="2"/>
-                <text x="710" y="136" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12">Reverse Tunnel</text>
-                <text x="710" y="174" text-anchor="middle" fill="#8f9bb0" font-family="JetBrains Mono,monospace" font-size="12">0 Public Ports</text>
+                <path class="svg-flow" d="M644 150 H764" stroke="#7fc8ff" stroke-width="2"/>
+                <text x="704" y="134" text-anchor="middle" fill="#7fc8ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" font-weight="500" data-i18n="svgLink2a">电脑主动外连</text>
+                <text x="704" y="174" text-anchor="middle" fill="#8f9bb0" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgLink2b">无需公网 IP</text>
 
-                <rect x="764" y="32" width="288" height="236" rx="12" fill="#0a1120" stroke="#1e2f4d"/>
-                <text x="908" y="64" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="12" font-weight="500">YOUR WORKSTATION</text>
-                <rect x="788" y="84" width="240" height="36" rx="8" fill="#a6d8ff"/>
-                <text x="908" y="107" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="12" font-weight="500">MeshDesk Local Bridge</text>
-                <rect x="788" y="136" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
-                <text x="845" y="157" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="12">Antigravity</text>
-                <rect x="914" y="136" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
-                <text x="971" y="157" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="12">Codex</text>
-                <rect x="788" y="180" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
-                <text x="845" y="201" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="12">Claude Code</text>
-                <rect x="914" y="180" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
-                <text x="971" y="201" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="12">dsh · OpenCode</text>
-                <text x="908" y="244" text-anchor="middle" fill="#8f9bb0" font-family="JetBrains Mono,monospace" font-size="12">Workspace Sandbox Whitelist</text>
+                <rect x="764" y="28" width="288" height="244" rx="12" fill="#0a1120" stroke="#1e2f4d"/>
+                <text x="908" y="60" text-anchor="middle" fill="#7fc8ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="14" font-weight="500" data-i18n="svgDesk">你的电脑（工作站）</text>
+                <rect x="788" y="80" width="240" height="36" rx="8" fill="#a6d8ff"/>
+                <text x="908" y="103" text-anchor="middle" fill="#030710" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" font-weight="500" data-i18n="svgBridge">MeshDesk AI 桌面端</text>
+                <rect x="788" y="132" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
+                <text x="845" y="153" text-anchor="middle" fill="#e5f4ff" font-family="Inter,sans-serif" font-size="12">Antigravity</text>
+                <rect x="914" y="132" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
+                <text x="971" y="153" text-anchor="middle" fill="#e5f4ff" font-family="Inter,sans-serif" font-size="12">Codex</text>
+                <rect x="788" y="176" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
+                <text x="845" y="197" text-anchor="middle" fill="#e5f4ff" font-family="Inter,sans-serif" font-size="12">Claude Code</text>
+                <rect x="914" y="176" width="114" height="32" rx="8" fill="#101b30" stroke="#2c446e"/>
+                <text x="971" y="197" text-anchor="middle" fill="#e5f4ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgMore">DeepSeek · 更多</text>
+                <text x="908" y="244" text-anchor="middle" fill="#8f9bb0" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgSandbox">仅允许读写你授权的项目目录</text>
               </svg>
             </div>
             <div class="arch-pillars">
@@ -184,7 +184,7 @@
                 <ul class="dl-specs">
                   <li class="mono">Android 8.0+ · arm64</li>
                   <li data-i18n="dlAndSpec">独立 APK · 支持离线语音与 5G 预览</li>
-                  <li class="mono">v0.12.9 · SHA-256 校验</li>
+                  <li class="mono">v0.12.10 · SHA-256</li>
                 </ul>
               </div>
               <a class="btn btn-primary btn-sm btn-full dl-link" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlAndBtn">下载 Android APK ↗</a>
@@ -315,9 +315,11 @@
       <div class="foot-legal">
         <span>© 2026 MeshDesk AI · Apache-2.0</span>
         <div class="foot-links">
+          <a href="/product" data-i18n="navProduct">产品</a>
+          <a href="/docs" data-i18n="navDocs">文档</a>
+          <a href="/developers" data-i18n="navDev">开发者</a>
+          <a href="/pricing" data-i18n="navPricing">定价</a>
           <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/fjl-gj/meshdesk/releases" target="_blank" rel="noopener">Releases</a>
-          <a href="https://github.com/fjl-gj/meshdesk/issues" target="_blank" rel="noopener">Issues</a>
         </div>
       </div>
     </div>
@@ -327,13 +329,13 @@
     <div class="cmdk-box">
       <div class="cmdk-input-row">
         <span class="cmdk-prompt">&gt;</span>
-        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / download / relay / lang / coffee" autocomplete="off" />
+        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / product / docs / developers / pricing / download" autocomplete="off" />
       </div>
       <ul id="cmdkList" class="cmdk-list"></ul>
       <div id="cmdkOut" class="cmdk-out"></div>
     </div>
   </div>
-  <script src="app.js?v=11"></script>
-  <script src="geek.js?v=11"></script>
+  <script src="app.js?v=12"></script>
+  <script src="geek.js?v=12"></script>
 </body>
 </html>

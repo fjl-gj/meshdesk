@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>开发者 — MeshDesk AI</title>
+  <meta name="description" content="MeshDesk AI 开发者中心：开源架构、ACP / Codex / Stream-JSON 协议适配、自定义智能体、本地只读 OpenRouter 兼容网关与源码构建。" />
+  <meta name="theme-color" content="#030710" />
+  <link rel="canonical" href="https://meshdeskai.com/developers" />
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="stylesheet" href="tokens.css?v=12" />
+  <link rel="stylesheet" href="style.css?v=12" />
+</head>
+<body data-surface="dark">
+  <div class="nav-wrap" id="navWrap" data-surface="dark">
+    <header class="nav-bar">
+      <a class="brand" href="/">
+        <img src="assets/icon.png" alt="MeshDesk AI" />
+        <span>MeshDesk AI</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/product" data-i18n="navProduct">产品</a>
+        <a href="/docs" data-i18n="navDocs">文档</a>
+        <a href="/developers" aria-current="page" data-i18n="navDev">开发者</a>
+        <a href="/pricing" data-i18n="navPricing">定价</a>
+      </nav>
+      <div class="nav-right">
+        <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
+        <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="/#download" data-i18n="navDownloadBtn">免费下载</a>
+      </div>
+    </header>
+  </div>
+
+  <main>
+    <section class="sub-hero" data-surface="dark">
+      <div class="wrap reveal is-in">
+        <h1>开放协议与架构，<br/>100% Apache-2.0 开源。</h1>
+        <p>面向开发者与团队：扩展自定义 ACP 智能体、接入本地只读 OpenRouter 兼容网关，或自行审计端到端加密与从源码构建全端。</p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">访问 GitHub 仓库 ↗</a>
+          <a class="btn btn-secondary" href="/docs#selfhost">自建中继指南</a>
+        </div>
+      </div>
+    </section>
+
+    <div id="lightBand" class="surface-band" data-surface="light">
+      <section class="band-pad">
+        <div class="wrap">
+          <div class="sec-head reveal">
+            <h2>三大核心开放接口</h2>
+            <p class="sec-desc">桥接层（Go）负责协议统一与沙箱治理，移动客户端（Flutter）与桌面壳（Wails）完全解耦，可独立二次开发。</p>
+          </div>
+          <div class="feat-grid">
+            <article class="feat-card reveal">
+              <h3>多协议原生适配</h3>
+              <p>内置 Antigravity 本地桥接、Codex App-Server、Claude Code Stream-JSON 与 ACP 标准协议，统一抽象为事件流与审批钩子。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>零知识加密协议</h3>
+              <p>配对阶段采用 X25519 密钥交换，传输载荷使用 AES-256-GCM 认证加密；中继服务仅透传不透明二进制帧，代码全开源可审计。</p>
+            </article>
+            <article class="feat-card reveal">
+              <h3>只读 OpenRouter 兼容网关</h3>
+              <p>可按需在 <code>127.0.0.1</code> 暴露 <code>/local/v1/chat/completions</code> 接口，供脚本或其他本地工具通过标准 OpenAI SDK 调用本机只读能力。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+      <section class="band-pad band-sep">
+        <div class="wrap doc-article">
+          <article class="doc-block reveal">
+            <h2>接入自定义 ACP 智能体</h2>
+            <p>除内置的 6 款主流编程应用外，只需在 <code>~/.meshdesk/acp-agents.json</code> 添加一条配置，即可将任何支持 Agent Client Protocol 的本地 CLI 接入手机端：</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span>~/.meshdesk/acp-agents.json</span>
+                <button class="btn btn-secondary btn-sm copy-code" type="button">复制</button>
+              </div>
+              <pre class="code-pre">{
+  "agents": [
+    {
+      "id": "my-agent",
+      "name": "My ACP Agent",
+      "command": "my-agent-cli",
+      "args": ["acp", "--stdio"]
+    }
+  ]
+}</pre>
+            </div>
+          </article>
+
+          <article class="doc-block reveal">
+            <h2>调用本地只读网关（OpenAI / OpenRouter 格式）</h2>
+            <p>在桌面端开启本地网关并生成令牌后，可在任意本地脚本里复用本机编程智能体做代码分析与只读问答：</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span>curl · http://127.0.0.1:7890/local/v1</span>
+                <button class="btn btn-secondary btn-sm copy-code" type="button">复制</button>
+              </div>
+              <pre class="code-pre">curl -s http://127.0.0.1:7890/local/v1/chat/completions \
+  -H "Authorization: Bearer $MESHDESK_LOCAL_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"codex","messages":[{"role":"user","content":"总结当前仓库架构"}]}'</pre>
+            </div>
+          </article>
+
+          <article class="doc-block reveal">
+            <h2>从源码构建（Go + Wails + Flutter）</h2>
+            <p>仓库采用清晰的 Monorepo 结构：<code>services/bridge</code> 为核心 Go 桥接层，<code>apps/desktop</code> 为桌面壳，<code>apps/mobile</code> 为 Flutter 移动端，<code>services/relay</code> 为零知识中继服务。</p>
+            <div class="code-wrap">
+              <div class="code-head">
+                <span>构建与单测</span>
+                <button class="btn btn-secondary btn-sm copy-code" type="button">复制</button>
+              </div>
+              <pre class="code-pre">git clone https://github.com/fjl-gj/meshdesk.git
+cd meshdesk/services/bridge && go test ./...
+cd ../../services/relay && go test ./...
+cd ../../apps/mobile && flutter test</pre>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="surface-band footer band-sep" data-surface="dark">
+    <div class="wrap">
+      <div class="ghost-wrap" id="ghostWrap" aria-hidden="true">
+        <div class="ghost-word">MESHDESK AI</div>
+        <div class="ghost-glow">MESHDESK AI</div>
+      </div>
+      <div class="foot-legal">
+        <span>© 2026 MeshDesk AI · Apache-2.0</span>
+        <div class="foot-links">
+          <a href="/product">产品</a>
+          <a href="/docs">文档</a>
+          <a href="/developers">开发者</a>
+          <a href="/pricing">定价</a>
+          <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <div id="cmdkMask" class="cmdk-mask" data-surface="dark" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmdk-box">
+      <div class="cmdk-input-row">
+        <span class="cmdk-prompt">&gt;</span>
+        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / product / docs / developers / pricing / download" autocomplete="off" />
+      </div>
+      <ul id="cmdkList" class="cmdk-list"></ul>
+      <div id="cmdkOut" class="cmdk-out"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=12"></script>
+  <script src="geek.js?v=12"></script>
+</body>
+</html>

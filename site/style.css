@@ -27,7 +27,7 @@ button, a { cursor: pointer; }
   height: var(--btn-h-md); padding: 0 var(--sp-5); border-radius: var(--r-sm);
   font-family: var(--font-sans); font-size: var(--fs-body); font-weight: var(--fw-medium);
   line-height: 1; white-space: nowrap; border: 1px solid transparent;
-  transition: background 180ms var(--ease), border-color 180ms var(--ease), transform 180ms var(--ease);
+  transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
 }
 .btn-sm { height: var(--btn-h-sm); padding: 0 var(--sp-4); font-size: var(--fs-sm); }
 .btn-full { width: 100%; }
@@ -47,7 +47,7 @@ button, a { cursor: pointer; }
   border: 1px solid var(--border);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   color: var(--fg);
-  transition: background 240ms var(--ease), border-color 240ms var(--ease), color 240ms var(--ease);
+  transition: background 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
 .brand { display: inline-flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-body); font-weight: var(--fw-bold); letter-spacing: -0.015em; }
 .brand img { width: var(--sp-5); height: var(--sp-5); border-radius: var(--r-xs); }
@@ -373,4 +373,79 @@ button, a { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Subpages Shared Layout & Authentic Agent Badge */
+.nav-links a[aria-current="page"] { color: var(--fg); font-weight: var(--fw-bold); }
+.eco-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: var(--r-sm);
+  background: rgba(242, 250, 255, 0.06); border: 1px solid var(--border); flex-shrink: 0;
+}
+.eco-badge svg { width: 16px; height: 16px; }
+.eco-c-agy { color: #3b82f6; } .eco-c-cdx { color: #10b981; } .eco-c-cld { color: #d97706; }
+.eco-c-dsh { color: #0ea5e9; } .eco-c-oc { color: #6366f1; } .eco-c-wb { color: #8b5cf6; }
+.sub-hero { padding: var(--sp-8) 0 var(--sp-7); background: var(--bg); color: var(--fg); }
+.sub-hero h1 {
+  margin: 0 0 var(--sp-4); font-size: var(--fs-display); font-weight: var(--fw-regular);
+  line-height: var(--lh-display); letter-spacing: var(--ls-display);
+}
+.sub-hero p { margin: 0 0 var(--sp-6); max-width: 680px; font-size: var(--fs-lead); color: var(--accent); }
+.feat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); }
+.feat-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-3);
+}
+.feat-card h3 { margin: 0; font-size: var(--fs-h3); font-weight: var(--fw-bold); color: var(--fg); }
+.feat-card p { margin: 0; font-size: var(--fs-body); color: var(--fg-muted); }
+.app-card-head { display: flex; align-items: center; gap: var(--sp-3); }
+.app-card-head .eco-badge { width: 36px; height: 36px; background: var(--c-midnight-900); border-color: var(--c-midnight-700); }
+.app-card-head .eco-badge svg { width: 20px; height: 20px; }
+.app-tag { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent-ink); }
+.doc-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--sp-7); align-items: start; }
+.doc-nav {
+  position: sticky; top: 96px; display: flex; flex-direction: column; gap: var(--sp-2);
+  padding: var(--sp-4); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+}
+.doc-nav a {
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); font-size: var(--fs-sm);
+  font-weight: var(--fw-medium); color: var(--fg-muted); transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+.doc-nav a:hover { background: var(--btn-sec-hover); color: var(--fg); }
+.doc-article { display: flex; flex-direction: column; gap: var(--sp-6); }
+.doc-block {
+  padding: var(--sp-6); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+}
+.doc-block h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-h3); font-weight: var(--fw-bold); color: var(--fg); }
+.doc-block p { margin: 0 0 var(--sp-4); color: var(--fg-muted); }
+.step-list { margin: 0 0 var(--sp-4); padding-left: 20px; color: var(--fg-muted); display: grid; gap: var(--sp-2); }
+.code-wrap { border-radius: var(--r-sm); overflow: hidden; background: var(--c-midnight-900); border: 1px solid var(--c-midnight-700); }
+.code-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--c-midnight-700);
+  background: var(--c-midnight-800); font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--c-ice-100);
+}
+.code-head .copy-code {
+  background: var(--c-midnight-900); color: var(--c-ice-100); border-color: var(--c-midnight-700);
+}
+.code-head .copy-code:hover { background: var(--c-midnight-700); }
+.doc-block p code, .doc-block li code, .feat-card p code {
+  padding: 2px 6px; border-radius: var(--r-xs);
+  background: var(--c-ice-200); color: var(--c-midnight-900);
+  font-family: var(--font-mono); font-size: 13px;
+}
+.code-pre {
+  margin: 0; padding: var(--sp-4); color: var(--c-sky-300);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 22px;
+  white-space: pre-wrap; word-break: break-word; overflow: hidden;
+}
+.spec-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
+.spec-table th, .spec-table td { padding: var(--sp-4); text-align: left; border-bottom: 1px solid var(--border); font-size: var(--fs-body); }
+.spec-table th { font-weight: var(--fw-bold); color: var(--fg); background: var(--bg); }
+.spec-table td { color: var(--fg-muted); }
+.spec-table tr:last-child td { border-bottom: 0; }
+.faq-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+@media (max-width: 900px) {
+  .feat-grid, .doc-grid, .faq-grid { grid-template-columns: 1fr; }
+  .doc-nav { position: static; }
 }
