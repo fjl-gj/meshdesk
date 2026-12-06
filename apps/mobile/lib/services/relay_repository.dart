@@ -138,12 +138,36 @@ class RelayRepository extends ChangeNotifier {
       var diag = '连接正常，口令校验通过';
       var ok = true;
 
-      if (server.secret.trim().isEmpty) {
+      final sec = server.secret.trim();
+      if (sec.isEmpty) {
         code = 'no_secret';
         diag = '服务在线（未填口令，填写 Secret 可查节点并远程升级）';
       } else {
+        if (sec.startsWith('mdk1.')) {
+          final vResp = await http
+              .get(Uri.parse('$base/_relay/token/verify'), headers: {'X-Relay-Secret': sec})
+              .timeout(const Duration(seconds: 5));
+          final vj = jsonDecode(utf8.decode(vResp.bodyBytes, allowMalformed: true))
+              as Map<String, dynamic>;
+          if (vResp.statusCode != 200 || vj['valid'] != true) {
+            return RelayProbeResult(
+              online: false,
+              code: (vj['code'] as String?) ?? 'bad_secret',
+              latencyMs: sw.elapsedMilliseconds,
+              version: ver,
+              diagnosis: (vj['error'] as String?) ?? '官方中继凭证校验失败',
+            );
+          }
+          final plan = ((vj['plan'] as String?) ?? 'pro').toUpperCase();
+          final maxN = (vj['maxNodes'] as num?)?.toInt() ?? 0;
+          final expSec = (vj['exp'] as num?)?.toInt() ?? 0;
+          final expStr = expSec > 0
+              ? ' · 到期 ${DateTime.fromMillisecondsSinceEpoch(expSec * 1000).toLocal().toString().substring(0, 10)}'
+              : '';
+          diag = '官方云中继已验证 · $plan（上限 $maxN 台$expStr）';
+        }
         final nResp = await http
-            .get(Uri.parse('$base/_relay/nodes'), headers: {'X-Relay-Secret': server.secret.trim()})
+            .get(Uri.parse('$base/_relay/nodes'), headers: {'X-Relay-Secret': sec})
             .timeout(const Duration(seconds: 5));
         if (nResp.statusCode == 403) {
           ok = false;

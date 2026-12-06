@@ -13,6 +13,8 @@ Future<RelayServer?> showRelayEditDialog(
   final proxyCtrl = TextEditingController(
     text: initial?.ghProxy ?? 'https://gh-proxy.org/',
   );
+  var isCloudMode = (initial?.secret.trim().startsWith('mdk1.') ?? false) ||
+      (initial?.url.contains('meshdeskai.com') ?? false);
   RelayProbeResult? diag;
   var testing = false;
 
@@ -47,20 +49,47 @@ Future<RelayServer?> showRelayEditDialog(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment<bool>(value: false, label: Text('Self-Host 自建')),
+                    ButtonSegment<bool>(value: true, label: Text('官方云中继')),
+                  ],
+                  selected: {isCloudMode},
+                  onSelectionChanged: (sel) {
+                    final cloud = sel.first;
+                    setState(() {
+                      isCloudMode = cloud;
+                      if (cloud) {
+                        if (nameCtrl.text.trim().isEmpty) nameCtrl.text = 'MeshDesk Cloud';
+                        if (urlCtrl.text.trim().isEmpty) urlCtrl.text = 'https://relay.meshdeskai.com';
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: '名称', hintText: '如 腾讯云上海'),
+                  decoration: InputDecoration(
+                    labelText: '名称',
+                    hintText: isCloudMode ? 'MeshDesk Cloud' : '如 腾讯云上海',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: urlCtrl,
-                  decoration: const InputDecoration(labelText: '中继地址', hintText: 'http://服务器IP:9443'),
+                  decoration: InputDecoration(
+                    labelText: '中继地址',
+                    hintText: isCloudMode ? 'https://relay.meshdeskai.com' : 'http://服务器IP:9443',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: secCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: '通道口令（Secret）', hintText: '用于查节点与远程更新'),
+                  decoration: InputDecoration(
+                    labelText: isCloudMode ? '官方凭证（mdk1.*）' : '通道口令（Secret）',
+                    hintText: isCloudMode ? '粘贴 mdk1. 开头托管凭证' : '用于查节点与远程更新',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(

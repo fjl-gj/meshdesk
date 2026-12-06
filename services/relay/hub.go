@@ -22,6 +22,8 @@ import (
 type nodeConn struct {
 	sess      *yamux.Session
 	since     time.Time
+	ownerUID  string
+	expiresAt int64
 	transport *http.Transport
 	proxy     *httputil.ReverseProxy
 }
@@ -71,18 +73,51 @@ func newNodeConn(sess *yamux.Session) *nodeConn {
 type RelayHub struct {
 	mu            sync.RWMutex
 	secret        string
+	tokenKey      string
 	disableUpdate bool
 	startedAt     time.Time
 	nodes         map[string]*nodeConn
 }
 
 func NewRelayHub(secret string, disableUpdate bool) *RelayHub {
+	return NewRelayHubWithTokenKey(secret, "", disableUpdate)
+}
+
+func NewRelayHubWithTokenKey(secret, tokenKey string, disableUpdate bool) *RelayHub {
 	return &RelayHub{
 		secret:        secret,
+		tokenKey:      strings.TrimSpace(tokenKey),
 		disableUpdate: disableUpdate,
 		startedAt:     time.Now(),
 		nodes:         make(map[string]*nodeConn),
 	}
+}
+
+func (h *RelayHub) authorizeSecretOrToken(raw string) (isAdmin bool, claims TokenClaims, errCode string, err error) {
+	if subtle.ConstantTimeCompare([]byte(raw), []byte(h.secret)) == 1 {
+		return true, TokenClaims{}, "", nil
+	}
+	if h.tokenKey != "" && strings.HasPrefix(strings.TrimSpace(raw), relayTokenPrefix) {
+		c, code, vErr := VerifyRelayToken(h.tokenKey, raw, time.Now())
+		return false, c, code, vErr
+	}
+	return false, TokenClaims{}, "forbidden", fmt.Errorf("forbidden")
+}
+
+func (h *RelayHub) activeNodesForUIDLocked(uid, excludeNode string) int {
+	if uid == "" {
+		return 0
+	}
+	n := 0
+	for id, nc := range h.nodes {
+		if id == excludeNode || nc.sess.IsClosed() {
+			continue
+		}
+		if nc.ownerUID == uid {
+			n++
+		}
+	}
+	return n
 }
 
 func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,10 +135,15 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"status":              "ok",
 			"version":             relayVersion,
 			"zeroKnowledge":       true,
+			"managedAuthEnabled":  h.tokenKey != "",
 			"remoteUpdateEnabled": !h.disableUpdate,
 			"uptimeSec":           int64(time.Since(h.startedAt).Seconds()),
 			"onlineNodes":         online,
 		})
+		return
+	}
+	if r.URL.Path == "/_relay/token/verify" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		h.handleVerifyToken(w, r)
 		return
 	}
 	if r.URL.Path == "/_relay/nodes" && r.Method == http.MethodGet {
@@ -127,14 +167,48 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 	got := r.Header.Get("X-Relay-Secret")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) != 1 {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	isAdmin, claims, errCode, authErr := h.authorizeSecretOrToken(got)
+	if authErr != nil {
+		status := http.StatusForbidden
+		if errCode == "invalid_token" {
+			status = http.StatusUnauthorized
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":  errCode,
+			"error": authErr.Error(),
+		})
 		return
 	}
 	nodeID := strings.TrimSpace(r.URL.Query().Get("node"))
 	if nodeID == "" || strings.Contains(nodeID, "/") {
 		http.Error(w, "invalid node", http.StatusBadRequest)
 		return
+	}
+	if !isAdmin {
+		h.mu.RLock()
+		active := h.activeNodesForUIDLocked(claims.UID, nodeID)
+		if existing, exists := h.nodes[nodeID]; exists && !existing.sess.IsClosed() && existing.ownerUID != "" && existing.ownerUID != claims.UID {
+			h.mu.RUnlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"code":  "node_conflict",
+				"error": "节点 ID 已被其他账号占用，请更换主机名称或节点 ID",
+			})
+			return
+		}
+		h.mu.RUnlock()
+		if active >= claims.MaxNodes {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"code":  "node_limit_exceeded",
+				"error": fmt.Sprintf("已达当前套餐同时在线主机上限 (%d 台)，请先断开闲置主机或升级套餐", claims.MaxNodes),
+			})
+			return
+		}
 	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -163,6 +237,10 @@ func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nc := newNodeConn(sess)
+	if !isAdmin {
+		nc.ownerUID = claims.UID
+		nc.expiresAt = claims.Exp
+	}
 
 	h.mu.Lock()
 	if old, exists := h.nodes[nodeID]; exists {
@@ -198,6 +276,16 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": fmt.Sprintf("bridge node '%s' is offline", nodeID),
+		})
+		return
+	}
+	if nc.expiresAt > 0 && time.Now().Unix() > nc.expiresAt {
+		_ = nc.sess.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":  "token_expired",
+			"error": "该主机的官方中继凭证已到期，请续费或切换自建/局域网模式",
 		})
 		return
 	}
@@ -243,10 +331,53 @@ func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+func (h *RelayHub) handleVerifyToken(w http.ResponseWriter, r *http.Request) {
+	got := r.Header.Get("X-Relay-Secret")
+	isAdmin, claims, errCode, authErr := h.authorizeSecretOrToken(got)
+	w.Header().Set("Content-Type", "application/json")
+	if authErr != nil {
+		status := http.StatusUnauthorized
+		if errCode == "token_expired" {
+			status = http.StatusForbidden
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"valid": false,
+			"code":  errCode,
+			"error": authErr.Error(),
+			"exp":   claims.Exp,
+			"plan":  claims.Plan,
+		})
+		return
+	}
+	if isAdmin {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"valid": true,
+			"mode":  "self-host",
+		})
+		return
+	}
+	h.mu.RLock()
+	active := h.activeNodesForUIDLocked(claims.UID, "")
+	h.mu.RUnlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"valid":       true,
+		"mode":        "cloud",
+		"uid":         claims.UID,
+		"plan":        claims.Plan,
+		"exp":         claims.Exp,
+		"maxNodes":    claims.MaxNodes,
+		"activeNodes": active,
+	})
+}
+
 func (h *RelayHub) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	got := r.Header.Get("X-Relay-Secret")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(h.secret)) != 1 {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	isAdmin, claims, errCode, authErr := h.authorizeSecretOrToken(got)
+	if authErr != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": errCode, "error": authErr.Error()})
 		return
 	}
 	type nodeInfo struct {
@@ -257,6 +388,9 @@ func (h *RelayHub) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes := make([]nodeInfo, 0, len(h.nodes))
 	for id, nc := range h.nodes {
 		if nc.sess.IsClosed() {
+			continue
+		}
+		if !isAdmin && nc.ownerUID != claims.UID {
 			continue
 		}
 		nodes = append(nodes, nodeInfo{ID: id, ConnectedAt: nc.since.UTC().Format(time.RFC3339)})
