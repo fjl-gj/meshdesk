@@ -460,6 +460,61 @@ async function saveRelayForm() {
   await loadRelays(true);
 }
 
+async function activateCloudRelayToken() {
+  const url = (document.getElementById('cloudRelayUrlInput')?.value || '').trim() || 'https://relay.meshdeskai.com';
+  const token = (document.getElementById('cloudRelayTokenInput')?.value || '').trim();
+  const diag = document.getElementById('cloudTokenDiag');
+  if (!token || !token.startsWith('mdk1.')) {
+    toast('请粘贴有效的 mdk1. 开头官方中继凭证');
+    return;
+  }
+  if (diag) {
+    diag.className = 'muted mono';
+    diag.textContent = '正在校验官方凭证...';
+  }
+  const probe = await (await fetch('/local/relays/probe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, secret: token }),
+  })).json();
+  if (!probe.ok) {
+    if (diag) {
+      diag.className = 'mono diag-err';
+      diag.textContent = probe.diagnosis || '官方凭证校验失败';
+    }
+    return toast(probe.diagnosis || '官方凭证校验失败');
+  }
+  const existing = relayItems.find(x => (x.url || '').replace(/\/+$/, '') === url.replace(/\/+$/, ''));
+  const nodeId = (document.getElementById('metaHost')?.textContent || 'meshdesk').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const saveResp = await fetch('/local/relays', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: existing ? existing.id : '',
+      name: 'MeshDesk Cloud',
+      url,
+      secret: token,
+      nodeId: (existing && existing.nodeId) || nodeId || 'host',
+    }),
+  });
+  const saved = await saveResp.json();
+  if (!saveResp.ok || !saved.id) {
+    return toast(saved.error || '保存官方中继失败');
+  }
+  await fetch('/local/relays/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: saved.id }),
+  });
+  if (diag) {
+    diag.className = 'mono diag-ok';
+    diag.textContent = probe.diagnosis || '官方云中继已启用';
+  }
+  document.getElementById('cloudRelayTokenInput').value = '';
+  toast('MeshDesk Cloud 官方中继已启用，现在可直接扫码 5G 连接');
+  setTimeout(() => { loadState(); loadRelays(true); }, 900);
+}
+
 function copyRelayInstall() {
   const cmd = 'curl -fSL "https://gh-proxy.org/https://github.com/fjl-gj/meshdesk/releases/latest/download/install-relay-ubuntu.sh" -o /tmp/install-relay-ubuntu.sh && sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubuntu.sh 9443';
   navigator.clipboard.writeText(cmd);

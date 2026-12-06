@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -115,13 +116,50 @@ func probeRelayEndpoint(rawURL, secret string) map[string]any {
 		"remoteUpdateEnabled": remoteUpdateEnabled,
 		"nodes":               []any{},
 	}
-	if strings.TrimSpace(secret) == "" {
+	sec := strings.TrimSpace(secret)
+	if sec == "" {
 		out["code"] = "no_secret"
 		out["diagnosis"] = "服务在线（未填口令，无法校验 Secret 与查询节点）"
 		return out
 	}
+	if strings.HasPrefix(sec, "mdk1.") {
+		vReq, _ := http.NewRequest(http.MethodGet, u+"/_relay/token/verify", nil)
+		vReq.Header.Set("X-Relay-Secret", sec)
+		if vResp, vErr := c.Do(vReq); vErr == nil {
+			var vj map[string]any
+			_ = json.NewDecoder(vResp.Body).Decode(&vj)
+			vResp.Body.Close()
+			if vResp.StatusCode == http.StatusOK && vj["valid"] == true {
+				plan, _ := vj["plan"].(string)
+				maxN, _ := vj["maxNodes"].(float64)
+				expSec, _ := vj["exp"].(float64)
+				expStr := ""
+				if expSec > 0 {
+					expStr = " · 到期 " + time.Unix(int64(expSec), 0).Format("2006-01-02")
+				}
+				out["mode"] = "cloud"
+				out["plan"] = plan
+				out["exp"] = int64(expSec)
+				out["maxNodes"] = int(maxN)
+				out["diagnosis"] = fmt.Sprintf("官方云中继已验证 · %s 套餐（上限 %d 台%s）", strings.ToUpper(plan), int(maxN), expStr)
+				return out
+			}
+			code, _ := vj["code"].(string)
+			msg, _ := vj["error"].(string)
+			if code == "" {
+				code = "bad_secret"
+			}
+			if msg == "" {
+				msg = "官方中继凭证校验失败"
+			}
+			out["ok"] = false
+			out["code"] = code
+			out["diagnosis"] = msg
+			return out
+		}
+	}
 	req, _ := http.NewRequest(http.MethodGet, u+"/_relay/nodes", nil)
-	req.Header.Set("X-Relay-Secret", strings.TrimSpace(secret))
+	req.Header.Set("X-Relay-Secret", sec)
 	nResp, err := c.Do(req)
 	if err != nil {
 		out["diagnosis"] = "健康检查通过，但节点探测超时"
