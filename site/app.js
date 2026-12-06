@@ -48,9 +48,9 @@
     function draw(sec) {
       mx += (tx - mx) * 0.04; my += (ty - my) * 0.04;
       ctx.clearRect(0, 0, w, h);
-      const R = compact ? Math.min(w, h) * 0.44 : Math.min(w * 0.27, h * 0.42);
+      const R = compact ? Math.min(w, h) * 0.44 : Math.min(w * 0.25, h * 0.36);
       const cx = compact ? w * 0.5 : (w > 900 ? w * 0.72 : w * 0.5);
-      const cy = h * 0.49;
+      const cy = compact ? h * 0.5 : h * 0.43;
       const ay = sec * 0.22 + mx;
       const ax = 0.28 + my;
       const cy1 = Math.cos(ay), sy1 = Math.sin(ay);
@@ -231,29 +231,36 @@
   }
 
   function initScrollReveal() {
-    const els = document.querySelectorAll('.reveal');
-    if (!('IntersectionObserver' in window)) { els.forEach((e) => e.classList.add('is-in')); return; }
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((en) => {
-        if (!en.isIntersecting) return;
-        en.target.classList.add('is-in');
-        en.target.querySelectorAll?.('[data-count]').forEach((numEl) => {
-          if (numEl.dataset.counted) return;
-          numEl.dataset.counted = '1';
-          const target = Number(numEl.dataset.count) || 0, suffix = numEl.dataset.suffix || '';
-          if (target <= 0) { numEl.textContent = '0' + suffix; return; }
-          const start = performance.now();
-          const tick = (now) => {
-            const p = Math.min(1, (now - start) / 700);
-            numEl.textContent = Math.round(target * (1 - Math.pow(1 - p, 3))) + suffix;
-            if (p < 1) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
-        io.unobserve(en.target);
+    const els = Array.from(document.querySelectorAll('.reveal'));
+    const activate = (el) => {
+      if (el.classList.contains('is-in')) return;
+      el.classList.add('is-in');
+      el.querySelectorAll?.('[data-count]').forEach((numEl) => {
+        if (numEl.dataset.counted) return;
+        numEl.dataset.counted = '1';
+        const target = Number(numEl.dataset.count) || 0, suffix = numEl.dataset.suffix || '';
+        if (target <= 0) { numEl.textContent = '0' + suffix; return; }
+        const start = performance.now();
+        const tick = (now) => {
+          const p = Math.min(1, (now - start) / 650);
+          numEl.textContent = Math.round(target * (1 - Math.pow(1 - p, 3))) + suffix;
+          if (p < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
       });
-    }, { threshold: 0.12 });
-    els.forEach((e) => io.observe(e));
+    };
+    const sweep = () => {
+      const vh = window.innerHeight || 900;
+      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 0.96) activate(el); });
+    };
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((en) => { if (en.isIntersecting) { activate(en.target); io.unobserve(en.target); } });
+      }, { threshold: 0.01 });
+      els.forEach((e) => io.observe(e));
+    }
+    window.addEventListener('scroll', sweep, { passive: true });
+    sweep();
   }
 
   function syncNavTheme() {

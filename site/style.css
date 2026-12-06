@@ -344,7 +344,7 @@ button, a { cursor: pointer; }
 }
 .cmdk-out.show { display: block; }
 
-.reveal { opacity: 0; transform: translateY(var(--sp-5)); transition: opacity 640ms var(--ease), transform 640ms var(--ease); will-change: opacity, transform; }
+.reveal { opacity: 0; transform: translateY(var(--sp-4)); transition: opacity 380ms var(--ease), transform 420ms var(--ease); will-change: opacity, transform; }
 .reveal.is-in { opacity: 1; transform: translateY(0); }
 .dl-card:nth-child(2) { transition-delay: 60ms; }
 .dl-card:nth-child(3) { transition-delay: 120ms; }
