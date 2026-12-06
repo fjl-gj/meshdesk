@@ -127,11 +127,11 @@
           <img class="lc-phone-hero" src="assets/mobile-chat.png" alt="MeshDesk approval chat" />
           <div class="lc-mini-action">
             <div class="lc-approve-box ${demoApproved ? 'approved' : ''}">
-              <div class="lc-kv-k" style="color:${demoApproved ? '#34d399' : '#fbbf24'}">${demoApproved ? (zh ? '已安全提交' : 'Committed') : (zh ? '等待确认命令' : 'Pending approval')}</div>
+              <div class="lc-approve-label">${demoApproved ? (zh ? '已安全提交' : 'Committed') : (zh ? '等待确认命令' : 'Pending approval')}</div>
               <div class="lc-cmd">go test ./... &amp;&amp; git commit</div>
-              <div style="display:flex;gap:8px">
-                <button id="lcApproveBtn" class="btn-solid sm" style="flex:1;height:36px;white-space:nowrap" type="button">${btnText}</button>
-                ${demoApproved ? `<button id="lcReplayBtn" class="btn-outline sm" style="height:36px;white-space:nowrap" type="button">${zh ? '重置' : 'Reset'}</button>` : ''}
+              <div class="lc-approve-btns">
+                <button id="lcApproveBtn" class="btn btn-primary btn-sm" type="button">${btnText}</button>
+                ${demoApproved ? `<button id="lcReplayBtn" class="btn btn-secondary btn-sm" type="button">${zh ? '重置' : 'Reset'}</button>` : ''}
               </div>
             </div>
           </div>
@@ -146,7 +146,7 @@
       preview: ['assets/mobile-chat.png', 'MeshDesk 5G localhost preview'],
     };
     const [src, alt] = imgMap[stage] || imgMap.sessions;
-    box.innerHTML = `<img class="lc-phone-hero" style="width:268px" src="${src}" alt="${alt}" />`;
+    box.innerHTML = `<img class="lc-phone-hero solo" src="${src}" alt="${alt}" />`;
   }
 
   function setStage(stage, animate = true) {
@@ -202,10 +202,10 @@
 
   function syncNavTheme() {
     const navWrap = document.getElementById('navWrap');
-    const lightBand = document.querySelector('.band-light');
+    const lightBand = document.getElementById('lightBand');
     if (!navWrap || !lightBand) return;
     const rect = lightBand.getBoundingClientRect();
-    navWrap.classList.toggle('is-light', rect.top <= 76 && rect.bottom > 76);
+    navWrap.dataset.surface = (rect.top <= 76 && rect.bottom > 76) ? 'light' : 'dark';
   }
 
   const GITHUB_DL = 'https://github.com/fjl-gj/meshdesk/releases/latest/download/';

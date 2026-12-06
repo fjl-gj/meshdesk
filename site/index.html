@@ -8,10 +8,11 @@
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="tokens.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
-<body>
-  <div class="nav-wrap" id="navWrap">
+<body data-surface="dark">
+  <div class="nav-wrap" id="navWrap" data-surface="dark">
     <header class="nav-bar">
       <a class="brand" href="#">
         <img src="assets/icon.png" alt="MeshDesk" />
@@ -24,23 +25,23 @@
         <a href="#cloud" data-i18n="navCloud">云中继</a>
       </nav>
       <div class="nav-right">
-        <button id="langToggle" class="btn-outline sm" type="button">EN</button>
-        <a class="btn-outline sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
-        <a class="btn-solid sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
+        <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
       </div>
     </header>
   </div>
 
   <main>
-    <section class="hero" data-nav-theme="dark">
+    <section class="hero" data-surface="dark">
       <canvas id="heroWave" aria-hidden="true"></canvas>
       <div class="wrap hero-inner">
         <div class="hero-copy reveal is-in">
           <h1 data-i18n="heroTitle">离开电脑，<br/>依然掌控代码。</h1>
           <p class="hero-sub" data-i18n="heroSub">用手机直接指挥本机编程助手，全程端到端加密。</p>
-          <div class="hero-actions">
-            <a id="heroPrimaryBtn" class="btn-solid" href="#download" data-i18n="heroCta">免费下载 ↗</a>
-            <a class="btn-outline" href="#lifecycle" data-i18n="heroSecondary">看实际体验</a>
+          <div class="btn-row">
+            <a id="heroPrimaryBtn" class="btn btn-primary" href="#download" data-i18n="heroCta">免费下载 ↗</a>
+            <a class="btn btn-secondary" href="#lifecycle" data-i18n="heroSecondary">看实际体验</a>
           </div>
         </div>
       </div>
@@ -57,9 +58,9 @@
       </div>
     </section>
 
-    <section id="lifecycle" class="lifecycle" data-nav-theme="dark">
+    <section id="lifecycle" class="surface-band band-pad band-sep" data-surface="dark">
       <div class="wrap">
-        <div class="band-title-center reveal">
+        <div class="head-center reveal">
           <h2 data-i18n="lcTitle">不是远程桌面，是专为手机做的开发台</h2>
         </div>
 
@@ -75,9 +76,7 @@
             <h3 id="lcStageTitle">审批</h3>
             <p id="lcStageSummary" class="lc-summary">高危命令，手机点一下才执行。</p>
             <p id="lcStageDesc" class="lc-desc">改完代码先看差异，确认没问题再放行运行与提交。</p>
-            <div style="margin-top:28px">
-              <a id="lcStageBtn" class="btn-outline sm" href="#download">立即下载 ↗</a>
-            </div>
+            <a id="lcStageBtn" class="btn btn-secondary btn-sm" href="#download">立即下载 ↗</a>
           </div>
 
           <div class="lc-visual" id="lcVisual"></div>
@@ -85,10 +84,10 @@
       </div>
     </section>
 
-    <div class="band-light" data-nav-theme="light">
+    <div class="surface-band" id="lightBand" data-surface="light">
       <section id="architecture" class="band-pad">
         <div class="wrap">
-          <div class="split-head reveal">
+          <div class="head-split reveal">
             <h2 data-i18n="archTitle">三件事，<br/>把安全与流畅做到位</h2>
             <p data-i18n="archDesc">代码留在你的电脑，密钥留在你的设备，中继只负责转发密文。</p>
           </div>
@@ -156,10 +155,10 @@
 
       <section id="download" class="band-pad band-sep">
         <div class="wrap">
-          <div class="split-head reveal">
+          <div class="head-split reveal">
             <h2 data-i18n="dlTitle">30 秒装好，<br/>扫码即连</h2>
-            <div style="display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap">
-              <span id="versionBadge" style="font-family:var(--font-mono);font-size:13px;color:var(--muted-light)">v0.12.10</span>
+            <div class="head-tools">
+              <span id="versionBadge" class="meta-mono">v0.12.10</span>
               <div class="route-pills" role="group" aria-label="Download mirror">
                 <button type="button" class="route-btn active" data-route="mirror" data-i18n="routeMirror">国内直下</button>
                 <button type="button" class="route-btn" data-route="github" data-i18n="routeGithub">GitHub</button>
@@ -170,19 +169,19 @@
           <div class="dl-grid">
             <div class="dl-card reveal" data-platform="windows">
               <div class="dl-os"><span>Windows</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
-              <a class="btn-solid sm dl-link" style="width:100%" data-asset="MeshDesk-windows-amd64.exe" href="https://dl.meshdeskai.com/latest/MeshDesk-windows-amd64.exe" data-i18n="dlBtn">下载 ↗</a>
+              <a class="btn btn-primary btn-sm btn-full dl-link" data-asset="MeshDesk-windows-amd64.exe" href="https://dl.meshdeskai.com/latest/MeshDesk-windows-amd64.exe" data-i18n="dlBtn">下载 ↗</a>
             </div>
             <div class="dl-card reveal" data-platform="android">
               <div class="dl-os"><span>Android</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
-              <a class="btn-solid sm dl-link" style="width:100%" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlBtn">下载 ↗</a>
+              <a class="btn btn-primary btn-sm btn-full dl-link" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlBtn">下载 ↗</a>
             </div>
             <div class="dl-card reveal" data-platform="macos">
               <div class="dl-os"><span>macOS</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
-              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-macos-arm64.zip" href="https://dl.meshdeskai.com/latest/MeshDesk-macos-arm64.zip" data-i18n="dlBtn">下载 ↗</a>
+              <a class="btn btn-secondary btn-sm btn-full dl-link" data-asset="MeshDesk-macos-arm64.zip" href="https://dl.meshdeskai.com/latest/MeshDesk-macos-arm64.zip" data-i18n="dlBtn">下载 ↗</a>
             </div>
             <div class="dl-card reveal" data-platform="linux">
               <div class="dl-os"><span>Linux</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
-              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-linux-amd64" href="https://dl.meshdeskai.com/latest/MeshDesk-linux-amd64" data-i18n="dlBtn">下载 ↗</a>
+              <a class="btn btn-secondary btn-sm btn-full dl-link" data-asset="MeshDesk-linux-amd64" href="https://dl.meshdeskai.com/latest/MeshDesk-linux-amd64" data-i18n="dlBtn">下载 ↗</a>
             </div>
           </div>
         </div>
@@ -190,12 +189,12 @@
 
       <section id="cloud" class="band-pad band-sep">
         <div class="wrap">
-          <div class="split-head reveal">
+          <div class="head-split reveal">
             <h2 data-i18n="cloudTitle">开源免费自建，<br/>也可直连官方节点</h2>
             <p data-i18n="cloudSub">局域网与自建服务器永久免费；想省心直接用香港低延迟中继。</p>
           </div>
           <div class="tier-grid">
-            <div class="tier-card reveal">
+            <div class="tier-card reveal" data-surface="light">
               <div>
                 <h3 data-i18n="tFreeTitle">开源自建</h3>
                 <div class="tier-price">¥0 <span data-i18n="tFreeUnit">/ 永久免费</span></div>
@@ -204,15 +203,15 @@
                   <li data-i18n="tf2">一行命令部署个人中继</li>
                   <li data-i18n="tf3">Apache-2.0 全量源码开放</li>
                 </ul>
-                <div class="cmd-bar">
+                <div class="cmd-bar" data-surface="dark">
                   <code id="relayCmd">curl -fSL https://dl.meshdeskai.com/latest/install-relay-ubuntu.sh -o /tmp/r.sh &amp;&amp; sudo bash /tmp/r.sh 9443 &lt;SECRET&gt;</code>
-                  <button id="copyRelayCmd" class="btn-outline sm" style="height:30px;padding:0 10px;border-color:rgba(242,250,255,0.25);color:#f2faff" type="button" data-i18n="copyBtn">复制</button>
+                  <button id="copyRelayCmd" class="btn btn-secondary btn-sm" type="button" data-i18n="copyBtn">复制</button>
                 </div>
               </div>
-              <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener" data-i18n="tFreeCta">GitHub 源码 ↗</a>
+              <a class="btn btn-secondary" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener" data-i18n="tFreeCta">GitHub 源码 ↗</a>
             </div>
 
-            <div class="tier-card dark reveal">
+            <div class="tier-card reveal" data-surface="dark">
               <div>
                 <h3 data-i18n="tCloudTitle">官方香港中继</h3>
                 <div class="tier-price">¥19 <span data-i18n="tCloudUnit">/ 月 · 早鸟</span></div>
@@ -222,9 +221,9 @@
                   <li data-i18n="tc3">同样端到端加密，零密钥存储</li>
                 </ul>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:10px">
-                <a class="btn-solid" style="background:#f2faff;color:#030710" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BCloud+Relay%5D+Early+Access" target="_blank" rel="noopener" data-i18n="tCloudCta">申请体验码 ↗</a>
-                <a class="btn-outline" style="border-color:rgba(242,250,255,0.22);color:#f2faff" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BiOS+%2F+PWA%5D+Waitlist" target="_blank" rel="noopener" data-i18n="tIosCta">iOS 预约</a>
+              <div class="btn-row">
+                <a class="btn btn-primary" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BCloud+Relay%5D+Early+Access" target="_blank" rel="noopener" data-i18n="tCloudCta">申请体验码 ↗</a>
+                <a class="btn btn-secondary" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BiOS+%2F+PWA%5D+Waitlist" target="_blank" rel="noopener" data-i18n="tIosCta">iOS 预约</a>
               </div>
             </div>
           </div>
@@ -242,26 +241,26 @@
       </section>
     </div>
 
-    <section class="cta-band" data-nav-theme="dark">
+    <section class="surface-band band-pad band-sep" data-surface="dark">
       <div class="wrap cta-split reveal">
-        <div><canvas id="ctaWave" style="width:100%;height:200px;display:block" aria-hidden="true"></canvas></div>
+        <div><canvas id="ctaWave" class="cta-wave-box" aria-hidden="true"></canvas></div>
         <div>
           <h2 data-i18n="ctaFinal">离开电脑，<br/><span>代码照常推进。</span></h2>
-          <div class="hero-actions">
-            <a class="btn-solid" href="#download" data-i18n="heroCta">免费下载 ↗</a>
-            <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub ↗</a>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="#download" data-i18n="heroCta">免费下载 ↗</a>
+            <a class="btn btn-secondary" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub ↗</a>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="footer" data-nav-theme="dark">
+  <footer class="surface-band footer band-sep" data-surface="dark">
     <div class="wrap">
       <div class="ghost-word" aria-hidden="true">MESHDESK</div>
       <div class="foot-legal">
         <span>© 2026 MeshDesk · Apache-2.0</span>
-        <div style="display:flex;gap:20px">
+        <div class="foot-links">
           <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/fjl-gj/meshdesk/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/fjl-gj/meshdesk/issues" target="_blank" rel="noopener">Issues</a>
@@ -269,6 +268,6 @@
       </div>
     </div>
   </footer>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

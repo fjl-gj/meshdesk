@@ -1,0 +1,37 @@
+# MeshDesk 官网视觉设计规范（v1）
+
+所有值以 [`site/tokens.css`](../site/tokens.css) 为唯一单源，禁止在 HTML/JS 中写内联 `style` 覆盖色值、字号、圆角或按钮高度。
+
+## 1. 配色与双表面语义（Surface Tokens）
+| Token | Dark (`[data-surface="dark"]`) | Light (`[data-surface="light"]`) | 用途 |
+| :--- | :--- | :--- | :--- |
+| `--bg` | `#030710` | `#f2faff` | 区块主背景 |
+| `--surface` | `#0a1120` | `#ffffff` | 卡片 / 面板容器 |
+| `--fg` | `#f2faff` | `#030710` | 主文字 |
+| `--fg-muted` | `#8f9bb0` | `#4b5565` | 辅助说明文字 |
+| `--accent` | `#7fc8ff` | `#0052cc` | 副标题与视觉高亮 |
+| `--border` | `rgba(242,250,255,0.12)` | `rgba(3,7,16,0.10)` | 默认分割线 / 卡片描边 |
+| `--border-strong` | `rgba(242,250,255,0.24)` | `rgba(3,7,16,0.22)` | 按钮边框 / 悬浮描边 |
+
+## 2. 文字与字重（严格 6 级字阶 × 2 字重）
+- 字体族：正文 `--font-sans`（`Inter` + 苹方/微软雅黑），按钮/标签/代码 `--font-mono`（`JetBrains Mono` + 苹方/微软雅黑）。
+- 字重仅允许 **`400` (`--fw-regular`)** 与 **`600` (`--fw-semibold`)**，匹配自托管字体，禁止浏览器伪粗体。
+
+| 层级 | Token | 字号 | 行高 | 字重 |
+| :--- | :--- | :--- | :--- | :--- |
+| Display (H1) | `--fs-display` | `clamp(40px, 5vw, 64px)` | `1.08` | `400` |
+| Section (H2) | `--fs-h2` | `clamp(28px, 3.4vw, 44px)` | `1.14` | `400` |
+| Card (H3) | `--fs-h3` | `20px` | `1.30` | `600` |
+| Lead | `--fs-lead` | `clamp(18px, 1.8vw, 22px)` | `1.45` | `400` |
+| Body | `--fs-body` | `15px` | `1.60` | `400` |
+| Small / UI | `--fs-sm` | `13px` | `1.40` | `400` / `600` |
+
+## 3. 按钮规范（严格 2 尺寸 × 2 形态）
+- 尺寸：`.btn-md` 固定 **`44px`**（`padding: 0 20px`），`.btn-sm` 固定 **`36px`**（`padding: 0 14px`）。
+- 形态：`.btn-primary`（当前表面反色实心）与 `.btn-secondary`（`1px solid var(--border-strong)` 描边）。
+- 统一圆角 `--r-sm (6px)`、统一 `--fs-sm (13px)`、`white-space: nowrap`。
+
+## 4. 边距与圆角（严格 8px 栅格 × 3 档圆角）
+- 容器最大宽度：`1200px`，左右安全内边距：`32px`（移动端 `16px`）。
+- 区块上下内边距统一：`--sp-9 (96px)`；卡片内边距统一：`--sp-5 (24px)` 或 `--sp-6 (32px)`；网格间距统一：`--sp-4 (16px)` 或 `--sp-5 (24px)`。
+- 圆角仅用 3 档：`--r-sm (6px)` 按钮与标签、`--r-md (12px)` 卡片与图板、`--r-lg (16px)` 展示舞台与手机框。
