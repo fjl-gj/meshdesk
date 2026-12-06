@@ -19,3 +19,19 @@ sudo GH_PROXY="https://gh-proxy.org/" FORCE_UPDATE=1 bash /tmp/install-relay-ubu
 
 > 若服务器上曾运行过旧版 `agy-relay`，安装脚本会自动停止并禁用旧服务释放端口，注册并启动 `meshdesk-relay.service`。
 > 查看状态：`sudo systemctl status meshdesk-relay` ｜ 查看日志：`sudo journalctl -u meshdesk-relay -f`
+
+
+## 官方托管模式（无状态多租户 `mdk1.*` 凭证）
+
+启动 Relay 时额外设置 `-token-key <MASTER_SIGNING_KEY>`（或环境变量 `MESHDESK_TOKEN_KEY`），即可在兼容原自建超级管理员 `-secret` 的同时，启用多租户托管凭证鉴权：
+
+```bash
+# 1. 启动支持官方托管的中继服务
+./meshdesk-relay -port 9443 -secret "<ADMIN_SECRET>" -token-key "<MASTER_SIGNING_KEY>"
+
+# 2. 为用户签发一张 30 天有效期、最多 3 台主机同时在线的官方凭证（mdk1.*）
+./meshdesk-relay -issue-token -token-key "<MASTER_SIGNING_KEY>" -uid alice -plan pro -days 30 -max-nodes 3
+```
+
+- `GET /_relay/token/verify`（Header `X-Relay-Secret: mdk1.*`）：返回套餐、到期时间与当前在线主机数；
+- 托管凭证仅可连接 `/_bridge/connect` 并查看自己账号下的 `/_relay/nodes`，禁止越权调用 `/_relay/update`，到期自动断开并提示续费或切回局域网/自建。

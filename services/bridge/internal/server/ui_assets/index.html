@@ -199,8 +199,20 @@
           <h2>云端中继</h2>
           <div class="actions">
             <button class="btn" onclick="probeAllRelays()">批量测速</button>
-            <button class="btn" onclick="copyRelayInstall()">安装命令</button>
-            <button class="btn primary" onclick="openRelayForm()">新增中继</button>
+            <button class="btn" onclick="copyRelayInstall()">自建安装命令</button>
+            <button class="btn primary" onclick="openRelayForm()">新增自建中继</button>
+          </div>
+        </div>
+
+        <div class="box" style="margin-bottom:16px">
+          <div class="box-hd">
+            <span>MeshDesk Cloud 官方托管中继（免买服务器 · 零知识 E2EE）</span>
+            <span class="muted mono" id="cloudTokenDiag">支持 mdk1.* 凭证 30 秒直连</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <input id="cloudRelayUrlInput" class="mono" value="https://relay.meshdeskai.com" style="width:240px" placeholder="官方中继地址" />
+            <input id="cloudRelayTokenInput" class="mono" type="password" style="flex:1;min-width:200px" placeholder="粘贴 mdk1. 开头官方中继凭证（Self-Host 无需填写）" />
+            <button class="btn primary" onclick="activateCloudRelayToken()">一键校验并启用</button>
           </div>
         </div>
 
