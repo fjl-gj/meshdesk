@@ -22,6 +22,7 @@ type Registry struct {
 }
 
 func NewRegistry(list ...AgentProvider) *Registry {
+	RefreshProcessPath()
 	m := make(map[string]AgentProvider, len(list))
 	for _, p := range list {
 		m[p.ID()] = p
@@ -77,6 +78,14 @@ func (r *Registry) ListInfo() []ProviderInfo {
 			info.Running, info.PID = codexRuntimeStatus()
 		} else {
 			info.Running, info.PID = acpRuntimeStatus(info.ID)
+		}
+		info.CleanVersion = NormalizeSemver(info.Version)
+		if spec, ok := LookupInstallSpec(info.ID); ok {
+			info.InstallMethod = spec.InstallMethod
+			info.PackageName = spec.PackageName
+			info.Homepage = spec.Homepage
+			info.InstallHint = spec.InstallHint
+			info.LoginHint = spec.LoginHint
 		}
 		out = append(out, info)
 	}

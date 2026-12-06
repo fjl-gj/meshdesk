@@ -27,9 +27,19 @@ var (
 )
 
 const (
-	binCacheTTL      = 5 * time.Minute
-	binCacheShortTTL = 15 * time.Second
+	binCacheTTL        = 5 * time.Minute
+	binCacheShortTTL   = 15 * time.Second
+	binCacheMissingTTL = 10 * time.Second
 )
+
+// ClearBinaryCache invalidates all cached binary probe entries and refreshes
+// process PATH so newly installed CLIs show up immediately.
+func ClearBinaryCache() {
+	RefreshProcessPath()
+	binCacheMu.Lock()
+	binCache = make(map[string]binCacheEntry)
+	binCacheMu.Unlock()
+}
 
 func detectBinary(names ...string) (string, string) {
 	key := strings.Join(names, "|")
@@ -64,7 +74,9 @@ func detectBinary(names ...string) (string, string) {
 		break
 	}
 	ttl := binCacheTTL
-	if foundPath != "" && verErr {
+	if foundPath == "" {
+		ttl = binCacheMissingTTL
+	} else if verErr {
 		ttl = binCacheShortTTL
 	}
 	binCacheMu.Lock()

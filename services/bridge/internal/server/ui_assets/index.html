@@ -109,10 +109,12 @@
         <div class="sec-hd">
           <h2>智能体</h2>
           <div style="display:flex;gap:8px">
+            <button class="btn" id="btnCheckAgentUpdates" onclick="checkAllAgentUpdates()">检查更新</button>
             <button class="btn" onclick="toggleAddAcpRow()">添加 ACP</button>
-            <button class="btn" onclick="loadState(true)">刷新</button>
+            <button class="btn" onclick="loadState(true, true)">刷新</button>
           </div>
         </div>
+        <div id="agentEnvBar" class="env-bar" style="display:none"></div>
         <div class="box">
           <div id="provList" class="rows"></div>
           <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
@@ -145,6 +147,10 @@
 
         <div class="sec-hd" style="margin-top:14px"><h2>允许目录</h2></div>
         <div class="box">
+          <div id="downloadsDirHint" class="dir-hint" style="display:none">
+            <span>检测到当前仅授权了下载目录（Downloads），建议添加你的真实代码项目目录以便手机远程访问。</span>
+            <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
+          </div>
           <div id="dirList" class="rows"></div>
           <div class="add-row">
             <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
@@ -405,9 +411,21 @@
     <div class="task-msg" id="taskMsg"></div>
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
+  <div class="modal-mask" id="agentInstallModal" onclick="if(event.target===this)closeAgentInstallModal()">
+    <div class="modal" style="max-width:560px">
+      <div class="modal-hd">
+        <span id="agentInstallTitle">安装智能体</span>
+        <button class="task-close" id="agentInstallCloseBtn" onclick="closeAgentInstallModal()" aria-label="关闭">×</button>
+      </div>
+      <div id="agentInstallStatus" class="mono muted" style="font-size:12px;margin-bottom:8px">准备中...</div>
+      <pre id="agentInstallLog" class="install-log-box mono"></pre>
+      <div id="agentInstallLoginHint" class="dir-hint" style="display:none;margin-top:10px"></div>
+    </div>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.10.21"></script>
-  <script src="/local/ui/sessions_ui.js?v=0.10.21"></script>
-  <script src="/local/ui/i18n.js?v=0.10.21"></script>
+  <script src="/local/ui/app.js?v=0.12.10"></script>
+  <script src="/local/ui/agents_ui.js?v=0.12.10"></script>
+  <script src="/local/ui/sessions_ui.js?v=0.12.10"></script>
+  <script src="/local/ui/i18n.js?v=0.12.10"></script>
 </body>
 </html>

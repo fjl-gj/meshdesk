@@ -1,0 +1,187 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+)
+
+var (
+	installJobMu      sync.Mutex
+	installJobRunning = map[string]bool{}
+)
+
+func (s *Server) handleLocalProviderEnv(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("refresh") == "1" {
+		provider.ClearBinaryCache()
+	}
+	writePlainJSON(w, http.StatusOK, provider.DetectHostEnv())
+}
+
+func (s *Server) handleLocalProviderRefresh(w http.ResponseWriter, r *http.Request) {
+	provider.ClearBinaryCache()
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"providers": s.registry.ListInfo(),
+		"env":       provider.DetectHostEnv(),
+	})
+}
+
+func (s *Server) handleLocalProviderUpdates(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	updates := s.registry.CheckLatestVersions(ctx, id)
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"updates":   updates,
+		"checkedAt": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+func resolveInstallCommand(id string, useCnMirror bool) (string, []string, string, error) {
+	provider.RefreshProcessPath()
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "nodejs" {
+		if runtime.GOOS != "windows" {
+			return "", nil, "", fmt.Errorf("自动安装 Node.js 仅支持 Windows winget，其他系统请前往 https://nodejs.org 下载")
+		}
+		winget, err := exec.LookPath("winget.exe")
+		if err != nil {
+			winget, err = exec.LookPath("winget")
+		}
+		if err != nil {
+			return "", nil, "", fmt.Errorf("未检测到 winget，请前往 https://nodejs.org 下载安装 Node.js LTS")
+		}
+		args := []string{
+			"install", "--id", "OpenJS.NodeJS.LTS", "-e",
+			"--accept-package-agreements", "--accept-source-agreements",
+		}
+		return winget, args, "Node.js LTS", nil
+	}
+
+	spec, ok := provider.LookupInstallSpec(id)
+	if !ok || spec.InstallMethod != "npm" || spec.PackageName == "" {
+		return "", nil, "", fmt.Errorf("该智能体不支持 CLI 一键安装，请前往官网下载")
+	}
+	npmBin, err := exec.LookPath("npm.cmd")
+	if err != nil {
+		npmBin, err = exec.LookPath("npm")
+	}
+	if err != nil {
+		return "", nil, "", fmt.Errorf("未检测到 npm，请先安装 Node.js LTS 后再重试")
+	}
+	args := []string{"install", "-g", spec.PackageName + "@latest", "--no-audit", "--no-fund"}
+	if useCnMirror {
+		args = append(args, "--registry=https://registry.npmmirror.com")
+	}
+	return npmBin, args, spec.PackageName, nil
+}
+
+func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID          string `json:"id"`
+		Action      string `json:"action"` // install | upgrade
+		UseCnMirror *bool  `json:"useCnMirror"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	id := strings.ToLower(strings.TrimSpace(body.ID))
+	useMirror := true
+	if body.UseCnMirror != nil {
+		useMirror = *body.UseCnMirror
+	}
+	bin, args, label, err := resolveInstallCommand(id, useMirror)
+	if err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	installJobMu.Lock()
+	if installJobRunning[id] {
+		installJobMu.Unlock()
+		writePlainJSON(w, http.StatusConflict, map[string]string{"error": "该组件正在安装或升级中，请稍候"})
+		return
+	}
+	installJobRunning[id] = true
+	installJobMu.Unlock()
+	defer func() {
+		installJobMu.Lock()
+		delete(installJobRunning, id)
+		installJobMu.Unlock()
+	}()
+
+	if id != "nodejs" && strings.EqualFold(strings.TrimSpace(body.Action), "upgrade") {
+		s.registry.StopProvider(id)
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher, _ := w.(http.Flusher)
+	emit := func(typ string, payload map[string]any) {
+		payload["type"] = typ
+		b, _ := json.Marshal(payload)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	emit("status", map[string]any{"text": fmt.Sprintf("开始安装 %s ...", label)})
+	emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
+	defer cancel()
+	cmd := procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+
+	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
+		emit("error", map[string]any{"text": "启动安装进程失败: " + err.Error()})
+		return
+	}
+
+	doneRead := make(chan struct{})
+	go func() {
+		defer close(doneRead)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 0, 16*1024), 512*1024)
+		for sc.Scan() {
+			line := strings.TrimRight(sc.Text(), "\r\n")
+			if strings.TrimSpace(line) != "" {
+				emit("log", map[string]any{"text": line})
+			}
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	_ = pw.Close()
+	<-doneRead
+	_ = pr.Close()
+
+	provider.ClearBinaryCache()
+	if waitErr != nil {
+		emit("error", map[string]any{"text": "安装失败: " + waitErr.Error()})
+		return
+	}
+	emit("done", map[string]any{
+		"text":      fmt.Sprintf("%s 安装/升级完成！", label),
+		"providers": s.registry.ListInfo(),
+		"env":       provider.DetectHostEnv(),
+	})
+}
