@@ -80,7 +80,21 @@ func runStreamLines(
 	workdir string,
 	onLine func(line string),
 ) error {
+	return runStreamLinesWithEnv(ctx, bin, args, workdir, nil, onLine)
+}
+
+func runStreamLinesWithEnv(
+	ctx context.Context,
+	bin string,
+	args []string,
+	workdir string,
+	extraEnv []string,
+	onLine func(line string),
+) error {
 	cmd := procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	if workdir != "" {
 		if info, err := os.Stat(workdir); err == nil && info.IsDir() {
 			cmd.Dir = workdir

@@ -80,9 +80,8 @@ class AppUpdater {
   static const repoSlug = 'fjl-gj/meshdesk';
   static const defaultGhProxy = 'https://gh-proxy.org/';
   static const fallbackMirrors = <String>[
+    'https://dl.meshdeskai.com/',
     'https://gh-proxy.org/',
-    'https://ghfast.top/',
-    'https://ghproxy.net/',
   ];
   static const _proxyPrefKey = 'meshdesk_gh_proxy';
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
@@ -186,12 +185,22 @@ class AppUpdater {
     String rawUrl,
     String proxyPrefix, {
     Duration timeout = const Duration(seconds: 5),
+    bool cacheBust = false,
   }) async {
     final norm = _normProxy(proxyPrefix);
-    final url = norm.isNotEmpty ? '$norm$rawUrl' : rawUrl;
+    final bustedRaw = cacheBust
+        ? '$rawUrl${rawUrl.contains('?') ? '&' : '?'}t=${DateTime.now().millisecondsSinceEpoch ~/ 1000}'
+        : rawUrl;
+    final url = norm.isNotEmpty ? '$norm$bustedRaw' : bustedRaw;
     try {
       final resp = await http
-          .get(Uri.parse(url), headers: const {'User-Agent': 'meshdesk-android'})
+          .get(
+            Uri.parse(url),
+            headers: const {
+              'User-Agent': 'meshdesk-android',
+              'Cache-Control': 'no-cache',
+            },
+          )
           .timeout(timeout);
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
@@ -263,10 +272,13 @@ class AppUpdater {
     return out;
   }
 
-  static Future<AppReleaseInfo?> _checkViaMirrorManifest(String proxyPrefix) async {
+  static Future<AppReleaseInfo?> _checkViaMirrorManifest(
+    String proxyPrefix, {
+    bool cacheBust = false,
+  }) async {
     const latestManifest =
         'https://github.com/$repoSlug/releases/latest/download/release-manifest.json';
-    final manifest = await _fetchManifest(latestManifest, proxyPrefix);
+    final manifest = await _fetchManifest(latestManifest, proxyPrefix, cacheBust: cacheBust);
     final tag = (manifest?['tag'] as String? ?? '').trim();
     if (manifest == null || tag.isEmpty) return null;
 
@@ -310,7 +322,10 @@ class AppUpdater {
     );
   }
 
-  static Future<AppReleaseInfo?> _raceManifestCheck(List<String> prefixes) async {
+  static Future<AppReleaseInfo?> _raceManifestCheck(
+    List<String> prefixes, {
+    bool cacheBust = false,
+  }) async {
     final unique = <String>[];
     for (final raw in prefixes) {
       final norm = _normProxy(raw);
@@ -320,7 +335,7 @@ class AppUpdater {
     final completer = Completer<AppReleaseInfo?>();
     var remaining = unique.length;
     for (final p in unique) {
-      _checkViaMirrorManifest(p).then((info) {
+      _checkViaMirrorManifest(p, cacheBust: cacheBust).then((info) {
         if (info != null && !completer.isCompleted) {
           completer.complete(info);
           return;
@@ -361,7 +376,7 @@ class AppUpdater {
             '',
           ]
         : <String>[''];
-    final fast = await _raceManifestCheck(candidates);
+    final fast = await _raceManifestCheck(candidates, cacheBust: forceRefresh);
     if (fast != null) {
       _cachedInfo = fast;
       _cachedAt = DateTime.now();

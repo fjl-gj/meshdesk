@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -154,6 +155,8 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 type agyTranscriptCacheEntry struct {
 	mtime   time.Time
 	size    int64
+	offset  int64
+	nextIdx int
 	msgs    []store.Message
 	title   string
 	model   string
@@ -161,9 +164,23 @@ type agyTranscriptCacheEntry struct {
 }
 
 var (
-	agyTranscriptMu    sync.RWMutex
-	agyTranscriptCache = make(map[string]agyTranscriptCacheEntry)
+	agyTranscriptMu     sync.RWMutex
+	agyTranscriptCache  = make(map[string]agyTranscriptCacheEntry)
+	agyTranscriptFileMu sync.Mutex
+	agyTranscriptLocks  = make(map[string]*sync.Mutex)
 )
+
+func lockTranscriptPath(trPath string) func() {
+	agyTranscriptFileMu.Lock()
+	mu, ok := agyTranscriptLocks[trPath]
+	if !ok {
+		mu = &sync.Mutex{}
+		agyTranscriptLocks[trPath] = mu
+	}
+	agyTranscriptFileMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
 
 func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64) ([]store.Message, string, string) {
 	agyTranscriptMu.RLock()
@@ -174,9 +191,33 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 	}
 	agyTranscriptMu.RUnlock()
 
-	msgs, title, model := parseAntigravityTranscript(trPath)
+	unlock := lockTranscriptPath(trPath)
+	defer unlock()
+
+	agyTranscriptMu.RLock()
+	prev, hasPrev := agyTranscriptCache[trPath]
+	agyTranscriptMu.RUnlock()
+	if hasPrev && prev.mtime.Equal(mtime) && prev.size == size {
+		return append([]store.Message(nil), prev.msgs...), prev.title, prev.model
+	}
+
+	var baseMsgs []store.Message
+	var startOffset int64
+	var startIdx int
+	var title, model string
+	if hasPrev && prev.offset > 0 && size >= prev.offset {
+		baseMsgs = append([]store.Message(nil), prev.msgs...)
+		startOffset = prev.offset
+		startIdx = prev.nextIdx
+		title = prev.title
+		model = prev.model
+	}
+
+	msgs, title, model, newOffset, newIdx := parseAntigravityTranscriptFromOffset(
+		trPath, startOffset, baseMsgs, title, model, startIdx,
+	)
 	agyTranscriptMu.Lock()
-	if len(agyTranscriptCache) >= 8 {
+	if len(agyTranscriptCache) >= 12 {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range agyTranscriptCache {
@@ -189,7 +230,7 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 		}
 	}
 	agyTranscriptCache[trPath] = agyTranscriptCacheEntry{
-		mtime: mtime, size: size,
+		mtime: mtime, size: size, offset: newOffset, nextIdx: newIdx,
 		msgs: append([]store.Message(nil), msgs...),
 		title: title, model: model, savedAt: time.Now(),
 	}
@@ -341,53 +382,77 @@ func latestAntigravityModel(trPath string) string {
 }
 
 func parseAntigravityTranscript(trPath string) ([]store.Message, string, string) {
+	msgs, title, model, _, _ := parseAntigravityTranscriptFromOffset(trPath, 0, nil, "", "", 0)
+	return msgs, title, model
+}
+
+func parseAntigravityTranscriptFromOffset(
+	trPath string,
+	startOffset int64,
+	baseMsgs []store.Message,
+	title string,
+	model string,
+	idx int,
+) ([]store.Message, string, string, int64, int) {
 	f, err := os.Open(trPath)
 	if err != nil {
-		return nil, "", ""
+		return baseMsgs, title, model, startOffset, idx
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	var msgs []store.Message
-	var title, model string
-	idx := 0
-	for sc.Scan() {
-		var row struct {
-			Type      string `json:"type"`
-			Content   string `json:"content"`
-			Model     string `json:"model"`
-			CreatedAt string `json:"created_at"`
-		}
-		if json.Unmarshal(sc.Bytes(), &row) != nil {
-			continue
-		}
-		if row.Model != "" {
-			model = row.Model
-		}
-		if strings.TrimSpace(row.Content) == "" {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339, row.CreatedAt)
-		if ts.IsZero() {
-			ts = time.Now()
-		}
-		switch row.Type {
-		case "USER_INPUT":
-			txt := extractUserRequest(row.Content)
-			if txt == "" {
-				continue
-			}
-			if title == "" {
-				title = truncateTitle(txt, 36)
-			}
-			idx++
-			msgs = append(msgs, store.Message{ID: fmt.Sprintf("u_%d", idx), Role: "user", Content: txt, CreatedAt: ts})
-		case "PLANNER_RESPONSE":
-			idx++
-			msgs = append(msgs, store.Message{ID: fmt.Sprintf("a_%d", idx), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			startOffset = 0
+			baseMsgs = nil
+			idx = 0
+			_, _ = f.Seek(0, io.SeekStart)
 		}
 	}
-	return msgs, title, model
+	reader := bufio.NewReaderSize(f, 64*1024)
+	msgs := baseMsgs
+	committedOffset := startOffset
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		hasNewline := len(line) > 0 && line[len(line)-1] == '\n'
+		if len(line) > 0 {
+			var row struct {
+				Type      string `json:"type"`
+				Content   string `json:"content"`
+				Model     string `json:"model"`
+				CreatedAt string `json:"created_at"`
+			}
+			if json.Unmarshal(line, &row) == nil {
+				if row.Model != "" {
+					model = row.Model
+				}
+				if strings.TrimSpace(row.Content) != "" {
+					ts, _ := time.Parse(time.RFC3339, row.CreatedAt)
+					if ts.IsZero() {
+						ts = time.Now()
+					}
+					switch row.Type {
+					case "USER_INPUT":
+						if txt := extractUserRequest(row.Content); txt != "" {
+							if title == "" {
+								title = truncateTitle(txt, 36)
+							}
+							idx++
+							msgs = append(msgs, store.Message{ID: fmt.Sprintf("u_%d", idx), Role: "user", Content: txt, CreatedAt: ts})
+						}
+					case "PLANNER_RESPONSE":
+						idx++
+						msgs = append(msgs, store.Message{ID: fmt.Sprintf("a_%d", idx), Role: "assistant", Content: strings.TrimSpace(row.Content), CreatedAt: ts})
+					}
+				}
+			}
+			if hasNewline {
+				committedOffset += int64(len(line))
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	return msgs, title, model, committedOffset, idx
 }
 
 func extractUserRequest(raw string) string {

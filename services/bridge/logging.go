@@ -10,6 +10,21 @@ import (
 
 const maxBridgeLogBytes = 2 * 1024 * 1024
 
+// safeMultiWriter writes to every destination independently so an invalid
+// os.Stderr handle in Windows GUI (-H windowsgui) builds never blocks file logs.
+type safeMultiWriter struct {
+	writers []io.Writer
+}
+
+func (m safeMultiWriter) Write(p []byte) (int, error) {
+	for _, w := range m.writers {
+		if w != nil {
+			_, _ = w.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 // setupBridgeLogging persists bridge logs and Go runtime crash dumps under
 // ~/.meshdesk so GUI (-H windowsgui) exits never vanish without a trace.
 func setupBridgeLogging(dataDir string) {
@@ -24,7 +39,7 @@ func setupBridgeLogging(dataDir string) {
 	}
 	if lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-		log.SetOutput(io.MultiWriter(os.Stderr, lf))
+		log.SetOutput(safeMultiWriter{writers: []io.Writer{lf, os.Stderr}})
 	}
 
 	crashPath := filepath.Join(dataDir, "bridge_crash.log")
