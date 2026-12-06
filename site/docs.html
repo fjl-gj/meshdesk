@@ -2,14 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>文档 — MeshDesk AI</title>
   <meta name="description" content="MeshDesk AI 使用文档：30 秒安装与扫码配对、桌面端一键安装 CLI、局域网与 5G 中继配置、自建 Ubuntu 中继教程与常见问题。" />
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/docs" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=13" />
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="tokens.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=14" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
@@ -27,8 +27,11 @@
       <div class="nav-right">
         <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
         <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
-        <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
-        <a class="btn btn-primary btn-sm" href="/#download" data-i18n="navDownloadBtn">免费下载</a>
+        <a class="btn btn-secondary btn-sm nav-gh" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm nav-dl" href="/#download" data-i18n="navDownloadBtn">免费下载</a>
+        <button id="navMenuBtn" class="nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line class="m-top" x1="4" y1="8" x2="20" y2="8"/><line class="m-bot" x1="4" y1="16" x2="20" y2="16"/></svg>
+        </button>
       </div>
     </header>
   </div>
@@ -146,7 +149,7 @@ sudo MESHDESK_TOKEN_KEY=$(openssl rand -hex 32) bash /tmp/r.sh 9443</pre>
     </div>
   </div>
 
-  <script src="app.js?v=13"></script>
-  <script src="geek.js?v=13"></script>
+  <script src="app.js?v=14"></script>
+  <script src="geek.js?v=14"></script>
 </body>
 </html>

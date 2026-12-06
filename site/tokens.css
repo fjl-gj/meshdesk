@@ -1,8 +1,8 @@
 /* MeshDesk AI Web Design System — Single Source of Truth Tokens */
 @font-face {
   font-family: "Inter";
-  src: url("assets/fonts/Inter-Variable.woff2?v=13") format("woff2-variations"),
-       url("assets/fonts/Inter-Variable.woff2?v=13") format("woff2");
+  src: url("assets/fonts/Inter-Variable.woff2?v=14") format("woff2-variations"),
+       url("assets/fonts/Inter-Variable.woff2?v=14") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -10,8 +10,8 @@
 }
 @font-face {
   font-family: "Noto Sans SC";
-  src: url("assets/fonts/NotoSansSC-Variable.woff2?v=13") format("woff2-variations"),
-       url("assets/fonts/NotoSansSC-Variable.woff2?v=13") format("woff2");
+  src: url("assets/fonts/NotoSansSC-Variable.woff2?v=14") format("woff2-variations"),
+       url("assets/fonts/NotoSansSC-Variable.woff2?v=14") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
@@ -19,8 +19,8 @@
 }
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("assets/fonts/JetBrainsMono-Variable.woff2?v=13") format("woff2-variations"),
-       url("assets/fonts/JetBrainsMono-Variable.woff2?v=13") format("woff2");
+  src: url("assets/fonts/JetBrainsMono-Variable.woff2?v=14") format("woff2-variations"),
+       url("assets/fonts/JetBrainsMono-Variable.woff2?v=14") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;

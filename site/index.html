@@ -2,14 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>MeshDesk AI — 手机安全接管你的电脑编程</title>
   <meta name="description" content="MeshDesk AI：开源、端到端加密的本地开发移动控制台。离开座位也能安全接管电脑上的编程助手。" />
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=13" />
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="tokens.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=14" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
@@ -27,8 +27,11 @@
       <div class="nav-right">
         <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
         <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
-        <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
-        <a class="btn btn-primary btn-sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
+        <a class="btn btn-secondary btn-sm nav-gh" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm nav-dl" href="#download" data-i18n="navDownloadBtn">免费下载</a>
+        <button id="navMenuBtn" class="nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line class="m-top" x1="4" y1="8" x2="20" y2="8"/><line class="m-bot" x1="4" y1="16" x2="20" y2="16"/></svg>
+        </button>
       </div>
     </header>
   </div>
@@ -91,7 +94,7 @@
 
           <div class="arch-master reveal">
             <div class="arch-pano" aria-label="MeshDesk AI 工作原理图">
-              <svg viewBox="0 0 1080 300" fill="none">
+              <svg class="arch-svg-desktop" viewBox="0 0 1080 300" fill="none">
                 <rect x="28" y="40" width="244" height="220" rx="12" fill="#0a1120" stroke="#1e2f4d"/>
                 <text x="150" y="74" text-anchor="middle" fill="#7fc8ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="14" font-weight="500" data-i18n="svgPhone">你的手机（5G / Wi-Fi）</text>
                 <rect x="52" y="96" width="196" height="36" rx="8" fill="#a6d8ff"/>
@@ -128,6 +131,35 @@
                 <text x="971" y="197" text-anchor="middle" fill="#e5f4ff" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgMore">DeepSeek · 更多</text>
                 <text x="908" y="244" text-anchor="middle" fill="#8f9bb0" font-family="Noto Sans SC,Inter,sans-serif" font-size="12" data-i18n="svgSandbox">仅允许读写你授权的项目目录</text>
               </svg>
+              <div class="arch-mobile-flow" aria-label="移动端架构流程图">
+                <div class="am-node">
+                  <div class="am-title" data-i18n="svgPhone">你的手机（5G / Wi-Fi）</div>
+                  <div class="am-pill am-pill-accent" data-i18n="svgPhoneAct1">语音派活 · 看代码差异 · 点审批</div>
+                  <div class="am-pill" data-i18n="svgPhoneAct2">手机直接预览电脑开发网页</div>
+                  <div class="am-sub" data-i18n="svgPhoneKey">加密密钥仅保存在本机</div>
+                </div>
+                <div class="am-link">
+                  <span class="am-line"></span>
+                  <span class="am-tag" data-i18n="svgLink1a">全程端到端加密</span>
+                  <span class="am-note" data-i18n="svgLink1b">只传密文</span>
+                </div>
+                <div class="am-node am-node-relay">
+                  <div class="am-title am-title-white" data-i18n="svgRelay">中转服务器</div>
+                  <div class="am-mono">relay.meshdeskai.com</div>
+                  <div class="am-pill am-pill-safe" data-i18n="svgRelaySafe">不存密钥 · 不存代码 · 零明文</div>
+                </div>
+                <div class="am-link">
+                  <span class="am-line"></span>
+                  <span class="am-tag" data-i18n="svgLink2a">电脑主动外连</span>
+                  <span class="am-note" data-i18n="svgLink2b">无需公网 IP</span>
+                </div>
+                <div class="am-node">
+                  <div class="am-title" data-i18n="svgDesk">你的电脑（工作站）</div>
+                  <div class="am-pill am-pill-accent" data-i18n="svgBridge">MeshDesk AI 桌面端</div>
+                  <div class="am-chips"><span>Antigravity</span><span>Codex</span><span>Claude Code</span><span data-i18n="svgMore">DeepSeek · 更多</span></div>
+                  <div class="am-sub" data-i18n="svgSandbox">仅允许读写你授权的项目目录</div>
+                </div>
+              </div>
             </div>
             <div class="arch-pillars">
               <div class="arch-pillar">
@@ -335,7 +367,7 @@
       <div id="cmdkOut" class="cmdk-out"></div>
     </div>
   </div>
-  <script src="app.js?v=13"></script>
-  <script src="geek.js?v=13"></script>
+  <script src="app.js?v=14"></script>
+  <script src="geek.js?v=14"></script>
 </body>
 </html>

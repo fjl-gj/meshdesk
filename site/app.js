@@ -48,9 +48,9 @@
     function draw(sec) {
       mx += (tx - mx) * 0.04; my += (ty - my) * 0.04;
       ctx.clearRect(0, 0, w, h);
-      const R = compact ? Math.min(w, h) * 0.44 : Math.min(w * 0.25, h * 0.36);
+      const R = compact ? Math.min(w, h) * 0.44 : (w > 900 ? Math.min(w * 0.25, h * 0.36) : Math.min(w * 0.34, h * 0.24));
       const cx = compact ? w * 0.5 : (w > 900 ? w * 0.72 : w * 0.5);
-      const cy = compact ? h * 0.5 : h * 0.43;
+      const cy = compact ? h * 0.5 : (w > 900 ? h * 0.43 : h * 0.64);
       const ay = sec * 0.22 + mx;
       const ax = 0.28 + my;
       const cy1 = Math.cos(ay), sy1 = Math.sin(ay);
@@ -255,12 +255,16 @@
     };
     const sweep = () => {
       const vh = window.innerHeight || 900;
-      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 1.15) activate(el); });
+      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 1.25) activate(el); });
     };
+    if (window.innerWidth <= 760) {
+      els.forEach(activate);
+      return;
+    }
     if ('IntersectionObserver' in window) {
       const io = new IntersectionObserver((entries) => {
         entries.forEach((en) => { if (en.isIntersecting) { activate(en.target); io.unobserve(en.target); } });
-      }, { threshold: 0.01 });
+      }, { threshold: 0.01, rootMargin: '120px 0px' });
       els.forEach((e) => io.observe(e));
     }
     window.addEventListener('scroll', sweep, { passive: true });
@@ -338,6 +342,35 @@
   });
   window.addEventListener('scroll', syncNavTheme, { passive: true });
 
+  function initMobileMenu() {
+    const btn = document.getElementById('navMenuBtn');
+    const wrap = document.getElementById('navWrap');
+    const nav = wrap?.querySelector('.nav-links');
+    if (!btn || !wrap || !nav) return;
+    const drawer = document.createElement('div');
+    drawer.id = 'mobileDrawer';
+    drawer.className = 'mobile-drawer';
+    drawer.setAttribute('aria-hidden', 'true');
+    const links = Array.from(nav.querySelectorAll('a')).map((a) => {
+      const cur = a.getAttribute('aria-current') === 'page' ? ' aria-current="page"' : '';
+      const key = a.dataset.i18n ? ` data-i18n="${a.dataset.i18n}"` : '';
+      return `<a href="${a.getAttribute('href')}"${cur}${key}>${a.textContent}</a>`;
+    }).join('');
+    const dlHref = wrap.querySelector('.nav-dl')?.getAttribute('href') || '/#download';
+    drawer.innerHTML = `<nav class="m-nav-links">${links}</nav><div class="m-nav-actions"><a class="btn btn-secondary btn-sm btn-full" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub ↗</a><a class="btn btn-primary btn-sm btn-full" href="${dlHref}" data-i18n="navDownloadBtn">免费下载</a></div>`;
+    wrap.appendChild(drawer);
+    const setOpen = (open) => {
+      wrap.classList.toggle('menu-open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+    };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(!wrap.classList.contains('menu-open')); });
+    drawer.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
+    document.addEventListener('click', (e) => { if (wrap.classList.contains('menu-open') && !wrap.contains(e.target)) setOpen(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+  }
+
+  initMobileMenu();
   initMeshGlobe('heroWave', false); initMeshGlobe('ctaWave', true); initMarquee();
   initScrollReveal(); applyLang(currentLang); applyDownloadRoute(routeMode); syncNavTheme();
   const verBadge = document.getElementById('versionBadge');
