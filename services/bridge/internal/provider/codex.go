@@ -53,7 +53,7 @@ func isNewerCodexVersion(candVer, curVer string) bool {
 }
 
 func detectCodexBinary() (string, string) {
-	bestBin, bestVer := detectBinary("codex", "codex.exe")
+	bestBin, bestVer := detectBinary("codex", "codex.cmd", "codex.exe")
 	for _, cand := range detectCodexDesktopPaths() {
 		if cand == "" || strings.EqualFold(cand, bestBin) {
 			continue

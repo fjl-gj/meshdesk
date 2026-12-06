@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -87,6 +88,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/i18n.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/sessions_ui.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/sessions_ui.js", "application/javascript; charset=utf-8", "no-store")
+	case p == "/local/ui/agents_ui.js" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/agents_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/favicon.png" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/favicon.png", "image/png", "public, max-age=86400")
 	case p == "/local/events" && r.Method == http.MethodGet:
@@ -116,6 +119,14 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalProviderStart(w, r)
 	case p == "/local/providers/stop" && r.Method == http.MethodPost:
 		s.handleLocalProviderStop(w, r)
+	case p == "/local/providers/env" && r.Method == http.MethodGet:
+		s.handleLocalProviderEnv(w, r)
+	case p == "/local/providers/refresh" && r.Method == http.MethodPost:
+		s.handleLocalProviderRefresh(w, r)
+	case p == "/local/providers/updates" && r.Method == http.MethodGet:
+		s.handleLocalProviderUpdates(w, r)
+	case p == "/local/providers/install" && r.Method == http.MethodPost:
+		s.handleLocalProviderInstall(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodGet:
 		s.handleLocalListCustomACP(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodPost:
@@ -123,6 +134,9 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 	case strings.HasPrefix(p, "/local/acp-agents/") && r.Method == http.MethodDelete:
 		s.handleLocalDeleteCustomACP(w, r, strings.TrimPrefix(p, "/local/acp-agents/"))
 	case p == "/local/state" && r.Method == http.MethodGet:
+		if r.URL.Query().Get("refresh") == "1" {
+			provider.ClearBinaryCache()
+		}
 		s.handleLocalState(w)
 	case p == "/local/sync" && r.Method == http.MethodGet:
 		s.handleLocalGetSync(w)

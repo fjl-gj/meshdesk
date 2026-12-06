@@ -567,3 +567,41 @@ input:focus { border-color: var(--accent); }
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* Agent Manager: Host Env Bar, Version Badges, Live Install Log & Workspace Hint */
+.env-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 10px; padding: 8px 12px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  font-size: 12px;
+}
+.env-bar.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+.env-pills, .env-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.env-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px; font-family: var(--mono); font-size: 11.5px;
+  background: var(--bg); border: 1px solid var(--line); color: var(--muted);
+}
+.env-pill i { width: 6px; height: 6px; border-radius: 50%; background: #9ca3af; }
+.env-pill.env-ok i { background: #10b981; }
+.env-pill.env-ok { color: var(--text); }
+.env-pill.env-miss i { background: #f59e0b; }
+.env-mirror { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); cursor: pointer; font-size: 12px; }
+.upd-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: #b45309; background: rgba(245, 158, 11, 0.16);
+}
+.install-log-box {
+  margin: 0; padding: 10px 12px; border-radius: 8px;
+  background: #0d1117; color: #e6edf3; font-size: 11.5px; line-height: 1.5;
+  max-height: 300px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.dir-hint {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; margin-bottom: 8px; border-radius: 8px;
+  border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.07);
+  font-size: 12px; line-height: 1.45; color: var(--text);
+}

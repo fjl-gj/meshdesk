@@ -14,7 +14,7 @@ func NewClaudeProvider() *ClaudeProvider { return &ClaudeProvider{} }
 func (p *ClaudeProvider) ID() string { return "claude" }
 
 func (p *ClaudeProvider) Info() ProviderInfo {
-	bin, ver := detectBinary("claude", "claude.exe")
+	bin, ver := detectBinary("claude", "claude.cmd", "claude.exe")
 	return ProviderInfo{
 		ID:          p.ID(),
 		Name:        "Claude Code",
