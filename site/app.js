@@ -70,8 +70,8 @@
   });
 
   const GITHUB_DL = 'https://github.com/fjl-gj/meshdesk/releases/latest/download/';
-  // Once https://dl.meshdeskai.com Worker is deployed, switch MIRROR_DL to 'https://dl.meshdeskai.com/latest/'.
-  const MIRROR_DL = 'https://gh-proxy.org/' + GITHUB_DL;
+  const CUSTOM_DL = 'https://dl.meshdeskai.com/latest/';
+  let mirrorDl = 'https://gh-proxy.org/' + GITHUB_DL;
   let routeMode = (navigator.language || '').toLowerCase().startsWith('zh') ? 'mirror' : 'github';
   let currentLang = localStorage.getItem('meshdesk_lang') ||
     ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
@@ -96,13 +96,31 @@
   function applyDownloadRoute(mode) {
     routeMode = mode;
     document.querySelectorAll('.route-btn').forEach((b) => b.classList.toggle('active', b.dataset.route === mode));
-    const base = mode === 'mirror' ? MIRROR_DL : GITHUB_DL;
+    const base = mode === 'mirror' ? mirrorDl : GITHUB_DL;
     document.querySelectorAll('.dl-link[data-asset]').forEach((a) => {
       const asset = a.dataset.asset;
-      a.href = asset.endsWith('.zip') ? 'https://github.com/fjl-gj/meshdesk/releases/latest' : base + asset;
+      a.href = base + asset;
     });
     const cmd = document.getElementById('relayCmd');
     if (cmd) cmd.textContent = `curl -fSL ${base}install-relay-ubuntu.sh -o /tmp/r.sh && sudo bash /tmp/r.sh 9443 <SECRET>`;
+  }
+
+  async function probeCustomMirror() {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3500);
+      const res = await fetch('https://dl.meshdeskai.com/health', { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ok) {
+          mirrorDl = CUSTOM_DL;
+          applyDownloadRoute(routeMode);
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
   }
 
   function renderApprovedState() {
@@ -167,6 +185,16 @@
 
   async function refreshLatestVersion() {
     try {
+      const res = await fetch('https://dl.meshdeskai.com/latest/release-manifest.json');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.tag) {
+          document.getElementById('versionBadge').textContent = data.tag;
+          return;
+        }
+      }
+    } catch (_) {}
+    try {
       const res = await fetch('https://api.github.com/repos/fjl-gj/meshdesk/releases/latest');
       if (!res.ok) return;
       const data = await res.json();
@@ -190,5 +218,5 @@
   applyLang(currentLang);
   applyDownloadRoute(routeMode);
   highlightCurrentPlatform();
-  refreshLatestVersion();
+  probeCustomMirror().then(() => refreshLatestVersion());
 })();
