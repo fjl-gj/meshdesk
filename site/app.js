@@ -36,22 +36,15 @@
           const wave = Math.sin(u * 5.2 - t * 0.55 + sn * 1.8) * (compact ? 12 : 22);
           const y = cy + sn * env + wave * (1 - Math.abs(sn) * 0.45);
 
-          const distRight = compact ? 1 : Math.min(1, Math.max(0.14, (x - w * 0.12) / (w * 0.7)));
-          const alpha = (0.14 + 0.62 * (1 - Math.abs(sn) * 0.55)) * distRight * (0.65 + 0.35 * Math.sin(u * 9 + s + t));
-          const r = (i % 7 === 0 && s % 3 === 0) ? 1.85 : 1.15;
+          const distRight = compact ? 1 : Math.min(1, Math.max(0.12, (x - w * 0.08) / (w * 0.65)));
+          const alpha = (0.18 + 0.72 * (1 - Math.abs(sn) * 0.5)) * distRight * (0.65 + 0.35 * Math.sin(u * 9 + s + t));
+          const r = (i % 6 === 0 && s % 2 === 0) ? 1.8 : 1.15;
 
           ctx.fillStyle = `rgba(127, 200, 255, ${alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.fill();
         }
-      }
-
-      if (!compact) {
-        ctx.fillStyle = 'rgba(127, 200, 255, 0.08)';
-        ctx.beginPath();
-        ctx.arc(cx + w * 0.14, cy, h * 0.24, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
 
@@ -244,7 +237,7 @@
     const zh = currentLang === 'zh';
     if (stage === 'govern') {
       const stLabel = demoApproved ? (zh ? '已安全提交 · E2EE' : 'Committed · E2EE') : (zh ? '等待手机审批' : 'Awaiting Approval');
-      const btnText = demoApproved ? (zh ? '✓ 已批准并执行' : '✓ Approved') : (zh ? '点此批准执行' : 'Approve Command');
+      const btnText = demoApproved ? (zh ? '✓ 已批准' : '✓ Approved') : (zh ? '点此批准执行' : 'Approve Command');
       box.innerHTML = `
         <div class="lc-visual-top">
           <span>HITL APPROVAL · WORKSTATION SANDBOX</span>
@@ -255,21 +248,21 @@
           <div class="lc-side-panel">
             <div class="lc-approve-box ${demoApproved ? 'approved' : ''}">
               <div class="lc-kv-k" style="color:${demoApproved ? '#34d399' : '#fbbf24'}">${demoApproved ? (zh ? '已签名批准' : 'SIGNED & APPROVED') : (zh ? '高危命令等待确认' : 'COMMAND APPROVAL REQUIRED')}</div>
-              <div class="lc-cmd">go test ./... &amp;&amp; git commit -m "fix: timeout"</div>
+              <div class="lc-cmd">go test ./... &amp;&amp; git commit</div>
               <div style="display:flex;gap:8px">
-                <button id="lcApproveBtn" class="btn-solid sm" style="flex:1;height:34px;font-size:12px" type="button">${btnText}</button>
-                ${demoApproved ? `<button id="lcReplayBtn" class="btn-outline sm" style="height:34px;font-size:12px" type="button">${zh ? '重置' : 'Reset'}</button>` : ''}
+                <button id="lcApproveBtn" class="btn-solid sm" style="flex:1;height:34px;font-size:12px;white-space:nowrap" type="button">${btnText}</button>
+                ${demoApproved ? `<button id="lcReplayBtn" class="btn-outline sm" style="height:34px;font-size:12px;white-space:nowrap" type="button">${zh ? '重置' : 'Reset'}</button>` : ''}
               </div>
             </div>
             <div class="lc-kv">
               <div class="lc-kv-k">AES-256-GCM ENVELOPE</div>
-              <div class="lc-kv-v" style="color:#7fc8ff">${demoApproved ? 'enc(0x9a4f..e21c) → verified · 18ms' : 'awaiting mobile signature...'}</div>
+              <div class="lc-kv-v" style="color:#7fc8ff">${demoApproved ? '0x9a4f..e21c → verified · 18ms' : 'awaiting mobile signature...'}</div>
             </div>
             <div class="lc-kv lc-diff">
               <div class="d-ctx">services/auth/session.go</div>
               <div class="d-del">- timeout := 3 * time.Second</div>
               <div class="d-add">+ timeout := 10 * time.Second</div>
-              <div class="${demoApproved ? 'd-add' : 'd-ctx'}">${demoApproved ? 'PASS · [9c41e2] committed locally' : '  waiting for approval...'}</div>
+              <div class="${demoApproved ? 'd-add' : 'd-ctx'}">${demoApproved ? 'PASS · [9c41e2] committed' : '  waiting for approval...'}</div>
             </div>
           </div>
         </div>`;

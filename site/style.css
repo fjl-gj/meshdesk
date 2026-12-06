@@ -32,7 +32,7 @@
   --green: #34d399;
   --amber: #fbbf24;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, SFMono-Regular, monospace;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -173,10 +173,10 @@ button, a { cursor: pointer; }
 }
 .hero-sub {
   margin: 0 0 34px;
-  font-size: clamp(20px, 2.1vw, 27px);
-  font-weight: 400; line-height: 1.38; letter-spacing: -0.015em;
+  font-size: clamp(19px, 2vw, 25px);
+  font-weight: 400; line-height: 1.4; letter-spacing: -0.015em;
   color: var(--sky);
-  max-width: 580px;
+  max-width: 680px;
 }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .hero-route {
@@ -225,11 +225,12 @@ button, a { cursor: pointer; }
   border-top: 1px solid var(--dark-line-soft);
 }
 .band-title-center {
-  text-align: center; max-width: 760px; margin: 0 auto 68px;
+  text-align: center; max-width: 960px; margin: 0 auto 68px;
 }
 .band-title-center h2 {
-  margin: 0; font-size: clamp(32px, 4vw, 52px);
-  font-weight: 400; line-height: 1.12; letter-spacing: -0.03em; color: var(--light-300);
+  margin: 0; font-size: clamp(30px, 3.6vw, 48px);
+  font-weight: 400; line-height: 1.15; letter-spacing: -0.03em; color: var(--light-300);
+  text-wrap: balance;
 }
 
 .lc-grid {
@@ -321,7 +322,8 @@ button, a { cursor: pointer; }
   margin: 8px 0 10px; padding: 7px 9px; border-radius: 6px;
   background: var(--dark-900); color: var(--sky-bright); font-size: 11.5px; overflow-x: auto;
 }
-.lc-diff { display: grid; gap: 3px; font-size: 11.5px; }
+.lc-diff { display: grid; gap: 3px; font-size: 11px; }
+.lc-diff > div { white-space: nowrap; overflow-x: auto; }
 .d-del { color: #fca5a5; background: rgba(239,68,68,0.14); padding: 2px 6px; border-radius: 4px; }
 .d-add { color: #86efac; background: rgba(34,197,94,0.14); padding: 2px 6px; border-radius: 4px; }
 .d-ctx { color: var(--muted-dark); padding: 2px 6px; }
