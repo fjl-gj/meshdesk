@@ -110,14 +110,18 @@ func (w *WorkBuddyProvider) Info() ProviderInfo {
 	}
 	return ProviderInfo{
 		ID:          "workbuddy",
-		Name:        "WorkBuddy (CodeBuddy ACP)",
+		Name:        "WorkBuddy (CodeBuddy)",
 		Available:   bin != "",
-		Protocol:    "acp",
+		Protocol:    "stream-json",
 		BinaryPath:  dispPath,
 		Version:     ver,
-		Description: "腾讯 WorkBuddy / CodeBuddy 原生常驻 ACP 协议（codebuddy --acp + ~/.workbuddy 历史会话）",
+		Description: "腾讯 WorkBuddy / CodeBuddy CLI（stream-json 流式对话 + ~/.workbuddy 历史会话）",
 		Models: []ModelOption{
-			{ID: "default", Name: "WorkBuddy Default"},
+			{ID: "default-model", Name: "WorkBuddy Default"},
+			{ID: "balanced-model", Name: "Balanced Model"},
+			{ID: "primary-model", Name: "Primary Model"},
+			{ID: "deep-model", Name: "Deep Model"},
+			{ID: "fast-model", Name: "Fast Model"},
 		},
 	}
 }
@@ -127,9 +131,9 @@ func (w *WorkBuddyProvider) RunTurn(
 	req TurnRequest,
 	emit func(StreamEvent),
 ) (TurnResult, error) {
-	c, err := w.ACPClient()
-	if err != nil {
-		return TurnResult{}, err
+	bin, extra, _ := w.detectCommand()
+	if bin == "" {
+		return TurnResult{}, fmt.Errorf("未检测到 codebuddy / workbuddy CLI，请安装 WorkBuddy 桌面端或运行: npm i -g @tencent-ai/codebuddy-code")
 	}
-	return c.runTurn(ctx, req, emit)
+	return runWorkBuddyStreamTurn(ctx, bin, extra, req, emit)
 }

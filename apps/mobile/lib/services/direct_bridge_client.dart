@@ -911,4 +911,63 @@ class DirectBridgeClient {
       return false;
     }
   }
+
+  Future<PreviewProxyResponse> proxyLocalHttp({
+    required int port,
+    required String method,
+    required String path,
+    Map<String, String> headers = const {},
+    String bodyBase64 = '',
+  }) async {
+    const apiPath = '/api/v1/preview/http';
+    final ctx = await _sign('POST', apiPath, body: true);
+    final env = await E2eeService.encryptJson(
+      sharedKeyB64: device.sharedKey!,
+      payload: {
+        'port': port,
+        'method': method,
+        'path': path,
+        if (headers.isNotEmpty) 'headers': headers,
+        if (bodyBase64.isNotEmpty) 'bodyBase64': bodyBase64,
+      },
+      aad: ctx.aad,
+    );
+    final resp = await _http
+        .post(Uri.parse('$_base$apiPath'), headers: ctx.headers, body: jsonEncode(env))
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode != 200) {
+      String msg = 'HTTP ${resp.statusCode}';
+      try {
+        final j = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true))
+            as Map<String, dynamic>;
+        if (j['error'] is String && (j['error'] as String).isNotEmpty) {
+          msg = j['error'] as String;
+        }
+      } catch (_) {}
+      throw Exception(msg);
+    }
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    final rawHeaders = (data['headers'] as Map<String, dynamic>?) ?? const {};
+    return PreviewProxyResponse(
+      status: (data['status'] as num?)?.toInt() ?? 200,
+      headers: rawHeaders.map((k, v) => MapEntry(k, v?.toString() ?? '')),
+      bodyBytes: base64Decode((data['bodyBase64'] as String?) ?? ''),
+    );
+  }
+}
+
+class PreviewProxyResponse {
+  const PreviewProxyResponse({
+    required this.status,
+    required this.headers,
+    required this.bodyBytes,
+  });
+
+  final int status;
+  final Map<String, String> headers;
+  final List<int> bodyBytes;
 }

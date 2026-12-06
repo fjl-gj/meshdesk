@@ -11,6 +11,7 @@ import '../services/approval_center.dart';
 import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
+import '../services/local_preview_proxy.dart';
 import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
 import '../services/session_snapshot_cache.dart';
@@ -1170,6 +1171,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     final bubble = ChatBubble(
                                       message: msg,
                                       isStreaming: isLastStreaming,
+                                      onOpenLocalPreview: (url) => unawaited(
+                                        openRemoteLocalhostPreview(context, widget.client.device, url),
+                                      ),
                                       onQuote: (q) {
                                         _inputCtrl.text = '$q${_inputCtrl.text}';
                                         _inputCtrl.selection = TextSelection.collapsed(
