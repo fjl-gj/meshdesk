@@ -7,12 +7,12 @@
 @font-face {
   font-family: "Inter";
   src: url("assets/fonts/Inter-SemiBold.woff2") format("woff2");
-  font-weight: 600; font-style: normal; font-display: swap;
+  font-weight: 500 700; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "JetBrains Mono";
   src: url("assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
-  font-weight: 400; font-style: normal; font-display: swap;
+  font-weight: 400 700; font-style: normal; font-display: swap;
 }
 
 :root {
@@ -29,21 +29,22 @@
   --c-emerald-400: #34d399;
   --c-amber-400: #fbbf24;
 
-  /* 2. Typography Families & Strict 2-Weight System (400 / 600) */
+  /* 2. Typography Families & Standard 3-Weight System (400 / 500 / 700) */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, monospace;
   --fw-regular: 400;
-  --fw-semibold: 600;
+  --fw-medium: 500;
+  --fw-bold: 700;
 
-  /* 3. Strict 6-Step Modular Type Scale */
+  /* 3. Strict 4px-Multiple Modular Type Scale */
   --fs-display: clamp(40px, 5vw, 64px);
-  --fs-h2: clamp(28px, 3.4vw, 44px);
+  --fs-h2: clamp(32px, 3.5vw, 44px);
   --fs-h3: 20px;
-  --fs-lead: clamp(18px, 1.8vw, 22px);
-  --fs-body: 15px;
-  --fs-sm: 13px;
+  --fs-lead: clamp(20px, 2vw, 24px);
+  --fs-body: 16px;
+  --fs-sm: 12px;
 
-  /* 4. Strict 8px Spacing Grid */
+  /* 4. Strict 4px/8px Spacing Grid */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -54,13 +55,14 @@
   --sp-8: 64px;
   --sp-9: 96px;
 
-  /* 5. Layout, Radii (Strict 3-Tier) & Buttons (Strict 2-Size) */
+  /* 5. Layout, Strict 4px-Multiple Radii & Buttons */
   --container: 1200px;
-  --r-sm: 6px;
+  --r-xs: 4px;
+  --r-sm: 8px;
   --r-md: 12px;
   --r-lg: 16px;
   --btn-h-sm: 36px;
-  --btn-h-md: 44px;
+  --btn-h-md: 48px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Default Surface = Dark */
