@@ -18,10 +18,16 @@ type ProviderInfo struct {
 	PID         int           `json:"pid,omitempty"`
 	Protocol    string        `json:"protocol,omitempty"`
 	Custom      bool          `json:"custom,omitempty"`
-	BinaryPath  string        `json:"binaryPath,omitempty"`
-	Version     string        `json:"version,omitempty"`
-	Description string        `json:"description"`
-	Models      []ModelOption `json:"models,omitempty"`
+	BinaryPath    string        `json:"binaryPath,omitempty"`
+	Version       string        `json:"version,omitempty"`
+	CleanVersion  string        `json:"cleanVersion,omitempty"`
+	InstallMethod string        `json:"installMethod,omitempty"` // "npm" | "website"
+	PackageName   string        `json:"packageName,omitempty"`
+	Homepage      string        `json:"homepage,omitempty"`
+	InstallHint   string        `json:"installHint,omitempty"`
+	LoginHint     string        `json:"loginHint,omitempty"`
+	Description   string        `json:"description"`
+	Models        []ModelOption `json:"models,omitempty"`
 }
 
 // StreamEvent is emitted over SSE while an agent executes a turn.

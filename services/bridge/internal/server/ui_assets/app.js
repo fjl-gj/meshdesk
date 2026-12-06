@@ -81,10 +81,10 @@ function syncModeButtons(hasRelay) {
   lb.classList.toggle('active', curMode === 'lan' || !hasRelay);
 }
 
-async function loadState(notify = false) {
+async function loadState(notify = false, forceRefresh = false) {
   let s;
   try {
-    const res = await fetch('/local/state');
+    const res = await fetch('/local/state' + (forceRefresh ? '?refresh=1' : ''));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     s = await res.json();
   } catch (e) {
@@ -118,58 +118,12 @@ async function loadState(notify = false) {
   const cdxCnt = s.codexSessionCount || 0;
   const sessCounts = s.sessionCounts || { antigravity: agyCnt, codex: cdxCnt };
   window.__gatewayKey = s.gatewayKey || '';
-  const provs = s.providers || [];
-
-  document.getElementById('provList').innerHTML = provs.map(p => {
-    const models = (p.models || []).length;
-    const sess = sessCounts[p.id] || 0;
-    const parts = [];
-    if (p.protocol) parts.push(p.protocol.toUpperCase());
-    if (p.version) parts.push(esc(p.version));
-    if (sess > 0) parts.push(`${sess} 会话`);
-    if (models > 0) parts.push(`${models} 模型`);
-
-    const managed = p.protocol === 'acp' || p.protocol === 'app-server';
-    let dot = '';
-    let st = '<span>未安装</span>';
-    let act = '';
-    if (p.available) {
-      if (managed) {
-        if (p.running) {
-          dot = 'ok';
-          st = `<span class="state-ok">运行中${p.pid ? ' #' + p.pid : ''}</span>`;
-          act = `<button class="btn sm" onclick="stopProviderDaemon('${esc(p.id)}')">停止</button>`;
-        } else {
-          dot = '';
-          st = '<span>待机</span>';
-          act = `<button class="btn primary sm" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
-        }
-      } else {
-        dot = 'ok';
-        st = '<span class="state-ok">就绪</span>';
-      }
-    } else if (p.id === 'antigravity' && agyCnt > 0) {
-      dot = 'warn';
-      st = '<span class="state-warn">缺 CLI</span>';
-      act = '<button class="btn sm" onclick="copyInstallAgy()">安装命令</button>';
-    }
-    if (p.custom) {
-      act += ` <button class="btn danger sm" onclick="deleteCustomAcp('${esc(p.id)}')">删除</button>`;
-    }
-    return `
-      <div class="row">
-        <div class="row-main">
-          ${agentLogoSvg(p.id)}
-          <span class="dot ${dot}"></span>
-          <span class="row-title">${esc(p.name)}</span>
-        </div>
-        <div class="row-meta mono">
-          <span>${parts.join(' · ')}</span>
-          ${act}
-          ${st}
-        </div>
-      </div>`;
-  }).join('');
+  window.__lastProviders = s.providers || [];
+  window.__lastSessionCounts = sessCounts;
+  window.__lastAgyCount = agyCnt;
+  if (typeof window.renderProvidersList === 'function') window.renderProvidersList();
+  if (typeof window.loadAgentEnv === 'function') window.loadAgentEnv(forceRefresh);
+  if (typeof window.renderDownloadsDirHint === 'function') window.renderDownloadsDirHint(s.allowedDirs || []);
   const gwEl = document.getElementById('localGatewayUrl');
   if (gwEl) gwEl.textContent = `http://127.0.0.1:${window.__listenPort || 7890}/local/v1`;
 

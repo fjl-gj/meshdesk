@@ -16,7 +16,7 @@ func NewOpenCodeProvider() *OpenCodeProvider { return &OpenCodeProvider{} }
 func (o *OpenCodeProvider) ID() string { return "opencode" }
 
 func (o *OpenCodeProvider) detect() (string, string) {
-	if p, v := detectBinary("opencode", "opencode.exe", "opencode-cli.exe"); p != "" {
+	if p, v := detectBinary("opencode", "opencode.cmd", "opencode.exe", "opencode-cli.exe"); p != "" {
 		return p, v
 	}
 	var cands []string
