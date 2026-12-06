@@ -1,17 +1,37 @@
 {
-  "version": "0.12.7",
+  "version": "0.12.8",
   "zh": [
     {
-      "tag": "桌面端热修",
-      "title": "修复跨工作区会话从手机发送图片报“上传目录不在允许白名单内”",
-      "desc": "当多工作区或外部桌面会话的 workdir 不在白名单目录时，Bridge 不再误拦 403，而是保持零越权写入并自动安全降级落盘至受控 .meshdesk_uploads 沙箱目录，确保任意会话发图稳定成功。"
+      "tag": "新能力",
+      "title": "新增 5G 外网端到端加密本地端口预览（一键打开 localhost:PORT）",
+      "desc": "手机聊天中出现 http://127.0.0.1:<port> 或 localhost:<port> 时自动显示「预览 :端口」按钮，通过手机本机回环代理 + X25519/AES-256-GCM 隧道在 5G 外网直接秒开电脑本地前端页面，Relay 零明文、零配置。"
+    },
+    {
+      "tag": "稳定性与性能",
+      "title": "修复 WorkBuddy 对话、超长会话（14MB+）增量秒读与 GUI 日志落盘",
+      "desc": "WorkBuddy 切换为 stream-json 流式对话并自动加载 ~/.workbuddy 配置；Antigravity 超长历史改为字节偏移量增量 Seek 解析，不丢上下文也不卡顿；修复 Windows 桌面端 bridge.log 0 字节问题。"
+    },
+    {
+      "tag": "更新体验",
+      "title": "优化移动端三端版本更新提示、防缓存校验并接入 dl.meshdeskai.com",
+      "desc": "检查更新时清晰区分移动端与桌面端版本号差异，强制刷新附带防缓存参数，移除失效镜像并优先竞速自有加速域 dl.meshdeskai.com。"
     }
   ],
   "en": [
     {
-      "tag": "Bridge Hotfix",
-      "title": "Fix Mobile Image Upload 403 in Multi-Workspace & External Desktop Sessions",
-      "desc": "When a session workdir falls outside allowedDirs, Bridge now safely falls back to the first allowed .meshdesk_uploads sandbox (or temp sandbox) without ever writing into untrusted paths, fixing false-positive upload rejections."
+      "tag": "Feature",
+      "title": "5G End-to-End Encrypted Localhost Port Preview",
+      "desc": "Tap http://127.0.0.1:<port> or localhost:<port> links (or auto-detected Preview chips) right inside mobile chat to open local dev servers over 5G via an on-device loopback proxy and E2EE tunnel — zero Relay changes, zero plaintext."
+    },
+    {
+      "tag": "Reliability & Perf",
+      "title": "WorkBuddy Stream-JSON, Incremental Seek for 14MB+ Chats & GUI Log Fix",
+      "desc": "Switches WorkBuddy to native stream-json with ~/.workbuddy config injection, upgrades Antigravity transcript loading to O(Δ) byte-offset incremental Seek so multi-day sessions stay instant, and fixes 0-byte bridge.log on Windows GUI builds."
+    },
+    {
+      "tag": "Updater",
+      "title": "Clearer Three-Tier Version Status, Cache-Busting & dl.meshdeskai.com",
+      "desc": "Shows separate Mobile vs. Desktop release status when already up to date, adds cache-busting on forced manifest refreshes, removes dead mirrors, and prioritizes dl.meshdeskai.com."
     }
   ]
 }
