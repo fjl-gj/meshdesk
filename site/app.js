@@ -156,7 +156,7 @@
     tc1: 'Paste mdk1.* token for instant 5G access', tc2: 'Low-latency official node (relay.meshdeskai.com)',
     tc3: 'Multi-host online quotas on one token', tc4: 'Same zero-knowledge E2EE: zero keys, zero plaintext',
     tCloudCta: 'Request Trial Token ↗', tIosCta: 'iOS Waitlist',
-    kpi1: 'Keys on server', kpi2: 'Native local tools', kpi3: 'Install to paired',
+    kpi1: 'End-to-end encrypted · Zero plaintext', kpi2: 'Code stays local · Open-source auditable', kpi3: 'Zero exposed ports · Scan to connect',
     ctaFinal: 'Away from your desk,<br/><span>code keeps shipping.</span>',
   };
 
