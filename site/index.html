@@ -3,21 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MeshDesk — 掌控你的本地 AI 编程工作站</title>
-  <meta name="description" content="MeshDesk：开源、端到端加密的本地 AI 编程移动控制平面。原生直连 Antigravity、Codex、Claude Code、DeepSeek 与 OpenCode。" />
+  <title>MeshDesk — 手机安全接管你的电脑编程</title>
+  <meta name="description" content="MeshDesk：开源、端到端加密的本地开发移动控制台。离开座位也能安全接管电脑上的编程助手。" />
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
-  <div class="announce">
-    <div class="announce-in">
-      <span data-i18n="annText">MeshDesk v0.12.10 发布：桌面端新增智能体一键安装与版本升级，官方香港低延迟中继已上线。</span>
-      <a href="#download" data-i18n="annLink">立即下载 ↗</a>
-    </div>
-  </div>
-
   <div class="nav-wrap" id="navWrap">
     <header class="nav-bar">
       <a class="brand" href="#">
@@ -25,15 +18,15 @@
         <span>MeshDesk</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#lifecycle" data-i18n="navWorkflow">工作流</a>
-        <a href="#architecture" data-i18n="navArch">协议架构</a>
+        <a href="#lifecycle" data-i18n="navWorkflow">体验</a>
+        <a href="#architecture" data-i18n="navArch">原理</a>
         <a href="#download" data-i18n="navDownload">下载</a>
-        <a href="#cloud" data-i18n="navCloud">云端中继</a>
+        <a href="#cloud" data-i18n="navCloud">云中继</a>
       </nav>
       <div class="nav-right">
         <button id="langToggle" class="btn-outline sm" type="button">EN</button>
         <a class="btn-outline sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
-        <a id="navPrimaryBtn" class="btn-solid sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
+        <a class="btn-solid sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
       </div>
     </header>
   </div>
@@ -42,56 +35,49 @@
     <section class="hero" data-nav-theme="dark">
       <canvas id="heroWave" aria-hidden="true"></canvas>
       <div class="wrap hero-inner">
-        <div class="hero-copy">
-          <h1 data-i18n="heroTitle">掌控你的本地<br/>AI 编程工作站</h1>
-          <p class="hero-sub" data-i18n="heroSub">零知识端到端加密 · 手机原生接管本机全系 AI 代理</p>
+        <div class="hero-copy reveal is-in">
+          <h1 data-i18n="heroTitle">离开电脑，<br/>依然掌控代码。</h1>
+          <p class="hero-sub" data-i18n="heroSub">用手机直接指挥本机编程助手，全程端到端加密。</p>
           <div class="hero-actions">
-            <a id="heroPrimaryBtn" class="btn-solid" href="#download" data-i18n="heroCta">免费下载 v0.12.10</a>
-            <a class="btn-outline" href="#architecture" data-i18n="heroSecondary">查看协议架构 ↗</a>
-          </div>
-          <div class="hero-route">
-            <span id="versionBadge">v0.12.10</span>
-            <span>·</span>
-            <div class="route-pills" role="group" aria-label="Download mirror">
-              <button type="button" class="route-btn active" data-route="mirror" data-i18n="routeMirror">国内加速</button>
-              <button type="button" class="route-btn" data-route="github" data-i18n="routeGithub">GitHub</button>
-            </div>
+            <a id="heroPrimaryBtn" class="btn-solid" href="#download" data-i18n="heroCta">免费下载 ↗</a>
+            <a class="btn-outline" href="#lifecycle" data-i18n="heroSecondary">看实际体验</a>
           </div>
         </div>
       </div>
 
       <div class="wrap eco-strip">
-        <div class="eco-label" data-i18n="ecoLabel">NATIVE PROTOCOL SUPPORT · ZERO SCREEN-SCRAPING</div>
         <div class="eco-grid">
-          <div class="eco-item"><i class="eco-mark"></i>Antigravity (ACP)</div>
-          <div class="eco-item"><i class="eco-mark"></i>OpenAI Codex</div>
-          <div class="eco-item"><i class="eco-mark"></i>Claude Code</div>
-          <div class="eco-item"><i class="eco-mark"></i>DeepSeek dsh</div>
-          <div class="eco-item"><i class="eco-mark"></i>OpenCode (ACP)</div>
-          <div class="eco-item"><i class="eco-mark"></i>WorkBuddy</div>
+          <div class="eco-item">Antigravity</div>
+          <div class="eco-item">Codex</div>
+          <div class="eco-item">Claude Code</div>
+          <div class="eco-item">DeepSeek dsh</div>
+          <div class="eco-item">OpenCode</div>
+          <div class="eco-item">WorkBuddy</div>
         </div>
       </div>
     </section>
 
     <section id="lifecycle" class="lifecycle" data-nav-theme="dark">
       <div class="wrap">
-        <div class="band-title-center">
-          <h2 data-i18n="lcTitle">从派活到安全提交，重构移动开发闭环</h2>
+        <div class="band-title-center reveal">
+          <h2 data-i18n="lcTitle">不是远程桌面，是专为手机做的开发台</h2>
         </div>
 
-        <div class="lc-grid">
-          <div class="lc-rail" role="tablist" aria-label="Workflow stages">
-            <button type="button" class="lc-step active" data-stage="govern"><span class="lc-num">01</span><span data-i18n="stGovern">高危审批</span></button>
-            <button type="button" class="lc-step" data-stage="dispatch"><span class="lc-num">02</span><span data-i18n="stDispatch">语音派活</span></button>
-            <button type="button" class="lc-step" data-stage="sessions"><span class="lc-num">03</span><span data-i18n="stSessions">多端续聊</span></button>
-            <button type="button" class="lc-step" data-stage="preview"><span class="lc-num">04</span><span data-i18n="stPreview">5G 预览</span></button>
+        <div class="lc-grid reveal">
+          <div class="lc-rail" role="tablist" aria-label="Experience stages">
+            <button type="button" class="lc-step active" data-stage="govern"><span class="lc-num">01</span><span data-i18n="stGovern">审批</span></button>
+            <button type="button" class="lc-step" data-stage="dispatch"><span class="lc-num">02</span><span data-i18n="stDispatch">语音</span></button>
+            <button type="button" class="lc-step" data-stage="sessions"><span class="lc-num">03</span><span data-i18n="stSessions">续聊</span></button>
+            <button type="button" class="lc-step" data-stage="preview"><span class="lc-num">04</span><span data-i18n="stPreview">预览</span></button>
           </div>
 
-          <div class="lc-copy">
-            <h3 id="lcStageTitle">高危审批</h3>
-            <p id="lcStageSummary" class="lc-summary">离开电脑也能逐条审查敏感命令与代码改动，绝不放任黑盒执行。</p>
-            <ul id="lcStageBullets" class="lc-bullets"></ul>
-            <a id="lcStageBtn" class="btn-outline sm" href="#download">免费下载体验 ↗</a>
+          <div class="lc-copy" id="lcCopy">
+            <h3 id="lcStageTitle">审批</h3>
+            <p id="lcStageSummary" class="lc-summary">高危命令，手机点一下才执行。</p>
+            <p id="lcStageDesc" class="lc-desc">改完代码先看差异，确认没问题再放行运行与提交。</p>
+            <div style="margin-top:28px">
+              <a id="lcStageBtn" class="btn-outline sm" href="#download">立即下载 ↗</a>
+            </div>
           </div>
 
           <div class="lc-visual" id="lcVisual"></div>
@@ -102,100 +88,67 @@
     <div class="band-light" data-nav-theme="light">
       <section id="architecture" class="band-pad">
         <div class="wrap">
-          <div class="split-head">
-            <h2 data-i18n="archTitle">一套开源控制平面，<br/>直连全系本地编程协议</h2>
-            <p data-i18n="archDesc">拒绝低效远程桌面抓屏。MeshDesk 由原生本地 Bridge、零知识 yamux 中继与端到端加密移动端组成，所有源码 Apache-2.0 开源可审计。</p>
+          <div class="split-head reveal">
+            <h2 data-i18n="archTitle">三件事，<br/>把安全与流畅做到位</h2>
+            <p data-i18n="archDesc">代码留在你的电脑，密钥留在你的设备，中继只负责转发密文。</p>
           </div>
 
           <div class="arch-grid">
-            <article class="arch-card">
+            <article class="arch-card reveal">
               <div class="arch-canvas" aria-hidden="true">
                 <svg viewBox="0 0 360 220" fill="none">
-                  <path d="M90 54 V92 Q90 110 108 110 H134" stroke="#3b5178" stroke-width="1.3"/>
-                  <path d="M270 54 V92 Q270 110 252 110 H226" stroke="#3b5178" stroke-width="1.3"/>
-                  <path d="M90 166 V128 Q90 110 108 110 H134" stroke="#3b5178" stroke-width="1.3"/>
-                  <path d="M270 166 V128 Q270 110 252 110 H226" stroke="#3b5178" stroke-width="1.3"/>
+                  <path class="svg-flow" d="M90 54 V92 Q90 110 108 110 H134" stroke="#7fc8ff" stroke-width="1.4"/>
+                  <path class="svg-flow" d="M270 54 V92 Q270 110 252 110 H226" stroke="#7fc8ff" stroke-width="1.4"/>
+                  <path class="svg-flow" d="M90 166 V128 Q90 110 108 110 H134" stroke="#7fc8ff" stroke-width="1.4"/>
+                  <path class="svg-flow" d="M270 166 V128 Q270 110 252 110 H226" stroke="#7fc8ff" stroke-width="1.4"/>
                   <rect x="34" y="34" width="112" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="90" y="51" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">antigravity</text>
+                  <text x="90" y="51" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Antigravity</text>
                   <rect x="214" y="34" width="112" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="270" y="51" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">codex / claude</text>
-                  <rect x="130" y="96" width="100" height="28" rx="14" fill="#0d172a" stroke="#7fc8ff" stroke-width="1.2"/>
-                  <text x="180" y="114" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10">local bridge</text>
+                  <text x="270" y="51" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Codex / Claude</text>
+                  <rect x="132" y="96" width="96" height="28" rx="14" fill="#0d172a" stroke="#7fc8ff" stroke-width="1.2"/>
+                  <text x="180" y="114" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10.5">MeshDesk</text>
                   <rect x="34" y="160" width="112" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="90" y="177" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">deepseek dsh</text>
+                  <text x="90" y="177" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">DeepSeek dsh</text>
                   <rect x="214" y="160" width="112" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="270" y="177" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">opencode acp</text>
+                  <text x="270" y="177" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">OpenCode</text>
                 </svg>
               </div>
-              <div class="arch-slug">
-                <span class="arch-ico" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-                </span>
-                <span>meshdesk-bridge</span>
-              </div>
-              <h3 data-i18n="c1Title">原生常驻协议 + 一键安装管理</h3>
-              <p data-i18n="c1Desc">复用电脑上已登录的账号与历史会话，内置环境依赖检查、一键 CLI 安装升级与本机只读 OpenRouter 网关。</p>
-              <a class="arch-link" href="#download" data-i18n="c1Link">下载桌面端 ↗</a>
+              <h3 data-i18n="c1Title">直连本机，不用再买一份</h3>
+              <p data-i18n="c1Desc">直接复用电脑上已装好的工具和历史对话，缺什么也能界面里一键装。</p>
             </article>
 
-            <article class="arch-card">
+            <article class="arch-card reveal">
               <div class="arch-canvas" aria-hidden="true">
                 <svg viewBox="0 0 360 220" fill="none">
-                  <path d="M180 48 V78" stroke="#7fc8ff" stroke-width="1.3"/>
-                  <path d="M140 96 H94 Q78 96 78 112 V164" stroke="#3b5178" stroke-width="1.3" stroke-dasharray="3 3"/>
-                  <path d="M220 96 H266 Q282 96 282 112 V164" stroke="#3b5178" stroke-width="1.3" stroke-dasharray="3 3"/>
-                  <path d="M180 110 V164" stroke="#7fc8ff" stroke-width="1.3"/>
+                  <path class="svg-flow" d="M180 50 V82" stroke="#7fc8ff" stroke-width="1.5"/>
+                  <path class="svg-flow" d="M180 110 V164" stroke="#7fc8ff" stroke-width="1.5"/>
                   <rect x="128" y="24" width="104" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="180" y="41" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">mobile · 5g</text>
-                  <rect x="122" y="82" width="116" height="28" rx="14" fill="#0d172a" stroke="#7fc8ff" stroke-width="1.2"/>
-                  <text x="180" y="100" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10">0-key relay</text>
-                  <rect x="34" y="164" width="88" height="26" rx="6" fill="#0d172a" stroke="#3b5178"/>
-                  <text x="78" y="181" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="10">x25519 qr</text>
-                  <rect x="132" y="164" width="96" height="26" rx="6" fill="#a6d8ff"/>
-                  <text x="180" y="181" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">workstation</text>
-                  <rect x="238" y="164" width="88" height="26" rx="6" fill="#0d172a" stroke="#3b5178"/>
-                  <text x="282" y="181" text-anchor="middle" fill="#7fc8ff" font-family="JetBrains Mono,monospace" font-size="10">aes-256-gcm</text>
+                  <text x="180" y="41" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Phone</text>
+                  <rect x="116" y="82" width="128" height="28" rx="14" fill="#0d172a" stroke="#7fc8ff" stroke-width="1.2"/>
+                  <text x="180" y="100" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10.5">0-Key Relay</text>
+                  <rect x="128" y="164" width="104" height="26" rx="6" fill="#a6d8ff"/>
+                  <text x="180" y="181" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Desktop</text>
                 </svg>
               </div>
-              <div class="arch-slug">
-                <span class="arch-ico" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                </span>
-                <span>meshdesk-relay</span>
-              </div>
-              <h3 data-i18n="c2Title">零知识哑管道，中继不存任何密钥</h3>
-              <p data-i18n="c2Desc">120 秒一次性扫码协商端到端密钥。支持单端口 Linux 自建，也支持官方香港高速托管节点 relay.meshdeskai.com。</p>
-              <a class="arch-link" href="#cloud" data-i18n="c2Link">了解中继部署 ↗</a>
+              <h3 data-i18n="c2Title">只传密文，谁也看不了</h3>
+              <p data-i18n="c2Desc">扫一下二维码建立专属加密通道，中继服务器不存密钥、不存记录。</p>
             </article>
 
-            <article class="arch-card">
+            <article class="arch-card reveal">
               <div class="arch-canvas" aria-hidden="true">
                 <svg viewBox="0 0 360 220" fill="none">
-                  <path d="M98 110 H142" stroke="#7fc8ff" stroke-width="1.3"/>
-                  <path d="M218 110 H262" stroke="#7fc8ff" stroke-width="1.3"/>
-                  <path d="M76 96 V58 Q76 46 88 46 H272 Q284 46 284 58 V96" stroke="#3b5178" stroke-width="1.3" stroke-dasharray="3 3"/>
-                  <path d="M76 124 V162 Q76 174 88 174 H272 Q284 174 284 162 V124" stroke="#3b5178" stroke-width="1.3"/>
-                  <rect x="136" y="34" width="88" height="24" rx="12" fill="#0d172a" stroke="#3b5178"/>
-                  <text x="180" y="50" text-anchor="middle" fill="#8b96a8" font-family="JetBrains Mono,monospace" font-size="10">voice / diff</text>
+                  <path class="svg-flow" d="M108 110 H142" stroke="#7fc8ff" stroke-width="1.5"/>
+                  <path class="svg-flow" d="M218 110 H252" stroke="#7fc8ff" stroke-width="1.5"/>
                   <rect x="44" y="96" width="64" height="28" rx="6" fill="#a6d8ff"/>
-                  <text x="76" y="114" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">prompt</text>
+                  <text x="76" y="114" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Voice</text>
                   <rect x="142" y="96" width="76" height="28" rx="14" fill="#0d172a" stroke="#7fc8ff" stroke-width="1.2"/>
-                  <text x="180" y="114" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10">hitl gate</text>
+                  <text x="180" y="114" text-anchor="middle" fill="#e5f4ff" font-family="JetBrains Mono,monospace" font-size="10.5">Approve</text>
                   <rect x="252" y="96" width="64" height="28" rx="6" fill="#a6d8ff"/>
-                  <text x="284" y="114" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">commit</text>
-                  <rect x="128" y="162" width="104" height="24" rx="12" fill="#0d172a" stroke="#3b5178"/>
-                  <text x="180" y="178" text-anchor="middle" fill="#8b96a8" font-family="JetBrains Mono,monospace" font-size="10">localhost :3000</text>
+                  <text x="284" y="114" text-anchor="middle" fill="#030710" font-family="JetBrains Mono,monospace" font-size="10.5" font-weight="600">Commit</text>
                 </svg>
               </div>
-              <div class="arch-slug">
-                <span class="arch-ico" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                </span>
-                <span>meshdesk-mobile</span>
-              </div>
-              <h3 data-i18n="c3Title">离线语音、高危审批与 5G 端口预览</h3>
-              <p data-i18n="c3Desc">自带端侧 SenseVoiceSmall 语音识别、加密项目终端、横屏代码 Diff 审查，以及无需公网暴露的本机预览隧道。</p>
-              <a class="arch-link" href="#lifecycle" data-i18n="c3Link">查看移动工作流 ↗</a>
+              <h3 data-i18n="c3Title">手机上说完，电脑里改好</h3>
+              <p data-i18n="c3Desc">离线语音派活、手机看 Diff 提交、5G 直接打开本机开发预览。</p>
             </article>
           </div>
         </div>
@@ -203,88 +156,75 @@
 
       <section id="download" class="band-pad band-sep">
         <div class="wrap">
-          <div class="split-head">
-            <h2 data-i18n="dlTitle">30 秒装好，<br/>扫码建立加密隧道</h2>
-            <div>
-              <p data-i18n="dlSub" style="margin-bottom:14px">全平台单文件绿色直装，支持国内专属镜像 dl.meshdeskai.com 与 GitHub 官方源一键切换。</p>
+          <div class="split-head reveal">
+            <h2 data-i18n="dlTitle">30 秒装好，<br/>扫码即连</h2>
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap">
+              <span id="versionBadge" style="font-family:var(--font-mono);font-size:13px;color:var(--muted-light)">v0.12.10</span>
               <div class="route-pills" role="group" aria-label="Download mirror">
-                <button type="button" class="route-btn active" data-route="mirror" data-i18n="routeMirror">国内加速</button>
+                <button type="button" class="route-btn active" data-route="mirror" data-i18n="routeMirror">国内直下</button>
                 <button type="button" class="route-btn" data-route="github" data-i18n="routeGithub">GitHub</button>
               </div>
             </div>
           </div>
 
           <div class="dl-grid">
-            <div class="dl-card" data-platform="windows">
-              <div>
-                <div class="dl-os"><span>Windows</span><span class="dl-tag" data-i18n="recBadge">推荐</span></div>
-                <div class="dl-file">MeshDesk-windows-amd64.exe</div>
-              </div>
-              <a class="btn-solid sm dl-link" style="width:100%" data-asset="MeshDesk-windows-amd64.exe" href="https://dl.meshdeskai.com/latest/MeshDesk-windows-amd64.exe" data-i18n="dlBtn">立即下载 ↗</a>
+            <div class="dl-card reveal" data-platform="windows">
+              <div class="dl-os"><span>Windows</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
+              <a class="btn-solid sm dl-link" style="width:100%" data-asset="MeshDesk-windows-amd64.exe" href="https://dl.meshdeskai.com/latest/MeshDesk-windows-amd64.exe" data-i18n="dlBtn">下载 ↗</a>
             </div>
-            <div class="dl-card" data-platform="android">
-              <div>
-                <div class="dl-os"><span>Android</span><span class="dl-tag" data-i18n="recBadge">推荐</span></div>
-                <div class="dl-file">meshdesk-android-arm64.apk</div>
-              </div>
-              <a class="btn-solid sm dl-link" style="width:100%" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlBtn">立即下载 ↗</a>
+            <div class="dl-card reveal" data-platform="android">
+              <div class="dl-os"><span>Android</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
+              <a class="btn-solid sm dl-link" style="width:100%" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlBtn">下载 ↗</a>
             </div>
-            <div class="dl-card" data-platform="macos">
-              <div>
-                <div class="dl-os"><span>macOS</span><span class="dl-tag" data-i18n="recBadge">推荐</span></div>
-                <div class="dl-file">MeshDesk-macos-arm64.zip</div>
-              </div>
-              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-macos-arm64.zip" href="https://dl.meshdeskai.com/latest/MeshDesk-macos-arm64.zip" data-i18n="dlBtn">立即下载 ↗</a>
+            <div class="dl-card reveal" data-platform="macos">
+              <div class="dl-os"><span>macOS</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
+              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-macos-arm64.zip" href="https://dl.meshdeskai.com/latest/MeshDesk-macos-arm64.zip" data-i18n="dlBtn">下载 ↗</a>
             </div>
-            <div class="dl-card" data-platform="linux">
-              <div>
-                <div class="dl-os"><span>Linux</span><span class="dl-tag" data-i18n="recBadge">推荐</span></div>
-                <div class="dl-file">MeshDesk-linux-amd64</div>
-              </div>
-              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-linux-amd64" href="https://dl.meshdeskai.com/latest/MeshDesk-linux-amd64" data-i18n="dlBtn">立即下载 ↗</a>
+            <div class="dl-card reveal" data-platform="linux">
+              <div class="dl-os"><span>Linux</span><span class="dl-tag" data-i18n="recBadge">当前设备</span></div>
+              <a class="btn-outline sm dl-link" style="width:100%" data-asset="MeshDesk-linux-amd64" href="https://dl.meshdeskai.com/latest/MeshDesk-linux-amd64" data-i18n="dlBtn">下载 ↗</a>
             </div>
           </div>
-          <p class="dl-note" data-i18n="dlTip">* Windows 开源版未购商业签名，首次双击若弹出 SmartScreen，点「更多信息 → 仍要运行」即可。</p>
         </div>
       </section>
 
       <section id="cloud" class="band-pad band-sep">
         <div class="wrap">
-          <div class="split-head">
-            <h2 data-i18n="cloudTitle">开源永久免费，<br/>也提供官方高速托管中继</h2>
-            <p data-i18n="cloudSub">局域网直连和自建 Linux 中继完全免费开放；不想维护服务器与 HTTPS 证书，可直接选用香港低延迟托管节点。</p>
+          <div class="split-head reveal">
+            <h2 data-i18n="cloudTitle">开源免费自建，<br/>也可直连官方节点</h2>
+            <p data-i18n="cloudSub">局域网与自建服务器永久免费；想省心直接用香港低延迟中继。</p>
           </div>
           <div class="tier-grid">
-            <div class="tier-card">
+            <div class="tier-card reveal">
               <div>
-                <h3 data-i18n="tFreeTitle">Self-Host 开源自建</h3>
+                <h3 data-i18n="tFreeTitle">开源自建</h3>
                 <div class="tier-price">¥0 <span data-i18n="tFreeUnit">/ 永久免费</span></div>
                 <ul class="tier-list">
-                  <li data-i18n="tf1">· 局域网免登录直连，全部核心能力开放</li>
-                  <li data-i18n="tf2">· 单端口 Ubuntu 一键部署脚本，零密钥转发</li>
-                  <li data-i18n="tf3">· Apache-2.0 全量开源，支持自行编译与审计</li>
+                  <li data-i18n="tf1">局域网免登录直连</li>
+                  <li data-i18n="tf2">一行命令部署个人中继</li>
+                  <li data-i18n="tf3">Apache-2.0 全量源码开放</li>
                 </ul>
                 <div class="cmd-bar">
                   <code id="relayCmd">curl -fSL https://dl.meshdeskai.com/latest/install-relay-ubuntu.sh -o /tmp/r.sh &amp;&amp; sudo bash /tmp/r.sh 9443 &lt;SECRET&gt;</code>
                   <button id="copyRelayCmd" class="btn-outline sm" style="height:30px;padding:0 10px;border-color:rgba(242,250,255,0.25);color:#f2faff" type="button" data-i18n="copyBtn">复制</button>
                 </div>
               </div>
-              <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener" data-i18n="tFreeCta">浏览 GitHub 源码 ↗</a>
+              <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener" data-i18n="tFreeCta">GitHub 源码 ↗</a>
             </div>
 
-            <div class="tier-card dark">
+            <div class="tier-card dark reveal">
               <div>
-                <h3 data-i18n="tCloudTitle">MeshDesk Cloud 官方托管</h3>
-                <div class="tier-price">¥19 <span data-i18n="tCloudUnit">/ 月 · 早鸟 ($4.9/mo)</span></div>
+                <h3 data-i18n="tCloudTitle">官方香港中继</h3>
+                <div class="tier-price">¥19 <span data-i18n="tCloudUnit">/ 月 · 早鸟</span></div>
                 <ul class="tier-list">
-                  <li data-i18n="tc1">· 免买 VPS 与证书，输入 mdk1.* 凭证 30 秒 5G 连通</li>
-                  <li data-i18n="tc2">· 香港低延迟高速节点 relay.meshdeskai.com 直连优化</li>
-                  <li data-i18n="tc3">· 同等零知识端到端加密，服务器不触碰任何明文与密钥</li>
+                  <li data-i18n="tc1">免买服务器，填码即连 5G</li>
+                  <li data-i18n="tc2">香港节点低延迟直连</li>
+                  <li data-i18n="tc3">同样端到端加密，零密钥存储</li>
                 </ul>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:10px">
-                <a class="btn-solid" style="background:#f2faff;color:#030710" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BCloud+Relay%5D+Early+Access" target="_blank" rel="noopener" data-i18n="tCloudCta">申请早鸟体验码 ↗</a>
-                <a class="btn-outline" style="border-color:rgba(242,250,255,0.22);color:#f2faff" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BiOS+%2F+PWA%5D+Waitlist" target="_blank" rel="noopener" data-i18n="tIosCta">iOS / PWA 登记</a>
+                <a class="btn-solid" style="background:#f2faff;color:#030710" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BCloud+Relay%5D+Early+Access" target="_blank" rel="noopener" data-i18n="tCloudCta">申请体验码 ↗</a>
+                <a class="btn-outline" style="border-color:rgba(242,250,255,0.22);color:#f2faff" href="https://github.com/fjl-gj/meshdesk/issues/new?title=%5BiOS+%2F+PWA%5D+Waitlist" target="_blank" rel="noopener" data-i18n="tIosCta">iOS 预约</a>
               </div>
             </div>
           </div>
@@ -293,25 +233,23 @@
 
       <section class="band-pad band-sep">
         <div class="wrap">
-          <div class="kpi-grid">
-            <div><div class="kpi-num">0 Keys</div><div class="kpi-lbl" data-i18n="kpi1">中继服务器零密钥存储 · 纯端到端密文转发</div></div>
-            <div><div class="kpi-num">6+ Agents</div><div class="kpi-lbl" data-i18n="kpi2">原生协议直连 Antigravity / Codex / Claude / dsh / OpenCode</div></div>
-            <div><div class="kpi-num">30s</div><div class="kpi-lbl" data-i18n="kpi3">下载即用 · 120 秒一次性二维码完成 X25519 配对</div></div>
+          <div class="kpi-grid reveal">
+            <div><div class="kpi-num" data-count="0" data-suffix=" Keys">0 Keys</div><div class="kpi-lbl" data-i18n="kpi1">服务器零密钥</div></div>
+            <div><div class="kpi-num" data-count="6" data-suffix="+">6+</div><div class="kpi-lbl" data-i18n="kpi2">原生接入编程工具</div></div>
+            <div><div class="kpi-num" data-count="30" data-suffix="s">30s</div><div class="kpi-lbl" data-i18n="kpi3">下载到扫码连通</div></div>
           </div>
         </div>
       </section>
     </div>
 
     <section class="cta-band" data-nav-theme="dark">
-      <div class="wrap cta-split">
+      <div class="wrap cta-split reveal">
+        <div><canvas id="ctaWave" style="width:100%;height:200px;display:block" aria-hidden="true"></canvas></div>
         <div>
-          <canvas id="ctaWave" style="width:100%;height:220px;display:block" aria-hidden="true"></canvas>
-        </div>
-        <div>
-          <h2 data-i18n="ctaFinal">离开电脑，<span>依然完全掌控</span><br/>你的代码与 AI 代理。</h2>
+          <h2 data-i18n="ctaFinal">离开电脑，<br/><span>代码照常推进。</span></h2>
           <div class="hero-actions">
-            <a class="btn-solid" href="#download" data-i18n="heroCta">免费下载 v0.12.10</a>
-            <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub Repository ↗</a>
+            <a class="btn-solid" href="#download" data-i18n="heroCta">免费下载 ↗</a>
+            <a class="btn-outline" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub ↗</a>
           </div>
         </div>
       </div>
@@ -320,47 +258,17 @@
 
   <footer class="footer" data-nav-theme="dark">
     <div class="wrap">
-      <div class="foot-cols">
-        <div>
-          <div class="brand" style="margin-bottom:14px">
-            <img src="assets/icon.png" alt="MeshDesk" />
-            <span style="color:#f2faff">MeshDesk</span>
-          </div>
-          <p style="margin:0;font-size:13.5px;line-height:1.6;max-width:280px" data-i18n="footDesc">端到端加密的本地 AI 编程移动控制平面，Apache-2.0 开源。</p>
-        </div>
-        <div>
-          <div class="foot-hd">Product</div>
-          <ul class="foot-list">
-            <li><a href="#lifecycle">Workflow</a></li>
-            <li><a href="#architecture">Architecture</a></li>
-            <li><a href="#download">Downloads</a></li>
-            <li><a href="#cloud">Cloud Relay</a></li>
-          </ul>
-        </div>
-        <div>
-          <div class="foot-hd">Resources</div>
-          <ul class="foot-list">
-            <li><a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub Source</a></li>
-            <li><a href="https://github.com/fjl-gj/meshdesk/releases" target="_blank" rel="noopener">Releases</a></li>
-            <li><a href="https://github.com/fjl-gj/meshdesk/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a></li>
-          </ul>
-        </div>
-        <div>
-          <div class="foot-hd">Endpoints</div>
-          <ul class="foot-list">
-            <li><a href="https://dl.meshdeskai.com/health" target="_blank" rel="noopener">dl.meshdeskai.com</a></li>
-            <li><a href="https://relay.meshdeskai.com/_relay/health" target="_blank" rel="noopener">relay.meshdeskai.com</a></li>
-            <li><a href="https://github.com/fjl-gj/meshdesk/issues" target="_blank" rel="noopener">Issue Tracker</a></li>
-          </ul>
-        </div>
-      </div>
       <div class="ghost-word" aria-hidden="true">MESHDESK</div>
       <div class="foot-legal">
-        <span>© 2026 MeshDesk · meshdeskai.com</span>
-        <span>Apache-2.0 License · X25519 + AES-256-GCM</span>
+        <span>© 2026 MeshDesk · Apache-2.0</span>
+        <div style="display:flex;gap:20px">
+          <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/fjl-gj/meshdesk/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/fjl-gj/meshdesk/issues" target="_blank" rel="noopener">Issues</a>
+        </div>
       </div>
     </div>
   </footer>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
