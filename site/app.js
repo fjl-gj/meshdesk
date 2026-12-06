@@ -1,16 +1,29 @@
 (() => {
   const EN = {
+    navPreview: 'Interface',
     navWhy: 'Capabilities',
     navDownload: 'Download',
-    navCloud: 'Self-Host & Cloud',
-    kicker: 'Apache-2.0 Open Source · X25519 + AES-256-GCM',
-    heroTitle: 'Control Local AI Coding<br/>From Your Phone.',
-    heroLead: 'Send voice tasks, approve risky commands, inspect diffs, and commit safely over LAN or 5G.',
+    navCloud: 'Cloud Relay',
+    kicker: 'Apache-2.0 Open Source · X25519 + AES-256-GCM Zero-Knowledge E2EE',
+    heroTitle: 'Control Local AI Coding<br/>From Your Phone',
+    heroLead: 'Skip laggy remote desktops. Connect natively to local AI agents to dispatch voice tasks, approve risky commands, inspect diffs, and commit safely.',
     heroCta: 'Download Free',
-    heroCloud: 'Managed Cloud Relay',
+    heroCloud: 'Managed HK Cloud Relay',
     heroPlatforms: 'Windows · macOS · Linux · Android',
     routeMirror: 'China Mirror',
     routeGithub: 'GitHub',
+    prevEyebrow: 'REAL INTERFACE',
+    prevTitle: 'Built for Mobile Coding, Not a Shrunk Remote Desktop.',
+    prevDesc: 'An OLED dark command center crafted for commutes and on-call fixes — track tool calls, inspect diffs, and code by voice.',
+    shot1Title: 'Unified Multi-Agent Hub',
+    shot1Desc: 'Auto-syncs desktop sessions grouped by workspace directory so you can resume anywhere.',
+    shot2Title: 'Live Tool Traces & HITL Approval',
+    shot2Desc: 'Stream reasoning, shell execution, and diffs in real time with one-tap command approvals.',
+    shot3Title: 'Offline Voice Coding · SenseVoiceSmall',
+    shot3Desc: 'On-device speech recognition with zero cloud voice APIs — hold to speak and dispatch.',
+    b5Title: '5G Encrypted Localhost Preview',
+    b5Desc: 'Tap localhost:3000 in chat to preview dev servers over the encrypted tunnel with zero public ports.',
+    recBadge: 'Recommended',
     stageWait: 'Awaiting Approval',
     stageDone: 'Committed · E2EE',
     mockPhone: 'Mobile · 5G',
@@ -71,7 +84,7 @@
 
   const GITHUB_DL = 'https://github.com/fjl-gj/meshdesk/releases/latest/download/';
   const CUSTOM_DL = 'https://dl.meshdeskai.com/latest/';
-  let mirrorDl = 'https://gh-proxy.org/' + GITHUB_DL;
+  let mirrorDl = CUSTOM_DL;
   let routeMode = (navigator.language || '').toLowerCase().startsWith('zh') ? 'mirror' : 'github';
   let currentLang = localStorage.getItem('meshdesk_lang') ||
     ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
@@ -171,14 +184,16 @@
   function highlightCurrentPlatform() {
     const ua = navigator.userAgent.toLowerCase();
     const p = ua.includes('android') ? 'android' : (ua.includes('mac') ? 'macos' : (ua.includes('linux') ? 'linux' : 'windows'));
-    document.querySelectorAll('.dl-row').forEach((row) => {
-      const match = row.dataset.platform === p;
-      row.classList.toggle('is-you', match);
-      if (match && !row.querySelector('.you-tag')) {
-        const tag = document.createElement('span');
-        tag.className = 'you-tag';
-        tag.textContent = currentLang === 'zh' ? '推荐' : 'Detected';
-        row.querySelector('.dl-os')?.appendChild(tag);
+    const labels = { windows: 'Windows', android: 'Android', macos: 'macOS', linux: 'Linux' };
+    document.querySelectorAll('.dl-card').forEach((card) => {
+      const match = card.dataset.platform === p;
+      card.classList.toggle('featured', match);
+      if (match) {
+        const heroBtn = document.getElementById('heroPrimaryBtn');
+        const link = card.querySelector('.dl-link');
+        if (heroBtn && link) {
+          heroBtn.textContent = currentLang === 'zh' ? `下载 ${labels[p]} 版` : `Download for ${labels[p]}`;
+        }
       }
     });
   }
