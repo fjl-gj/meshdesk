@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=8" />
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="tokens.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
@@ -25,6 +25,7 @@
         <a href="#cloud" data-i18n="navCloud">云中继</a>
       </nav>
       <div class="nav-right">
+        <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">⌘K</button>
         <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
         <a class="btn btn-secondary btn-sm" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
         <a class="btn btn-primary btn-sm" href="#download" data-i18n="navDownloadBtn">免费下载</a>
@@ -150,6 +151,21 @@
               <p data-i18n="c3Desc">离线语音派活、手机看 Diff 提交、5G 直接打开本机开发预览。</p>
             </article>
           </div>
+
+          <div class="e2ee-bar reveal">
+            <button id="e2eeToggle" class="btn btn-secondary btn-sm" type="button" data-i18n="e2eeTry">亲自试一下端到端加密 ↗</button>
+          </div>
+          <div id="e2eeLab" class="e2ee-lab" data-surface="dark" aria-live="polite">
+            <div class="e2ee-lab-top">
+              <input id="e2eeInput" class="e2ee-input" type="text" value="修好登录超时并跑单测" aria-label="Test plaintext" />
+              <button id="e2eeReencrypt" class="btn btn-primary btn-sm" type="button" data-i18n="e2eeRoll">换密钥重新加密</button>
+            </div>
+            <div class="e2ee-cols">
+              <div class="e2ee-col"><div class="e2ee-k" data-i18n="e2eeCol1">1. 你的手机（明文）</div><div id="e2eePlain" class="e2ee-v"></div></div>
+              <div class="e2ee-col"><div class="e2ee-k" data-i18n="e2eeCol2">2. 香港中继（真实 AES-256-GCM 密文）</div><div id="e2eeCipher" class="e2ee-v cipher"></div></div>
+              <div class="e2ee-col"><div class="e2ee-k" data-i18n="e2eeCol3">3. 你的电脑（密钥还原）</div><div id="e2eeDec" class="e2ee-v"></div></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -203,6 +219,10 @@
                   <li data-i18n="tf2">一行命令部署个人中继</li>
                   <li data-i18n="tf3">Apache-2.0 全量源码开放</li>
                 </ul>
+                <div class="cmd-tabs" role="tablist">
+                  <button type="button" class="cmd-tab active" data-cmd-mode="secret" data-i18n="cmdTabSecret">自建口令</button>
+                  <button type="button" class="cmd-tab" data-cmd-mode="managed" data-i18n="cmdTabManaged">托管 mdk1.*</button>
+                </div>
                 <div class="cmd-bar" data-surface="dark">
                   <code id="relayCmd">curl -fSL https://dl.meshdeskai.com/latest/install-relay-ubuntu.sh -o /tmp/r.sh &amp;&amp; sudo bash /tmp/r.sh 9443 &lt;SECRET&gt;</code>
                   <button id="copyRelayCmd" class="btn btn-secondary btn-sm" type="button" data-i18n="copyBtn">复制</button>
@@ -213,7 +233,10 @@
 
             <div class="tier-card reveal" data-surface="dark">
               <div>
-                <h3 data-i18n="tCloudTitle">官方香港中继</h3>
+                <div class="tier-top">
+                  <h3 data-i18n="tCloudTitle">官方香港中继</h3>
+                  <button id="relayTelemetry" class="live-pill" type="button" title="点击重测延迟"><i class="live-dot"></i><span>HK · 检测中...</span></button>
+                </div>
                 <div class="tier-price">¥19 <span data-i18n="tCloudUnit">/ 月 · 早鸟</span></div>
                 <ul class="tier-list">
                   <li data-i18n="tc1">免买服务器，填码即连 5G</li>
@@ -257,7 +280,10 @@
 
   <footer class="surface-band footer band-sep" data-surface="dark">
     <div class="wrap">
-      <div class="ghost-word" aria-hidden="true">MESHDESK</div>
+      <div class="ghost-wrap" id="ghostWrap" aria-hidden="true">
+        <div class="ghost-word">MESHDESK</div>
+        <div class="ghost-glow">MESHDESK</div>
+      </div>
       <div class="foot-legal">
         <span>© 2026 MeshDesk · Apache-2.0</span>
         <div class="foot-links">
@@ -268,6 +294,18 @@
       </div>
     </div>
   </footer>
-  <script src="app.js?v=6"></script>
+
+  <div id="cmdkMask" class="cmdk-mask" data-surface="dark" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmdk-box">
+      <div class="cmdk-input-row">
+        <span class="cmdk-prompt">&gt;</span>
+        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / download / e2ee / relay / lang / coffee" autocomplete="off" />
+      </div>
+      <ul id="cmdkList" class="cmdk-list"></ul>
+      <div id="cmdkOut" class="cmdk-out"></div>
+    </div>
+  </div>
+  <script src="app.js?v=9"></script>
+  <script src="geek.js?v=9"></script>
 </body>
 </html>

@@ -88,6 +88,9 @@
     tCloudCta: 'Request Trial ↗', tIosCta: 'iOS Waitlist', copyBtn: 'Copy',
     kpi1: 'Keys on server', kpi2: 'Native local tools', kpi3: 'Install to paired',
     ctaFinal: 'Away from your desk,<br/><span>code keeps shipping.</span>',
+    e2eeTry: 'Try real E2EE in browser ↗', e2eeRoll: 'Rotate key & re-encrypt',
+    e2eeCol1: '1. Phone (Plaintext)', e2eeCol2: '2. HK Relay (Real AES-256-GCM)', e2eeCol3: '3. Desktop (Decrypted)',
+    cmdTabSecret: 'Self-Host Secret', cmdTabManaged: 'Managed mdk1.*',
   };
 
   const ZH = {};

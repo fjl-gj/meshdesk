@@ -293,3 +293,107 @@ button, a { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Geek-Official Modules (Strictly Token-Driven, 4px Grid) */
+.kbd-btn {
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  height: var(--btn-h-sm); padding: 0 var(--sp-3); border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: transparent; color: var(--fg-muted);
+  font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  transition: color 160ms var(--ease), border-color 160ms var(--ease), background 160ms var(--ease);
+}
+.kbd-btn:hover { color: var(--fg); border-color: var(--border-strong); background: var(--btn-sec-hover); }
+
+/* 1. Command Palette (Ctrl/Cmd + K) */
+.cmdk-mask {
+  position: fixed; inset: 0; z-index: 100; display: none; align-items: flex-start; justify-content: center;
+  padding: var(--sp-9) var(--sp-4) var(--sp-4);
+  background: rgba(3, 7, 16, 0.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.cmdk-mask.open { display: flex; }
+.cmdk-box {
+  width: 100%; max-width: 560px; border-radius: var(--r-md); overflow: hidden;
+  background: var(--c-midnight-800); border: 1px solid var(--border-strong);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.75); color: var(--c-ice-100);
+}
+.cmdk-input-row {
+  display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.cmdk-prompt { font-family: var(--font-mono); font-size: var(--fs-body); color: var(--c-sky-400); }
+.cmdk-input {
+  flex: 1; border: 0; outline: 0; background: transparent; color: var(--c-ice-100);
+  font-family: var(--font-mono); font-size: var(--fs-body);
+}
+.cmdk-list { list-style: none; margin: 0; padding: var(--sp-2); max-height: 320px; overflow-y: auto; }
+.cmdk-item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  height: var(--btn-h-md); padding: 0 var(--sp-3); border-radius: var(--r-sm);
+  font-family: var(--font-mono); font-size: var(--fs-sm); color: #8f9bb0; cursor: pointer;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+.cmdk-item.active, .cmdk-item:hover { background: var(--c-midnight-700); color: var(--c-ice-100); }
+.cmdk-item strong { color: var(--c-sky-400); font-weight: var(--fw-medium); }
+.cmdk-out {
+  display: none; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border);
+  background: var(--c-midnight-900); font-family: var(--font-mono); font-size: var(--fs-sm);
+  color: var(--c-emerald-400); white-space: pre-wrap;
+}
+.cmdk-out.show { display: block; }
+
+/* 2. Real WebCrypto E2EE Microscope */
+.e2ee-bar { margin-top: var(--sp-6); display: flex; justify-content: flex-start; }
+.e2ee-lab {
+  display: none; margin-top: var(--sp-4); padding: var(--sp-5); border-radius: var(--r-md);
+  background: var(--bg); color: var(--fg); border: 1px solid var(--c-midnight-700);
+}
+.e2ee-lab.open { display: block; }
+.e2ee-lab-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.e2ee-input {
+  flex: 1; min-width: 240px; height: var(--btn-h-sm); padding: 0 var(--sp-3); border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg);
+  font-family: var(--font-sans); font-size: var(--fs-body);
+}
+.e2ee-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
+.e2ee-col {
+  padding: var(--sp-4); border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: var(--sp-2);
+}
+.e2ee-k { font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--accent); }
+.e2ee-v { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--fg); word-break: break-all; line-height: 20px; }
+.e2ee-v.cipher { color: var(--c-emerald-400); }
+
+/* 3. Live Relay Telemetry Pill & Mode Tabs */
+.tier-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.live-pill {
+  display: inline-flex; align-items: center; gap: var(--sp-2); height: 28px; padding: 0 var(--sp-3);
+  border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--surface);
+  font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--fg-muted); cursor: pointer;
+  transition: border-color 160ms var(--ease), color 160ms var(--ease);
+}
+.live-pill:hover { border-color: var(--border-strong); color: var(--fg); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-emerald-400); box-shadow: 0 0 8px var(--c-emerald-400); }
+.cmd-tabs { display: inline-flex; gap: var(--sp-2); margin-top: var(--sp-4); }
+.cmd-tab {
+  height: 28px; padding: 0 var(--sp-3); border-radius: var(--r-xs); border: 1px solid var(--border);
+  background: transparent; color: var(--fg-muted); font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+}
+.cmd-tab.active { background: var(--btn-primary-bg); color: var(--btn-primary-fg); border-color: transparent; }
+
+/* 4. Footer Giant Ghost Wordmark Spotlight Sweep */
+.ghost-wrap { position: relative; margin: 0 0 var(--sp-6); }
+.ghost-word { margin: 0; }
+.ghost-glow {
+  position: absolute; inset: 0; pointer-events: none;
+  font-size: clamp(64px, 14vw, 192px); font-weight: var(--fw-bold); letter-spacing: -0.04em; line-height: 0.9;
+  text-align: center; color: transparent; -webkit-text-stroke: 1.5px var(--c-sky-400);
+  opacity: 0; transition: opacity 240ms var(--ease);
+  mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), #000 0%, transparent 72%);
+  -webkit-mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), #000 0%, transparent 72%);
+}
+.ghost-wrap:hover .ghost-glow { opacity: 1; }
+
+@media (max-width: 760px) {
+  .kbd-btn { display: none; }
+  .e2ee-cols { grid-template-columns: 1fr; }
+}
