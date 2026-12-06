@@ -124,10 +124,17 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
       });
       final via = info.sourceLabel.isNotEmpty ? ' · ${info.sourceLabel}' : '';
       if (!info.hasUpdate) {
-        setState(() => _status = S.t(
-              '当前已是最新版本 (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
-              'Already up to date (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
-            ));
+        final bridgeHigher = AppUpdater.isNewer(info.bridgeVersion, AppUpdater.currentVersion);
+        final detail = bridgeHigher
+            ? S.t(
+                '移动端已是最新 v${AppUpdater.currentVersion}（最新 Release ${info.tagName} · 桌面端有 v${info.bridgeVersion} 更新$via）',
+                'Mobile is up to date v${AppUpdater.currentVersion} (Release ${info.tagName} · Desktop v${info.bridgeVersion} available$via)',
+              )
+            : S.t(
+                '当前已是最新版本 (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
+                'Already up to date (v${AppUpdater.currentVersion}$via · ${sw.elapsedMilliseconds}ms)',
+              );
+        setState(() => _status = detail);
         return;
       }
       setState(() => _status = null);
