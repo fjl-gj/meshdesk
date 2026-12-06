@@ -340,7 +340,15 @@
 
   initMeshGlobe('heroWave', false); initMeshGlobe('ctaWave', true); initMarquee();
   initScrollReveal(); applyLang(currentLang); applyDownloadRoute(routeMode); syncNavTheme();
-  fetch('https://dl.meshdeskai.com/latest/release-manifest.json').then(r => r.ok ? r.json() : null).then(d => {
-    if (d?.tag) { const b = document.getElementById('versionBadge'); if (b) b.textContent = d.tag; }
-  }).catch(() => {});
+  const verBadge = document.getElementById('versionBadge');
+  if (verBadge) {
+    window.addEventListener('load', () => {
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 2500);
+      fetch('https://dl.meshdeskai.com/latest/release-manifest.json', { signal: ctrl.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (d?.tag) verBadge.textContent = d.tag; })
+        .catch(() => {});
+    }, { once: true });
+  }
 })();
