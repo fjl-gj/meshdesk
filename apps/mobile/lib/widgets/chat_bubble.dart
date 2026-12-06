@@ -6,6 +6,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
+import '../services/local_preview_proxy.dart';
 import '../services/native_bridge.dart';
 import '../services/voice_service.dart';
 import 'code_block_builder.dart';
@@ -18,12 +19,14 @@ class ChatBubble extends StatelessWidget {
     this.isStreaming = false,
     this.onQuote,
     this.onRetry,
+    this.onOpenLocalPreview,
   });
 
   final ChatMessage message;
   final bool isStreaming;
   final ValueChanged<String>? onQuote;
   final VoidCallback? onRetry;
+  final ValueChanged<String>? onOpenLocalPreview;
 
   @override
   Widget build(BuildContext context) {
@@ -171,6 +174,10 @@ class ChatBubble extends StatelessWidget {
             styleSheet: buildAppMarkdownStyle(p),
           );
 
+    final localTargets = (!isStreaming && onOpenLocalPreview != null)
+        ? LocalhostPreviewTarget.extractFromText(message.content)
+        : const <LocalhostPreviewTarget>[];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -178,15 +185,16 @@ class ChatBubble extends StatelessWidget {
         isStreaming ? content : SelectionArea(child: content),
         if (!isStreaming && message.content.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _CopyActionChip(
                 text: message.content,
                 color: p.textSecondary,
                 doneColor: p.onlineGreen,
               ),
-              const SizedBox(width: 10),
               ListenableBuilder(
                 listenable: VoiceService.instance,
                 builder: (_, _) {
@@ -199,15 +207,23 @@ class ChatBubble extends StatelessWidget {
                   );
                 },
               ),
-              if (onQuote != null) ...[
-                const SizedBox(width: 10),
+              if (onQuote != null)
                 _QuickActionChip(
                   icon: LucideIcons.quote,
                   label: S.t('引用', 'Quote'),
                   color: p.textSecondary,
                   onTap: _quoteText,
                 ),
-              ],
+              for (final lt in localTargets)
+                _QuickActionChip(
+                  icon: LucideIcons.globe,
+                  label: S.t('预览 :${lt.port}', 'Preview :${lt.port}'),
+                  color: p.brandStart,
+                  onTap: () {
+                    AppPreferences.instance.hapticLight();
+                    onOpenLocalPreview!(lt.rawUrl);
+                  },
+                ),
             ],
           ),
         ],
@@ -264,6 +280,11 @@ class ChatBubble extends StatelessWidget {
   Future<void> _handleLinkTap(BuildContext context, String raw) async {
     final link = raw.trim();
     if (link.isEmpty) return;
+    if (onOpenLocalPreview != null && LocalhostPreviewTarget.tryParse(link) != null) {
+      AppPreferences.instance.hapticLight();
+      onOpenLocalPreview!(link);
+      return;
+    }
     AppPreferences.instance.hapticSelection();
     await Clipboard.setData(ClipboardData(text: link));
     if (!context.mounted) return;

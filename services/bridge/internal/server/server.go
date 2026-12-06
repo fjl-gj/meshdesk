@@ -234,6 +234,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/sync", s.handleGetSyncE2EE)
 	s.mux.HandleFunc("PUT /api/v1/sync", s.handlePutSyncE2EE)
 	s.mux.HandleFunc("POST /api/v1/cache/flush", s.handleFlushCacheE2EE)
+	s.mux.HandleFunc("POST /api/v1/preview/http", s.handlePreviewHTTP)
 }
 
 func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) {
