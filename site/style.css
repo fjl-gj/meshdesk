@@ -263,14 +263,13 @@ button, a { cursor: pointer; }
 .tier-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--sp-3); font-size: var(--fs-body); color: var(--fg); }
 .tier-list li { display: flex; align-items: center; gap: var(--sp-3); line-height: 24px; }
 .tier-list svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
-.live-pill {
-  display: inline-flex; align-items: center; gap: var(--sp-2); height: 28px; padding: 0 var(--sp-3);
-  border-radius: var(--r-xs); border: 1px solid var(--border); background: var(--surface);
-  font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--fg-muted);
-  transition: border-color 160ms var(--ease), color 160ms var(--ease);
+.tier-badge {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 var(--sp-3);
+  border-radius: var(--r-xs); border: 1px solid rgba(127, 200, 255, 0.35);
+  background: rgba(127, 200, 255, 0.1);
+  font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  color: var(--c-sky-300);
 }
-.live-pill:hover { border-color: var(--border-strong); color: var(--fg); }
-.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-emerald-400); box-shadow: 0 0 8px var(--c-emerald-400); }
 .cmd-tabs { display: inline-flex; gap: var(--sp-2); margin-top: var(--sp-5); }
 .cmd-tab {
   height: 28px; padding: 0 var(--sp-3); border-radius: var(--r-xs); border: 1px solid var(--border);
@@ -382,9 +381,7 @@ button, a { cursor: pointer; }
   width: 28px; height: 28px; border-radius: var(--r-sm);
   background: rgba(242, 250, 255, 0.06); border: 1px solid var(--border); flex-shrink: 0;
 }
-.eco-badge svg { width: 16px; height: 16px; }
-.eco-c-agy { color: #3b82f6; } .eco-c-cdx { color: #10b981; } .eco-c-cld { color: #d97706; }
-.eco-c-dsh { color: #0ea5e9; } .eco-c-oc { color: #6366f1; } .eco-c-wb { color: #8b5cf6; }
+.eco-badge img { width: 18px; height: 18px; display: block; object-fit: contain; }
 .sub-hero { padding: var(--sp-8) 0 var(--sp-7); background: var(--bg); color: var(--fg); }
 .sub-hero h1 {
   margin: 0 0 var(--sp-4); font-size: var(--fs-display); font-weight: var(--fw-regular);
@@ -399,8 +396,8 @@ button, a { cursor: pointer; }
 .feat-card h3 { margin: 0; font-size: var(--fs-h3); font-weight: var(--fw-bold); color: var(--fg); }
 .feat-card p { margin: 0; font-size: var(--fs-body); color: var(--fg-muted); }
 .app-card-head { display: flex; align-items: center; gap: var(--sp-3); }
-.app-card-head .eco-badge { width: 36px; height: 36px; background: var(--c-midnight-900); border-color: var(--c-midnight-700); }
-.app-card-head .eco-badge svg { width: 20px; height: 20px; }
+.app-card-head .eco-badge { width: 40px; height: 40px; background: var(--c-midnight-900); border-color: var(--c-midnight-700); }
+.app-card-head .eco-badge img { width: 22px; height: 22px; }
 .app-tag { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent-ink); }
 .doc-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--sp-7); align-items: start; }
 .doc-nav {

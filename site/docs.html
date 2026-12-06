@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/docs" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=12" />
-  <link rel="stylesheet" href="style.css?v=12" />
+  <link rel="stylesheet" href="tokens.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=13" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
@@ -75,11 +75,11 @@
               </ol>
             </article>
             <article id="relay" class="doc-block reveal">
-              <h2>3. 局域网直连 vs 官方香港中继</h2>
+              <h2>3. 局域网直连 vs 官方云中继</h2>
               <p>手机和电脑在同一个 Wi-Fi / 局域网下会自动零配置直连；外出走 5G 流量时，只需开启零知识中继：</p>
               <ol class="step-list">
                 <li><strong>局域网直连（永久免费）</strong>：手机直接连电脑局域网地址，延迟低于 5 ms，不经过任何外部服务器。</li>
-                <li><strong>官方香港中继</strong>：在桌面端「中继设置」填入 <code>https://relay.meshdeskai.com</code> 与你的 <code>mdk1.*</code> 凭证即可连通，电脑无需公网 IP。</li>
+                <li><strong>官方云中继</strong>：在桌面端「中继设置」填入 <code>https://relay.meshdeskai.com</code> 与你的 <code>mdk1.*</code> 凭证即可连通，电脑无需公网 IP。</li>
                 <li><strong>安全说明</strong>：无论走官方还是自建中继，数据都在两端完成 AES-256-GCM 加密，中继节点无法解密任何对话与代码。</li>
               </ol>
             </article>
@@ -146,7 +146,7 @@ sudo MESHDESK_TOKEN_KEY=$(openssl rand -hex 32) bash /tmp/r.sh 9443</pre>
     </div>
   </div>
 
-  <script src="app.js?v=12"></script>
-  <script src="geek.js?v=12"></script>
+  <script src="app.js?v=13"></script>
+  <script src="geek.js?v=13"></script>
 </body>
 </html>

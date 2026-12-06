@@ -1,5 +1,5 @@
 (() => {
-  /* 1. Live Hong Kong Relay & Mirror Telemetry */
+  /* 1. Endpoint Probe (used on-demand by Ctrl+K ping command) */
   async function probeEndpoint(url) {
     const t0 = performance.now();
     const ctrl = new AbortController();
@@ -15,21 +15,6 @@
       return { ok: false, ms: 0, data: {} };
     }
   }
-
-  async function refreshRelayPill() {
-    const pill = document.getElementById('relayTelemetry');
-    if (!pill) return;
-    const span = pill.querySelector('span');
-    if (span) span.textContent = 'HK · 测速中...';
-    const r = await probeEndpoint('https://relay.meshdeskai.com/_relay/health');
-    if (span) {
-      span.textContent = (r.ok && r.data?.version)
-        ? `HK · v${r.data.version} · ${r.ms}ms`
-        : 'HK · Online';
-    }
-  }
-  document.getElementById('relayTelemetry')?.addEventListener('click', refreshRelayPill);
-  refreshRelayPill();
 
   /* 2. Self-Host Relay Command Mode Tabs */
   let cmdMode = 'secret';
@@ -69,7 +54,7 @@
   let activeIdx = 0;
 
   const COMMANDS = [
-    { key: 'ping', desc: '实测香港中继 & 下载镜像实时延迟', run: async () => {
+    { key: 'ping', desc: '检测官方云中继 & 下载节点连通性', run: async () => {
       showOut('正在并发测速 relay.meshdeskai.com 与 dl.meshdeskai.com ...');
       const [hk, dl] = await Promise.all([
         probeEndpoint('https://relay.meshdeskai.com/_relay/health'),
@@ -82,7 +67,7 @@
     { key: 'product', desc: '打开产品页（支持全部 6 款本地 AI 编程应用）', run: () => { window.location.href = '/product'; }},
     { key: 'docs', desc: '打开文档页（快速安装、扫码配对与自建中继）', run: () => { window.location.href = '/docs'; }},
     { key: 'developers', desc: '打开开发者页（协议适配、ACP 与本地网关）', run: () => { window.location.href = '/developers'; }},
-    { key: 'pricing', desc: '打开定价页（开源自建 vs 官方香港中继）', run: () => { window.location.href = '/pricing'; }},
+    { key: 'pricing', desc: '打开定价页（开源自建 vs 官方云中继）', run: () => { window.location.href = '/pricing'; }},
     { key: 'download', desc: '下载当前系统对应的 MeshDesk AI 客户端', run: () => {
       const link = document.querySelector('.dl-card.featured .dl-link') || document.querySelector('.dl-link');
       closeCmdk(); window.location.href = link ? link.href : '/#download';

@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>定价 — MeshDesk AI</title>
-  <meta name="description" content="MeshDesk AI 定价方案：局域网直连与自建零知识中继永久免费开源；官方香港低延迟中继免运维 30 秒连通。" />
+  <meta name="description" content="MeshDesk AI 定价方案：局域网直连与自建零知识中继永久免费开源；官方云中继免运维 30 秒连通。" />
   <meta name="theme-color" content="#030710" />
   <link rel="canonical" href="https://meshdeskai.com/pricing" />
   <link rel="icon" href="assets/icon.png" type="image/png" />
-  <link rel="stylesheet" href="tokens.css?v=12" />
-  <link rel="stylesheet" href="style.css?v=12" />
+  <link rel="stylesheet" href="tokens.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=13" />
 </head>
 <body data-surface="dark">
   <div class="nav-wrap" id="navWrap" data-surface="dark">
@@ -36,8 +36,8 @@
   <main>
     <section class="sub-hero" data-surface="dark">
       <div class="wrap reveal is-in">
-        <h1>开源自建永久免费，<br/>也可省心用香港中继。</h1>
-        <p>MeshDesk AI 客户端与中继源码全部 Apache-2.0 开源，不收 AI 模型抽成；仅对希望免去 VPS 与证书运维的用户提供官方香港托管中继。</p>
+        <h1>开源自建永久免费，<br/>也可省心用官方云中继。</h1>
+        <p>MeshDesk AI 客户端与中继源码全部 Apache-2.0 开源，不收 AI 模型抽成；仅对希望免去 VPS 与证书运维的用户提供官方托管云中继。</p>
       </div>
     </section>
 
@@ -47,7 +47,10 @@
           <div class="tier-grid">
             <div class="tier-card reveal">
               <div>
-                <h3 data-i18n="tFreeTitle">开源自建</h3>
+                <div class="tier-top">
+                  <h3 data-i18n="tFreeTitle">开源自建</h3>
+                  <span class="meta-mono">Apache-2.0</span>
+                </div>
                 <p class="tier-desc" data-i18n="tFreeSub">适合有自有 Linux VPS 或纯局域网办公的开发者</p>
                 <div class="tier-price">¥0 <span data-i18n="tFreeUnit">/ 永久免费</span></div>
                 <ul class="tier-list">
@@ -70,14 +73,14 @@
             <div class="tier-card reveal" data-surface="dark">
               <div>
                 <div class="tier-top">
-                  <h3 data-i18n="tCloudTitle">官方香港中继</h3>
-                  <button id="relayTelemetry" class="live-pill" type="button" title="点击重测延迟"><i class="live-dot"></i><span>HK · 测速中...</span></button>
+                  <h3 data-i18n="tCloudTitle">官方云中继</h3>
+                  <span class="tier-badge" data-i18n="tCloudBadge">推荐</span>
                 </div>
-                <p class="tier-desc" data-i18n="tCloudSub">免运维、免证书，填凭证 30 秒畅连 5G 远程开发</p>
+                <p class="tier-desc" data-i18n="tCloudSub">免运维、免证书，填入凭证即可 5G 随时远程开发</p>
                 <div class="tier-price">¥19 <span data-i18n="tCloudUnit">/ 月 · 早鸟 ($4.9/mo)</span></div>
                 <ul class="tier-list">
                   <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg><span data-i18n="tc1">免买 VPS 与域名证书，输入 mdk1.* 凭证即刻连通</span></li>
-                  <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg><span data-i18n="tc2">香港低延迟高速节点 relay.meshdeskai.com 直连</span></li>
+                  <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg><span data-i18n="tc2">官方低延迟加密节点 relay.meshdeskai.com 直连</span></li>
                   <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg><span data-i18n="tc3">单凭证支持多台主机同时在线与配额隔离</span></li>
                   <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg><span data-i18n="tc4">同等零知识端到端加密，服务器不存密钥与明文</span></li>
                 </ul>
@@ -102,7 +105,7 @@
                 <th>能力项</th>
                 <th>局域网直连（免费）</th>
                 <th>开源自建中继（免费）</th>
-                <th>官方香港中继（早鸟）</th>
+                <th>官方云中继（早鸟）</th>
               </tr>
             </thead>
             <tbody>
@@ -128,7 +131,7 @@
                 <td>服务器与 HTTPS 证书运维</td>
                 <td>无需服务器</td>
                 <td>自行准备 Linux VPS</td>
-                <td>官方托管高可用香港节点</td>
+                <td>官方托管高可用加密节点</td>
               </tr>
             </tbody>
           </table>
@@ -147,7 +150,7 @@
               <p>不需要。MeshDesk AI 直接复用你电脑上已有的 Antigravity、Codex、Claude Code、DeepSeek 等账号与额度，不收取任何 Token 差价。</p>
             </article>
             <article class="feat-card reveal">
-              <h3>官方香港中继能看到我的代码或聊天内容吗？</h3>
+              <h3>官方云中继能看到我的代码或聊天内容吗？</h3>
               <p>不能。所有消息和代码差异在离开手机和电脑前都已完成 AES-256-GCM 加密，密钥只保存在你的设备上，中继只转发密文且不落盘。</p>
             </article>
             <article class="feat-card reveal">
@@ -194,7 +197,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=12"></script>
-  <script src="geek.js?v=12"></script>
+  <script src="app.js?v=13"></script>
+  <script src="geek.js?v=13"></script>
 </body>
 </html>

@@ -105,19 +105,19 @@
     window.addEventListener('beforeunload', () => cancelAnimationFrame(raf));
   }
 
-  /* 2. Authentic Supported AI Coding Apps Marquee (Exact 6 Built-in Providers) */
+  /* 2. Authentic Supported AI Coding Apps Marquee (Official Brand SVGs) */
   function initMarquee() {
     const track = document.getElementById('marqueeTrack');
     if (!track) return;
     const apps = [
-      ['Antigravity', 'eco-c-agy', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>'],
-      ['OpenAI Codex', 'eco-c-cdx', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>'],
-      ['Claude Code', 'eco-c-cld', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>'],
-      ['DeepSeek (dsh)', 'eco-c-dsh', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".2"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>'],
-      ['OpenCode', 'eco-c-oc', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/></svg>'],
-      ['WorkBuddy', 'eco-c-wb', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>'],
+      ['Antigravity', 'assets/brands/antigravity.svg'],
+      ['OpenAI Codex', 'assets/brands/openai-dark.svg'],
+      ['Claude Code', 'assets/brands/claude.svg'],
+      ['DeepSeek (dsh)', 'assets/brands/deepseek.svg'],
+      ['OpenCode', 'assets/brands/opencode-dark.svg'],
+      ['WorkBuddy', 'assets/brands/workbuddy.svg'],
     ];
-    const row = apps.map(([name, cls, svg]) => `<span class="eco-logo"><span class="eco-badge ${cls}">${svg}</span><span>${name}</span></span>`).join('');
+    const row = apps.map(([name, src]) => `<span class="eco-logo"><span class="eco-badge"><img src="${src}" alt="" width="18" height="18" loading="eager" /></span><span>${name}</span></span>`).join('');
     track.innerHTML = row + row + row;
   }
 
@@ -147,13 +147,13 @@
     dlLinSpec: 'Native desktop & headless CLI mode', dlLinBtn: 'Download Linux ↗',
     dlTip: 'Unsigned Windows open-source build: click "More info → Run anyway" on first run if SmartScreen appears.',
     dlAll: 'All releases & SHA-256 ↗',
-    cloudTitle: 'Free to self-host,<br/>or use our HK relay.',
-    cloudSub: 'LAN and self-hosted relays are free forever. Want zero VPS ops? Connect via Hong Kong.',
+    cloudTitle: 'Free to self-host,<br/>or use Cloud Relay.',
+    cloudSub: 'LAN and self-hosted relays are free forever. Want zero VPS ops? Connect via our managed relay.',
     tFreeTitle: 'Self-Host', tFreeSub: 'For developers with their own Linux VPS or LAN workflow', tFreeUnit: '/ forever free',
     tf1: 'Direct LAN connection, zero accounts', tf2: 'One-line Ubuntu relay setup in 30s', tf3: '100% Apache-2.0 open source for auditing',
     cmdTabSecret: 'Self-Host Secret', cmdTabManaged: 'Managed mdk1.*', copyBtn: 'Copy', tFreeCta: 'Browse GitHub Source ↗',
-    tCloudTitle: 'Hong Kong Relay', tCloudSub: 'Zero servers or TLS certs — connect over 5G in 30 seconds', tCloudUnit: '/ mo · Early Bird',
-    tc1: 'Paste mdk1.* token for instant 5G access', tc2: 'Low-latency Hong Kong routing (relay.meshdeskai.com)',
+    tCloudTitle: 'Cloud Relay', tCloudBadge: 'Recommended', tCloudSub: 'Zero servers or TLS certs — connect over 5G in seconds', tCloudUnit: '/ mo · Early Bird',
+    tc1: 'Paste mdk1.* token for instant 5G access', tc2: 'Low-latency official node (relay.meshdeskai.com)',
     tc3: 'Multi-host online quotas on one token', tc4: 'Same zero-knowledge E2EE: zero keys, zero plaintext',
     tCloudCta: 'Request Trial Token ↗', tIosCta: 'iOS Waitlist',
     kpi1: 'Keys on server', kpi2: 'Native local tools', kpi3: 'Install to paired',
