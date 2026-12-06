@@ -1,18 +1,30 @@
 /* MeshDesk Web Design System — Single Source of Truth Tokens */
 @font-face {
   font-family: "Inter";
-  src: url("assets/fonts/Inter-Regular.woff2") format("woff2");
-  font-weight: 400; font-style: normal; font-display: swap;
+  src: url("assets/fonts/Inter-Variable.woff2") format("woff2-variations"),
+       url("assets/fonts/Inter-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-024F, U+2010-2027, U+2190-21FF, U+2713;
 }
 @font-face {
-  font-family: "Inter";
-  src: url("assets/fonts/Inter-SemiBold.woff2") format("woff2");
-  font-weight: 500 700; font-style: normal; font-display: swap;
+  font-family: "Noto Sans SC";
+  src: url("assets/fonts/NotoSansSC-Variable.woff2") format("woff2-variations"),
+       url("assets/fonts/NotoSansSC-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+4E00-9FFF, U+FF00-FFEF;
 }
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
-  font-weight: 400 700; font-style: normal; font-display: swap;
+  src: url("assets/fonts/JetBrainsMono-Variable.woff2") format("woff2-variations"),
+       url("assets/fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-024F, U+2010-2027, U+2190-21FF, U+2713;
 }
 
 :root {
@@ -29,20 +41,26 @@
   --c-emerald-400: #34d399;
   --c-amber-400: #fbbf24;
 
-  /* 2. Typography Families & Standard 3-Weight System (400 / 500 / 700) */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, monospace;
+  /* 2. Bilingual Font Stack (Latin: Inter/JetBrains Mono + CJK: Noto Sans SC VF) */
+  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, monospace;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-bold: 700;
 
-  /* 3. Strict 4px-Multiple Modular Type Scale */
+  /* 3. Strict 4px-Multiple Modular Type Scale & Bilingual Rhythm */
   --fs-display: clamp(40px, 5vw, 64px);
   --fs-h2: clamp(32px, 3.5vw, 44px);
   --fs-h3: 20px;
   --fs-lead: clamp(20px, 2vw, 24px);
   --fs-body: 16px;
   --fs-sm: 12px;
+  --lh-display: 1.08;
+  --lh-h2: 1.14;
+  --lh-body: 24px;
+  --ls-display: -0.03em;
+  --ls-h2: -0.025em;
+  --ls-body: 0em;
 
   /* 4. Strict 4px/8px Spacing Grid */
   --sp-1: 4px;
