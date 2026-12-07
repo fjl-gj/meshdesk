@@ -210,7 +210,7 @@
       const btnText = demoApproved ? (zh ? '✓ 已放行' : '✓ Approved') : (zh ? '批准执行' : 'Approve');
       box.innerHTML = `
         <div class="lc-shot-wrap">
-          <img class="lc-phone-hero" src="assets/mobile-chat.png" alt="MeshDesk approval" />
+          <img class="lc-phone-hero" src="assets/mobile-chat.webp" alt="MeshDesk approval" decoding="async" />
           <div class="lc-mini-action">
             <div class="lc-approve-box ${demoApproved ? 'approved' : ''}">
               <div class="lc-approve-label">${demoApproved ? (zh ? '已安全提交' : 'Committed') : (zh ? '等待确认命令' : 'Pending approval')}</div>
@@ -227,12 +227,12 @@
       return;
     }
     const imgMap = {
-      dispatch: ['assets/mobile-voice.png', 'MeshDesk voice'],
-      sessions: ['assets/mobile-sessions.png', 'MeshDesk sessions'],
-      preview: ['assets/mobile-chat.png', 'MeshDesk preview'],
+      dispatch: ['assets/mobile-voice.webp', 'MeshDesk voice'],
+      sessions: ['assets/mobile-sessions.webp', 'MeshDesk sessions'],
+      preview: ['assets/mobile-chat.webp', 'MeshDesk preview'],
     };
     const [src, alt] = imgMap[stage] || imgMap.sessions;
-    box.innerHTML = `<img class="lc-phone-hero" src="${src}" alt="${alt}" />`;
+    box.innerHTML = `<img class="lc-phone-hero" src="${src}" alt="${alt}" decoding="async" />`;
   }
 
   function setStage(stage, animate = true) {
@@ -418,15 +418,4 @@
   initLinkPrefetch();
   initMeshGlobe('heroWave', false); initMeshGlobe('ctaWave', true); initMarquee();
   initScrollReveal(); applyLang(currentLang); applyDownloadRoute(routeMode); syncNavTheme();
-  const verBadge = document.getElementById('versionBadge');
-  if (verBadge) {
-    window.addEventListener('load', () => {
-      const ctrl = new AbortController();
-      setTimeout(() => ctrl.abort(), 2500);
-      fetch('https://dl.meshdeskai.com/latest/release-manifest.json', { signal: ctrl.signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (d?.tag) verBadge.textContent = d.tag; })
-        .catch(() => {});
-    }, { once: true });
-  }
 })();

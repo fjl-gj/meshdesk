@@ -17,7 +17,9 @@
   <meta name="twitter:title" content="MeshDesk AI — 手机安全接管你的电脑编程" />
   <meta name="twitter:description" content="开源、256-bit 端到端加密的本地开发移动控制台。离开电脑，依然掌控代码。" />
   <meta name="twitter:image" content="https://meshdeskai.com/assets/og-cover.png" />
-  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="icon" href="assets/icon.png?v=18" type="image/png" />
+  <link rel="preload" href="assets/fonts/Inter-Variable.woff2?v=14" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/NotoSansSC-Variable.woff2?v=14" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="tokens.css?v=14" />
   <link rel="stylesheet" href="style.css?v=17" />
 </head>
@@ -194,7 +196,6 @@
           <div class="head-split reveal">
             <h2 data-i18n="dlTitle">30 秒装好，<br/>扫码即连</h2>
             <div class="head-tools">
-              <span id="versionBadge" class="meta-mono">v0.12.10</span>
               <div class="route-pills" role="group" aria-label="Download mirror">
                 <button type="button" class="route-btn active" data-route="mirror" data-i18n="routeMirror">国内直下</button>
                 <button type="button" class="route-btn" data-route="github" data-i18n="routeGithub">GitHub</button>
@@ -212,7 +213,7 @@
                 <ul class="dl-specs">
                   <li class="mono">Windows 10 / 11 · x64</li>
                   <li data-i18n="dlWinSpec">绿色单文件 .exe · 内置智能体管理</li>
-                  <li class="mono">v0.12.10 · ~25 MB</li>
+                  <li class="mono">Latest · ~25 MB</li>
                 </ul>
               </div>
               <a class="btn btn-primary btn-sm btn-full dl-link" data-asset="MeshDesk-windows-amd64.exe" href="https://dl.meshdeskai.com/latest/MeshDesk-windows-amd64.exe" data-i18n="dlWinBtn">下载 Windows 版 ↗</a>
@@ -226,7 +227,7 @@
                 <ul class="dl-specs">
                   <li class="mono">Android 8.0+ · arm64</li>
                   <li data-i18n="dlAndSpec">独立 APK · 支持离线语音与 5G 预览</li>
-                  <li class="mono">v0.12.10 · SHA-256</li>
+                  <li class="mono">Latest · SHA-256</li>
                 </ul>
               </div>
               <a class="btn btn-primary btn-sm btn-full dl-link" data-asset="meshdesk-android-arm64.apk" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" data-i18n="dlAndBtn">下载 Android APK ↗</a>
@@ -240,7 +241,7 @@
                 <ul class="dl-specs">
                   <li class="mono">macOS 13+ · Apple Silicon</li>
                   <li data-i18n="dlMacSpec">原生桌面应用 .app.zip</li>
-                  <li class="mono">v0.12.10 · arm64</li>
+                  <li class="mono">Latest · arm64</li>
                 </ul>
               </div>
               <a class="btn btn-secondary btn-sm btn-full dl-link" data-asset="MeshDesk-macos-arm64.zip" href="https://dl.meshdeskai.com/latest/MeshDesk-macos-arm64.zip" data-i18n="dlMacBtn">下载 macOS 版 ↗</a>
@@ -254,7 +255,7 @@
                 <ul class="dl-specs">
                   <li class="mono">Ubuntu / Debian · x64</li>
                   <li data-i18n="dlLinSpec">原生桌面与无头 CLI 模式</li>
-                  <li class="mono">v0.12.10 · amd64</li>
+                  <li class="mono">Latest · amd64</li>
                 </ul>
               </div>
               <a class="btn btn-secondary btn-sm btn-full dl-link" data-asset="MeshDesk-linux-amd64" href="https://dl.meshdeskai.com/latest/MeshDesk-linux-amd64" data-i18n="dlLinBtn">下载 Linux 版 ↗</a>
@@ -377,7 +378,7 @@
       <div id="cmdkOut" class="cmdk-out"></div>
     </div>
   </div>
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=18"></script>
   <script src="geek.js?v=14"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const relayVersion = "0.10.5"
+const relayVersion = "0.10.6"
 
 func envBool(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
@@ -24,6 +24,7 @@ func main() {
 	host := flag.String("host", "0.0.0.0", "Listen host")
 	secretFlag := flag.String("secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Shared secret for bridge registration")
 	tokenKeyFlag := flag.String("token-key", os.Getenv("MESHDESK_TOKEN_KEY"), "HMAC signing key for managed mdk1.* tokens")
+	revokedFileFlag := flag.String("revoked-file", os.Getenv("MESHDESK_REVOKED_FILE"), "Optional hot-reloaded revoked UID list file")
 	issueToken := flag.Bool("issue-token", false, "Mint a signed managed relay token (mdk1.*) and exit")
 	issueUID := flag.String("uid", "", "User ID for -issue-token")
 	issuePlan := flag.String("plan", "pro", "Plan tier for -issue-token (trial/pro/team)")
@@ -69,6 +70,11 @@ func main() {
 
 	addr := fmt.Sprintf("%s:%d", *host, *port)
 	hub := NewRelayHubWithTokenKey(secret, tokenKey, *disableUpdate)
+	revokedFile := strings.TrimSpace(*revokedFileFlag)
+	if revokedFile == "" && tokenKey != "" {
+		revokedFile = "/etc/meshdesk-relay.revoked"
+	}
+	hub.SetRevocationFile(revokedFile)
 
 	fmt.Println("==============================================")
 	fmt.Printf("  MeshDesk Zero-Knowledge Relay v%s\n", relayVersion)

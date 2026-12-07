@@ -19,44 +19,79 @@
     return el ? el.checked : true;
   }
 
+  window.pickRuntimeDir = async function () {
+    let dir = '';
+    const api = typeof window.desktopApi === 'function' ? window.desktopApi() : null;
+    if (api && typeof api.PickDirectory === 'function') {
+      try { dir = await api.PickDirectory(); } catch (_) {}
+    } else {
+      const cur = (window.__agentEnv && window.__agentEnv.runtimeDir) || '';
+      dir = window.prompt('输入内置运行时（Node.js / Git / CLI）安装目录：', cur) || '';
+    }
+    if (!dir || !dir.trim()) return;
+    try {
+      const r = await fetch('/local/providers/runtime-dir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runtimeDir: dir.trim() }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      window.__agentEnv = d.env || window.__agentEnv;
+      renderEnvBar(window.__agentEnv);
+      toast('已更新运行环境目录：' + d.runtimeDir);
+      if (typeof window.loadState === 'function') await window.loadState(false, true);
+    } catch (e) {
+      toast('设置目录失败：' + (e.message || '无写权限'));
+    }
+  };
+
   function renderEnvBar(env) {
     const box = document.getElementById('agentEnvBar');
     if (!box || !env || !env.tools) return;
     const node = env.tools.node || {};
     const npm = env.tools.npm || {};
     const git = env.tools.git || {};
-    const winget = env.tools.winget || {};
     const savedMirror = localStorage.getItem('meshdesk_npm_cn_mirror');
     const checked = savedMirror === null ? true : savedMirror === '1';
 
     const pill = (label, t) => {
       const cls = t.available ? 'env-ok' : 'env-miss';
-      const v = t.available ? (String(t.version || '').split(/\s+/)[0] || '已安装') : '未安装';
-      return `<span class="env-pill ${cls}"><i></i>${label}: ${esc(v)}</span>`;
+      const m = String(t.version || '').match(/\d+\.\d+\.\d+/);
+      const v = t.available ? (m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '就绪')) : '未安装';
+      return `<span class="env-pill ${cls}" title="${esc(t.path || '点击右侧一键自动配置')}"><i></i>${label} <em>${esc(v)}</em></span>`;
     };
 
     let fixAct = '';
     if (!node.available || !npm.available) {
-      if (winget.available) {
-        fixAct += `<button class="btn primary sm" onclick="installAgentTarget('nodejs','Node.js LTS','install')">一键安装 Node.js</button>`;
-      }
-      fixAct += `<button class="btn sm" onclick="openAgentHomepage('https://nodejs.org/')">下载 Node.js</button>`;
+      fixAct += `<button class="btn primary sm" onclick="installAgentTarget('nodejs','Node.js LTS','install')">自动配置 Node</button>`;
+    }
+    if (!git.available) {
+      fixAct += `<button class="btn sm" onclick="installAgentTarget('git','Git','install')">配置 Git</button>`;
     }
 
+    const rdir = env.runtimeDir || '';
     box.style.display = 'flex';
-    box.className = (!node.available || !npm.available) ? 'env-bar warn' : 'env-bar';
+    box.className = (!node.available || !npm.available) ? 'env-bar need-setup' : 'env-bar';
     box.innerHTML = `
-      <div class="env-pills">
-        ${pill('Node.js', node)}
-        ${pill('npm', npm)}
-        ${pill('Git', git)}
+      <div class="env-top">
+        <div class="env-pills">
+          ${pill('Node.js', node)}
+          ${pill('npm', npm)}
+          ${pill('Git', git)}
+        </div>
+        <div class="env-right">
+          <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
+            <input type="checkbox" id="optNpmCnMirror" ${checked ? 'checked' : ''} onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
+            <span>国内加速</span>
+          </label>
+          ${fixAct}
+        </div>
       </div>
-      <div class="env-right">
-        <label class="env-mirror" title="国内推荐使用 npmmirror 镜像加速安装与升级">
-          <input type="checkbox" id="optNpmCnMirror" ${checked ? 'checked' : ''} onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
-          <span>npmmirror 加速</span>
-        </label>
-        ${fixAct}
+      <div class="env-path-row">
+        <span class="env-path-label">安装目录</span>
+        <code class="env-path-val mono" title="${esc(rdir)}">${esc(rdir)}</code>
+        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改目录</button>
       </div>`;
   }
 
@@ -208,12 +243,12 @@ window.renderProvidersList = function () {
   listEl.innerHTML = provs.map(p => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
-    const parts = [];
-    if (p.protocol) parts.push(p.protocol.toUpperCase());
-    if (p.cleanVersion) parts.push('v' + esc(p.cleanVersion));
-    else if (p.version) parts.push(esc(p.version));
-    if (sess > 0) parts.push(`${sess} 会话`);
-    if (models > 0) parts.push(`${models} 模型`);
+    const subParts = [];
+    if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
+    else if (p.version) subParts.push(esc(p.version));
+    else if (p.protocol) subParts.push(p.protocol.toUpperCase());
+    if (models > 0) subParts.push(`${models} 模型`);
+    if (sess > 0) subParts.push(`${sess} 会话`);
 
     const upd = updates[p.id];
     const hasUpd = Boolean(p.available && upd && upd.hasUpdate && upd.latestVersion);
@@ -221,61 +256,58 @@ window.renderProvidersList = function () {
 
     const managed = p.protocol === 'acp' || p.protocol === 'app-server';
     let dot = '';
-    let st = '<span>未安装</span>';
-    let act = '';
+    let stText = '未安装';
+    let stCls = 'ag-st-off';
+    let primaryBtn = '';
     const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
     const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
     const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
 
     if (p.available) {
-      if (hasUpd && p.installMethod === 'npm') {
-        act += `<button class="btn primary sm" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button> `;
-      } else if (p.installMethod === 'npm') {
-        act += `<button class="btn sm" title="升级到最新版本" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">升级</button> `;
-      }
-      if (managed) {
-        if (p.running) {
-          dot = 'ok';
-          st = `<span class="state-ok">运行中${p.pid ? ' #' + p.pid : ''}</span>`;
-          act += `<button class="btn sm" onclick="stopProviderDaemon('${esc(p.id)}')">停止</button>`;
-        } else {
-          dot = '';
-          st = '<span>待机</span>';
-          act += `<button class="btn primary sm" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
-        }
+      if (managed && p.running) {
+        dot = 'ok'; stText = '运行中'; stCls = 'ag-st-ok';
+        primaryBtn = `<button class="btn sm ag-act-btn" onclick="stopProviderDaemon('${esc(p.id)}')">停止</button>`;
+      } else if (hasUpd && p.installMethod === 'npm') {
+        dot = 'ok'; stText = '可升级'; stCls = 'ag-st-ok';
+        primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button>`;
+      } else if (managed) {
+        dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
+        primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
       } else {
-        dot = 'ok';
-        st = '<span class="state-ok">就绪</span>';
+        dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
+        primaryBtn = p.installMethod === 'npm'
+          ? `<button class="btn sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">检查升级</button>`
+          : `<span class="ag-act-placeholder">已接入</span>`;
       }
     } else if (p.installMethod === 'npm') {
-      act = `<button class="btn primary sm" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
-      if (safeHome) {
-        act += ` <button class="btn sm" onclick="openAgentHomepage('${safeHome}')">官网</button>`;
-      }
+      primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
     } else if (p.id === 'antigravity' && agyCnt > 0) {
-      dot = 'warn';
-      st = '<span class="state-warn">缺 CLI</span>';
-      act = '<button class="btn sm" onclick="copyInstallAgy()">安装命令</button>';
-      if (safeHome) act += ` <button class="btn sm" onclick="openAgentHomepage('${safeHome}')">官网</button>`;
+      dot = 'warn'; stText = '缺 CLI'; stCls = 'ag-st-warn';
+      primaryBtn = `<button class="btn sm ag-act-btn" onclick="copyInstallAgy()">安装命令</button>`;
     } else if (safeHome) {
-      act = `<button class="btn sm" onclick="openAgentHomepage('${safeHome}')">去官网下载</button>`;
+      primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
-    if (p.custom) {
-      act += ` <button class="btn danger sm" onclick="deleteCustomAcp('${esc(p.id)}')">删除</button>`;
-    }
+
+    const auxBtn = p.custom
+      ? `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`
+      : (safeHome
+          ? `<button class="ag-icon-btn" title="打开 ${safeName} 官网" onclick="openAgentHomepage('${safeHome}')">↗</button>`
+          : `<span class="ag-icon-spacer"></span>`);
+
     return `
-      <div class="row">
-        <div class="row-main">
-          ${agentLogoSvg(p.id)}
-          <span class="dot ${dot}"></span>
-          <span class="row-title">${esc(p.name)}</span>
-          ${updBadge}
+      <div class="agent-row">
+        <div class="ag-col-main">
+          ${agentLogoSvg(p.id, 28)}
+          <div class="ag-name-wrap">
+            <div class="ag-name-line"><span class="row-title">${esc(p.name)}</span>${updBadge}</div>
+            <div class="ag-sub mono">${subParts.join(' · ') || '本地桥接'}</div>
+          </div>
         </div>
-        <div class="row-meta mono">
-          <span>${parts.join(' · ')}</span>
-          ${act}
-          ${st}
+        <div class="ag-col-status">
+          <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
         </div>
+        <div class="ag-col-action">${primaryBtn}</div>
+        <div class="ag-col-aux">${auxBtn}</div>
       </div>`;
   }).join('');
 };

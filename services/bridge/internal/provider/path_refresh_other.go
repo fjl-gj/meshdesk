@@ -25,6 +25,9 @@ func RefreshProcessPath() {
 		seen[key] = struct{}{}
 		parts = append(parts, p)
 	}
+	for _, mdir := range ManagedRuntimeDirs(GetRuntimeDir()) {
+		addDir(mdir)
+	}
 	for _, seg := range strings.Split(os.Getenv("PATH"), ":") {
 		addDir(seg)
 	}

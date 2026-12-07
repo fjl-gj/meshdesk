@@ -77,6 +77,17 @@ type RelayHub struct {
 	disableUpdate bool
 	startedAt     time.Time
 	nodes         map[string]*nodeConn
+	revoked       *RevocationList
+}
+
+func (h *RelayHub) SetRevocationFile(path string) {
+	if strings.TrimSpace(path) != "" {
+		h.revoked = NewRevocationList(path)
+	}
+}
+
+func (h *RelayHub) isRevoked(uid string) bool {
+	return h.revoked != nil && h.revoked.IsRevoked(uid)
 }
 
 func NewRelayHub(secret string, disableUpdate bool) *RelayHub {
@@ -99,6 +110,9 @@ func (h *RelayHub) authorizeSecretOrToken(raw string) (isAdmin bool, claims Toke
 	}
 	if h.tokenKey != "" && strings.HasPrefix(strings.TrimSpace(raw), relayTokenPrefix) {
 		c, code, vErr := VerifyRelayToken(h.tokenKey, raw, time.Now())
+		if vErr == nil && h.isRevoked(c.UID) {
+			return false, c, "token_revoked", fmt.Errorf("该官方中继凭证已被吊销，请联系管理员或切换自建模式")
+		}
 		return false, c, code, vErr
 	}
 	return false, TokenClaims{}, "forbidden", fmt.Errorf("forbidden")
@@ -276,6 +290,16 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"error": fmt.Sprintf("bridge node '%s' is offline", nodeID),
+		})
+		return
+	}
+	if nc.ownerUID != "" && h.isRevoked(nc.ownerUID) {
+		_ = nc.sess.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":  "token_revoked",
+			"error": "该主机的官方中继凭证已被吊销",
 		})
 		return
 	}

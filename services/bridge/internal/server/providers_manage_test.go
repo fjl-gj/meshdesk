@@ -15,7 +15,7 @@ import (
 
 func TestResolveInstallCommandWhitelist(t *testing.T) {
 	for _, bad := range []string{"", "rm -rf /", "antigravity", "dsh", "workbuddy", "custom-acp"} {
-		if _, _, _, err := resolveInstallCommand(bad, true); err == nil {
+		if _, _, _, err := resolveNpmInstallArgs(bad, true); err == nil {
 			t.Fatalf("expected error for disallowed install target %q", bad)
 		}
 	}
