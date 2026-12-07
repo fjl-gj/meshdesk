@@ -228,6 +228,27 @@
     if (m) m.classList.remove('show');
   };
 
+  window.toggleAgentMoreMenu = function (id, e) {
+    if (e) e.stopPropagation();
+    const target = document.getElementById('agMoreMenu-' + id);
+    const willShow = target && !target.classList.contains('show');
+    document.querySelectorAll('.ag-more-menu.show').forEach(el => el.classList.remove('show'));
+    if (willShow) target.classList.add('show');
+  };
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.ag-more-menu.show').forEach(el => el.classList.remove('show'));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.ag-more-menu.show').forEach(el => el.classList.remove('show'));
+    }
+  });
+
+  window.uninstallAgentTarget = function (id, title) {
+    if (!confirm(`确定卸载托管目录中的 ${title || id} CLI？\n（卸载后可随时重新一键安装，不影响你的项目代码与历史会话）`)) return;
+    window.installAgentTarget(id, title, 'uninstall', '');
+  };
+
   window.installAgentTarget = async function (id, title, action = 'install', loginHint = '') {
     if (window.__agentInstallBusy) {
       toast('已有安装任务正在执行，请稍候');
@@ -248,7 +269,7 @@
     window.__agentInstallBusy = true;
     const ctrl = new AbortController();
     window.__agentInstallAbort = ctrl;
-    const actText = action === 'upgrade' ? '升级' : '安装';
+    const actText = action === 'upgrade' ? '升级' : (action === 'reinstall' ? '重装' : (action === 'uninstall' ? '卸载' : '安装'));
     titleEl.textContent = `${actText} ${title || id}`;
     statusEl.textContent = `正在准备${actText}环境...`;
     statusEl.className = 'mono muted';
@@ -419,13 +440,13 @@ window.renderProvidersList = function () {
     if (p.available) {
       if (managed && p.running) {
         dot = 'ok'; stText = '运行中'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn sm ag-act-btn" onclick="stopProviderDaemon('${esc(p.id)}')">停止</button>`;
+        primaryBtn = `<button class="btn sm ag-act-btn" onclick="stopProviderDaemon('${esc(p.id)}',this)">停止</button>`;
       } else if (hasUpd && p.installMethod === 'npm') {
         dot = 'ok'; stText = '可升级'; stCls = 'ag-st-ok';
         primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button>`;
       } else if (managed) {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
+        primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}',this)">启动</button>`;
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
         primaryBtn = `<span class="ag-ready-tag" title="发消息时按需自动拉起，无需常驻进程">随需调用</span>`;
@@ -439,8 +460,28 @@ window.renderProvidersList = function () {
     let auxBtn = `<span class="ag-icon-spacer"></span>`;
     if (p.custom) {
       auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
-    } else if (p.available && p.installMethod === 'npm') {
-      auxBtn = `<button class="ag-icon-btn" title="检查 ${safeName} 新版本" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">↻</button>`;
+    } else if (p.available) {
+      const mItems = [];
+      if (p.installMethod === 'npm') {
+        mItems.push(`<button type="button" class="ag-more-item" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}')">检查更新</button>`);
+      }
+      if (canCliInstall) {
+        mItems.push(`<button type="button" class="ag-more-item" onclick="installAgentTarget('${esc(p.id)}','${safeName}','reinstall','${safeLogin}')">覆盖重装</button>`);
+      }
+      if (safeHome) {
+        mItems.push(`<button type="button" class="ag-more-item" onclick="openAgentHomepage('${safeHome}')">前往官网 ↗</button>`);
+      }
+      if (p.installMethod === 'npm') {
+        mItems.push(`<div class="ag-more-sep"></div>`);
+        mItems.push(`<button type="button" class="ag-more-item danger" onclick="uninstallAgentTarget('${esc(p.id)}','${safeName}')">卸载 CLI</button>`);
+      }
+      if (mItems.length) {
+        auxBtn = `
+          <div class="ag-more-wrap">
+            <button type="button" class="ag-icon-btn" title="更多操作（检查更新 / 重装 / 卸载）" onclick="toggleAgentMoreMenu('${esc(p.id)}',event)">⋯</button>
+            <div class="ag-more-menu" id="agMoreMenu-${esc(p.id)}" role="menu">${mItems.join('')}</div>
+          </div>`;
+      }
     }
 
     const nameHtml = safeHome

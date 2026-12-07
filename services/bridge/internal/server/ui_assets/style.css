@@ -1132,3 +1132,23 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
   flex-shrink: 0; opacity: .7;
 }
 .sess-item.active .sess-leaf-dot { background: var(--fg); opacity: 1; }
+
+/* ===== Agents Row More Menu (Check Update / Reinstall / Uninstall) ===== */
+.ag-more-wrap { position: relative; display: inline-flex; }
+.ag-more-menu {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 45;
+  min-width: 132px; padding: 4px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line-hi); box-shadow: var(--shadow);
+  display: none; flex-direction: column; gap: 2px;
+}
+.ag-more-menu.show { display: flex; }
+.ag-more-item {
+  display: flex; align-items: center; width: 100%; height: 30px; padding: 0 10px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg);
+  font: 500 12.5px/1 var(--font-sans); text-align: left; cursor: pointer; white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+.ag-more-item:hover { background: var(--hover); }
+.ag-more-item.danger { color: var(--danger); }
+.ag-more-item.danger:hover { background: rgba(220, 38, 38, 0.09); }
+.ag-more-sep { height: 1px; background: var(--line); margin: 3px 4px; }
