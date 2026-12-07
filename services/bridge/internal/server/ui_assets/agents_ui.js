@@ -317,12 +317,8 @@ window.renderProvidersList = function () {
   const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
-    const formTags = [];
-    if (p.hasCli) formTags.push('<span class="form-chip on">命令行版</span>');
-    if (p.hasDesktop) formTags.push('<span class="form-chip on">桌面版</span>');
-    if (!formTags.length) {
-      formTags.push('<span class="form-chip">命令行版</span><span class="form-chip">桌面版</span>');
-    }
+    const desktopChip = `<span class="form-chip${p.hasDesktop ? ' on' : ''}">桌面版</span>`;
+    const cliChip = `<span class="form-chip${p.hasCli ? ' on' : ''}">CLI版</span>`;
     const subParts = [];
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
@@ -380,10 +376,11 @@ window.renderProvidersList = function () {
         <div class="ag-col-main">
           ${agentLogoSvg(p.id, 28)}
           <div class="ag-name-wrap">
-            <div class="ag-name-line">${nameHtml}${formTags.join('')}${updBadge}</div>
-            <div class="ag-sub mono">${subParts.join(' · ') || '支持命令行版一键安装与桌面版自动接入'}</div>
+            <div class="ag-name-line">${nameHtml}${updBadge}</div>
+            <div class="ag-sub mono">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
           </div>
         </div>
+        <div class="ag-col-forms">${desktopChip}${cliChip}</div>
         <div class="ag-col-status">
           <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
         </div>

@@ -621,14 +621,15 @@ input:focus { border-color: var(--accent); }
 .ag-pane.active { display: block; }
 .sub-h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--fg); }
 .form-chip {
-  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px;
-  font-size: 11px; font-weight: 500; line-height: 16px;
-  background: var(--hover); color: var(--muted); border: 1px solid var(--line);
-  white-space: nowrap; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 56px; height: 22px; border-radius: 5px;
+  font-size: 11px; font-weight: 500; line-height: 1;
+  background: transparent; color: var(--muted); border: 1px solid var(--line);
+  opacity: 0.55; white-space: nowrap; flex-shrink: 0;
 }
 .form-chip.on {
   background: var(--nav-active-bg); color: var(--nav-active-fg);
-  border-color: rgba(59, 130, 246, 0.25);
+  border-color: rgba(59, 130, 246, 0.28); opacity: 1;
 }
 
 /* Section subtitle + agent group dividers */
@@ -643,12 +644,13 @@ input:focus { border-color: var(--accent); }
 .ag-group-hd span { font-weight: 600; color: var(--fg-2); }
 .ag-group-hd em { font-style: normal; opacity: 0.85; }
 
-/* Strictly aligned 3-column agent grid (no redundant external-link column) */
+/* Strictly aligned 4-column agent grid: Name | Desktop+CLI | Status | Action */
 .agent-row {
-  display: grid; grid-template-columns: minmax(200px, 1fr) 88px 128px;
-  align-items: center; gap: 12px;
+  display: grid; grid-template-columns: minmax(190px, 1fr) 120px 84px 128px;
+  align-items: center; gap: 14px;
   padding: 10px 2px; border-bottom: 1px solid var(--line);
 }
+.ag-col-forms { display: flex; align-items: center; gap: 6px; }
 .agent-row:first-child { padding-top: 2px; }
 .agent-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 .ag-col-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
