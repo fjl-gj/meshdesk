@@ -109,6 +109,15 @@
     if (depDot) depDot.style.display = needDep ? 'inline-block' : 'none';
     const navDot = document.getElementById('navAgentsDot');
     if (navDot) navDot.style.display = needDep ? 'inline-block' : 'none';
+    const kpiEnv = document.getElementById('kpiEnvSummary');
+    if (kpiEnv) {
+      if (!needDep) {
+        kpiEnv.innerHTML = `<i class="dot ok"></i><span class="mono">Node ${esc(verOf(node))} · Git</span><span class="ag-kpi-meta">已就绪</span>`;
+      } else {
+        const miss = [!node.available ? 'Node.js' : '', !git.available ? 'Git' : ''].filter(Boolean).join(' / ');
+        kpiEnv.innerHTML = `<i class="dot warn"></i><span>缺少 ${esc(miss || '依赖')}</span><span class="ag-kpi-meta">去配置 ↗</span>`;
+      }
+    }
 
     const listHtml = rows.map(item => {
       const ok = Boolean(item.t.available);
@@ -352,10 +361,21 @@ window.renderProvidersList = function () {
   const agyCnt = window.__lastAgyCount || 0;
   const updates = window.__agentUpdates || {};
 
+  const readyCnt = provs.filter(p => p.available).length;
   const badgeEl = document.getElementById('agentCountBadge');
-  if (badgeEl) {
-    const readyCnt = provs.filter(p => p.available).length;
-    badgeEl.textContent = `${readyCnt}/${provs.length}`;
+  if (badgeEl) badgeEl.textContent = `${readyCnt}/${provs.length}`;
+
+  const kpiReady = document.getElementById('kpiReadyApps');
+  if (kpiReady) kpiReady.textContent = `${readyCnt} / ${provs.length}`;
+  const kpiModels = document.getElementById('kpiModelTotal');
+  if (kpiModels) {
+    const modelTotal = provs.filter(p => p.available).reduce((acc, p) => acc + ((p.models || []).length), 0);
+    kpiModels.textContent = modelTotal > 0 ? `${modelTotal} 个` : '0 个';
+  }
+  const kpiSess = document.getElementById('kpiSessTotal');
+  if (kpiSess) {
+    const sessTotal = Object.values(sessCounts).reduce((a, b) => a + (Number(b) || 0), 0);
+    kpiSess.textContent = String(sessTotal);
   }
 
   const renderRow = (p) => {
@@ -367,13 +387,13 @@ window.renderProvidersList = function () {
     const canCliInstall = p.installMethod === 'npm' || p.installMethod === 'script';
 
     const desktopChip = p.hasDesktop
-      ? `<span class="form-chip on" title="已检测到桌面版">桌面版</span>`
+      ? `<span class="form-chip on" title="已检测到桌面版"><i class="chip-dot"></i>桌面版</span>`
       : (safeHome
           ? `<button type="button" class="form-chip clickable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">桌面版</button>`
           : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`);
 
     const cliChip = p.hasCli
-      ? `<span class="form-chip on" title="已检测到命令行 CLI 版">CLI版</span>`
+      ? `<span class="form-chip on" title="已检测到命令行 CLI 版"><i class="chip-dot"></i>CLI版</span>`
       : (canCliInstall
           ? `<button type="button" class="form-chip clickable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">CLI版</button>`
           : (safeHome
@@ -430,7 +450,7 @@ window.renderProvidersList = function () {
     return `
       <div class="agent-row">
         <div class="ag-col-main">
-          ${agentLogoSvg(p.id, 28)}
+          ${agentLogoSvg(p.id, 34)}
           <div class="ag-name-wrap">
             <div class="ag-name-line">${nameHtml}${updBadge}</div>
             <div class="ag-sub mono">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>

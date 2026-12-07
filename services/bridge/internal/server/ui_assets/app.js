@@ -48,15 +48,26 @@ function agentLogoSvg(id, size = 26) {
 window.agentLogoSvg = agentLogoSvg;
 window.agentDisplayName = agentDisplayName;
 
+let __returnTab = 'agents';
 function switchTab(tab) {
   const tabs = ['sessions', 'agents', 'conn', 'relay', 'settings'];
   if (!tabs.includes(tab)) tab = 'agents';
+  const curActive = tabs.find(t => document.getElementById('panel-' + t)?.classList.contains('active'));
+  if (tab === 'settings' && curActive && curActive !== 'settings') {
+    __returnTab = curActive;
+  }
   tabs.forEach(t => {
     const nav = document.getElementById('nav-' + t);
     const pnl = document.getElementById('panel-' + t);
     if (nav) nav.classList.toggle('active', t === tab);
     if (pnl) pnl.classList.toggle('active', t === tab);
   });
+  const mainSide = document.getElementById('sideMainNav');
+  const setSide = document.getElementById('sideSettingsNav');
+  if (mainSide && setSide) {
+    mainSide.style.display = tab === 'settings' ? 'none' : 'flex';
+    setSide.style.display = tab === 'settings' ? 'flex' : 'none';
+  }
   localStorage.setItem('meshdesk_ui_tab', tab);
   if (tab === 'relay') loadRelays(true);
   if (tab === 'settings') syncSettingsPane();
@@ -65,15 +76,18 @@ function switchTab(tab) {
   }
 }
 
+function exitSettings() {
+  switchTab(__returnTab && __returnTab !== 'settings' ? __returnTab : 'agents');
+}
+
 function switchSettingsSubTab(tab) {
-  const tabs = ['general', 'dirs', 'api'];
+  if (tab === 'dirs' || tab === 'network' || tab === 'api') tab = 'service';
+  const tabs = ['general', 'appearance', 'service'];
   if (!tabs.includes(tab)) tab = 'general';
   tabs.forEach(k => {
     document.getElementById('setSubTab-' + k)?.classList.toggle('active', k === tab);
     document.getElementById('setPane-' + k)?.classList.toggle('active', k === tab);
   });
-  const actDirs = document.getElementById('setActs-dirs');
-  if (actDirs) actDirs.style.display = tab === 'dirs' ? 'flex' : 'none';
 }
 
 function openPairModal() {
@@ -132,7 +146,19 @@ async function loadState(notify = false, forceRefresh = false) {
       noticeEl.style.display = 'none';
     }
   }
-  document.getElementById('kpiDev').textContent = (s.devices || []).length;
+  const devCnt = (s.devices || []).length;
+  document.getElementById('kpiDev').textContent = devCnt;
+  const railDev = document.getElementById('railDevCount');
+  if (railDev) railDev.textContent = `${devCnt} 台`;
+  const railConn = document.getElementById('railConnMode');
+  if (railConn) railConn.textContent = s.relayUrl ? '云端中继' : '局域网直连';
+  const dirs = s.allowedDirs || [];
+  const railDir = document.getElementById('railDirSummary');
+  if (railDir) {
+    if (!dirs.length) railDir.textContent = '尚未授权目录';
+    else if (dirs.length === 1) railDir.textContent = dirs[0].split(/[\\/]/).filter(Boolean).pop() || dirs[0];
+    else railDir.textContent = `已授权 ${dirs.length} 个项目目录`;
+  }
   document.getElementById('qrImg').src = '/local/qr.png?t=' + Date.now();
 
   const agyCnt = s.agySessionCount || 0;
@@ -573,6 +599,12 @@ let taskFinalState = '';
 
 const uiPrefs = {
   theme: localStorage.getItem('meshdesk_theme') || 'system',
+  skin: localStorage.getItem('meshdesk_skin') || 'comfort',
+  accent: localStorage.getItem('meshdesk_accent') || 'ink',
+  scale: localStorage.getItem('meshdesk_scale') || '100',
+  motion: localStorage.getItem('meshdesk_motion') || 'standard',
+  font: localStorage.getItem('meshdesk_font') || 'bundled',
+  fontCustom: localStorage.getItem('meshdesk_font_custom') || '',
   autoDismiss: localStorage.getItem('meshdesk_auto_dismiss') !== '0',
   desktopNotif: localStorage.getItem('meshdesk_desktop_notif') === '1',
 };
@@ -776,9 +808,109 @@ function setTheme(mode) {
   if (mode === 'system') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', mode);
   ['system', 'dark', 'light'].forEach(t => {
-    const b = document.getElementById('theme-' + t);
-    if (b) b.classList.toggle('active', t === mode);
+    document.getElementById('theme-' + t)?.classList.toggle('active', t === mode);
   });
+}
+
+function setSkin(skin) {
+  if (!['comfort', 'minimal', 'soft'].includes(skin)) skin = 'comfort';
+  uiPrefs.skin = skin;
+  localStorage.setItem('meshdesk_skin', skin);
+  document.documentElement.setAttribute('data-skin', skin);
+  ['comfort', 'minimal', 'soft'].forEach(k => {
+    document.getElementById('skin-' + k)?.classList.toggle('active', k === skin);
+  });
+}
+
+function setAccent(accent) {
+  if (!['ink', 'blue', 'violet', 'green', 'amber'].includes(accent)) accent = 'ink';
+  uiPrefs.accent = accent;
+  localStorage.setItem('meshdesk_accent', accent);
+  document.documentElement.setAttribute('data-accent', accent);
+  ['ink', 'blue', 'violet', 'green', 'amber'].forEach(k => {
+    document.getElementById('accent-' + k)?.classList.toggle('active', k === accent);
+  });
+}
+
+function setUiScale(scale) {
+  if (!['95', '100', '108'].includes(String(scale))) scale = '100';
+  uiPrefs.scale = String(scale);
+  localStorage.setItem('meshdesk_scale', uiPrefs.scale);
+  document.documentElement.setAttribute('data-scale', uiPrefs.scale);
+  ['95', '100', '108'].forEach(k => {
+    document.getElementById('scale-' + k)?.classList.toggle('active', k === uiPrefs.scale);
+  });
+}
+
+function setMotion(motion) {
+  if (!['standard', 'subtle', 'off'].includes(motion)) motion = 'standard';
+  uiPrefs.motion = motion;
+  localStorage.setItem('meshdesk_motion', motion);
+  document.documentElement.setAttribute('data-motion', motion);
+  ['standard', 'subtle', 'off'].forEach(k => {
+    document.getElementById('motion-' + k)?.classList.toggle('active', k === motion);
+  });
+}
+
+const UI_FONT_STACKS = {
+  bundled: '"Inter", "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif',
+  system: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif',
+  'source-han': '"Source Han Sans SC", "思源黑体", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+  yahei: '"Microsoft YaHei UI", "Microsoft YaHei", "微软雅黑", "PingFang SC", sans-serif',
+  serif: '"Noto Serif CJK SC", "Source Han Serif SC", "思源宋体", "Songti SC", "SimSun", Georgia, serif',
+  mono: '"JetBrains Mono", "MiSans", "PingFang SC", "Microsoft YaHei", ui-monospace, monospace',
+};
+
+function applyFontStack() {
+  const root = document.documentElement;
+  if (uiPrefs.font === 'custom' && uiPrefs.fontCustom.trim()) {
+    const clean = uiPrefs.fontCustom.replace(/[;{}<>]/g, '').trim();
+    root.style.setProperty('--font-sans', `${clean}, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif`);
+  } else {
+    root.style.setProperty('--font-sans', UI_FONT_STACKS[uiPrefs.font] || UI_FONT_STACKS.bundled);
+  }
+  const sel = document.getElementById('uiFontSelect');
+  if (sel && sel.value !== uiPrefs.font) sel.value = uiPrefs.font;
+  const inp = document.getElementById('uiFontCustomInput');
+  if (inp) {
+    inp.style.display = uiPrefs.font === 'custom' ? 'block' : 'none';
+    if (document.activeElement !== inp && inp.value !== uiPrefs.fontCustom) inp.value = uiPrefs.fontCustom;
+  }
+}
+
+function setUiFont(font) {
+  if (!UI_FONT_STACKS[font] && font !== 'custom') font = 'bundled';
+  uiPrefs.font = font;
+  localStorage.setItem('meshdesk_font', font);
+  applyFontStack();
+  if (font === 'custom') document.getElementById('uiFontCustomInput')?.focus();
+}
+
+function setCustomUiFont(val) {
+  uiPrefs.fontCustom = String(val || '');
+  localStorage.setItem('meshdesk_font_custom', uiPrefs.fontCustom);
+  applyFontStack();
+}
+
+function applyAllAppearance() {
+  setTheme(uiPrefs.theme);
+  setSkin(uiPrefs.skin);
+  setAccent(uiPrefs.accent);
+  setUiScale(uiPrefs.scale);
+  setMotion(uiPrefs.motion);
+  applyFontStack();
+}
+
+function resetAppearance() {
+  setSkin('comfort');
+  setTheme('system');
+  setAccent('ink');
+  setUiScale('100');
+  setMotion('standard');
+  uiPrefs.fontCustom = '';
+  localStorage.removeItem('meshdesk_font_custom');
+  setUiFont('bundled');
+  toast('已恢复默认外观设置');
 }
 
 function syncProxyInput(val) {
@@ -922,7 +1054,7 @@ function renderBoundDevices() {
 }
 
 function syncSettingsPane() {
-  setTheme(uiPrefs.theme);
+  applyAllAppearance();
   const ad = document.getElementById('optAutoDismiss');
   const dn = document.getElementById('optDesktopNotif');
   if (ad) ad.checked = uiPrefs.autoDismiss;
@@ -997,7 +1129,7 @@ if (localStorage.getItem('meshdesk_side_collapsed') === '1') {
   const el = document.getElementById('appLayout');
   if (el) el.classList.add('collapsed');
 }
-setTheme(uiPrefs.theme);
+applyAllAppearance();
 renderNotifs();
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadState();

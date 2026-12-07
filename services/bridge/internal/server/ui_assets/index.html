@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk AI</title>
   <link rel="icon" type="image/png" href="/local/ui/favicon.png" />
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.11" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.21" />
 </head>
 <body>
   <div class="shell">
@@ -55,7 +55,8 @@
     </header>
     <div class="layout" id="appLayout">
       <aside class="sidebar">
-        <nav class="nav" aria-label="主导航">
+        <div class="side-view" id="sideMainNav">
+          <nav class="nav" aria-label="主导航">
           <button class="nav-item" id="nav-sessions" onclick="switchTab('sessions')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>会话</span></button>
           <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg><span>智能体</span><i class="nav-dot warn" id="navAgentsDot" style="display:none"></i></button>
           <button class="nav-item" id="nav-conn" onclick="switchTab('conn')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg><span>设备连接</span></button>
@@ -65,6 +66,23 @@
         <div class="side-foot">
           <button class="nav-item" id="nav-settings" onclick="switchTab('settings')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span><i class="nav-dot info" id="dirTabDot" style="display:none"></i></button>
           <div class="side-meta mono" id="metaHost"></div>
+        </div>
+        </div>
+
+        <div class="side-view" id="sideSettingsNav" style="display:none">
+          <button type="button" class="side-back-btn" onclick="exitSettings()">
+            <svg class="nav-ic" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>返回工作台</span>
+          </button>
+          <div class="side-sec-label">偏好设置</div>
+          <nav class="nav" aria-label="设置分类">
+            <button class="nav-item active" id="setSubTab-general" onclick="switchSettingsSubTab('general')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span>通用</span></button>
+            <button class="nav-item" id="setSubTab-appearance" onclick="switchSettingsSubTab('appearance')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 8l6.5-2.5M12 12l7.5-1M12 16l6.5 2"/></svg><span>外观</span></button>
+            <button class="nav-item" id="setSubTab-service" onclick="switchSettingsSubTab('service')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg><span>服务与目录</span><i class="nav-dot info" id="setDirDot" style="display:none"></i></button>
+          </nav>
+          <div class="side-foot">
+            <div class="side-meta mono"><i class="dot ok"></i><span class="side-host-name">本机工作区</span></div>
+          </div>
         </div>
       </aside>
 
@@ -110,16 +128,10 @@
       <section class="panel active panel-narrow" id="panel-agents">
         <div id="portNoticeBanner" class="box" style="display:none;margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,.08);padding:10px 14px;font-size:12.5px;line-height:1.5"></div>
 
-        <div class="ag-toolbar">
-          <div class="ag-subtabs" role="tablist" aria-label="智能体与运行环境">
-            <button class="ag-subtab active" id="agSubTab-apps" type="button" onclick="switchAgentSubTab('apps')">
-              <span>编程软件</span>
-              <span class="ag-tab-cnt mono" id="agentCountBadge"></span>
-            </button>
-            <button class="ag-subtab" id="agSubTab-deps" type="button" onclick="switchAgentSubTab('deps')">
-              <span>运行依赖</span>
-              <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
-            </button>
+        <div class="page-hero">
+          <div class="page-hero-left">
+            <h1 class="page-title">智能体</h1>
+            <p class="page-desc">统一管理本机 AI 编程助手与便携运行时，手机端随时加密调度</p>
           </div>
           <div class="ag-toolbar-acts" id="agActs-apps">
             <button class="btn sm" onclick="toggleAddAcpRow()">+ 添加 ACP</button>
@@ -132,6 +144,20 @@
             </label>
             <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
           </div>
+        </div>
+
+        <div class="ag-bar-row">
+          <div class="ag-subtabs" role="tablist" aria-label="智能体与运行环境">
+            <button class="ag-subtab active" id="agSubTab-apps" type="button" onclick="switchAgentSubTab('apps')">
+              <span>编程软件</span>
+              <span class="ag-tab-cnt mono" id="agentCountBadge"></span>
+            </button>
+            <button class="ag-subtab" id="agSubTab-deps" type="button" onclick="switchAgentSubTab('deps')">
+              <span>运行依赖</span>
+              <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
+            </button>
+          </div>
+          <span class="ag-bar-hint">点击灰色标签可直接下载或安装</span>
         </div>
 
         <div class="ag-pane active" id="agPane-apps">
@@ -183,114 +209,237 @@
         </div>
       </section>
 
-      <section class="panel panel-narrow" id="panel-settings">
-        <div class="ag-toolbar">
-          <div class="ag-subtabs" role="tablist" aria-label="设置分类">
-            <button class="ag-subtab active" id="setSubTab-general" type="button" onclick="switchSettingsSubTab('general')"><span>常规</span></button>
-            <button class="ag-subtab" id="setSubTab-dirs" type="button" onclick="switchSettingsSubTab('dirs')">
-              <span>项目目录</span>
-              <i class="ag-tab-dot info" id="setDirDot" style="display:none"></i>
-            </button>
-            <button class="ag-subtab" id="setSubTab-api" type="button" onclick="switchSettingsSubTab('api')"><span>本地 API</span></button>
-          </div>
-          <div class="ag-toolbar-acts" id="setActs-dirs" style="display:none">
-            <button class="btn sm primary desktop-only" onclick="browseDir()">+ 选择目录</button>
-          </div>
-        </div>
-
+      <section class="panel panel-settings" id="panel-settings">
         <div class="ag-pane active" id="setPane-general">
-          <div class="col-stack">
-            <div class="box settings-grid">
-              <div class="setting-group">
-                <div class="upd-sec-label">外观主题</div>
-                <div class="seg seg-3" role="tablist">
-                  <button class="seg-btn" id="theme-system" onclick="setTheme('system')">跟随系统</button>
-                  <button class="seg-btn" id="theme-dark" onclick="setTheme('dark')">深色</button>
-                  <button class="seg-btn" id="theme-light" onclick="setTheme('light')">浅色</button>
+          <div class="page-hero">
+            <div class="page-hero-left">
+              <h1 class="page-title">通用</h1>
+              <p class="page-desc">语言显示、系统通知与桌面启动行为</p>
+            </div>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">语言</h3>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">显示语言</div>
+                  <div class="pref-sub">仅调整界面文案，不改变会话与项目内容</div>
                 </div>
-              </div>
-              <div class="setting-group">
-                <div class="upd-sec-label">显示语言</div>
-                <div class="seg seg-3" role="tablist">
+                <div class="seg seg-3 pref-seg" role="tablist">
                   <button class="seg-btn" id="lang-system" onclick="setLanguage('system')">跟随系统</button>
                   <button class="seg-btn" id="lang-zh" onclick="setLanguage('zh')">简体中文</button>
                   <button class="seg-btn" id="lang-en" onclick="setLanguage('en')">English</button>
                 </div>
               </div>
-              <div class="setting-group">
-                <div class="upd-sec-label">下载加速 / 代理地址</div>
-                <input id="settingsProxyInput" class="mono" style="width:100%" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
+            </div>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">通知与启动</h3>
+            <div class="pref-group">
+              <label class="pref-row clickable">
+                <div class="pref-label">
+                  <div class="pref-name">任务完成后自动结束提示</div>
+                  <div class="pref-sub">执行成功 4 秒后自动收起并写入通知记录</div>
+                </div>
+                <input type="checkbox" class="pref-toggle" id="optAutoDismiss" onchange="saveSettingToggle('autoDismiss', this.checked)" />
+              </label>
+              <label class="pref-row clickable">
+                <div class="pref-label">
+                  <div class="pref-name">桌面系统通知</div>
+                  <div class="pref-sub">任务完成、审批到达或异常时推送系统通知</div>
+                </div>
+                <input type="checkbox" class="pref-toggle" id="optDesktopNotif" onchange="toggleDesktopNotif(this.checked)" />
+              </label>
+              <label class="pref-row clickable desktop-only-flex">
+                <div class="pref-label">
+                  <div class="pref-name">开机自动启动</div>
+                  <div class="pref-sub">登录系统时自动静默运行 MeshDesk AI 后台桥接</div>
+                </div>
+                <input type="checkbox" class="pref-toggle" id="optAutoStart" onchange="toggleAutoStart(this.checked)" />
+              </label>
+            </div>
+          </div>
+
+          <div class="pref-sec desktop-only-flex" style="flex-direction:column">
+            <h3 class="pref-title">应用进程</h3>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">退出桌面端</div>
+                  <div class="pref-sub">关闭后将中断手机端远程连接与本地 API 服务</div>
+                </div>
+                <button class="btn danger sm" onclick="desktopQuit()">彻底退出 MeshDesk</button>
               </div>
-              <div class="setting-group">
-                <div class="upd-sec-label">本机监听端口（避免冲突，重启生效）</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ag-pane" id="setPane-appearance">
+          <div class="page-hero">
+            <div class="page-hero-left">
+              <h1 class="page-title">外观</h1>
+              <p class="page-desc">自定义侧边栏风格、明暗主题、强调色与界面缩放，即时生效</p>
+            </div>
+            <button class="btn sm" onclick="resetAppearance()">恢复默认</button>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">风格与主题</h3>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">界面风格</div>
+                  <div class="pref-sub">经典深炭（类似 Comfort 深色导航栏）或极简浅灰</div>
+                </div>
+                <div class="seg seg-3 pref-seg" role="tablist">
+                  <button class="seg-btn" id="skin-comfort" onclick="setSkin('comfort')">经典深炭</button>
+                  <button class="seg-btn" id="skin-minimal" onclick="setSkin('minimal')">极简浅灰</button>
+                  <button class="seg-btn" id="skin-soft" onclick="setSkin('soft')">柔和护眼</button>
+                </div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">明暗主题</div>
+                  <div class="pref-sub">跟随系统外观或固定为浅色 / 深色模式</div>
+                </div>
+                <div class="seg seg-3 pref-seg" role="tablist">
+                  <button class="seg-btn" id="theme-system" onclick="setTheme('system')">跟随系统</button>
+                  <button class="seg-btn" id="theme-light" onclick="setTheme('light')">浅色</button>
+                  <button class="seg-btn" id="theme-dark" onclick="setTheme('dark')">深色</button>
+                </div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">强调色</div>
+                  <div class="pref-sub">用于主操作按钮与聚焦高光，保持整体克制</div>
+                </div>
+                <div class="swatch-row" role="radiogroup" aria-label="强调色">
+                  <button type="button" class="swatch-btn" id="accent-ink" data-swatch="ink" title="曜石黑（默认）" onclick="setAccent('ink')"></button>
+                  <button type="button" class="swatch-btn" id="accent-blue" data-swatch="blue" title="经典蓝" onclick="setAccent('blue')"></button>
+                  <button type="button" class="swatch-btn" id="accent-violet" data-swatch="violet" title="紫罗兰" onclick="setAccent('violet')"></button>
+                  <button type="button" class="swatch-btn" id="accent-green" data-swatch="green" title="翡翠绿" onclick="setAccent('green')"></button>
+                  <button type="button" class="swatch-btn" id="accent-amber" data-swatch="amber" title="琥珀" onclick="setAccent('amber')"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">排版与动效</h3>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">界面字体</div>
+                  <div class="pref-sub">选择预设字体或填写本机已安装字体名称，即时生效</div>
+                </div>
+                <div class="font-picker-wrap">
+                  <select id="uiFontSelect" class="pref-select" aria-label="界面字体" onchange="setUiFont(this.value)">
+                    <option value="bundled">默认精配（Inter + MiSans）</option>
+                    <option value="system">系统默认（雅黑 / 苹方）</option>
+                    <option value="source-han">思源黑体（Source Han）</option>
+                    <option value="yahei">微软雅黑</option>
+                    <option value="serif">衬线阅读（宋体 / 思源宋体）</option>
+                    <option value="mono">等宽编程（JetBrains Mono）</option>
+                    <option value="custom">自定义本机字体...</option>
+                  </select>
+                  <input id="uiFontCustomInput" class="pref-font-input" style="display:none" placeholder="如 HarmonyOS Sans SC, LXGW WenKai" oninput="setCustomUiFont(this.value)" />
+                </div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">界面缩放</div>
+                  <div class="pref-sub">根据屏幕分辨率微调文字与控件尺寸</div>
+                </div>
+                <div class="seg seg-3 pref-seg" role="tablist">
+                  <button class="seg-btn" id="scale-95" onclick="setUiScale('95')">95% 紧凑</button>
+                  <button class="seg-btn" id="scale-100" onclick="setUiScale('100')">100% 标准</button>
+                  <button class="seg-btn" id="scale-108" onclick="setUiScale('108')">108% 舒适</button>
+                </div>
+              </div>
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">动效强度</div>
+                  <div class="pref-sub">系统开启「减少动态效果」时自动遵循系统</div>
+                </div>
+                <div class="seg seg-3 pref-seg" role="tablist">
+                  <button class="seg-btn" id="motion-standard" onclick="setMotion('standard')">标准</button>
+                  <button class="seg-btn" id="motion-subtle" onclick="setMotion('subtle')">轻柔</button>
+                  <button class="seg-btn" id="motion-off" onclick="setMotion('off')">关闭</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ag-pane" id="setPane-service">
+          <div class="page-hero">
+            <div class="page-hero-left">
+              <h1 class="page-title">服务与目录</h1>
+              <p class="page-desc">管理授权代码目录、本地监听端口、下载加速代理与本地 API 网关</p>
+            </div>
+            <button class="btn sm primary desktop-only" onclick="browseDir()">+ 选择目录</button>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">授权项目目录</h3>
+            <div class="box">
+              <div class="sec-sub" style="margin-bottom:10px">手机端仅允许访问以下授权文件夹，其余磁盘目录完全隔离</div>
+              <div id="downloadsDirHint" class="dir-hint" style="display:none">
+                <span>当前仅授权了下载目录（Downloads），建议添加你的真实代码项目文件夹以便手机远程开发。</span>
+                <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
+              </div>
+              <div id="dirList" class="rows"></div>
+              <div class="add-row">
+                <input id="dirInput" class="mono" placeholder="输入项目路径，如 E:\apps" />
+                <button class="btn desktop-only" onclick="browseDir()">浏览</button>
+                <button class="btn primary" onclick="addDir()">添加</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pref-sec">
+            <h3 class="pref-title">网络与端口</h3>
+            <div class="pref-group">
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">本机监听端口</div>
+                  <div class="pref-sub">避免与 Clash 等代理工具冲突，保存后重启生效</div>
+                </div>
                 <div style="display:flex;gap:8px;align-items:center">
-                  <input id="settingsPortInput" type="number" min="1024" max="65535" class="mono" style="flex:1" value="7890" placeholder="7890" />
-                  <button class="btn sm primary" onclick="saveBridgePort()">保存端口</button>
+                  <input id="settingsPortInput" type="number" min="1024" max="65535" class="mono" style="width:110px" value="7890" placeholder="7890" />
+                  <button class="btn sm primary" onclick="saveBridgePort()">保存</button>
                 </div>
               </div>
-            </div>
-            <div class="box" style="padding:4px 14px">
-              <label class="setting-row">
-                <div>
-                  <div class="row-title">任务完成后自动结束提示</div>
-                  <div class="muted">执行成功 4 秒后自动收起并写入通知记录</div>
+              <div class="pref-row">
+                <div class="pref-label">
+                  <div class="pref-name">GitHub 下载加速 / 代理地址</div>
+                  <div class="pref-sub">留空则直连 GitHub Releases，国内推荐保持默认</div>
                 </div>
-                <input type="checkbox" id="optAutoDismiss" onchange="saveSettingToggle('autoDismiss', this.checked)" />
-              </label>
-              <label class="setting-row">
-                <div>
-                  <div class="row-title">桌面系统通知</div>
-                  <div class="muted">任务完成或异常时发送系统通知</div>
-                </div>
-                <input type="checkbox" id="optDesktopNotif" onchange="toggleDesktopNotif(this.checked)" />
-              </label>
-              <label class="setting-row desktop-only-flex">
-                <div>
-                  <div class="row-title">开机自动启动</div>
-                  <div class="muted">登录 Windows 时自动静默运行 MeshDesk</div>
-                </div>
-                <input type="checkbox" id="optAutoStart" onchange="toggleAutoStart(this.checked)" />
-              </label>
-            </div>
-            <div class="actions desktop-only-flex" style="justify-content:flex-end">
-              <button class="btn danger sm" onclick="desktopQuit()">彻底退出 MeshDesk</button>
+                <input id="settingsProxyInput" class="mono" style="width:260px;flex:0 0 auto" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
+              </div>
             </div>
           </div>
-        </div>
 
-        <div class="ag-pane" id="setPane-dirs">
-          <div class="box">
-            <div class="sec-sub" style="margin-bottom:10px">手机端仅允许访问以下授权文件夹，其余磁盘目录完全隔离</div>
-            <div id="downloadsDirHint" class="dir-hint" style="display:none">
-              <span>当前仅授权了下载目录（Downloads），建议添加你的真实代码项目文件夹以便手机远程开发。</span>
-              <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
-            </div>
-            <div id="dirList" class="rows"></div>
-            <div class="add-row">
-              <input id="dirInput" class="mono" placeholder="输入项目路径，如 E:\apps" />
-              <button class="btn desktop-only" onclick="browseDir()">浏览</button>
-              <button class="btn primary" onclick="addDir()">添加</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="ag-pane" id="setPane-api">
-          <div class="box">
-            <div class="sec-sub" style="margin-bottom:10px">把本机编程助手开放为标准 OpenAI / OpenRouter 接口，供 Cherry Studio、翻译插件或脚本复用</div>
-            <div class="row">
-              <div class="row-main" style="min-width:0">
-                <span class="dot ok"></span>
-                <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
+          <div class="pref-sec">
+            <h3 class="pref-title">本地 API</h3>
+            <div class="box">
+              <div class="row">
+                <div class="row-main" style="min-width:0">
+                  <span class="dot ok"></span>
+                  <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
+                </div>
+                <div class="row-meta">
+                  <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
+                  <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
+                  <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
+                </div>
               </div>
-              <div class="row-meta">
-                <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
-                <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
-                <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
-              </div>
-            </div>
-            <div class="row" style="padding:8px 0 2px">
-              <div class="muted" style="font-size:12px;line-height:1.6">
-                仅监听 <code>127.0.0.1</code> 本机回环且默认只读（不修改文件、不执行高危命令）。兼容 <code>/chat/completions</code> 与 <code>/models</code>，模型名按 <code>工具/模型</code> 指定（如 <code>dsh/deepseek-v4-pro</code>）。
+              <div class="row" style="padding:8px 0 2px">
+                <div class="muted" style="font-size:12px;line-height:1.6">
+                  仅监听 <code>127.0.0.1</code> 本机回环且默认只读（不修改文件、不执行高危命令）。兼容 <code>/chat/completions</code> 与 <code>/models</code>，模型名按 <code>工具/模型</code> 指定（如 <code>dsh/deepseek-v4-pro</code>）。
+                </div>
               </div>
             </div>
           </div>
@@ -494,9 +643,9 @@
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.12.10"></script>
-  <script src="/local/ui/agents_ui.js?v=0.12.10"></script>
-  <script src="/local/ui/sessions_ui.js?v=0.12.10"></script>
-  <script src="/local/ui/i18n.js?v=0.12.10"></script>
+  <script src="/local/ui/app.js?v=0.12.22"></script>
+  <script src="/local/ui/agents_ui.js?v=0.12.17"></script>
+  <script src="/local/ui/sessions_ui.js?v=0.12.21"></script>
+  <script src="/local/ui/i18n.js?v=0.12.22"></script>
 </body>
 </html>
