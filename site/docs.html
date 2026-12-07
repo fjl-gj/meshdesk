@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>文档 — MeshDesk AI</title>
+  <meta name="description" content="MeshDesk AI 使用文档：30 秒安装与扫码配对、桌面端一键安装 CLI、局域网与 5G 中继配置、自建 Ubuntu 中继教程与常见问题。" />
+  <meta name="theme-color" content="#030710" />
+  <link rel="canonical" href="https://meshdeskai.com/docs" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="MeshDesk AI" />
+  <meta property="og:title" content="文档 — MeshDesk AI" />
+  <meta property="og:description" content="30 秒安装与扫码配对、桌面端一键安装 CLI、局域网与 5G 中继配置、自建 Ubuntu 零知识中继教程。" />
+  <meta property="og:url" content="https://meshdeskai.com/docs" />
+  <meta property="og:image" content="https://meshdeskai.com/assets/og-cover.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="stylesheet" href="tokens.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=15" />
+</head>
+<body data-surface="dark">
+  <div class="nav-wrap" id="navWrap" data-surface="dark">
+    <header class="nav-bar">
+      <a class="brand" href="/">
+        <img src="assets/icon.png" alt="MeshDesk AI" />
+        <span>MeshDesk AI</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/product" data-i18n="navProduct">产品</a>
+        <a href="/docs" aria-current="page" data-i18n="navDocs">文档</a>
+        <a href="/developers" data-i18n="navDev">开发者</a>
+        <a href="/pricing" data-i18n="navPricing">定价</a>
+      </nav>
+      <div class="nav-right">
+        <button id="cmdkTrigger" class="kbd-btn" type="button" aria-label="Command palette">Ctrl K</button>
+        <button id="langToggle" class="btn btn-secondary btn-sm" type="button">EN</button>
+        <a class="btn btn-secondary btn-sm nav-gh" href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm nav-dl" href="/#download" data-i18n="navDownloadBtn">免费下载</a>
+        <button id="navMenuBtn" class="nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line class="m-top" x1="4" y1="8" x2="20" y2="8"/><line class="m-bot" x1="4" y1="16" x2="20" y2="16"/></svg>
+        </button>
+      </div>
+    </header>
+  </div>
+
+  <main>
+    <section class="sub-hero" data-surface="dark">
+      <div class="wrap reveal is-in">
+        <h1>使用文档</h1>
+        <p>30 秒完成桌面端与手机端安全配对，并覆盖智能体一键安装、5G 中继连接与 Ubuntu 自建部署。</p>
+      </div>
+    </section>
+
+    <div id="lightBand" class="surface-band" data-surface="light">
+      <section class="band-pad">
+        <div class="wrap doc-grid">
+          <aside class="doc-nav" aria-label="文档目录">
+            <a href="#quickstart">1. 30 秒快速上手</a>
+            <a href="#agents">2. 一键安装编程工具</a>
+            <a href="#relay">3. 局域网与 5G 中继</a>
+            <a href="#selfhost">4. 自建 Ubuntu 中继</a>
+            <a href="#faq">5. 常见问题与安全</a>
+          </aside>
+
+          <div class="doc-article">
+            <article id="quickstart" class="doc-block reveal">
+              <h2>1. 30 秒快速安装与扫码配对</h2>
+              <p>MeshDesk AI 由电脑端桌面程序与手机端 App 组成，不需要注册账号，直接通过一次性二维码完成端到端密钥协商。</p>
+              <ol class="step-list">
+                <li>在电脑上下载并打开 MeshDesk AI 桌面端（Windows 绿色免安装 <code>.exe</code>，或 macOS / Linux 版本）。</li>
+                <li>在桌面端添加你允许远程访问的项目工作区目录（白名单机制，未授权目录不可访问）。</li>
+                <li>在 Android 手机安装 MeshDesk AI APK，点击右上角「扫码配对」扫描电脑屏幕上的 120 秒有效二维码。</li>
+                <li>配对成功后，手机端立即同步电脑里的历史会话，可随时发指令、审 Diff 或语音派活。</li>
+              </ol>
+              <a class="btn btn-secondary btn-sm" href="/#download">前往下载客户端 ↗</a>
+            </article>
+
+            <article id="agents" class="doc-block reveal">
+              <h2>2. 桌面端一键安装与升级智能体 CLI</h2>
+              <p>从 <code>v0.12.10</code> 起，桌面端内置了编程工具版本与安装管理面板，无需自己手动查安装命令或重启程序刷新 PATH。</p>
+              <ol class="step-list">
+                <li>打开桌面端「智能体」管理页，会自动扫描本机已安装的 Antigravity、OpenAI Codex、Claude Code、DeepSeek (dsh)、OpenCode 与 WorkBuddy。</li>
+                <li>缺失的工具直接点击「一键安装」，内置向导会自动检测 Node.js / npm 环境并执行安装。</li>
+                <li>已安装的工具支持点击「检查更新 / 升级」，桌面端会实时刷新 Windows 用户注册表 PATH 并立即生效。</li>
+              </ol>
+            </article>
+            <article id="relay" class="doc-block reveal">
+              <h2>3. 局域网直连 vs 官方云中继</h2>
+              <p>手机和电脑在同一个 Wi-Fi / 局域网下会自动零配置直连；外出走 5G 流量时，只需开启零知识中继：</p>
+              <ol class="step-list">
+                <li><strong>局域网直连（永久免费）</strong>：手机直接连电脑局域网地址，延迟低于 5 ms，不经过任何外部服务器。</li>
+                <li><strong>官方云中继</strong>：在桌面端「中继设置」填入 <code>https://relay.meshdeskai.com</code> 与你的 <code>mdk1.*</code> 凭证即可连通，电脑无需公网 IP。</li>
+                <li><strong>安全说明</strong>：无论走官方还是自建中继，数据都在两端完成 AES-256-GCM 加密，中继节点无法解密任何对话与代码。</li>
+              </ol>
+            </article>
+
+            <article id="selfhost" class="doc-block reveal">
+              <h2>4. 自建 Ubuntu 零知识中继</h2>
+              <p>如果你有自己的 Linux 服务器（Ubuntu 22.04 / 24.04），一条命令即可部署 systemd 托管的零知识中继服务，支持个人口令或托管 <code>mdk1.*</code> 模式：</p>
+              <div class="code-wrap">
+                <div class="code-head">
+                  <span>Ubuntu 24.04 · 一键部署</span>
+                  <button class="btn btn-secondary btn-sm copy-code" type="button">复制</button>
+                </div>
+                <pre class="code-pre"># 模式 A：个人自建口令模式
+curl -fSL https://dl.meshdeskai.com/latest/install-relay-ubuntu.sh -o /tmp/r.sh
+sudo bash /tmp/r.sh 9443 你的高强度口令
+
+# 模式 B：托管凭证 (mdk1.*) 模式
+sudo MESHDESK_TOKEN_KEY=$(openssl rand -hex 32) bash /tmp/r.sh 9443</pre>
+              </div>
+              <p>生产环境建议搭配 Nginx 或 Caddy 反向代理到 <code>127.0.0.1:9443</code> 并开启 WebSocket 与 HTTPS，然后访问 <code>/_relay/health</code> 验证状态。</p>
+            </article>
+
+            <article id="faq" class="doc-block reveal">
+              <h2>5. 常见问题与排错</h2>
+              <ol class="step-list">
+                <li><strong>Windows 提示「Windows 已保护你的电脑」</strong>：开源免费版本未购买商业代码签名证书，点击「更多信息 → 仍要运行」即可。</li>
+                <li><strong>手机扫码后连不上局域网</strong>：确认手机与电脑在同一网段，且 Windows 防火墙已允许 <code>MeshDesk.exe</code> 专网入站；或改用中继模式穿透。</li>
+                <li><strong>如何彻底吊销某台旧手机权限</strong>：在桌面端「已配对设备」列表点击撤销，该设备持有的会话密钥会立即失效。</li>
+              </ol>
+            </article>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="surface-band footer band-sep" data-surface="dark">
+    <div class="wrap">
+      <div class="ghost-wrap" id="ghostWrap" aria-hidden="true">
+        <div class="ghost-word">MESHDESK AI</div>
+        <div class="ghost-glow">MESHDESK AI</div>
+      </div>
+      <div class="foot-legal">
+        <span>© 2026 MeshDesk AI · Apache-2.0</span>
+        <div class="foot-links">
+          <a href="/product">产品</a>
+          <a href="/docs">文档</a>
+          <a href="/developers">开发者</a>
+          <a href="/pricing">定价</a>
+          <a href="https://github.com/fjl-gj/meshdesk" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <div id="cmdkMask" class="cmdk-mask" data-surface="dark" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmdk-box">
+      <div class="cmdk-input-row">
+        <span class="cmdk-prompt">&gt;</span>
+        <input id="cmdkInput" class="cmdk-input" type="text" placeholder="输入命令：ping / product / docs / developers / pricing / download" autocomplete="off" />
+      </div>
+      <ul id="cmdkList" class="cmdk-list"></ul>
+      <div id="cmdkOut" class="cmdk-out"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=14"></script>
+  <script src="geek.js?v=14"></script>
+</body>
+</html>
