@@ -2,6 +2,10 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.16] - 2026-12-07
+- **Fix Agent Start/Stop Button (`app.js`)**: Fixed `ReferenceError: showToast is not defined` in `startProviderDaemon`, `stopProviderDaemon`, `saveCustomAcp`, and `deleteCustomAcp` by wiring `toast()` consistently and adding live `启动中...` / `停止中...` disabled button feedback.
+- **One-Click CLI Reinstall & Uninstall (`providers_manage_handler.go`, `agents_ui.js`)**: Added `action: "reinstall"` (`npm install -g <pkg>@latest --force`) and `action: "uninstall"` (`npm uninstall -g <pkg>`) with automatic daemon shutdown prior to cleanup, exposed via a clean per-row `⋯` action menu (`检查更新` · `覆盖重装` · `前往官网 ↗` · `卸载 CLI` with confirmation).
+
 ## [v0.12.15] - 2026-12-07
 - **Comfort Charcoal + Linear Inset Canvas Desktop Shell**: Redesigned the desktop chrome with a deep charcoal frame/sidebar (`#1c202b`) wrapping a `12px` rounded inset workspace canvas, obsidian-ink monochrome primary actions, neutral graphite `• 桌面版` / `• CLI版` chips (dashed clickable outline when uninstalled), and semantic emerald/amber status pills across all pages.
 - **Dedicated Settings Rail & Full Appearance Customization**: Clicking `设置` switches the left rail to a dedicated `< 返回工作台` settings navigation (`通用` · `外观` · `服务与目录`) with Apple/Comfort grouped preference rows (`界面风格`: 经典深炭 / 极简浅灰 / 柔和护眼, `明暗主题`, 5 accent color swatches, `界面字体` with 6 presets + custom local font input, `界面缩放` 95%/100%/108%, `动效强度`, and one-click reset).
