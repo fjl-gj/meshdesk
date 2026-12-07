@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -77,6 +79,7 @@ type Server struct {
 	sessionsCachePath string
 	sessionsFlushedAt time.Time
 	syncStore         *store.SyncStore
+	localToken        string
 	mux               *http.ServeMux
 }
 
@@ -109,6 +112,7 @@ func New(
 		queues:      make(map[string][]QueuedTurn),
 		events:      newEventBus(),
 		approvalHub: newApprovalBroker(),
+		localToken:  generateLocalToken(),
 		mux:         http.NewServeMux(),
 	}
 	provider.SetACPApprovalHandler(s.requestApproval)
@@ -116,15 +120,28 @@ func New(
 	return s
 }
 
+func generateLocalToken() string {
+	var buf [32]byte
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
+}
+
+// LocalToken returns the per-process loopback control token required for /local/* API calls.
+func (s *Server) LocalToken() string {
+	return s.localToken
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Handle /ui and /local/* BEFORE adding wildcard CORS headers so cross-origin
+	// webpages cannot read or invoke privileged local control endpoints (SEC-01).
+	if s.handleLocalRequest(w, r) {
+		return
+	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MeshDesk-Device, X-MeshDesk-Ts, X-MeshDesk-Nonce, X-MeshDesk-Sig")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MeshDesk-Device, X-MeshDesk-Ts, X-MeshDesk-Nonce, X-MeshDesk-Sig, X-MeshDesk-Sig-Ver")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if s.handleLocalRequest(w, r) {
 		return
 	}
 	ip := clientIP(r)
@@ -159,8 +176,18 @@ func (s *Server) authenticate(r *http.Request) (context.Context, error) {
 	if err := s.replay.Check(ts, nonce); err != nil {
 		return nil, err
 	}
-	sigPayload := fmt.Sprintf("%s\n%s\n%s\n%s", r.Method, r.URL.Path, ts, nonce)
-	if !e2ee.VerifyProof(key, sigPayload, sig) {
+	sigVer := strings.TrimSpace(r.Header.Get("X-MeshDesk-Sig-Ver"))
+	pathWithQuery := r.URL.Path
+	if r.URL.RawQuery != "" {
+		pathWithQuery = r.URL.Path + "?" + r.URL.RawQuery
+	}
+	sigPayloadV2 := fmt.Sprintf("%s\n%s\n%s\n%s", r.Method, pathWithQuery, ts, nonce)
+	sigPayloadV1 := fmt.Sprintf("%s\n%s\n%s\n%s", r.Method, r.URL.Path, ts, nonce)
+	validSig := e2ee.VerifyProof(key, sigPayloadV2, sig)
+	if !validSig && sigVer != "2" && r.URL.RawQuery != "" {
+		validSig = e2ee.VerifyProof(key, sigPayloadV1, sig)
+	}
+	if !validSig {
 		return nil, fmt.Errorf("invalid request signature")
 	}
 	aad := []byte(fmt.Sprintf("%s|%s|%s|%s", devID, ts, r.Method, r.URL.Path))
@@ -171,6 +198,7 @@ func (s *Server) authenticate(r *http.Request) (context.Context, error) {
 }
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body struct {
 		DeviceID   string              `json:"deviceId"`
 		DeviceName string              `json:"deviceName"`

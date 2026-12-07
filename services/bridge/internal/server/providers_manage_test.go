@@ -39,8 +39,9 @@ func TestLocalProviderManageLoopbackOnly(t *testing.T) {
 		t.Fatalf("expected 403 for non-loopback install request, got %d", rec.Code)
 	}
 
-	req2 := httptest.NewRequest(http.MethodGet, "/local/providers/env", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/providers/env", nil)
 	req2.RemoteAddr = "127.0.0.1:54321"
+	req2.Header.Set("X-MeshDesk-Local-Token", srv.LocalToken())
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"tools"`) {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"net"
@@ -23,8 +24,26 @@ func UIAssets() embed.FS {
 	return uiAssetsFS
 }
 
+func isLoopbackHostHeader(rawHost string) bool {
+	h := strings.TrimSpace(rawHost)
+	if h == "" {
+		return true
+	}
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "wails.localhost"
+}
+
 func isLoopbackLocal(r *http.Request) bool {
 	if r.Host == "bridge.local" || r.Header.Get("X-Forwarded-For") != "" {
+		return false
+	}
+	if !isLoopbackHostHeader(r.Host) {
+		return false
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isAllowedLocalOrigin(origin) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -33,6 +52,32 @@ func isLoopbackLocal(r *http.Request) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) checkLocalToken(r *http.Request, allowQuery bool) bool {
+	expected := s.localToken
+	if expected == "" {
+		return true
+	}
+	got := strings.TrimSpace(r.Header.Get("X-MeshDesk-Local-Token"))
+	if got == "" && allowQuery {
+		got = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	return len(got) == len(expected) && subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+}
+
+func (s *Server) serveLocalIndexHTML(w http.ResponseWriter) {
+	data, err := uiAssetsFS.ReadFile("ui_assets/index.html")
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	meta := `<meta name="meshdesk-local-token" content="` + s.localToken + `">`
+	html := strings.Replace(string(data), "</head>", "  "+meta+"\n</head>", 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Options", "DENY")
+	_, _ = w.Write([]byte(html))
 }
 
 func (s *Server) SetPairURIBuilder(fn func(mode, relayURL, nodeID string) (string, time.Time)) {
@@ -77,9 +122,39 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "local loopback only"})
 		return true
 	}
+	isGateway := strings.HasPrefix(p, "/local/v1/")
+	if r.Method == http.MethodOptions {
+		if isGateway {
+			writeGatewayCORS(w, r)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	if !isGateway && strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request blocked"})
+		return true
+	}
+	if r.Body != nil {
+		limit := int64(1 << 20)
+		if isGateway {
+			limit = 4 << 20
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+	tokenExempt := (p == "/ui" && r.Method == http.MethodGet) ||
+		(strings.HasPrefix(p, "/local/ui/") && r.Method == http.MethodGet) ||
+		isGateway ||
+		(p == "/local/window/show" && r.Method == http.MethodPost)
+	if !tokenExempt {
+		allowQuery := (p == "/local/events" || p == "/local/qr.png") && r.Method == http.MethodGet
+		if !s.checkLocalToken(r, allowQuery) {
+			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "missing or invalid local session token"})
+			return true
+		}
+	}
 	switch {
 	case p == "/ui" && r.Method == http.MethodGet:
-		serveEmbedded(w, r, "ui_assets/index.html", "text/html; charset=utf-8", "no-store")
+		s.serveLocalIndexHTML(w)
 	case p == "/local/ui/style.css" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/style.css", "text/css; charset=utf-8", "no-store")
 	case p == "/local/ui/app.js" && r.Method == http.MethodGet:
@@ -126,6 +201,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalProviderStart(w, r)
 	case p == "/local/providers/stop" && r.Method == http.MethodPost:
 		s.handleLocalProviderStop(w, r)
+	case p == "/local/providers/terminal" && r.Method == http.MethodPost:
+		s.handleLocalProviderTerminal(w, r)
 	case p == "/local/providers/env" && r.Method == http.MethodGet:
 		s.handleLocalProviderEnv(w, r)
 	case p == "/local/providers/refresh" && r.Method == http.MethodPost:

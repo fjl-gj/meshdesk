@@ -69,7 +69,7 @@ func isAllowedLocalOrigin(origin string) bool {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
-	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "wails.localhost"
 }
 
 func writeGatewayCORS(w http.ResponseWriter, r *http.Request) {

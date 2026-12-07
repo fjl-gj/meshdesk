@@ -19,6 +19,8 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
+const maxConcurrentStreamsPerNode = 32
+
 type nodeConn struct {
 	sess      *yamux.Session
 	since     time.Time
@@ -26,6 +28,7 @@ type nodeConn struct {
 	expiresAt int64
 	transport *http.Transport
 	proxy     *httputil.ReverseProxy
+	sem       chan struct{}
 }
 
 func newNodeConn(sess *yamux.Session) *nodeConn {
@@ -67,6 +70,7 @@ func newNodeConn(sess *yamux.Session) *nodeConn {
 		since:     time.Now(),
 		transport: tr,
 		proxy:     proxy,
+		sem:       make(chan struct{}, maxConcurrentStreamsPerNode),
 	}
 }
 
@@ -78,6 +82,8 @@ type RelayHub struct {
 	startedAt     time.Time
 	nodes         map[string]*nodeConn
 	revoked       *RevocationList
+	authLimiter   *ipRateLimiter
+	proxyLimiter  *ipRateLimiter
 }
 
 func (h *RelayHub) SetRevocationFile(path string) {
@@ -101,7 +107,18 @@ func NewRelayHubWithTokenKey(secret, tokenKey string, disableUpdate bool) *Relay
 		disableUpdate: disableUpdate,
 		startedAt:     time.Now(),
 		nodes:         make(map[string]*nodeConn),
+		authLimiter:   newIPRateLimiter(30, time.Minute),
+		proxyLimiter:  newIPRateLimiter(300, time.Minute),
 	}
+}
+
+func writeRateLimitExceeded(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"code":  "rate_limited",
+		"error": "too many requests, please retry later",
+	})
 }
 
 func (h *RelayHub) authorizeSecretOrToken(raw string) (isAdmin bool, claims TokenClaims, errCode string, err error) {
@@ -157,22 +174,42 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/_relay/token/verify" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		if !h.authLimiter.Allow(relayClientIP(r)) {
+			writeRateLimitExceeded(w)
+			return
+		}
 		h.handleVerifyToken(w, r)
 		return
 	}
 	if r.URL.Path == "/_relay/nodes" && r.Method == http.MethodGet {
+		if !h.authLimiter.Allow(relayClientIP(r)) {
+			writeRateLimitExceeded(w)
+			return
+		}
 		h.handleListNodes(w, r)
 		return
 	}
 	if r.URL.Path == "/_relay/update" && r.Method == http.MethodPost {
+		if !h.authLimiter.Allow(relayClientIP(r)) {
+			writeRateLimitExceeded(w)
+			return
+		}
 		h.handleRemoteUpdate(w, r)
 		return
 	}
 	if r.URL.Path == "/_bridge/connect" {
+		if !h.authLimiter.Allow(relayClientIP(r)) {
+			writeRateLimitExceeded(w)
+			return
+		}
 		h.handleBridgeConnect(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/r/") {
+		if !h.proxyLimiter.Allow(relayClientIP(r)) {
+			writeRateLimitExceeded(w)
+			return
+		}
 		h.handleProxy(w, r)
 		return
 	}
@@ -314,6 +351,21 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	select {
+	case nc.sem <- struct{}{}:
+		defer func() { <-nc.sem }()
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"code":  "node_busy",
+			"error": "bridge node concurrent request limit reached",
+		})
+		return
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
+	}
 	nc.proxy.ServeHTTP(w, r)
 }
 
@@ -334,6 +386,7 @@ func (h *RelayHub) handleRemoteUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		GhProxy string `json:"ghProxy"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if err := selfUpdateRelay(body.GhProxy); err != nil {
 		w.Header().Set("Content-Type", "application/json")

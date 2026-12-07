@@ -141,6 +141,8 @@ func runBridgeHost(addr string, ln net.Listener, srv *server.Server, headless bo
 		if strings.HasPrefix(r.URL.Path, "/local/") || r.URL.Path == "/ui" {
 			r2 := r.Clone(r.Context())
 			r2.RemoteAddr = "127.0.0.1:0"
+			r2.Host = "127.0.0.1"
+			r2.Header.Set("X-MeshDesk-Local-Token", srv.LocalToken())
 			srv.ServeHTTP(w, r2)
 			return
 		}

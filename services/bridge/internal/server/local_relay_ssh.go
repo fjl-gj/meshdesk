@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
@@ -229,11 +230,48 @@ func buildRelaySSHCommand(action string, t relaySSHTarget) (string, error) {
 	}
 }
 
+var sshKnownHostsMu sync.Mutex
+
+func tofuHostKeyCallback() ssh.HostKeyCallback {
+	return func(hostname string, _ net.Addr, key ssh.PublicKey) error {
+		hostKey := strings.ToLower(strings.TrimSpace(hostname))
+		fp := ssh.FingerprintSHA256(key)
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			return nil
+		}
+		storeDir := filepath.Join(home, ".meshdesk")
+		storePath := filepath.Join(storeDir, "ssh_known_hosts.json")
+
+		sshKnownHostsMu.Lock()
+		defer sshKnownHostsMu.Unlock()
+		known := map[string]string{}
+		if raw, err := os.ReadFile(storePath); err == nil {
+			_ = json.Unmarshal(raw, &known)
+		}
+		if existing, ok := known[hostKey]; ok {
+			if existing == fp {
+				return nil
+			}
+			return fmt.Errorf(
+				"SSH 主机指纹变更（疑似中间人攻击或重装了服务器）：%s 期望 %s，实际 %s；若确认是自己重装了 VPS，请删除 %s 中对应记录后重试",
+				hostKey, existing, fp, storePath,
+			)
+		}
+		known[hostKey] = fp
+		_ = os.MkdirAll(storeDir, 0o700)
+		if b, err := json.MarshalIndent(known, "", "  "); err == nil {
+			_ = os.WriteFile(storePath, b, 0o600)
+		}
+		return nil
+	}
+}
+
 func runRemoteSSH(addr, user string, auths []ssh.AuthMethod, command string, timeout time.Duration) (string, error) {
 	cfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            auths,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: tofuHostKeyCallback(),
 		Timeout:         12 * time.Second,
 	}
 	client, err := ssh.Dial("tcp", addr, cfg)

@@ -1,3 +1,21 @@
+(function initLocalSessionAuth() {
+  const meta = document.querySelector('meta[name="meshdesk-local-token"]');
+  const tok = meta ? (meta.getAttribute('content') || '').trim() : '';
+  window.__meshdeskLocalToken = tok;
+  if (!tok || typeof window.fetch !== 'function') return;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    const isLocalApi = urlStr.startsWith('/local/') || urlStr.startsWith(window.location.origin + '/local/');
+    if (!isLocalApi) return origFetch(input, init);
+    const nextInit = Object.assign({}, init || {});
+    const hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
+    if (!hdrs.has('X-MeshDesk-Local-Token')) hdrs.set('X-MeshDesk-Local-Token', tok);
+    nextInit.headers = hdrs;
+    return origFetch(input, nextInit);
+  };
+})();
+
 let curUri = '';
 let curMode = 'relay';
 let expireMs = 0;
@@ -160,7 +178,8 @@ async function loadState(notify = false, forceRefresh = false) {
     else if (dirs.length === 1) railDir.textContent = dirs[0].split(/[\\/]/).filter(Boolean).pop() || dirs[0];
     else railDir.textContent = `已授权 ${dirs.length} 个项目目录`;
   }
-  document.getElementById('qrImg').src = '/local/qr.png?t=' + Date.now();
+  const qrTok = window.__meshdeskLocalToken ? '&token=' + encodeURIComponent(window.__meshdeskLocalToken) : '';
+  document.getElementById('qrImg').src = '/local/qr.png?t=' + Date.now() + qrTok;
 
   const agyCnt = s.agySessionCount || 0;
   const cdxCnt = s.codexSessionCount || 0;
@@ -1157,7 +1176,7 @@ async function startProviderDaemon(id, btnEl) {
     });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
-    toast(window.t ? window.t(`${id} 常驻进程已启动`, `${id} started`) : `${id} 常驻进程已启动`);
+    toast(window.t ? window.t(`${id} 后台常驻服务已启动（如需命令行交互请点「CLI版」打开终端）`, `${id} background daemon started (click CLI chip for terminal)`) : `${id} 后台常驻服务已启动（如需命令行交互请点「CLI版」打开终端）`);
     await loadState(false, true);
   } catch (e) {
     toast(`启动失败：${e.message || e}`);

@@ -572,7 +572,8 @@
   function ensureHubEvents() {
     if (hubES) return;
     try {
-      hubES = new EventSource('/local/events');
+      const esTok = window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : '';
+      hubES = new EventSource('/local/events' + esTok);
       hubES.onmessage = (e) => {
         try {
           const evt = JSON.parse(e.data || '{}');
