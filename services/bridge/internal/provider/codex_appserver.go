@@ -43,7 +43,7 @@ type codexAppServerClient struct {
 	subs  map[string]func(method string, params json.RawMessage)
 
 	loadedMu    sync.Mutex
-	loaded      map[string]time.Time
+	loaded      map[string]*codexLoadedThread
 	activeTurns map[string]int
 }
 
@@ -77,7 +77,7 @@ func getCodexAppServerClient(bin string) *codexAppServerClient {
 		bin:         bin,
 		pending:     make(map[int64]chan codexRPCMsg),
 		subs:        make(map[string]func(string, json.RawMessage)),
-		loaded:      make(map[string]time.Time),
+		loaded:      make(map[string]*codexLoadedThread),
 		activeTurns: make(map[string]int),
 	}
 	return codexServerClient
@@ -143,8 +143,8 @@ func (c *codexAppServerClient) reapIdleThreads(maxIdle time.Duration) {
 	now := time.Now()
 	c.loadedMu.Lock()
 	var stale []string
-	for tid, last := range c.loaded {
-		if c.activeTurns[tid] == 0 && now.Sub(last) > maxIdle {
+	for tid, st := range c.loaded {
+		if c.activeTurns[tid] == 0 && st != nil && now.Sub(st.lastUsed) > maxIdle {
 			stale = append(stale, tid)
 			delete(c.loaded, tid)
 		}
@@ -357,12 +357,31 @@ func (c *codexAppServerClient) ensureThread(
 	}
 	if threadID != "" {
 		c.loadedMu.Lock()
-		_, alreadyLoaded := c.loaded[threadID]
-		if alreadyLoaded {
-			c.loaded[threadID] = time.Now()
+		cached := c.loaded[threadID]
+		busy := c.activeTurns[threadID] > 0
+		var cachedCopy *codexLoadedThread
+		if cached != nil {
+			cp := *cached
+			cachedCopy = &cp
 		}
 		c.loadedMu.Unlock()
-		if alreadyLoaded {
+
+		if cachedCopy != nil && !busy && isCodexThreadStale(defaultCodexSessionsDir(), threadID, cachedCopy) {
+			emit(StreamEvent{Type: "status", Text: "检测到电脑端新对话，正在热重载 Codex 上下文..."})
+			unsubCtx, unsubCancel := context.WithTimeout(ctx, 3*time.Second)
+			_, _ = c.call(unsubCtx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+			unsubCancel()
+			c.loadedMu.Lock()
+			delete(c.loaded, threadID)
+			c.loadedMu.Unlock()
+			cachedCopy = nil
+		}
+		if cachedCopy != nil {
+			c.loadedMu.Lock()
+			if cur := c.loaded[threadID]; cur != nil {
+				cur.lastUsed = time.Now()
+			}
+			c.loadedMu.Unlock()
 			return threadID, nil
 		}
 		emit(StreamEvent{Type: "status", Text: "正在连接原 Codex 会话..."})
@@ -385,8 +404,14 @@ func (c *codexAppServerClient) ensureThread(
 		if tid := extractThreadID(res); tid != "" {
 			threadID = tid
 		}
+		fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 		c.loadedMu.Lock()
-		c.loaded[threadID] = time.Now()
+		c.loaded[threadID] = &codexLoadedThread{
+			lastUsed:  time.Now(),
+			filePath:  fp,
+			diskMtime: mtime,
+			diskSize:  sz,
+		}
 		c.loadedMu.Unlock()
 		return threadID, nil
 	}
@@ -407,8 +432,14 @@ func (c *codexAppServerClient) ensureThread(
 	if threadID == "" {
 		return "", fmt.Errorf("codex thread/start returned empty threadId")
 	}
+	fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 	c.loadedMu.Lock()
-	c.loaded[threadID] = time.Now()
+	c.loaded[threadID] = &codexLoadedThread{
+		lastUsed:  time.Now(),
+		filePath:  fp,
+		diskMtime: mtime,
+		diskSize:  sz,
+	}
 	c.loadedMu.Unlock()
 	emit(StreamEvent{Type: "session", RemoteSessionID: threadID})
 	return threadID, nil
@@ -468,8 +499,14 @@ func (c *codexAppServerClient) runTurn(
 		} else {
 			c.activeTurns[threadID]--
 		}
-		if _, ok := c.loaded[threadID]; ok {
-			c.loaded[threadID] = time.Now()
+		if st := c.loaded[threadID]; st != nil {
+			st.lastUsed = time.Now()
+			fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, st.filePath)
+			if fp != "" {
+				st.filePath = fp
+				st.diskMtime = mtime
+				st.diskSize = sz
+			}
 		}
 		c.loadedMu.Unlock()
 	}()

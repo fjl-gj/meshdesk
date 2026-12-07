@@ -25,34 +25,25 @@ function agentDisplayName(id) {
   return id || 'ACP';
 }
 
-function agentLogoSvg(id, size = 22) {
+function agentLogoSvg(id, size = 26) {
   const k = (id || '').toLowerCase();
-  const icon = Math.max(11, Math.round(size * 0.62));
-  const rad = Math.max(4, Math.round(size * 0.28));
-  const box = (bg, fg, inner) =>
-    `<span class="agent-logo" style="display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:${rad}px;background:${bg};color:${fg};flex-shrink:0">${inner}</span>`;
-  if (k === 'antigravity') {
-    return box('rgba(59,130,246,.14)', '#3B82F6',
-      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9" ry="4.6" transform="rotate(-24 12 12)"/><path d="M12 4.5l1.6 4.4L18 10.5l-4.4 1.6L12 16.5l-1.6-4.4L6 10.5l4.4-1.6z" fill="currentColor" stroke="none"/></svg>`);
+  const icon = Math.max(14, Math.round(size * 0.68));
+  const rad = Math.max(6, Math.round(size * 0.28));
+  const map = {
+    antigravity: ['antigravity.svg', false],
+    codex: ['openai.svg', true],
+    claude: ['claude.svg', false],
+    dsh: ['deepseek.svg', false],
+    deepseek: ['deepseek.svg', false],
+    opencode: ['opencode.svg', true],
+    workbuddy: ['workbuddy.svg', false],
+  };
+  const hit = map[k];
+  if (hit) {
+    const [file, isMono] = hit;
+    return `<span class="agent-logo" style="width:${size}px;height:${size}px;border-radius:${rad}px"><img class="${isMono ? 'brand-mono' : ''}" src="/local/ui/brands/${file}" alt="" width="${icon}" height="${icon}" /></span>`;
   }
-  if (k === 'codex') {
-    return box('rgba(16,185,129,.14)', '#10B981',
-      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>`);
-  }
-  if (k === 'dsh' || k === 'deepseek') {
-    return box('rgba(14,165,233,.14)', '#0EA5E9',
-      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14c2-4.5 6.5-6.5 11.5-5 1.8.5 3.2 1.8 4.5 3.5-2.2 2.2-5 3.5-8.5 3.5-3.2 0-5.8-.7-7.5-2z" fill="currentColor" fill-opacity=".22"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor" stroke="none"/></svg>`);
-  }
-  if (k === 'workbuddy') {
-    return box('rgba(139,92,246,.14)', '#8B5CF6',
-      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>`);
-  }
-  if (k === 'claude') {
-    return box('rgba(217,119,6,.14)', '#D97706',
-      `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>`);
-  }
-  return box('rgba(99,102,241,.14)', '#6366F1',
-    `<svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`);
+  return `<span class="agent-logo" style="width:${size}px;height:${size}px;border-radius:${rad}px;color:var(--accent)"><svg width="${icon}" height="${icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><line x1="10" y1="12" x2="14" y2="12"/></svg></span>`;
 }
 window.agentLogoSvg = agentLogoSvg;
 window.agentDisplayName = agentDisplayName;
@@ -99,7 +90,12 @@ async function loadState(notify = false, forceRefresh = false) {
   const ver = String(s.version || '').split('-')[0];
   window.__listenPort = s.listenPort || 7890;
   document.getElementById('metaVer').textContent = ver ? 'v' + ver : '';
-  document.getElementById('metaHost').textContent = (s.deviceName || '') + (s.listenPort ? ` :${s.listenPort}` : '');
+  const hostEl = document.getElementById('metaHost');
+  const devName = s.deviceName || 'localhost';
+  const portTxt = s.listenPort ? `:${s.listenPort}` : '';
+  hostEl.dataset.device = devName;
+  hostEl.title = `${devName} ${portTxt}`.trim();
+  hostEl.innerHTML = `<i class="dot ok"></i><span class="side-host-name">${esc(devName)}</span><span class="side-host-port">${esc(portTxt)}</span>`;
   const portInput = document.getElementById('settingsPortInput');
   if (portInput && document.activeElement !== portInput) portInput.value = String(window.__listenPort);
   const noticeEl = document.getElementById('portNoticeBanner');
@@ -362,7 +358,7 @@ function openRelayForm(id = '') {
   document.getElementById('relayNameInput').value = it ? it.name : '';
   document.getElementById('relayUrlInput').value = it ? it.url : '';
   document.getElementById('relaySecretInput').value = '';
-  document.getElementById('relayNodeInput').value = it ? (it.nodeId || '') : (document.getElementById('metaHost').textContent || '').toLowerCase();
+  document.getElementById('relayNodeInput').value = it ? (it.nodeId || '') : (document.getElementById('metaHost').dataset.device || '').toLowerCase();
   document.getElementById('relaySshHostInput').value = it ? (it.sshHost || '') : '';
   document.getElementById('relaySshUserInput').value = it ? (it.sshUser || '') : '';
   document.getElementById('relaySshPortInput').value = it && it.sshPort ? String(it.sshPort) : '';
@@ -450,7 +446,7 @@ async function activateCloudRelayToken() {
     return toast(probe.diagnosis || '官方凭证校验失败');
   }
   const existing = relayItems.find(x => (x.url || '').replace(/\/+$/, '') === url.replace(/\/+$/, ''));
-  const nodeId = (document.getElementById('metaHost')?.textContent || 'meshdesk').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const nodeId = (document.getElementById('metaHost')?.dataset?.device || 'meshdesk').toLowerCase().replace(/[^a-z0-9_-]/g, '');
   const saveResp = await fetch('/local/relays', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

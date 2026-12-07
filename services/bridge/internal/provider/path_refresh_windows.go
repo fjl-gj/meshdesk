@@ -35,6 +35,9 @@ func RefreshProcessPath() {
 		}
 	}
 
+	for _, mdir := range ManagedRuntimeDirs(GetRuntimeDir()) {
+		addDir(mdir)
+	}
 	addList(os.Getenv("PATH"))
 
 	readRegPath := func(root registry.Key, subkey string) {

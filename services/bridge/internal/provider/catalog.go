@@ -31,8 +31,9 @@ type EnvToolStatus struct {
 
 // HostEnvStatus summarizes host prerequisites needed for one-click CLI installs.
 type HostEnvStatus struct {
-	OS     string                   `json:"os"`
-	Tools  map[string]EnvToolStatus `json:"tools"`
+	OS         string                   `json:"os"`
+	RuntimeDir string                   `json:"runtimeDir"`
+	Tools      map[string]EnvToolStatus `json:"tools"`
 }
 
 var builtinInstallSpecs = map[string]InstallSpec{

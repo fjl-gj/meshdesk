@@ -101,6 +101,13 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalDecideApproval(w, r, id)
 	case strings.HasPrefix(p, "/local/sessions"):
 		s.handleLocalSessionsRoute(w, r)
+	case strings.HasPrefix(p, "/local/ui/brands/") && r.Method == http.MethodGet:
+		name := filepath.Base(strings.TrimPrefix(p, "/local/ui/brands/"))
+		if strings.HasSuffix(name, ".svg") && name != ".svg" {
+			serveEmbedded(w, r, "ui_assets/brands/"+name, "image/svg+xml; charset=utf-8", "public, max-age=86400")
+			return true
+		}
+		http.NotFound(w, r)
 	case strings.HasPrefix(p, "/local/ui/fonts/") && r.Method == http.MethodGet:
 		name := filepath.Base(p)
 		ct := "font/woff2"
@@ -127,6 +134,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalProviderUpdates(w, r)
 	case p == "/local/providers/install" && r.Method == http.MethodPost:
 		s.handleLocalProviderInstall(w, r)
+	case p == "/local/providers/runtime-dir" && r.Method == http.MethodPost:
+		s.handleLocalSetRuntimeDir(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodGet:
 		s.handleLocalListCustomACP(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodPost:

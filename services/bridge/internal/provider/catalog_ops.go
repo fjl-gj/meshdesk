@@ -75,7 +75,7 @@ func DetectHostEnv() HostEnvStatus {
 	} else {
 		probe("brew", "brew")
 	}
-	return HostEnvStatus{OS: runtime.GOOS, Tools: tools}
+	return HostEnvStatus{OS: runtime.GOOS, RuntimeDir: GetRuntimeDir(), Tools: tools}
 }
 
 func fetchNpmLatestVersion(ctx context.Context, pkg string) (string, error) {

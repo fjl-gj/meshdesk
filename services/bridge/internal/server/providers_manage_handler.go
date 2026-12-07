@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -48,27 +48,29 @@ func (s *Server) handleLocalProviderUpdates(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func resolveInstallCommand(id string, useCnMirror bool) (string, []string, string, error) {
-	provider.RefreshProcessPath()
-	id = strings.ToLower(strings.TrimSpace(id))
-	if id == "nodejs" {
-		if runtime.GOOS != "windows" {
-			return "", nil, "", fmt.Errorf("自动安装 Node.js 仅支持 Windows winget，其他系统请前往 https://nodejs.org 下载")
-		}
-		winget, err := exec.LookPath("winget.exe")
-		if err != nil {
-			winget, err = exec.LookPath("winget")
-		}
-		if err != nil {
-			return "", nil, "", fmt.Errorf("未检测到 winget，请前往 https://nodejs.org 下载安装 Node.js LTS")
-		}
-		args := []string{
-			"install", "--id", "OpenJS.NodeJS.LTS", "-e",
-			"--accept-package-agreements", "--accept-source-agreements",
-		}
-		return winget, args, "Node.js LTS", nil
+func (s *Server) handleLocalSetRuntimeDir(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RuntimeDir string `json:"runtimeDir"`
 	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	saved, err := provider.SetRuntimeDir(body.RuntimeDir)
+	if err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"runtimeDir": saved,
+		"providers":  s.registry.ListInfo(),
+		"env":        provider.DetectHostEnv(),
+	})
+}
 
+func resolveNpmInstallArgs(id string, useCnMirror bool) (string, []string, string, error) {
+	provider.RefreshProcessPath()
 	spec, ok := provider.LookupInstallSpec(id)
 	if !ok || spec.InstallMethod != "npm" || spec.PackageName == "" {
 		return "", nil, "", fmt.Errorf("该智能体不支持 CLI 一键安装，请前往官网下载")
@@ -102,10 +104,13 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	if body.UseCnMirror != nil {
 		useMirror = *body.UseCnMirror
 	}
-	bin, args, label, err := resolveInstallCommand(id, useMirror)
-	if err != nil {
-		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+	isRuntimeJob := id == "nodejs" || id == "git"
+	if !isRuntimeJob {
+		spec, ok := provider.LookupInstallSpec(id)
+		if !ok || spec.InstallMethod != "npm" || spec.PackageName == "" {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体不支持 CLI 一键安装，请前往官网下载"})
+			return
+		}
 	}
 
 	installJobMu.Lock()
@@ -122,7 +127,7 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		installJobMu.Unlock()
 	}()
 
-	if id != "nodejs" && strings.EqualFold(strings.TrimSpace(body.Action), "upgrade") {
+	if !isRuntimeJob && strings.EqualFold(strings.TrimSpace(body.Action), "upgrade") {
 		s.registry.StopProvider(id)
 	}
 
@@ -138,13 +143,62 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 			flusher.Flush()
 		}
 	}
-
-	emit("status", map[string]any{"text": fmt.Sprintf("开始安装 %s ...", label)})
-	emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
+	logLine := func(line string) { emit("log", map[string]any{"text": line}) }
 
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
 	defer cancel()
+
+	if id == "nodejs" {
+		emit("status", map[string]any{"text": "正在自动配置官方 Node.js LTS 运行环境..."})
+		ver, err := provider.InstallManagedNode(ctx, useMirror, logLine)
+		if err != nil {
+			emit("error", map[string]any{"text": err.Error()})
+			return
+		}
+		emit("done", map[string]any{
+			"text":      fmt.Sprintf("Node.js %s 已就绪！", ver),
+			"providers": s.registry.ListInfo(),
+			"env":       provider.DetectHostEnv(),
+		})
+		return
+	}
+	if id == "git" {
+		emit("status", map[string]any{"text": "正在配置官方 Git..."})
+		if err := provider.InstallManagedGit(ctx, useMirror, logLine); err != nil {
+			emit("error", map[string]any{"text": err.Error()})
+			return
+		}
+		emit("done", map[string]any{
+			"text":      "Git 已配置完成！",
+			"providers": s.registry.ListInfo(),
+			"env":       provider.DetectHostEnv(),
+		})
+		return
+	}
+
+	// Auto-bootstrap managed Node.js + npm seamlessly when missing on host.
+	bin, args, label, err := resolveNpmInstallArgs(id, useMirror)
+	if err != nil {
+		emit("status", map[string]any{"text": "[1/2] 未检测到 Node.js/npm，先自动配置内置官方 Node.js LTS..."})
+		if _, nerr := provider.InstallManagedNode(ctx, useMirror, logLine); nerr != nil {
+			emit("error", map[string]any{"text": "自动配置 Node.js 失败: " + nerr.Error()})
+			return
+		}
+		bin, args, label, err = resolveNpmInstallArgs(id, useMirror)
+		if err != nil {
+			emit("error", map[string]any{"text": err.Error()})
+			return
+		}
+		emit("status", map[string]any{"text": fmt.Sprintf("[2/2] Node.js 已就绪，正在安装 %s ...", label)})
+	} else {
+		emit("status", map[string]any{"text": fmt.Sprintf("开始安装 %s ...", label)})
+	}
+	emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
+
 	cmd := procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+	npmPrefix := provider.ManagedNpmPrefix()
+	_ = os.MkdirAll(npmPrefix, 0o755)
+	cmd.Env = append(os.Environ(), "NPM_CONFIG_PREFIX="+npmPrefix)
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw
