@@ -132,7 +132,11 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		installJobMu.Unlock()
 	}()
 
-	if !isRuntimeJob && strings.EqualFold(strings.TrimSpace(body.Action), "upgrade") {
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action == "" {
+		action = "install"
+	}
+	if !isRuntimeJob && (action == "upgrade" || action == "reinstall" || action == "uninstall") {
 		s.registry.StopProvider(id)
 	}
 
@@ -186,7 +190,30 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	var label string
 	var cmd *exec.Cmd
 
-	if spec.InstallMethod == "script" && id == "antigravity" {
+	if action == "uninstall" {
+		if spec.InstallMethod != "npm" || spec.PackageName == "" {
+			emit("error", map[string]any{"text": "该软件由系统或独立安装程序管理，请在系统「应用和功能」中卸载"})
+			return
+		}
+		provider.RefreshProcessPath()
+		npmBin, err := exec.LookPath("npm.cmd")
+		if err != nil {
+			npmBin, err = exec.LookPath("npm")
+		}
+		if err != nil {
+			emit("error", map[string]any{"text": "未检测到 npm，无法执行 CLI 卸载"})
+			return
+		}
+		label = spec.PackageName
+		bin = npmBin
+		args = []string{"uninstall", "-g", spec.PackageName, "--loglevel=http"}
+		emit("status", map[string]any{"text": fmt.Sprintf("正在卸载 %s ...", label)})
+		emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
+		cmd = procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+		npmPrefix := provider.ManagedNpmPrefix()
+		_ = os.MkdirAll(npmPrefix, 0o755)
+		cmd.Env = append(os.Environ(), "NPM_CONFIG_PREFIX="+npmPrefix)
+	} else if spec.InstallMethod == "script" && id == "antigravity" {
 		ps, err := exec.LookPath("powershell.exe")
 		if err != nil {
 			emit("error", map[string]any{"text": "未找到 PowerShell，请前往 https://antigravity.google 下载安装"})
@@ -214,6 +241,9 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			emit("status", map[string]any{"text": fmt.Sprintf("[2/2] Node.js 已就绪，正在安装 %s ...", label)})
+		} else if action == "reinstall" {
+			args = append(args, "--force")
+			emit("status", map[string]any{"text": fmt.Sprintf("正在覆盖重装 %s ...", label)})
 		} else {
 			emit("status", map[string]any{"text": fmt.Sprintf("正在下载并安装 %s ...", label)})
 		}
@@ -254,11 +284,23 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 
 	provider.ClearBinaryCache()
 	if waitErr != nil {
-		emit("error", map[string]any{"text": "安装失败: " + waitErr.Error()})
+		failVerb := "安装"
+		if action == "uninstall" {
+			failVerb = "卸载"
+		} else if action == "reinstall" {
+			failVerb = "重装"
+		}
+		emit("error", map[string]any{"text": failVerb + "失败: " + waitErr.Error()})
 		return
 	}
+	doneMsg := fmt.Sprintf("%s 安装/升级完成！", label)
+	if action == "uninstall" {
+		doneMsg = fmt.Sprintf("%s 已从托管目录卸载（若仍检测到全局系统安装，可手动卸载系统副本）", label)
+	} else if action == "reinstall" {
+		doneMsg = fmt.Sprintf("%s 已覆盖重装完成！", label)
+	}
 	emit("done", map[string]any{
-		"text":      fmt.Sprintf("%s 安装/升级完成！", label),
+		"text":      doneMsg,
 		"providers": s.registry.ListInfo(),
 		"env":       provider.DetectHostEnv(),
 	})

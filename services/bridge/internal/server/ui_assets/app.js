@@ -7,8 +7,9 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
+window.showToast = toast;
 
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1144,8 +1145,10 @@ fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).the
   renderRelays();
 }).catch(() => {});
 
-async function startProviderDaemon(id) {
-  showToast(`正在启动 ${id} 常驻进程...`);
+async function startProviderDaemon(id, btnEl) {
+  const oldTxt = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = window.t ? window.t('启动中...', 'Starting...') : '启动中...'; }
+  toast(window.t ? window.t(`正在启动 ${id} 常驻进程...`, `Starting ${id}...`) : `正在启动 ${id} 常驻进程...`);
   try {
     const r = await fetch('/local/providers/start', {
       method: 'POST',
@@ -1154,14 +1157,18 @@ async function startProviderDaemon(id) {
     });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
-    showToast(`${id} 常驻进程已启动`);
-    loadState(true);
+    toast(window.t ? window.t(`${id} 常驻进程已启动`, `${id} started`) : `${id} 常驻进程已启动`);
+    await loadState(false, true);
   } catch (e) {
-    showToast(`启动失败：${e.message || e}`, true);
+    toast(`启动失败：${e.message || e}`);
+  } finally {
+    if (btnEl && btnEl.isConnected) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
   }
 }
 
-async function stopProviderDaemon(id) {
+async function stopProviderDaemon(id, btnEl) {
+  const oldTxt = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = window.t ? window.t('停止中...', 'Stopping...') : '停止中...'; }
   try {
     const r = await fetch('/local/providers/stop', {
       method: 'POST',
@@ -1170,10 +1177,12 @@ async function stopProviderDaemon(id) {
     });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
-    showToast(`${id} 常驻进程已停止`);
-    loadState(true);
+    toast(window.t ? window.t(`${id} 常驻进程已停止`, `${id} stopped`) : `${id} 常驻进程已停止`);
+    await loadState(false, true);
   } catch (e) {
-    showToast(`停止失败：${e.message || e}`, true);
+    toast(`停止失败：${e.message || e}`);
+  } finally {
+    if (btnEl && btnEl.isConnected) { btnEl.disabled = false; btnEl.textContent = oldTxt; }
   }
 }
 
@@ -1187,7 +1196,7 @@ async function saveCustomAcp() {
   const id = (document.getElementById('acpIdInput')?.value || '').trim();
   const name = (document.getElementById('acpNameInput')?.value || '').trim();
   const rawCmd = (document.getElementById('acpCmdInput')?.value || '').trim();
-  if (!id || !rawCmd) { showToast('请填写 ID 和启动命令', true); return; }
+  if (!id || !rawCmd) { toast('请填写 ID 和启动命令'); return; }
   const tokens = rawCmd.split(/\s+/).filter(Boolean);
   const command = tokens[0];
   const args = tokens.slice(1);
@@ -1203,10 +1212,10 @@ async function saveCustomAcp() {
     document.getElementById('acpNameInput').value = '';
     document.getElementById('acpCmdInput').value = '';
     toggleAddAcpRow();
-    showToast(`已添加自定义 ACP: ${id}`);
+    toast(`已添加自定义 ACP: ${id}`);
     loadState(true);
   } catch (e) {
-    showToast(`保存失败：${e.message || e}`, true);
+    toast(`保存失败：${e.message || e}`);
   }
 }
 
@@ -1215,10 +1224,10 @@ async function deleteCustomAcp(id) {
     const r = await fetch(`/local/acp-agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
-    showToast(`已移除自定义 ACP: ${id}`);
+    toast(`已移除自定义 ACP: ${id}`);
     loadState(true);
   } catch (e) {
-    showToast(`移除失败：${e.message || e}`, true);
+    toast(`移除失败：${e.message || e}`);
   }
 }
 
