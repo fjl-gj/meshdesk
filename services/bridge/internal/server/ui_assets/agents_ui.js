@@ -6,8 +6,7 @@
 
   function openAgentUrl(url) {
     if (!url) return;
-    if (typeof window.openExternal === 'function') {
-      window.openExternal(null, url);
+    if (typeof window.openExternal === 'function' && window.openExternal(null, url) === false) {
       return;
     }
     window.open(url, '_blank', 'noopener');
