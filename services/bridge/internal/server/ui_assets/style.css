@@ -592,6 +592,18 @@ input:focus { border-color: var(--accent); }
   :root:not([data-theme="dark"]) .brand-mono { filter: none; }
 }
 
+/* Section subtitle + agent group dividers */
+.sec-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sec-sub { font-size: 12px; color: var(--muted); font-weight: 400; }
+.ag-group-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 2px 8px; font-size: 11.5px; color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.ag-group-hd.sep { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ag-group-hd span { font-weight: 600; color: var(--fg-2); }
+.ag-group-hd em { font-style: normal; opacity: 0.85; }
+
 /* Strictly aligned 4-column agent grid */
 .agent-row {
   display: grid; grid-template-columns: minmax(200px, 1fr) 88px 92px 30px;
