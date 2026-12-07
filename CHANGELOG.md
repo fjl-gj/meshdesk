@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.12] - 2026-12-07
+- **All 6 Built-in AI Coding Apps Support One-Click Official Install**: Added official npm one-click install & independent update check for `DeepSeek Harness (dsh)` (`@deepseek-ai/dsh`) and `WorkBuddy (CodeBuddy)` (`@tencent-ai/codebuddy-code`), plus official Windows PowerShell script one-click install for `Antigravity CLI` (`https://antigravity.google/cli/install.ps1`).
+- **Live Streaming Install Modal**: Enabled `npm --loglevel=http` streaming output, animated progress bar, live elapsed timer, generous terminal log viewport, and one-click `AbortController` cancel button.
+- **Cleaner Desktop Information Architecture**: Split `运行依赖` (`Node.js / npm / Git` with portable executable-sibling default `runtime/` dir) from `AI 编程软件` (`CLI 编程智能体` vs `独立官方客户端`), moved `授权项目目录` above the developer gateway, and placed per-app update checks directly on each installed CLI row.
+
 ## [v0.12.11] - 2026-12-07
 - **Cross-Platform Managed Node.js & Git Runtime Installer + Custom Install Path**: Added zero-dependency Go standard library runtime installer (`runtime_dir.go`, `runtime_extract.go`, `runtime_install.go`, `runtime_git.go`) downloading official Node.js LTS (`.zip` on Windows, `.tar.gz` on macOS/Linux) with `npmmirror` → `nodejs.org` auto-fallback, `SHASUMS256.txt` verification, atomic staging/activation, isolated `NPM_CONFIG_PREFIX`, and customizable install directory (`POST /local/providers/runtime-dir`). Clicking one-click install for `codex`/`claude`/`opencode` automatically bootstraps Node.js + npm when missing.
 - **Desktop UI Overhaul**: Redesigned the Agents list into a strict 4-column CSS Grid (`agents_ui.js`, `style.css`), bundled all 6 official brand SVG logos (`/local/ui/brands/*.svg`), fixed bottom-left host pill truncation, added 6px translucent scrollbars, unified branding to `MeshDesk AI`, and added Cloud Relay guidance + auto-fill `https://relay.meshdeskai.com` when pasting `mdk1.*` tokens.

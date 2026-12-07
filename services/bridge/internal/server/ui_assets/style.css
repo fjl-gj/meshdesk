@@ -674,10 +674,28 @@ input:focus { border-color: var(--accent); }
   display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
   font-size: 11px; font-weight: 600; color: var(--warn); background: rgba(245, 158, 11, 0.14);
 }
+.install-progress {
+  position: relative; height: 4px; border-radius: 999px;
+  background: var(--hover); overflow: hidden;
+}
+.install-progress i {
+  display: block; height: 100%; width: 38%; border-radius: 999px;
+  background: var(--accent);
+}
+.install-progress.running i { animation: installSlide 1.3s ease-in-out infinite; }
+.install-progress.done i { width: 100%; background: var(--ok); animation: none; }
+.install-progress.fail i { width: 100%; background: var(--danger); animation: none; }
+@keyframes installSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
 .install-log-box {
-  margin: 0; padding: 10px 12px; border-radius: 8px;
-  background: #0d1117; color: #e6edf3; font-size: 11.5px; line-height: 1.5;
-  max-height: 300px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+  margin: 0; padding: 12px 14px; border-radius: 8px;
+  background: #0d1117; color: #e6edf3; font-size: 11.5px; line-height: 1.55;
+  min-height: 156px; max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.install-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px;
 }
 .dir-hint {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;

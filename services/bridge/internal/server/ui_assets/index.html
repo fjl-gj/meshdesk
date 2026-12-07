@@ -440,14 +440,22 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="modal-mask" id="agentInstallModal" onclick="if(event.target===this)closeAgentInstallModal()">
-    <div class="modal" style="max-width:560px">
+    <div class="modal" style="max-width:580px">
       <div class="modal-hd">
         <span id="agentInstallTitle">安装智能体</span>
-        <button class="task-close" id="agentInstallCloseBtn" onclick="closeAgentInstallModal()" aria-label="关闭">×</button>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span id="agentInstallTimer" class="mono muted" style="font-size:12px"></span>
+          <button class="task-close" id="agentInstallCloseBtn" onclick="closeAgentInstallModal()" aria-label="关闭">×</button>
+        </div>
       </div>
-      <div id="agentInstallStatus" class="mono muted" style="font-size:12px;margin-bottom:8px">准备中...</div>
+      <div id="agentInstallProgress" class="install-progress running"><i></i></div>
+      <div id="agentInstallStatus" class="mono muted" style="font-size:12px;margin:10px 0 8px">准备中...</div>
       <pre id="agentInstallLog" class="install-log-box mono"></pre>
       <div id="agentInstallLoginHint" class="dir-hint" style="display:none;margin-top:10px"></div>
+      <div class="install-foot">
+        <button class="btn danger sm" id="agentInstallCancelBtn" type="button" onclick="cancelAgentInstall()">取消安装</button>
+        <button class="btn primary sm" id="agentInstallDoneBtn" type="button" style="display:none" onclick="closeAgentInstallModal()">完成</button>
+      </div>
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -151,9 +151,16 @@
     }
   };
 
+  window.__agentInstallAbort = null;
+  window.cancelAgentInstall = function () {
+    if (window.__agentInstallAbort) {
+      window.__agentInstallAbort.abort();
+    }
+  };
+
   window.closeAgentInstallModal = function () {
     if (window.__agentInstallBusy) {
-      toast('正在安装中，请等待当前任务完成');
+      toast('安装进行中，可点击右下角「取消安装」中断');
       return;
     }
     const m = document.getElementById('agentInstallModal');
@@ -168,19 +175,33 @@
     const modal = document.getElementById('agentInstallModal');
     const titleEl = document.getElementById('agentInstallTitle');
     const statusEl = document.getElementById('agentInstallStatus');
+    const timerEl = document.getElementById('agentInstallTimer');
+    const progEl = document.getElementById('agentInstallProgress');
     const logEl = document.getElementById('agentInstallLog');
     const hintEl = document.getElementById('agentInstallLoginHint');
     const closeBtn = document.getElementById('agentInstallCloseBtn');
+    const cancelBtn = document.getElementById('agentInstallCancelBtn');
+    const doneBtn = document.getElementById('agentInstallDoneBtn');
 
     if (!modal || !logEl) return;
     window.__agentInstallBusy = true;
+    const ctrl = new AbortController();
+    window.__agentInstallAbort = ctrl;
     const actText = action === 'upgrade' ? '升级' : '安装';
     titleEl.textContent = `${actText} ${title || id}`;
-    statusEl.textContent = `正在${actText}...`;
+    statusEl.textContent = `正在准备${actText}环境...`;
     statusEl.className = 'mono muted';
-    logEl.textContent = '';
+    if (progEl) progEl.className = 'install-progress running';
+    const t0 = Date.now();
+    if (timerEl) timerEl.textContent = '已用时 0s';
+    const ticker = setInterval(() => {
+      if (timerEl) timerEl.textContent = `已用时 ${Math.floor((Date.now() - t0) / 1000)}s`;
+    }, 1000);
+    logEl.textContent = `> 正在连接官方源并启动 ${title || id} ${actText}任务...`;
     if (hintEl) { hintEl.style.display = 'none'; hintEl.innerHTML = ''; }
     if (closeBtn) closeBtn.disabled = true;
+    if (cancelBtn) { cancelBtn.style.display = 'inline-flex'; cancelBtn.disabled = false; }
+    if (doneBtn) doneBtn.style.display = 'none';
     modal.classList.add('show');
 
     const appendLog = (line) => {
@@ -193,6 +214,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, action, useCnMirror: useCnNpmMirror() }),
+        signal: ctrl.signal,
       });
       const ct = resp.headers.get('content-type') || '';
       if (!resp.ok || !ct.includes('text/event-stream')) {
@@ -219,14 +241,16 @@
           else if (evt.type === 'error') {
             statusEl.textContent = evt.text || '安装失败';
             statusEl.className = 'mono state-warn';
+            if (progEl) progEl.className = 'install-progress fail';
             appendLog('[ERROR] ' + (evt.text || '安装失败'));
           } else if (evt.type === 'done') {
             ok = true;
             statusEl.textContent = evt.text || `${actText}成功`;
             statusEl.className = 'mono state-ok';
+            if (progEl) progEl.className = 'install-progress done';
             appendLog('[OK] ' + (evt.text || `${actText}完成`));
             if (evt.env) { window.__agentEnv = evt.env; renderEnvBar(evt.env); }
-            if (id !== 'nodejs' && window.__agentUpdates[id]) {
+            if (id !== 'nodejs' && id !== 'git' && window.__agentUpdates[id]) {
               window.__agentUpdates[id].hasUpdate = false;
             }
           }
@@ -241,12 +265,18 @@
         if (typeof window.loadState === 'function') await window.loadState(false, true);
       }
     } catch (e) {
-      statusEl.textContent = '失败：' + (e.message || '未知错误');
+      const aborted = e && e.name === 'AbortError';
+      statusEl.textContent = aborted ? '已取消安装' : ('失败：' + (e.message || '未知错误'));
       statusEl.className = 'mono state-warn';
-      appendLog('[ERROR] ' + (e.message || '未知错误'));
+      if (progEl) progEl.className = 'install-progress fail';
+      appendLog(aborted ? '[CANCELLED] 用户已中止当前安装任务' : ('[ERROR] ' + (e.message || '未知错误')));
     } finally {
+      clearInterval(ticker);
       window.__agentInstallBusy = false;
+      window.__agentInstallAbort = null;
       if (closeBtn) closeBtn.disabled = false;
+      if (cancelBtn) cancelBtn.style.display = 'none';
+      if (doneBtn) doneBtn.style.display = 'inline-flex';
     }
   };
 
@@ -312,11 +342,8 @@ window.renderProvidersList = function () {
           ? `<button class="btn sm ag-act-btn" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">检查更新</button>`
           : `<span class="ag-act-placeholder">已接入</span>`;
       }
-    } else if (p.installMethod === 'npm') {
+    } else if (p.installMethod === 'npm' || p.installMethod === 'script') {
       primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
-    } else if (p.id === 'antigravity' && agyCnt > 0) {
-      dot = 'warn'; stText = '缺 CLI'; stCls = 'ag-st-warn';
-      primaryBtn = `<button class="btn sm ag-act-btn" onclick="copyInstallAgy()">安装命令</button>`;
     } else if (safeHome) {
       primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
@@ -358,7 +385,7 @@ window.renderProvidersList = function () {
     html += cliGroup.map(renderRow).join('');
   }
   if (appGroup.length) {
-    html += `<div class="ag-group-hd${cliGroup.length ? ' sep' : ''}"><span>桌面编程应用</span><em>安装官方客户端后自动识别接入</em></div>`;
+    html += `<div class="ag-group-hd${cliGroup.length ? ' sep' : ''}"><span>独立官方客户端</span><em>支持官方脚本一键安装或桌面端自动同步</em></div>`;
     html += appGroup.map(renderRow).join('');
   }
   listEl.innerHTML = html;
