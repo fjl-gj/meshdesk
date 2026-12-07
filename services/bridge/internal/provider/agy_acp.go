@@ -60,8 +60,9 @@ type agyACPClient struct {
 	writeMu sync.Mutex
 	nextID  atomic.Int64
 
-	pendingMu sync.Mutex
-	pending   map[int64]chan acpRPCMsg
+	pendingMu     sync.Mutex
+	pending       map[int64]chan acpRPCMsg
+	pendingClosed bool
 
 	subMu sync.RWMutex
 	subs  map[string]func(acpRPCMsg)
@@ -197,6 +198,7 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	if c.cmd != nil && c.cmd.Process != nil && c.stdin != nil {
 		return nil
 	}
+	RefreshProcessPath()
 	cmd := procutil.HideWindow(exec.Command(c.bin, c.args...))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -206,12 +208,16 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cmd.Stderr = io.Discard
+	stderrBuf := newTailBuffer(2048)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	c.cmd = cmd
 	c.stdin = stdin
+	c.pendingMu.Lock()
+	c.pendingClosed = false
+	c.pendingMu.Unlock()
 	go c.readLoop(cmd, stdout)
 
 	initCtx, initCancel := context.WithTimeout(ctx, 20*time.Second)
@@ -223,6 +229,9 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 	})
 	if err != nil {
 		c.resetLocked()
+		if detail := stderrBuf.String(); detail != "" {
+			return fmt.Errorf("%s acp initialize failed: %w (%s)", c.providerID, err, detail)
+		}
 		return fmt.Errorf("%s acp initialize failed: %w", c.providerID, err)
 	}
 	return nil
@@ -345,6 +354,10 @@ func (c *agyACPClient) callLocked(ctx context.Context, method string, params any
 	id := c.nextID.Add(1)
 	ch := make(chan acpRPCMsg, 1)
 	c.pendingMu.Lock()
+	if c.pendingClosed {
+		c.pendingMu.Unlock()
+		return nil, fmt.Errorf("acp connection closed")
+	}
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
 
@@ -428,17 +441,20 @@ func (c *agyACPClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 		}
 	})
 	_ = cmd.Wait()
-	c.mu.Lock()
-	if c.cmd == cmd {
-		c.resetLocked()
-	}
-	c.mu.Unlock()
+	// Unblock any waiter (including initialize inside ensureStarted holding c.mu)
+	// BEFORE acquiring c.mu so an early process exit never deadlocks until timeout.
 	c.pendingMu.Lock()
+	c.pendingClosed = true
 	for id, ch := range c.pending {
 		close(ch)
 		delete(c.pending, id)
 	}
 	c.pendingMu.Unlock()
+	c.mu.Lock()
+	if c.cmd == cmd {
+		c.resetLocked()
+	}
+	c.mu.Unlock()
 }
 
 func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {

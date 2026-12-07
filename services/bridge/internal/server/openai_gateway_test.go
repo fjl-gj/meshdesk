@@ -47,7 +47,7 @@ func TestOpenAIGatewaySessionKeyReadonlyAndStreaming(t *testing.T) {
 	s := New("test", []string{dir}, "0.11.0", nil, provider.NewRegistry(fake), nil)
 
 	// 1) GET /local/v1/models
-	reqM := httptest.NewRequest(http.MethodGet, "/local/v1/models", nil)
+	reqM := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/v1/models", nil)
 	reqM.RemoteAddr = "127.0.0.1:50000"
 	recM := httptest.NewRecorder()
 	s.handleLocalRequest(recM, reqM)
@@ -57,7 +57,7 @@ func TestOpenAIGatewaySessionKeyReadonlyAndStreaming(t *testing.T) {
 
 	// 2) First streaming turn with session_key + default readonly sandbox
 	body1 := `{"model":"dsh/fast","stream":true,"session_key":"book1:chap2","messages":[{"role":"user","content":"润色这一段"}]}`
-	req1 := httptest.NewRequest(http.MethodPost, "/local/v1/chat/completions", bytes.NewBufferString(body1))
+	req1 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7890/local/v1/chat/completions", bytes.NewBufferString(body1))
 	req1.RemoteAddr = "127.0.0.1:50001"
 	rec1 := httptest.NewRecorder()
 	s.handleLocalRequest(rec1, req1)
@@ -76,7 +76,7 @@ func TestOpenAIGatewaySessionKeyReadonlyAndStreaming(t *testing.T) {
 
 	// 3) Second turn with same session_key should reuse acp-sess-1
 	body2 := `{"model":"dsh/fast","stream":false,"session_key":"book1:chap2","messages":[{"role":"user","content":"再精简一点"}]}`
-	req2 := httptest.NewRequest(http.MethodPost, "/local/v1/chat/completions", bytes.NewBufferString(body2))
+	req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7890/local/v1/chat/completions", bytes.NewBufferString(body2))
 	req2.RemoteAddr = "127.0.0.1:50002"
 	rec2 := httptest.NewRecorder()
 	s.handleLocalRequest(rec2, req2)
@@ -100,21 +100,21 @@ func TestOpenAIGatewayAuthCORSAndPersistence(t *testing.T) {
 		t.Fatalf("expected generated md-local-* key, got %q", key)
 	}
 
-	// Missing auth -> 401 and evil origin must NOT receive ACAO
-	reqNoAuth := httptest.NewRequest(http.MethodGet, "/local/v1/models", nil)
+	// Missing auth -> 401/403 and evil origin must NOT receive ACAO
+	reqNoAuth := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/v1/models", nil)
 	reqNoAuth.RemoteAddr = "127.0.0.1:50010"
 	reqNoAuth.Header.Set("Origin", "https://evil.example.com")
 	recNoAuth := httptest.NewRecorder()
 	s.handleLocalRequest(recNoAuth, reqNoAuth)
-	if recNoAuth.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without key, got %d", recNoAuth.Code)
+	if recNoAuth.Code != http.StatusUnauthorized && recNoAuth.Code != http.StatusForbidden {
+		t.Fatalf("expected 401/403 without key, got %d", recNoAuth.Code)
 	}
 	if recNoAuth.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("evil origin must not be echoed in ACAO")
 	}
 
 	// Valid Bearer key + localhost origin -> 200 and sessionKey persisted across restart
-	reqOk := httptest.NewRequest(http.MethodPost, "/local/v1/chat/completions",
+	reqOk := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7890/local/v1/chat/completions",
 		bytes.NewBufferString(`{"model":"dsh/fast","stream":false,"session_key":"book9:ch1","messages":[{"role":"user","content":"hi"}]}`))
 	reqOk.RemoteAddr = "127.0.0.1:50011"
 	reqOk.Header.Set("Origin", "http://localhost:3000")

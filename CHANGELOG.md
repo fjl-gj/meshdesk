@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.17] - 2026-12-07
+- **Fixed All 6 Desktop Download Links & Browser Redirect (`catalog.go`, `agents_ui.js`)**: Replaced broken/403/404 links (`developers.openai.com/codex/cli`, `www.codebuddy.ai`, CLI doc pages) with verified `200 OK` official desktop download URLs (`chatgpt.com/download`, `claude.ai/download`, `opencode.ai/download`, `antigravity.google/download`, `copilot.tencent.com`, `www.deepseek.com`), and fixed `openAgentUrl` browser fallback.
+- **Agent Daemon Reliability & Open CLI Terminal (`codex_appserver.go`, `agy_acp.go`, `terminal_launch_*.go`, `agents_ui.js`)**: Eliminated 25s startup deadlock on early subprocess exit, surfaced real `stderr` output in UI error toasts, switched Codex teardown to `KillProcessTree`, and added one-click interactive CLI Terminal launch (`/local/providers/terminal`, clickable `● CLI版` & `⋯ → 打开终端`) with portable `Node.js` / `npm-global` pre-injected into `PATH`.
+- **Full Security Hardening (`SEC-01` ~ `SEC-08`, Bridge `v0.12.17` & Relay `v0.10.7`)**: Removed wildcard `*` CORS from `/local/*` and added per-process `X-MeshDesk-Local-Token` + loopback `Host`/`Origin` anti-DNS-rebinding checks; enforced fail-closed SHA-256 and public HTTPS `ghProxy` validation in both Bridge & Relay updaters; added `MaxBytesReader` caps, Relay IP rate limits & per-node concurrency caps, SSH TOFU host-key verification (`~/.meshdesk/ssh_known_hosts.json`), backward-compatible V2 signed `RawQuery` support, ancestor symlink canonicalization in `guard.go`, and expanded local preview port blocklist.
+
 ## [v0.12.16] - 2026-12-07
 - **Fix Agent Start/Stop Button (`app.js`)**: Fixed `ReferenceError: showToast is not defined` in `startProviderDaemon`, `stopProviderDaemon`, `saveCustomAcp`, and `deleteCustomAcp` by wiring `toast()` consistently and adding live `启动中...` / `停止中...` disabled button feedback.
 - **One-Click CLI Reinstall & Uninstall (`providers_manage_handler.go`, `agents_ui.js`)**: Added `action: "reinstall"` (`npm install -g <pkg>@latest --force`) and `action: "uninstall"` (`npm uninstall -g <pkg>`) with automatic daemon shutdown prior to cleanup, exposed via a clean per-row `⋯` action menu (`检查更新` · `覆盖重装` · `前往官网 ↗` · `卸载 CLI` with confirmation).

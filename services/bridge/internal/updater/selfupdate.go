@@ -6,13 +6,47 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 )
+
+func validateGhProxy(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("加速代理地址无效：仅允许 https:// 公网域名")
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
+		return "", fmt.Errorf("加速代理地址不允许指向本机或内网域名")
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return "", fmt.Errorf("加速代理地址不允许指向本机或内网 IP")
+		}
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	return p, nil
+}
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
 
 const repoSlug = "fjl-gj/meshdesk"
 
@@ -54,7 +88,7 @@ func fetchManifest(client *http.Client, rawURL, ghProxy string) *releaseManifest
 		return nil
 	}
 	var m releaseManifest
-	if json.NewDecoder(resp.Body).Decode(&m) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m) != nil {
 		return nil
 	}
 	return &m
@@ -102,10 +136,14 @@ func cleanVer(v string) string {
 }
 
 func CheckLatest(currentVersion, ghProxy string) (ReleaseInfo, error) {
+	cleanProxy, err := validateGhProxy(ghProxy)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
 	client := &http.Client{Timeout: 12 * time.Second}
-	if p := strings.TrimSpace(ghProxy); p != "" {
+	if cleanProxy != "" {
 		latestManifestURL := fmt.Sprintf("https://github.com/%s/releases/latest/download/release-manifest.json", repoSlug)
-		if info, ok := infoFromManifest(currentVersion, fetchManifest(client, latestManifestURL, p)); ok {
+		if info, ok := infoFromManifest(currentVersion, fetchManifest(client, latestManifestURL, cleanProxy)); ok {
 			return info, nil
 		}
 	}
@@ -133,7 +171,7 @@ func CheckLatest(currentVersion, ghProxy string) (ReleaseInfo, error) {
 	shaMap := map[string]string{}
 	for _, a := range rel.Assets {
 		if a.Name == "release-manifest.json" && a.URL != "" {
-			if m := fetchManifest(client, a.URL, ghProxy); m != nil {
+			if m := fetchManifest(client, a.URL, cleanProxy); m != nil {
 				if v := cleanVer(m.Components["bridge"].Version); v != "" {
 					bridgeLat = v
 				}
@@ -185,7 +223,11 @@ func isNewerSemver(latest, current string) bool {
 }
 
 func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
-	info, err := CheckLatest(currentVersion, ghProxy)
+	cleanProxy, err := validateGhProxy(ghProxy)
+	if err != nil {
+		return "", err
+	}
+	info, err := CheckLatest(currentVersion, cleanProxy)
 	if err != nil {
 		return "", err
 	}
@@ -194,8 +236,12 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 		ext = ".exe"
 	}
 	asset := fmt.Sprintf("%s-%s-%s%s", prefix, runtime.GOOS, runtime.GOARCH, ext)
+	expected := strings.ToLower(strings.TrimSpace(info.AssetSHA256[asset]))
+	if !isValidSHA256Hex(expected) {
+		return "", fmt.Errorf("版本清单缺少 %s 的有效 SHA-256 校验值，已拒绝覆盖（安全保护）", asset)
+	}
 	dlURL := fmt.Sprintf("%shttps://github.com/%s/releases/download/%s/%s",
-		strings.TrimSpace(ghProxy), repoSlug, info.Latest, asset)
+		cleanProxy, repoSlug, info.Latest, asset)
 
 	client := &http.Client{Timeout: 90 * time.Second}
 	dlResp, err := client.Get(dlURL)
@@ -226,12 +272,10 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 		}
 		return "", fmt.Errorf("下载文件异常过小 (%d bytes)", n)
 	}
-	if expected := info.AssetSHA256[asset]; expected != "" {
-		got := hex.EncodeToString(h.Sum(nil))
-		if got != expected {
-			_ = os.Remove(tmpPath)
-			return "", fmt.Errorf("SHA-256 校验失败，已取消覆盖")
-		}
+	got := hex.EncodeToString(h.Sum(nil))
+	if got != expected {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("SHA-256 校验失败，已取消覆盖")
 	}
 
 	backup := exePath + ".old"

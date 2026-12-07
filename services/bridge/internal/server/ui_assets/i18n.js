@@ -44,6 +44,7 @@
     '一键安装': 'Install',
     '一键升级': 'Upgrade',
     '覆盖重装': 'Reinstall',
+    '打开终端': 'Open Terminal',
     '卸载 CLI': 'Uninstall CLI',
     '前往官网 ↗': 'Website ↗',
     '官网下载': 'Download',

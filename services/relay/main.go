@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const relayVersion = "0.10.6"
+const relayVersion = "0.10.7"
 
 func envBool(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))

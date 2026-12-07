@@ -14,11 +14,22 @@ import (
 const maxPreviewBodyBytes = 10 * 1024 * 1024 // 10MB cap well inside 16MB E2EE envelope
 
 var blockedPreviewPorts = map[int]bool{
+	2375:  true, // Docker Daemon (HTTP)
+	2376:  true, // Docker Daemon (TLS)
+	2379:  true, // etcd
 	3306:  true, // MySQL
 	3389:  true, // RDP
 	5432:  true, // PostgreSQL
 	5900:  true, // VNC
+	5984:  true, // CouchDB
 	6379:  true, // Redis
+	6443:  true, // Kubernetes API
+	8500:  true, // Consul
+	9090:  true, // Clash / Mihomo Controller / Prometheus
+	9097:  true, // Mihomo / Clash Verge Controller
+	9200:  true, // Elasticsearch
+	11211: true, // Memcached
+	11434: true, // Ollama API
 	27017: true, // MongoDB
 }
 

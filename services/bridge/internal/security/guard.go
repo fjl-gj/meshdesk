@@ -136,8 +136,27 @@ func canonicalPath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	abs = filepath.Clean(abs)
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return filepath.Clean(resolved), nil
 	}
-	return filepath.Clean(abs), nil
+	// Target does not exist yet: resolve the deepest existing ancestor so a
+	// symlinked parent directory cannot escape the workspace whitelist (SEC-07).
+	var tail []string
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out), nil
+		}
+	}
 }

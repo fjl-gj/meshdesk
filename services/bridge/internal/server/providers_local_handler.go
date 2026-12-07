@@ -46,6 +46,22 @@ func (s *Server) handleLocalProviderStop(w http.ResponseWriter, r *http.Request)
 	writePlainJSON(w, http.StatusOK, map[string]any{"stopped": stopped})
 }
 
+func (s *Server) handleLocalProviderTerminal(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	workdir := ""
+	if dirs := s.getAllowedDirs(); len(dirs) > 0 {
+		workdir = dirs[0]
+	}
+	if err := provider.OpenProviderTerminal(strings.TrimSpace(body.ID), workdir); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleLocalListCustomACP(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	p := s.customACPPath
