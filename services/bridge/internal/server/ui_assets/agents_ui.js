@@ -348,47 +348,34 @@ window.renderProvidersList = function () {
       primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 
-    // Per-software update icon on installed npm CLIs whose main button is start/stop
     let auxBtn = '';
     if (p.custom) {
       auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
     } else if (p.available && p.installMethod === 'npm' && managed) {
       auxBtn = `<button class="ag-icon-btn" title="检查 ${safeName} 新版本" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">↻</button>`;
-    } else if (safeHome) {
-      auxBtn = `<button class="ag-icon-btn" title="打开 ${safeName} 官网" onclick="openAgentHomepage('${safeHome}')">↗</button>`;
-    } else {
-      auxBtn = `<span class="ag-icon-spacer"></span>`;
     }
+
+    const nameHtml = safeHome
+      ? `<a class="row-title ag-name-link" href="${safeHome}" title="点击访问 ${safeName} 官网" onclick="event.preventDefault();openAgentHomepage('${safeHome}')">${esc(p.name)}</a>`
+      : `<span class="row-title">${esc(p.name)}</span>`;
 
     return `
       <div class="agent-row">
         <div class="ag-col-main">
           ${agentLogoSvg(p.id, 28)}
           <div class="ag-name-wrap">
-            <div class="ag-name-line"><span class="row-title">${esc(p.name)}</span>${updBadge}</div>
+            <div class="ag-name-line">${nameHtml}${updBadge}</div>
             <div class="ag-sub mono">${subParts.join(' · ')}</div>
           </div>
         </div>
         <div class="ag-col-status">
           <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
         </div>
-        <div class="ag-col-action">${primaryBtn}</div>
-        <div class="ag-col-aux">${auxBtn}</div>
+        <div class="ag-col-action">${auxBtn}${primaryBtn}</div>
       </div>`;
   };
 
-  const cliGroup = provs.filter(p => p.installMethod === 'npm');
-  const appGroup = provs.filter(p => p.installMethod !== 'npm');
-  let html = '';
-  if (cliGroup.length) {
-    html += `<div class="ag-group-hd"><span>CLI 编程智能体</span><em>支持一键自动安装与独立检查更新</em></div>`;
-    html += cliGroup.map(renderRow).join('');
-  }
-  if (appGroup.length) {
-    html += `<div class="ag-group-hd${cliGroup.length ? ' sep' : ''}"><span>独立官方客户端</span><em>支持官方脚本一键安装或桌面端自动同步</em></div>`;
-    html += appGroup.map(renderRow).join('');
-  }
-  listEl.innerHTML = html;
+  listEl.innerHTML = provs.map(renderRow).join('');
 };
 window.rerenderProvidersList = window.renderProvidersList;
 if (Array.isArray(window.__lastProviders)) {

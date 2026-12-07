@@ -41,6 +41,33 @@ func ClearBinaryCache() {
 	binCacheMu.Unlock()
 }
 
+func cleanVersionOutput(stdout, stderr string) string {
+	pick := func(raw string) string {
+		var fallback string
+		for _, line := range strings.Split(raw, "\n") {
+			t := strings.TrimSpace(line)
+			if t == "" {
+				continue
+			}
+			low := strings.ToLower(t)
+			if strings.HasPrefix(low, "warning:") || strings.HasPrefix(low, "warn:") || strings.HasPrefix(low, "warn ") {
+				continue
+			}
+			if NormalizeSemver(t) != "" {
+				return t
+			}
+			if fallback == "" {
+				fallback = t
+			}
+		}
+		return fallback
+	}
+	if v := pick(stdout); v != "" {
+		return v
+	}
+	return pick(stderr)
+}
+
 func detectBinary(names ...string) (string, string) {
 	key := strings.Join(names, "|")
 	binCacheMu.RLock()
@@ -64,10 +91,14 @@ func detectBinary(names ...string) (string, string) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		out, cerr := procutil.HideWindow(exec.CommandContext(ctx, path, "--version")).CombinedOutput()
+		cmd := procutil.HideWindow(exec.CommandContext(ctx, path, "--version"))
+		var outBuf, errBuf bytes.Buffer
+		cmd.Stdout = &outBuf
+		cmd.Stderr = &errBuf
+		cerr := cmd.Run()
 		cancel()
 		foundPath = path
-		foundVer = strings.TrimSpace(strings.Split(string(out), "\n")[0])
+		foundVer = cleanVersionOutput(outBuf.String(), errBuf.String())
 		if cerr != nil || foundVer == "" {
 			verErr = true
 		}
