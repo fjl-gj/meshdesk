@@ -2,7 +2,10 @@
   let deskSessions = [];
   let activeSessId = '';
   let activeProviderFilter = 'all';
+  let provMenuOpen = false;
   const collapsedProjects = new Set();
+  const provExpandOverrides = new Map();
+  const projectExpandOverrides = new Map();
   let deskMsgs = [];
   let deskQueue = [];
   let liveES = null;
@@ -133,21 +136,58 @@
     return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   }
 
+  window.toggleSessProvMenu = function (e) {
+    if (e) e.stopPropagation();
+    provMenuOpen = !provMenuOpen;
+    const m = document.getElementById('sessProvMenu');
+    if (m) m.classList.toggle('show', provMenuOpen);
+  };
+
   window.setDesktopProviderFilter = function (pid) {
     activeProviderFilter = pid || 'all';
+    provMenuOpen = false;
     window.renderDesktopSessions();
   };
 
-  window.toggleDesktopProject = function (proj) {
-    if (collapsedProjects.has(proj)) collapsedProjects.delete(proj);
-    else collapsedProjects.add(proj);
+  window.toggleDesktopProviderGroup = function (pid) {
+    const btn = document.querySelector(`#desktopSessList .sess-prov-hd[data-pid="${CSS.escape(pid)}"]`);
+    const currentlyCollapsed = btn ? btn.classList.contains('collapsed') : true;
+    provExpandOverrides.set(pid, currentlyCollapsed);
     window.renderDesktopSessions();
-    fetch('/local/sync', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ collapsedProjects: Array.from(collapsedProjects) }),
-    }).catch(() => {});
   };
+
+  window.toggleAllDesktopProjects = function () {
+    const provBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-prov-hd'));
+    const projBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-proj-hd'));
+    const anyOpen = projBtns.some(el => !el.classList.contains('collapsed')) ||
+      (provBtns.length > 0 && projBtns.length === 0 && provBtns.some(el => !el.classList.contains('collapsed')));
+    for (const el of provBtns) {
+      const pid = el.dataset.pid;
+      if (pid) provExpandOverrides.set(pid, !anyOpen);
+    }
+    for (const el of projBtns) {
+      const key = el.dataset.projKey;
+      if (!key) continue;
+      projectExpandOverrides.set(key, !anyOpen);
+    }
+    window.renderDesktopSessions();
+  };
+
+  window.toggleDesktopProject = function (projKey) {
+    const btn = document.querySelector(`#desktopSessList .sess-proj-hd[data-proj-key="${CSS.escape(projKey)}"]`);
+    const currentlyCollapsed = btn ? btn.classList.contains('collapsed') : true;
+    projectExpandOverrides.set(projKey, currentlyCollapsed);
+    window.renderDesktopSessions();
+  };
+
+  document.addEventListener('click', (e) => {
+    if (!provMenuOpen) return;
+    const wrap = document.getElementById('sessProvWrap');
+    if (wrap && !wrap.contains(e.target)) {
+      provMenuOpen = false;
+      document.getElementById('sessProvMenu')?.classList.remove('show');
+    }
+  });
 
   async function loadDesktopSyncPrefs() {
     try {
@@ -161,7 +201,7 @@
     } catch (_) {}
   }
 
-  function renderProviderTabs() {
+  function renderProviderTabs(anyExpanded) {
     const tabBox = document.getElementById('desktopSessTabs');
     if (!tabBox) return;
     const counts = new Map();
@@ -175,18 +215,32 @@
     if (activeProviderFilter !== 'all' && !counts.has(activeProviderFilter)) {
       activeProviderFilter = 'all';
     }
-    let html = `<button class="sess-tab ${activeProviderFilter === 'all' ? 'active' : ''}" onclick="setDesktopProviderFilter('all')"><span>全部</span><span class="sess-tab-cnt">${deskSessions.length}</span></button>`;
-    for (const pid of ordered) {
-      const active = activeProviderFilter === pid ? 'active' : '';
-      html += `<button class="sess-tab ${active}" onclick="setDesktopProviderFilter('${escHtml(pid)}')">${logoOf(pid, 15)}<span>${escHtml(nameOf(pid))}</span><span class="sess-tab-cnt">${counts.get(pid)}</span></button>`;
-    }
-    tabBox.innerHTML = html;
+    const curLabel = activeProviderFilter === 'all' ? '全部智能体' : nameOf(activeProviderFilter);
+    const curCount = activeProviderFilter === 'all' ? deskSessions.length : (counts.get(activeProviderFilter) || 0);
+    const curLogo = activeProviderFilter === 'all'
+      ? '<svg class="sess-all-ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>'
+      : logoOf(activeProviderFilter, 16);
+    const itemsHtml = [
+      `<button type="button" class="sess-dd-item ${activeProviderFilter === 'all' ? 'active' : ''}" onclick="setDesktopProviderFilter('all')"><svg class="sess-all-ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="sess-dd-name">全部智能体</span><span class="sess-dd-cnt mono">${deskSessions.length}</span></button>`,
+      ...ordered.map(pid => `<button type="button" class="sess-dd-item ${activeProviderFilter === pid ? 'active' : ''}" onclick="setDesktopProviderFilter('${escHtml(pid)}')">${logoOf(pid, 16)}<span class="sess-dd-name">${escHtml(nameOf(pid))}</span><span class="sess-dd-cnt mono">${counts.get(pid)}</span></button>`),
+    ].join('');
+    const foldLabel = anyExpanded ? '全部折叠' : '全部展开';
+    tabBox.innerHTML = `
+      <div class="sess-dd-wrap" id="sessProvWrap">
+        <button type="button" class="sess-dd-trigger" onclick="toggleSessProvMenu(event)">
+          ${curLogo}
+          <span class="sess-dd-label">${escHtml(curLabel)}</span>
+          <span class="sess-dd-cnt mono">${curCount}</span>
+          <svg class="sess-dd-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="sess-dd-menu ${provMenuOpen ? 'show' : ''}" id="sessProvMenu" role="listbox">${itemsHtml}</div>
+      </div>
+      <button type="button" class="sess-fold-btn" onclick="toggleAllDesktopProjects()" title="${foldLabel}">${foldLabel}</button>`;
   }
 
   window.renderDesktopSessions = function () {
     const el = document.getElementById('desktopSessList');
     if (!el) return;
-    renderProviderTabs();
     const q = (document.getElementById('sessSearch')?.value || '').trim().toLowerCase();
     const list = deskSessions.filter(s => {
       const pid = (s.providerId || '').toLowerCase();
@@ -197,31 +251,86 @@
         pid.includes(q) ||
         nameOf(pid).toLowerCase().includes(q);
     });
-    if (!list.length) { el.innerHTML = '<div class="empty" style="text-align:center;padding:24px 8px">暂无匹配会话</div>'; return; }
-    const groups = new Map();
-    for (const s of list) {
-      const proj = s.projectName || '默认工作区';
-      if (!groups.has(proj)) groups.set(proj, []);
-      groups.get(proj).push(s);
+    if (!list.length) {
+      renderProviderTabs(false);
+      el.innerHTML = '<div class="empty" style="text-align:center;padding:24px 8px">暂无匹配会话</div>';
+      return;
     }
-    let html = '';
-    for (const [proj, items] of groups.entries()) {
-      const isCol = !q && collapsedProjects.has(proj);
-      html += `<button class="sess-proj-hd ${isCol ? 'collapsed' : ''}" data-proj="${escHtml(proj)}" onclick="toggleDesktopProject(this.dataset.proj)">${chevSvg}${folderSvg}<span class="sess-proj-name" title="${escHtml(proj)}">${escHtml(proj)}</span><span class="sess-proj-cnt">${items.length}</span></button>`;
-      if (isCol) continue;
+    const buildProjectsHtml = (pid, items, q, allowDefaultFirst) => {
+      const groups = new Map();
       for (const s of items) {
-        const active = s.id === activeSessId ? 'active' : '';
-        const live = s.running ? '<span class="live-badge"><i class="dot ok"></i>运行中</span>' : '';
-        const when = fmtSessTime(s.updatedAt);
-        html += `<div class="sess-item ${active}" onclick="openDesktopSession('${escHtml(s.id)}')">
-          ${logoOf(s.providerId, 22)}
-          <div class="sess-item-body">
-            <div class="sess-item-top"><span class="sess-item-title" title="${escHtml(s.title || s.id)}">${escHtml(s.title || s.id)}</span>${live}</div>
-            <div class="sess-item-sub"><span>${escHtml(nameOf(s.providerId))}</span>${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}</div>
-          </div>
-        </div>`;
+        const proj = s.projectName || '默认工作区';
+        if (!groups.has(proj)) groups.set(proj, []);
+        groups.get(proj).push(s);
+      }
+      const entries = Array.from(groups.entries());
+      let out = '';
+      let expandedAny = false;
+      for (let i = 0; i < entries.length; i++) {
+        const [proj, pItems] = entries[i];
+        const key = `${pid}::${proj}`;
+        const hasActiveOrRun = pItems.some(s => s.id === activeSessId || s.running);
+        let isExpanded;
+        if (q) isExpanded = true;
+        else if (projectExpandOverrides.has(key)) isExpanded = projectExpandOverrides.get(key);
+        else isExpanded = hasActiveOrRun || (allowDefaultFirst && i === 0);
+        if (isExpanded) expandedAny = true;
+        out += `<div class="sess-proj-group">`;
+        out += `<button class="sess-proj-hd ${isExpanded ? '' : 'collapsed'}" data-proj-key="${escHtml(key)}" onclick="toggleDesktopProject(this.dataset.projKey)">${chevSvg}${folderSvg}<span class="sess-proj-name" title="${escHtml(proj)}">${escHtml(proj)}</span><span class="sess-proj-cnt">${pItems.length}</span></button>`;
+        if (isExpanded) {
+          out += `<div class="sess-proj-children">`;
+          for (const s of pItems) {
+            const active = s.id === activeSessId ? 'active' : '';
+            const indicator = s.running ? '<i class="dot ok" title="运行中"></i>' : '<i class="sess-leaf-dot"></i>';
+            const when = fmtSessTime(s.updatedAt);
+            out += `<div class="sess-item ${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
+              ${indicator}
+              <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
+              ${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}
+            </div>`;
+          }
+          out += `</div>`;
+        }
+        out += `</div>`;
+      }
+      return { html: out, expandedAny };
+    };
+
+    let anyExpanded = false;
+    let html = '';
+    if (activeProviderFilter !== 'all') {
+      const res = buildProjectsHtml(activeProviderFilter, list, q, true);
+      html = res.html;
+      anyExpanded = res.expandedAny;
+    } else {
+      const byProv = new Map();
+      for (const s of list) {
+        const pid = (s.providerId || 'other').toLowerCase();
+        if (!byProv.has(pid)) byProv.set(pid, []);
+        byProv.get(pid).push(s);
+      }
+      const ordered = [];
+      for (const p of PROV_ORDER) if (byProv.has(p)) ordered.push(p);
+      for (const k of byProv.keys()) if (!ordered.includes(k)) ordered.push(k);
+      for (let pi = 0; pi < ordered.length; pi++) {
+        const pid = ordered[pi];
+        const pList = byProv.get(pid);
+        const hasActiveOrRun = pList.some(s => s.id === activeSessId || s.running);
+        let provOpen;
+        if (q) provOpen = true;
+        else if (provExpandOverrides.has(pid)) provOpen = provExpandOverrides.get(pid);
+        else provOpen = hasActiveOrRun || pi === 0;
+        if (provOpen) anyExpanded = true;
+        html += `<div class="sess-prov-group">`;
+        html += `<button class="sess-prov-hd ${provOpen ? '' : 'collapsed'}" data-pid="${escHtml(pid)}" onclick="toggleDesktopProviderGroup(this.dataset.pid)">${chevSvg}${logoOf(pid, 16)}<span class="sess-prov-name">${escHtml(nameOf(pid))}</span><span class="sess-prov-cnt mono">${pList.length}</span></button>`;
+        if (provOpen) {
+          const res = buildProjectsHtml(pid, pList, q, pi === 0);
+          html += `<div class="sess-prov-body">${res.html}</div>`;
+        }
+        html += `</div>`;
       }
     }
+    renderProviderTabs(anyExpanded);
     el.innerHTML = html;
   };
 

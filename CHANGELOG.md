@@ -2,6 +2,12 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.15] - 2026-12-07
+- **Comfort Charcoal + Linear Inset Canvas Desktop Shell**: Redesigned the desktop chrome with a deep charcoal frame/sidebar (`#1c202b`) wrapping a `12px` rounded inset workspace canvas, obsidian-ink monochrome primary actions, neutral graphite `• 桌面版` / `• CLI版` chips (dashed clickable outline when uninstalled), and semantic emerald/amber status pills across all pages.
+- **Dedicated Settings Rail & Full Appearance Customization**: Clicking `设置` switches the left rail to a dedicated `< 返回工作台` settings navigation (`通用` · `外观` · `服务与目录`) with Apple/Comfort grouped preference rows (`界面风格`: 经典深炭 / 极简浅灰 / 柔和护眼, `明暗主题`, 5 accent color swatches, `界面字体` with 6 presets + custom local font input, `界面缩放` 95%/100%/108%, `动效强度`, and one-click reset).
+- **APK-Aligned 3-Level Sessions Tree & Provider Dropdown**: Replaced the 2-row session filter pills with a single brand-icon provider dropdown + collapse/expand all toggle, restructured the Sessions tree into `应用 → 项目 → 会话` (`App → Project → Session`) with clean single-line leaves, hairline vertical indent guides, and fixed Chinese/English mixed font-weight disparity (`MiSans` weight 400).
+- **Global Real-Time Bilingual i18n (`i18n.js`)**: Rebuilt desktop i18n with per-`Text`-node `WeakMap` tracking, a `MutationObserver` for dynamic lists/modals, complete Chinese ↔ English coverage across all 5 views, and dynamic pattern rules (`models`/`chats`/`m ago`/`h ago`).
+
 ## [v0.12.14] - 2026-12-07
 - **Collision-Free Public Relay Node ID (`node_id.go`)**: Default Bridge `nodeId` now combines a sanitized ASCII hostname prefix with a deterministic 64-bit SHA-256 fingerprint derived from the host's persistent X25519 public key (`<host>-<16hex>`, falling back to `node-<16hex>` for non-ASCII hostnames), preventing public relay collisions across hosts with identical names while staying stable across restarts.
 - **Desktop Information Architecture & Multi-Device Management**: Consolidated `项目目录` and `本地 API` (with plain-Chinese OpenAI/OpenRouter gateway explanation) alongside general preferences into a dedicated full-page `设置` view (`常规 | 项目目录 | 本地 API`), keeping the sidebar focused on 4 core views + bottom Settings. Upgraded `设备连接` to a full-width, real-time searchable, active-sorted multi-device list with an on-demand `+ 扫码绑定新设备` modal.
