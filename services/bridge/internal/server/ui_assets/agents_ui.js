@@ -89,9 +89,9 @@
         </div>
       </div>
       <div class="env-path-row">
-        <span class="env-path-label">安装目录</span>
+        <span class="env-path-label">依赖存放目录</span>
         <code class="env-path-val mono" title="${esc(rdir)}">${esc(rdir)}</code>
-        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改目录</button>
+        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改</button>
       </div>`;
   }
 

@@ -110,10 +110,10 @@
         <div class="sec-hd">
           <div class="sec-title-wrap">
             <h2>运行依赖</h2>
-            <span class="sec-sub">Node.js / npm / Git 基础环境</span>
+            <span class="sec-sub">Node.js / npm / Git 基础环境（默认绿色随程序目录存放）</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center">
-            <button class="btn sm" onclick="pickRuntimeDir()">安装目录</button>
+            <button class="btn sm" onclick="pickRuntimeDir()">更改依赖目录</button>
             <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
           </div>
         </div>
@@ -141,13 +141,13 @@
 
         <div class="sec-hd" style="margin-top:16px">
           <div class="sec-title-wrap">
-            <h2>允许目录</h2>
-            <span class="sec-sub">仅限手机远程访问以下授权项目目录</span>
+            <h2>授权项目目录</h2>
+            <span class="sec-sub">手机端仅允许访问以下项目文件夹，其余磁盘目录完全隔离</span>
           </div>
         </div>
         <div class="box">
           <div id="downloadsDirHint" class="dir-hint" style="display:none">
-            <span>检测到当前仅授权了下载目录（Downloads），建议添加你的真实代码项目目录以便手机远程访问。</span>
+            <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
             <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
           </div>
           <div id="dirList" class="rows"></div>

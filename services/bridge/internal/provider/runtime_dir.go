@@ -27,8 +27,26 @@ func runtimeConfigPath() string {
 	return filepath.Join(home, ".meshdesk", "runtime_config.json")
 }
 
-// DefaultRuntimeDir returns the default user-writable managed runtime root.
+// DefaultRuntimeDir prefers a portable "runtime" folder alongside the MeshDesk executable
+// when writable and outside system/temp paths; otherwise falls back to user app-data.
 func DefaultRuntimeDir() string {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		exeDir := filepath.Dir(exe)
+		low := strings.ToLower(filepath.Clean(exeDir))
+		tmpLow := strings.ToLower(filepath.Clean(os.TempDir()))
+		isSystemOrTemp := strings.HasPrefix(low, tmpLow) ||
+			strings.Contains(low, `\program files`) ||
+			strings.Contains(low, `\windows\`) ||
+			strings.HasPrefix(low, "/usr/") ||
+			strings.HasPrefix(low, "/applications/") ||
+			strings.Contains(low, ".app/contents/")
+		if !isSystemOrTemp {
+			cand := filepath.Join(exeDir, "runtime")
+			if st, err := os.Stat(exeDir); err == nil && st.IsDir() {
+				return cand
+			}
+		}
+	}
 	if runtime.GOOS == "windows" {
 		if la := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); la != "" {
 			return filepath.Join(la, "MeshDesk", "runtime")
