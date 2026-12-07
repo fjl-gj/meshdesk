@@ -80,6 +80,7 @@ func (r *Registry) ListInfo() []ProviderInfo {
 			info.Running, info.PID = acpRuntimeStatus(info.ID)
 		}
 		info.CleanVersion = NormalizeSemver(info.Version)
+		info.HasCLI, info.HasDesktop = detectProviderForms(info.ID, info.BinaryPath, info.Available)
 		if spec, ok := LookupInstallSpec(info.ID); ok {
 			info.InstallMethod = spec.InstallMethod
 			info.PackageName = spec.PackageName

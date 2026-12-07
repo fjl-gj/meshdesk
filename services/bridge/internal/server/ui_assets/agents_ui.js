@@ -19,6 +19,13 @@
     return el ? el.checked : true;
   }
 
+  window.switchAgentSubTab = function (tab) {
+    ['apps', 'deps', 'dirs'].forEach(k => {
+      document.getElementById('agSubTab-' + k)?.classList.toggle('active', k === tab);
+      document.getElementById('agPane-' + k)?.classList.toggle('active', k === tab);
+    });
+  };
+
   window.pickRuntimeDir = async function () {
     let dir = '';
     const api = typeof window.desktopApi === 'function' ? window.desktopApi() : null;
@@ -71,6 +78,9 @@
     }
 
     const rdir = env.runtimeDir || '';
+    const needDep = !node.available || !npm.available || !git.available;
+    const depDot = document.getElementById('depTabDot');
+    if (depDot) depDot.style.display = needDep ? 'inline-block' : 'none';
     box.style.display = 'flex';
     box.className = (!node.available || !npm.available) ? 'env-bar need-setup' : 'env-bar';
     box.innerHTML = `
@@ -282,10 +292,11 @@
 
   window.renderDownloadsDirHint = function (dirs) {
     const el = document.getElementById('downloadsDirHint');
-    if (!el) return;
     const onlyDownloads = Array.isArray(dirs) && dirs.length === 1 &&
       /[\\/]downloads$/i.test(String(dirs[0] || '').trim());
-    el.style.display = onlyDownloads ? 'flex' : 'none';
+    if (el) el.style.display = onlyDownloads ? 'flex' : 'none';
+    const dot = document.getElementById('dirTabDot');
+    if (dot) dot.style.display = onlyDownloads ? 'inline-block' : 'none';
   };
 })();
 
@@ -300,16 +311,21 @@ window.renderProvidersList = function () {
   const badgeEl = document.getElementById('agentCountBadge');
   if (badgeEl) {
     const readyCnt = provs.filter(p => p.available).length;
-    badgeEl.textContent = `已就绪 ${readyCnt} / ${provs.length}`;
+    badgeEl.textContent = `${readyCnt}/${provs.length}`;
   }
 
   const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
+    const formTags = [];
+    if (p.hasCli) formTags.push('<span class="form-chip on">命令行版</span>');
+    if (p.hasDesktop) formTags.push('<span class="form-chip on">桌面版</span>');
+    if (!formTags.length) {
+      formTags.push('<span class="form-chip">命令行版</span><span class="form-chip">桌面版</span>');
+    }
     const subParts = [];
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
-    else subParts.push(p.installMethod === 'npm' ? 'CLI 智能体' : '桌面客户端');
     if (models > 0) subParts.push(`${models} 模型`);
     if (sess > 0) subParts.push(`${sess} 会话`);
 
@@ -364,8 +380,8 @@ window.renderProvidersList = function () {
         <div class="ag-col-main">
           ${agentLogoSvg(p.id, 28)}
           <div class="ag-name-wrap">
-            <div class="ag-name-line">${nameHtml}${updBadge}</div>
-            <div class="ag-sub mono">${subParts.join(' · ')}</div>
+            <div class="ag-name-line">${nameHtml}${formTags.join('')}${updBadge}</div>
+            <div class="ag-sub mono">${subParts.join(' · ') || '支持命令行版一键安装与桌面版自动接入'}</div>
           </div>
         </div>
         <div class="ag-col-status">
