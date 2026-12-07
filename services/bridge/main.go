@@ -34,7 +34,7 @@ func main() {
 	publicURL := flag.String("public-url", "", "Public HTTPS tunnel URL (optional)")
 	relayURL := flag.String("relay", "", "Zero-knowledge relay URL (e.g. http://203.0.113.10:19443)")
 	relaySecret := flag.String("relay-secret", os.Getenv("MESHDESK_RELAY_SECRET"), "Relay registration secret")
-	nodeID := flag.String("node", strings.ToLower(hostname), "Node ID on relay server")
+	nodeID := flag.String("node", "", "Node ID on relay server (default: hostname + bridge key fingerprint)")
 	allowDirs := flag.String("allow-dir", "", "Comma-separated allowed workspace directories")
 	headless := flag.Bool("headless", false, "Run without desktop GUI window")
 	listDevs := flag.Bool("list-devices", false, "List paired devices and exit")
@@ -121,9 +121,13 @@ func main() {
 	}
 	provider.StartDaemons(reg)
 
+	effectiveNodeID := strings.TrimSpace(*nodeID)
+	if effectiveNodeID == "" {
+		effectiveNodeID = deriveDefaultNodeID(hostname, auth.PublicKeyB64())
+	}
 	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))
-	rStore.SeedDefault(*relayURL, *relaySecret, strings.TrimSpace(*nodeID))
-	activeURL, activeSec, activeNode := strings.TrimSpace(*relayURL), strings.TrimSpace(*relaySecret), strings.TrimSpace(*nodeID)
+	rStore.SeedDefault(*relayURL, *relaySecret, effectiveNodeID)
+	activeURL, activeSec, activeNode := strings.TrimSpace(*relayURL), strings.TrimSpace(*relaySecret), effectiveNodeID
 	if prof, ok := rStore.Active(); ok {
 		activeURL, activeSec = prof.URL, prof.Secret
 		if prof.NodeID != "" {
