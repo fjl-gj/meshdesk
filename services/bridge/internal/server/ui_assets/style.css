@@ -592,22 +592,23 @@ input:focus { border-color: var(--accent); }
   :root:not([data-theme="dark"]) .brand-mono { filter: none; }
 }
 
-/* Sub-tabs inside Agents page (编程软件 | 运行依赖 | 目录与网关) */
+/* Pill segmented button switcher inside Agents page */
 .ag-subtabs {
-  display: flex; align-items: center; gap: 6px;
-  margin-bottom: 14px; border-bottom: 1px solid var(--line);
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 4px; margin-bottom: 14px; border-radius: 10px;
+  background: var(--hover); border: 1px solid var(--line);
 }
 .ag-subtab {
   position: relative; display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 12px 10px; border: 0; background: transparent; cursor: pointer;
-  font-family: var(--font-sans); font-size: 13px; font-weight: 500; color: var(--muted);
-  transition: color .14s;
+  height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; cursor: pointer;
+  font-family: var(--font-sans); font-size: 12.5px; font-weight: 500; color: var(--fg-2);
+  transition: background .14s, color .14s, box-shadow .14s, border-color .14s;
 }
-.ag-subtab:hover { color: var(--fg); }
-.ag-subtab.active { color: var(--fg); font-weight: 600; }
-.ag-subtab.active::after {
-  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px;
-  height: 2px; border-radius: 2px; background: var(--accent);
+.ag-subtab:hover { color: var(--fg); background: rgba(128, 128, 128, 0.08); }
+.ag-subtab.active {
+  background: var(--seg-active-bg); color: var(--fg); font-weight: 600;
+  border-color: var(--line); box-shadow: var(--seg-shadow);
 }
 .ag-tab-cnt {
   font-size: 11px; padding: 1px 6px; border-radius: 999px;

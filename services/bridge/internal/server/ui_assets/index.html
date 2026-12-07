@@ -125,8 +125,11 @@
             <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
           </button>
           <button class="ag-subtab" id="agSubTab-dirs" type="button" onclick="switchAgentSubTab('dirs')">
-            <span>目录与网关</span>
+            <span>授权目录</span>
             <i class="ag-tab-dot info" id="dirTabDot" style="display:none"></i>
+          </button>
+          <button class="ag-subtab" id="agSubTab-api" type="button" onclick="switchAgentSubTab('api')">
+            <span>本地 API</span>
           </button>
         </div>
 
@@ -161,11 +164,10 @@
         <div class="ag-pane" id="agPane-dirs">
           <div class="sec-hd" style="margin-bottom:8px">
             <div class="sec-title-wrap">
-              <h3 class="sub-h3">授权项目目录</h3>
-              <span class="sec-sub">手机端仅允许访问以下项目文件夹，其余磁盘目录完全隔离</span>
+              <span class="sec-sub">手机端仅允许访问以下授权项目文件夹，其余磁盘目录完全隔离</span>
             </div>
           </div>
-          <div class="box" style="margin-bottom:16px">
+          <div class="box">
             <div id="downloadsDirHint" class="dir-hint" style="display:none">
               <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
               <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
@@ -177,11 +179,12 @@
               <button class="btn primary" onclick="addDir()">添加</button>
             </div>
           </div>
+        </div>
 
+        <div class="ag-pane" id="agPane-api">
           <div class="sec-hd" style="margin-bottom:8px">
             <div class="sec-title-wrap">
-              <h3 class="sub-h3">本机 OpenRouter 兼容网关</h3>
-              <span class="sec-sub">开发者可选 · 仅限本机回环调用</span>
+              <span class="sec-sub">把本机已装的编程助手开放为标准 OpenAI 接口，供 Cherry Studio、翻译插件或脚本本地复用</span>
             </div>
           </div>
           <div class="box">
@@ -193,12 +196,12 @@
               <div class="row-meta">
                 <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
                 <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
-                <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
+                <button class="btn sm" onclick="copyGatewayCurl()">复制调用示例</button>
               </div>
             </div>
-            <div class="row" style="padding:5px 0 1px">
-              <div class="muted" style="font-size:11.5px;line-height:1.45">
-                仅限本机回环 · 兼容 <code>/chat/completions</code> &amp; <code>/models</code> · 支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 复用与默认只读模式
+            <div class="row" style="padding:6px 0 2px">
+              <div class="muted" style="font-size:12px;line-height:1.55">
+                仅限 <code>127.0.0.1</code> 本机访问且默认只读（不修改文件、不执行高危命令）。兼容 <code>/chat/completions</code> 与 <code>/models</code>，模型名按 <code>工具/模型</code> 指定（如 <code>dsh/deepseek-v4-pro</code>）。
               </div>
             </div>
           </div>

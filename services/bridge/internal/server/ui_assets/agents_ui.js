@@ -20,7 +20,7 @@
   }
 
   window.switchAgentSubTab = function (tab) {
-    ['apps', 'deps', 'dirs'].forEach(k => {
+    ['apps', 'deps', 'dirs', 'api'].forEach(k => {
       document.getElementById('agSubTab-' + k)?.classList.toggle('active', k === tab);
       document.getElementById('agPane-' + k)?.classList.toggle('active', k === tab);
     });
