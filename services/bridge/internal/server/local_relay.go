@@ -83,6 +83,9 @@ func (s *Server) savePreferredListenPort(port int) error {
 
 func probeRelayEndpoint(rawURL, secret string) map[string]any {
 	u := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	if u == "" && strings.HasPrefix(strings.TrimSpace(secret), "mdk1.") {
+		u = "https://relay.meshdeskai.com"
+	}
 	if u == "" {
 		return map[string]any{"ok": false, "code": "empty_url", "diagnosis": "中继地址不能为空"}
 	}
@@ -231,6 +234,12 @@ func (s *Server) handleLocalRelaysUpsert(w http.ResponseWriter, r *http.Request)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
+	}
+	if strings.TrimSpace(in.URL) == "" && strings.HasPrefix(strings.TrimSpace(in.Secret), "mdk1.") {
+		in.URL = "https://relay.meshdeskai.com"
+		if strings.TrimSpace(in.Name) == "" {
+			in.Name = "MeshDesk Cloud"
+		}
 	}
 	if strings.TrimSpace(in.URL) == "" {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "中继地址不能为空"})

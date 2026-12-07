@@ -7,7 +7,7 @@
   .\scripts\meshdesk-relay-ops.ps1 -Action list
 #>
 param(
-    [ValidateSet("issue", "list", "status")]
+    [ValidateSet("issue", "list", "status", "revoke", "unrevoke", "revoked")]
     [string]$Action = "status",
     [string]$Uid = "",
     [int]$Days = 7,
@@ -40,6 +40,18 @@ switch ($Action) {
     "list" {
         $lines = Invoke-RelaySsh "sudo meshdesk-token list $Limit"
         $lines | ForEach-Object { Write-Host $_ }
+    }
+    "revoked" {
+        $lines = Invoke-RelaySsh "sudo meshdesk-token revoked"
+        $lines | ForEach-Object { Write-Host $_ }
+    }
+    "revoke" {
+        if (-not $Uid -or $Uid -notmatch '^[a-zA-Z0-9._-]{2,48}$') { throw "Please provide -Uid to revoke." }
+        (Invoke-RelaySsh "sudo meshdesk-token revoke $Uid") | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+    }
+    "unrevoke" {
+        if (-not $Uid -or $Uid -notmatch '^[a-zA-Z0-9._-]{2,48}$') { throw "Please provide -Uid to unrevoke." }
+        (Invoke-RelaySsh "sudo meshdesk-token unrevoke $Uid") | ForEach-Object { Write-Host $_ -ForegroundColor Green }
     }
     "issue" {
         if (-not $Uid -or $Uid -notmatch '^[a-zA-Z0-9._-]{2,48}$') {

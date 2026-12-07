@@ -392,14 +392,25 @@ async function testRelayForm() {
 }
 
 async function saveRelayForm() {
+  const secretVal = document.getElementById('relaySecretInput').value.trim();
+  let urlVal = document.getElementById('relayUrlInput').value.trim();
+  let nameVal = document.getElementById('relayNameInput').value.trim();
+  if (!urlVal && secretVal.startsWith('mdk1.')) {
+    urlVal = 'https://relay.meshdeskai.com';
+    document.getElementById('relayUrlInput').value = urlVal;
+    if (!nameVal) {
+      nameVal = 'MeshDesk Cloud';
+      document.getElementById('relayNameInput').value = nameVal;
+    }
+  }
   const res = await fetch('/local/relays', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       id: document.getElementById('relayEditId').value.trim(),
-      name: document.getElementById('relayNameInput').value.trim(),
-      url: document.getElementById('relayUrlInput').value.trim(),
-      secret: document.getElementById('relaySecretInput').value.trim(),
+      name: nameVal,
+      url: urlVal,
+      secret: secretVal,
       nodeId: document.getElementById('relayNodeInput').value.trim(),
       sshHost: document.getElementById('relaySshHostInput').value.trim(),
       sshUser: document.getElementById('relaySshUserInput').value.trim(),
