@@ -53,3 +53,14 @@ func TestSafeZipExtractAndTraversalBlock(t *testing.T) {
 		t.Fatalf("expected zip-slip traversal error")
 	}
 }
+
+func TestCleanVersionOutputSkipsCodexArg0Warning(t *testing.T) {
+	stderr := "WARNING: failed to clean up stale arg0 temp dirs: 目录不是空的。 (os error 145)\n"
+	stdout := "codex-cli 0.174.0-alpha.17\n"
+	if got := cleanVersionOutput(stdout, stderr); got != "codex-cli 0.174.0-alpha.17" {
+		t.Fatalf("got %q, want codex-cli 0.174.0-alpha.17", got)
+	}
+	if got := cleanVersionOutput("", stderr+"codex-cli 0.174.0\n"); got != "codex-cli 0.174.0" {
+		t.Fatalf("stderr fallback failed: got %q", got)
+	}
+}

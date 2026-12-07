@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.13] - 2026-12-07
+- **3-Sub-Tab Desktop Agents Layout**: Split the Agents page into `编程软件`, `运行依赖`, and `目录与网关` sub-tabs with live indicator dots so all 6 AI coding apps fit in a single scroll-free viewport; removed the redundant right-hand `↗` link column (app names now link directly to official websites).
+- **CLI / Desktop Form Detection (`命令行版` / `桌面版`)**: Added `detectProviderForms` (`provider_forms.go`) to display concise `命令行版` and `桌面版` chips per app directly alongside each app name.
+- **Clean Version Probing**: Separated `stdout`/`stderr` in `detectBinary` (`cli_helper.go`) and filtered `WARNING:` lines to prevent Windows `codex` `arg0` temp cleanup warnings (`os error 145`) from polluting displayed versions.
+
 ## [v0.12.12] - 2026-12-07
 - **All 6 Built-in AI Coding Apps Support One-Click Official Install**: Added official npm one-click install & independent update check for `DeepSeek Harness (dsh)` (`@deepseek-ai/dsh`) and `WorkBuddy (CodeBuddy)` (`@tencent-ai/codebuddy-code`), plus official Windows PowerShell script one-click install for `Antigravity CLI` (`https://antigravity.google/cli/install.ps1`).
 - **Live Streaming Install Modal**: Enabled `npm --loglevel=http` streaming output, animated progress bar, live elapsed timer, generous terminal log viewport, and one-click `AbortController` cancel button.

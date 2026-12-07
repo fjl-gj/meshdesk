@@ -108,77 +108,95 @@
         <div id="portNoticeBanner" class="box" style="display:none;margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,.08);padding:10px 14px;font-size:12.5px;line-height:1.5"></div>
 
         <div class="sec-hd">
-          <div class="sec-title-wrap">
-            <h2>运行依赖</h2>
-            <span class="sec-sub">Node.js / npm / Git 基础环境（默认绿色随程序目录存放）</span>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button class="btn sm" onclick="pickRuntimeDir()">更改依赖目录</button>
-            <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
-          </div>
-        </div>
-        <div id="agentEnvBar" class="env-bar" style="display:none"></div>
-
-        <div class="sec-hd" style="margin-top:16px">
-          <div class="sec-title-wrap">
-            <h2>AI 编程软件</h2>
-            <span class="sec-sub mono" id="agentCountBadge"></span>
-          </div>
+          <h2>智能体</h2>
           <div style="display:flex;gap:8px">
-            <button class="btn sm" onclick="toggleAddAcpRow()">添加 ACP</button>
+            <button class="btn sm" onclick="switchAgentSubTab('apps');toggleAddAcpRow()">添加 ACP</button>
             <button class="btn sm" onclick="loadState(true, true)">刷新</button>
           </div>
         </div>
-        <div class="box">
-          <div id="provList" class="rows"></div>
-          <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
-            <input id="acpIdInput" class="mono" style="flex:0 0 110px" placeholder="ID (opencode)" />
-            <input id="acpNameInput" style="flex:0 0 130px" placeholder="显示名称" />
-            <input id="acpCmdInput" class="mono" style="flex:1;min-width:180px" placeholder="启动命令，如 opencode acp" />
-            <button class="btn primary" onclick="saveCustomAcp()">保存</button>
+
+        <div class="ag-subtabs" role="tablist" aria-label="智能体管理分类">
+          <button class="ag-subtab active" id="agSubTab-apps" type="button" onclick="switchAgentSubTab('apps')">
+            <span>编程软件</span>
+            <span class="ag-tab-cnt mono" id="agentCountBadge"></span>
+          </button>
+          <button class="ag-subtab" id="agSubTab-deps" type="button" onclick="switchAgentSubTab('deps')">
+            <span>运行依赖</span>
+            <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
+          </button>
+          <button class="ag-subtab" id="agSubTab-dirs" type="button" onclick="switchAgentSubTab('dirs')">
+            <span>目录与网关</span>
+            <i class="ag-tab-dot info" id="dirTabDot" style="display:none"></i>
+          </button>
+        </div>
+
+        <div class="ag-pane active" id="agPane-apps">
+          <div class="box">
+            <div id="provList" class="rows"></div>
+            <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
+              <input id="acpIdInput" class="mono" style="flex:0 0 110px" placeholder="ID (opencode)" />
+              <input id="acpNameInput" style="flex:0 0 130px" placeholder="显示名称" />
+              <input id="acpCmdInput" class="mono" style="flex:1;min-width:180px" placeholder="启动命令，如 opencode acp" />
+              <button class="btn primary" onclick="saveCustomAcp()">保存</button>
+            </div>
           </div>
         </div>
 
-        <div class="sec-hd" style="margin-top:16px">
-          <div class="sec-title-wrap">
-            <h2>授权项目目录</h2>
-            <span class="sec-sub">手机端仅允许访问以下项目文件夹，其余磁盘目录完全隔离</span>
+        <div class="ag-pane" id="agPane-deps">
+          <div class="sec-hd" style="margin-bottom:10px">
+            <div class="sec-title-wrap">
+              <span class="sec-sub">Node.js / npm / Git 基础运行环境（默认绿色随程序目录存放）</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button class="btn sm" onclick="pickRuntimeDir()">更改目录</button>
+              <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
+            </div>
           </div>
-        </div>
-        <div class="box">
-          <div id="downloadsDirHint" class="dir-hint" style="display:none">
-            <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
-            <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
-          </div>
-          <div id="dirList" class="rows"></div>
-          <div class="add-row">
-            <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
-            <button class="btn desktop-only" onclick="browseDir()">浏览</button>
-            <button class="btn primary" onclick="addDir()">添加</button>
-          </div>
+          <div id="agentEnvBar" class="env-bar" style="display:none"></div>
         </div>
 
-        <div class="sec-hd" style="margin-top:16px">
-          <div class="sec-title-wrap">
-            <h2>本机 OpenRouter 兼容网关</h2>
-            <span class="sec-sub">开发者可选 · 仅限本机回环调用</span>
-          </div>
-        </div>
-        <div class="box">
-          <div class="row">
-            <div class="row-main" style="min-width:0">
-              <span class="dot ok"></span>
-              <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
-            </div>
-            <div class="row-meta">
-              <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
-              <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
-              <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
+        <div class="ag-pane" id="agPane-dirs">
+          <div class="sec-hd" style="margin-bottom:8px">
+            <div class="sec-title-wrap">
+              <h3 class="sub-h3">授权项目目录</h3>
+              <span class="sec-sub">手机端仅允许访问以下项目文件夹，其余磁盘目录完全隔离</span>
             </div>
           </div>
-          <div class="row" style="padding:5px 0 1px">
-            <div class="muted" style="font-size:11.5px;line-height:1.45">
-              仅限本机回环 · 兼容 <code>/chat/completions</code> &amp; <code>/models</code> · 支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 复用与默认只读模式
+          <div class="box" style="margin-bottom:16px">
+            <div id="downloadsDirHint" class="dir-hint" style="display:none">
+              <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
+              <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
+            </div>
+            <div id="dirList" class="rows"></div>
+            <div class="add-row">
+              <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
+              <button class="btn desktop-only" onclick="browseDir()">浏览</button>
+              <button class="btn primary" onclick="addDir()">添加</button>
+            </div>
+          </div>
+
+          <div class="sec-hd" style="margin-bottom:8px">
+            <div class="sec-title-wrap">
+              <h3 class="sub-h3">本机 OpenRouter 兼容网关</h3>
+              <span class="sec-sub">开发者可选 · 仅限本机回环调用</span>
+            </div>
+          </div>
+          <div class="box">
+            <div class="row">
+              <div class="row-main" style="min-width:0">
+                <span class="dot ok"></span>
+                <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
+              </div>
+              <div class="row-meta">
+                <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
+                <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
+                <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
+              </div>
+            </div>
+            <div class="row" style="padding:5px 0 1px">
+              <div class="muted" style="font-size:11.5px;line-height:1.45">
+                仅限本机回环 · 兼容 <code>/chat/completions</code> &amp; <code>/models</code> · 支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 复用与默认只读模式
+              </div>
             </div>
           </div>
         </div>

@@ -21,7 +21,9 @@ type ProviderInfo struct {
 	BinaryPath    string        `json:"binaryPath,omitempty"`
 	Version       string        `json:"version,omitempty"`
 	CleanVersion  string        `json:"cleanVersion,omitempty"`
-	InstallMethod string        `json:"installMethod,omitempty"` // "npm" | "website"
+	HasCLI        bool          `json:"hasCli,omitempty"`
+	HasDesktop    bool          `json:"hasDesktop,omitempty"`
+	InstallMethod string        `json:"installMethod,omitempty"` // "npm" | "script" | "website"
 	PackageName   string        `json:"packageName,omitempty"`
 	Homepage      string        `json:"homepage,omitempty"`
 	InstallHint   string        `json:"installHint,omitempty"`
