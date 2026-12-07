@@ -36,8 +36,9 @@ type codexAppServerClient struct {
 	writeMu sync.Mutex
 	nextID  atomic.Int64
 
-	pendingMu sync.Mutex
-	pending   map[int64]chan codexRPCMsg
+	pendingMu     sync.Mutex
+	pending       map[int64]chan codexRPCMsg
+	pendingClosed bool
 
 	subMu sync.RWMutex
 	subs  map[string]func(method string, params json.RawMessage)
@@ -89,6 +90,7 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 	if c.cmd != nil && c.cmd.Process != nil && c.stdin != nil {
 		return nil
 	}
+	RefreshProcessPath()
 	cmd := procutil.HideWindow(exec.Command(c.bin, "app-server"))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -98,12 +100,16 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cmd.Stderr = io.Discard
+	stderrBuf := newTailBuffer(2048)
+	cmd.Stderr = stderrBuf
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	c.cmd = cmd
 	c.stdin = stdin
+	c.pendingMu.Lock()
+	c.pendingClosed = false
+	c.pendingMu.Unlock()
 	go c.readLoop(cmd, stdout)
 
 	_, err = c.callLocked(ctx, "initialize", map[string]any{
@@ -114,6 +120,9 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 	})
 	if err != nil {
 		c.resetLocked()
+		if detail := stderrBuf.String(); detail != "" {
+			return fmt.Errorf("codex app-server initialize failed: %w (%s)", err, detail)
+		}
 		return fmt.Errorf("codex app-server initialize failed: %w", err)
 	}
 	_ = c.sendJSON(map[string]any{
@@ -131,7 +140,9 @@ func (c *codexAppServerClient) resetLocked() {
 	}
 	c.writeMu.Unlock()
 	if c.cmd != nil && c.cmd.Process != nil {
-		_ = c.cmd.Process.Kill()
+		if err := procutil.KillProcessTree(c.cmd.Process.Pid); err != nil {
+			_ = c.cmd.Process.Kill()
+		}
 	}
 	c.cmd = nil
 	c.loadedMu.Lock()
@@ -188,6 +199,10 @@ func (c *codexAppServerClient) callLocked(ctx context.Context, method string, pa
 	id := c.nextID.Add(1)
 	ch := make(chan codexRPCMsg, 1)
 	c.pendingMu.Lock()
+	if c.pendingClosed {
+		c.pendingMu.Unlock()
+		return nil, fmt.Errorf("codex app-server connection closed")
+	}
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
 
@@ -272,17 +287,20 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 		}
 	})
 	_ = cmd.Wait()
-	c.mu.Lock()
-	if c.cmd == cmd {
-		c.resetLocked()
-	}
-	c.mu.Unlock()
+	// Unblock any waiter (including initialize inside ensureStarted holding c.mu)
+	// BEFORE acquiring c.mu so an early process exit never deadlocks until timeout.
 	c.pendingMu.Lock()
+	c.pendingClosed = true
 	for id, ch := range c.pending {
 		close(ch)
 		delete(c.pending, id)
 	}
 	c.pendingMu.Unlock()
+	c.mu.Lock()
+	if c.cmd == cmd {
+		c.resetLocked()
+	}
+	c.mu.Unlock()
 	c.subMu.RLock()
 	subsCopy := make([]func(string, json.RawMessage), 0, len(c.subs))
 	for _, cb := range c.subs {

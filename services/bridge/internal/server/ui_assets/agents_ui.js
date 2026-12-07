@@ -248,6 +248,22 @@
     window.installAgentTarget(id, title, 'uninstall', '');
   };
 
+  window.openProviderTerminal = async function (id, title) {
+    document.querySelectorAll('.ag-more-menu.show').forEach(el => el.classList.remove('show'));
+    try {
+      const r = await fetch('/local/providers/terminal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: id || '' }),
+      });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+      toast(window.t ? window.t(`已打开 ${title || id || 'MeshDesk'} 命令行终端`, `Opened terminal for ${title || id || 'MeshDesk'}`) : `已打开 ${title || id || 'MeshDesk'} 命令行终端`);
+    } catch (e) {
+      toast('打开终端失败：' + (e.message || e));
+    }
+  };
+
   window.installAgentTarget = async function (id, title, action = 'install', loginHint = '') {
     if (window.__agentInstallBusy) {
       toast('已有安装任务正在执行，请稍候');
@@ -413,7 +429,7 @@ window.renderProvidersList = function () {
           : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`);
 
     const cliChip = p.hasCli
-      ? `<span class="form-chip on" title="已检测到命令行 CLI 版"><i class="chip-dot"></i>CLI版</span>`
+      ? `<button type="button" class="form-chip on clickable" title="点击打开命令行终端（已自动注入内置 PATH，可直接登录或交互）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')"><i class="chip-dot"></i>CLI版</button>`
       : (canCliInstall
           ? `<button type="button" class="form-chip clickable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">CLI版</button>`
           : (safeHome
@@ -445,7 +461,7 @@ window.renderProvidersList = function () {
         primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button>`;
       } else if (managed) {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}',this)">启动</button>`;
+        primaryBtn = `<button class="btn sm ag-act-btn" title="后台预热常驻服务供手机端秒回（不弹黑框）；如需命令行交互请点「CLI版」或 ⋯ → 打开终端" onclick="startProviderDaemon('${esc(p.id)}',this)">启动</button>`;
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
         primaryBtn = `<span class="ag-ready-tag" title="发消息时按需自动拉起，无需常驻进程">随需调用</span>`;
@@ -461,6 +477,9 @@ window.renderProvidersList = function () {
       auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
     } else if (p.available) {
       const mItems = [];
+      if (p.hasCli) {
+        mItems.push(`<button type="button" class="ag-more-item" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')">打开终端</button>`);
+      }
       if (p.installMethod === 'npm') {
         mItems.push(`<button type="button" class="ag-more-item" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}')">检查更新</button>`);
       }
