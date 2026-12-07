@@ -147,12 +147,15 @@
             <div class="sec-title-wrap">
               <span class="sec-sub">Node.js / npm / Git 基础运行环境（默认绿色随程序目录存放）</span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center">
-              <button class="btn sm" onclick="pickRuntimeDir()">更改目录</button>
+            <div style="display:flex;gap:10px;align-items:center">
+              <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
+                <input type="checkbox" id="optNpmCnMirror" checked onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
+                <span>国内加速</span>
+              </label>
               <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
             </div>
           </div>
-          <div id="agentEnvBar" class="env-bar" style="display:none"></div>
+          <div id="agentEnvBar" class="box" style="display:none"></div>
         </div>
 
         <div class="ag-pane" id="agPane-dirs">

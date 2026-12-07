@@ -651,6 +651,13 @@ input:focus { border-color: var(--accent); }
   padding: 10px 2px; border-bottom: 1px solid var(--line);
 }
 .ag-col-forms { display: flex; align-items: center; gap: 6px; }
+.dep-row {
+  display: grid; grid-template-columns: minmax(220px, 1fr) 110px 100px;
+  align-items: center; gap: 14px;
+  padding: 10px 2px; border-bottom: 1px solid var(--line);
+}
+.dep-row:first-child { padding-top: 2px; }
+.dep-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 .agent-row:first-child { padding-top: 2px; }
 .agent-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 .ag-col-main { display: flex; align-items: center; gap: 10px; min-width: 0; }

@@ -61,47 +61,79 @@
     const git = env.tools.git || {};
     const savedMirror = localStorage.getItem('meshdesk_npm_cn_mirror');
     const checked = savedMirror === null ? true : savedMirror === '1';
+    const mirrorEl = document.getElementById('optNpmCnMirror');
+    if (mirrorEl) mirrorEl.checked = checked;
 
-    const pill = (label, t) => {
-      const cls = t.available ? 'env-ok' : 'env-miss';
+    const verOf = (t) => {
+      if (!t.available) return '';
       const m = String(t.version || '').match(/\d+\.\d+\.\d+/);
-      const v = t.available ? (m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '就绪')) : '未安装';
-      return `<span class="env-pill ${cls}" title="${esc(t.path || '点击右侧一键自动配置')}"><i></i>${label} <em>${esc(v)}</em></span>`;
+      return m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '已安装');
     };
 
-    let fixAct = '';
-    if (!node.available || !npm.available) {
-      fixAct += `<button class="btn primary sm" onclick="installAgentTarget('nodejs','Node.js LTS','install')">自动配置 Node</button>`;
-    }
-    if (!git.available) {
-      fixAct += `<button class="btn sm" onclick="installAgentTarget('git','Git','install')">配置 Git</button>`;
-    }
+    const rows = [
+      {
+        name: 'Node.js',
+        tag: 'LTS',
+        desc: node.available ? (node.path || '已检测到系统或内置 Node.js') : '运行 CLI 智能体必备基础环境（免管理员便携安装）',
+        t: node,
+        action: node.available
+          ? `<button class="btn sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">更新内置</button>`
+          : `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">一键配置</button>`,
+      },
+      {
+        name: 'npm',
+        tag: '包管理',
+        desc: npm.available ? (npm.path || '已随 Node.js 就绪') : '随 Node.js 自动安装，用于一键安装与升级 CLI 工具',
+        t: npm,
+        action: npm.available
+          ? `<span class="ag-act-placeholder">随 Node 就绪</span>`
+          : `<button class="btn sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">配置 Node</button>`,
+      },
+      {
+        name: 'Git',
+        tag: '版本控制',
+        desc: git.available ? (git.path || '已检测到系统或内置 Git') : '用于手机端审阅代码 Diff 与安全提交',
+        t: git,
+        action: git.available
+          ? `<span class="ag-act-placeholder">已就绪</span>`
+          : `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('git','Git','install')">一键配置</button>`,
+      },
+    ];
 
     const rdir = env.runtimeDir || '';
     const needDep = !node.available || !npm.available || !git.available;
     const depDot = document.getElementById('depTabDot');
     if (depDot) depDot.style.display = needDep ? 'inline-block' : 'none';
-    box.style.display = 'flex';
-    box.className = (!node.available || !npm.available) ? 'env-bar need-setup' : 'env-bar';
+
+    const listHtml = rows.map(item => {
+      const ok = Boolean(item.t.available);
+      const stCls = ok ? 'ag-st-ok' : 'ag-st-warn';
+      const stTxt = ok ? verOf(item.t) : '未安装';
+      return `
+        <div class="dep-row">
+          <div class="ag-col-main">
+            <div class="ag-name-wrap">
+              <div class="ag-name-line">
+                <span class="row-title">${item.name}</span>
+                <span class="form-chip${ok ? ' on' : ''}">${item.tag}</span>
+              </div>
+              <div class="ag-sub mono" title="${esc(item.desc)}">${esc(item.desc)}</div>
+            </div>
+          </div>
+          <div class="ag-col-status">
+            <span class="ag-status ${stCls}"><i class="dot ${ok ? 'ok' : 'warn'}"></i>${esc(stTxt)}</span>
+          </div>
+          <div class="ag-col-action">${item.action}</div>
+        </div>`;
+    }).join('');
+
+    box.style.display = 'block';
     box.innerHTML = `
-      <div class="env-top">
-        <div class="env-pills">
-          ${pill('Node.js', node)}
-          ${pill('npm', npm)}
-          ${pill('Git', git)}
-        </div>
-        <div class="env-right">
-          <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
-            <input type="checkbox" id="optNpmCnMirror" ${checked ? 'checked' : ''} onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
-            <span>国内加速</span>
-          </label>
-          ${fixAct}
-        </div>
-      </div>
-      <div class="env-path-row">
+      <div class="rows">${listHtml}</div>
+      <div class="env-path-row" style="margin-top:10px">
         <span class="env-path-label">依赖存放目录</span>
         <code class="env-path-val mono" title="${esc(rdir)}">${esc(rdir)}</code>
-        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改</button>
+        <button class="btn sm" type="button" onclick="pickRuntimeDir()">更改目录</button>
       </div>`;
   }
 
