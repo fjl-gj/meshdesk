@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk** are documented in this file.
 
+## [v0.12.14] - 2026-12-07
+- **Collision-Free Public Relay Node ID (`node_id.go`)**: Default Bridge `nodeId` now combines a sanitized ASCII hostname prefix with a deterministic 64-bit SHA-256 fingerprint derived from the host's persistent X25519 public key (`<host>-<16hex>`, falling back to `node-<16hex>` for non-ASCII hostnames), preventing public relay collisions across hosts with identical names while staying stable across restarts.
+- **Desktop Information Architecture & Multi-Device Management**: Consolidated `项目目录` and `本地 API` (with plain-Chinese OpenAI/OpenRouter gateway explanation) alongside general preferences into a dedicated full-page `设置` view (`常规 | 项目目录 | 本地 API`), keeping the sidebar focused on 4 core views + bottom Settings. Upgraded `设备连接` to a full-width, real-time searchable, active-sorted multi-device list with an on-demand `+ 扫码绑定新设备` modal.
+- **Agents & Linear-Inspired Visual Unification**: Aligned `桌面版` / `CLI版` into a dedicated interactive vertical column, converted `运行依赖` into a clean 3-row aligned list, unified `编程软件 | 运行依赖` into a single-row context-aware toolbar, unified `↻` update checks and primary action states across all 6 apps, and applied consistent 12px cards, subtle elevation shadows, backdrop-blurred modals, semantic status pills, and edge-to-edge row hovers across all 5 desktop pages.
+
 ## [v0.12.13] - 2026-12-07
 - **3-Sub-Tab Desktop Agents Layout**: Split the Agents page into `编程软件`, `运行依赖`, and `目录与网关` sub-tabs with live indicator dots so all 6 AI coding apps fit in a single scroll-free viewport; removed the redundant right-hand `↗` link column (app names now link directly to official websites).
 - **CLI / Desktop Form Detection (`命令行版` / `桌面版`)**: Added `detectProviderForms` (`provider_forms.go`) to display concise `命令行版` and `桌面版` chips per app directly alongside each app name.

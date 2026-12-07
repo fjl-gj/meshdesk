@@ -20,9 +20,12 @@
   }
 
   window.switchAgentSubTab = function (tab) {
-    ['apps', 'deps', 'dirs'].forEach(k => {
+    if (tab !== 'deps') tab = 'apps';
+    ['apps', 'deps'].forEach(k => {
       document.getElementById('agSubTab-' + k)?.classList.toggle('active', k === tab);
       document.getElementById('agPane-' + k)?.classList.toggle('active', k === tab);
+      const act = document.getElementById('agActs-' + k);
+      if (act) act.style.display = k === tab ? 'flex' : 'none';
     });
   };
 
@@ -61,47 +64,86 @@
     const git = env.tools.git || {};
     const savedMirror = localStorage.getItem('meshdesk_npm_cn_mirror');
     const checked = savedMirror === null ? true : savedMirror === '1';
+    const mirrorEl = document.getElementById('optNpmCnMirror');
+    if (mirrorEl) mirrorEl.checked = checked;
 
-    const pill = (label, t) => {
-      const cls = t.available ? 'env-ok' : 'env-miss';
+    const verOf = (t) => {
+      if (!t.available) return '';
       const m = String(t.version || '').match(/\d+\.\d+\.\d+/);
-      const v = t.available ? (m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '就绪')) : '未安装';
-      return `<span class="env-pill ${cls}" title="${esc(t.path || '点击右侧一键自动配置')}"><i></i>${label} <em>${esc(v)}</em></span>`;
+      return m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '已安装');
     };
 
-    let fixAct = '';
-    if (!node.available || !npm.available) {
-      fixAct += `<button class="btn primary sm" onclick="installAgentTarget('nodejs','Node.js LTS','install')">自动配置 Node</button>`;
-    }
-    if (!git.available) {
-      fixAct += `<button class="btn sm" onclick="installAgentTarget('git','Git','install')">配置 Git</button>`;
-    }
+    const rows = [
+      {
+        name: 'Node.js',
+        tag: 'LTS',
+        desc: node.available ? (node.path || '已检测到系统或内置 Node.js') : '运行 CLI 智能体必备基础环境（免管理员便携安装）',
+        t: node,
+        action: node.available
+          ? `<button class="btn sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">更新内置</button>`
+          : `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">一键配置</button>`,
+      },
+      {
+        name: 'npm',
+        tag: '包管理',
+        desc: npm.available ? (npm.path || '已随 Node.js 就绪') : '随 Node.js 自动安装，用于一键安装与升级 CLI 工具',
+        t: npm,
+        action: npm.available
+          ? `<span class="ag-act-placeholder">随 Node 就绪</span>`
+          : `<button class="btn sm ag-act-btn" onclick="installAgentTarget('nodejs','Node.js LTS','install')">配置 Node</button>`,
+      },
+      {
+        name: 'Git',
+        tag: '版本控制',
+        desc: git.available ? (git.path || '已检测到系统或内置 Git') : '用于手机端审阅代码 Diff 与安全提交',
+        t: git,
+        action: git.available
+          ? `<span class="ag-act-placeholder">已就绪</span>`
+          : `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('git','Git','install')">一键配置</button>`,
+      },
+    ];
 
     const rdir = env.runtimeDir || '';
     const needDep = !node.available || !npm.available || !git.available;
     const depDot = document.getElementById('depTabDot');
     if (depDot) depDot.style.display = needDep ? 'inline-block' : 'none';
-    box.style.display = 'flex';
-    box.className = (!node.available || !npm.available) ? 'env-bar need-setup' : 'env-bar';
+    const navDot = document.getElementById('navAgentsDot');
+    if (navDot) navDot.style.display = needDep ? 'inline-block' : 'none';
+
+    const listHtml = rows.map(item => {
+      const ok = Boolean(item.t.available);
+      const stCls = ok ? 'ag-st-ok' : 'ag-st-warn';
+      const stTxt = ok ? verOf(item.t) : '未安装';
+      return `
+        <div class="dep-row">
+          <div class="ag-col-main">
+            <div class="ag-name-wrap">
+              <div class="ag-name-line">
+                <span class="row-title">${item.name}</span>
+                <span class="form-chip${ok ? ' on' : ''}">${item.tag}</span>
+              </div>
+              <div class="ag-sub mono" title="${esc(item.desc)}">${esc(item.desc)}</div>
+            </div>
+          </div>
+          <div class="ag-col-status">
+            <span class="ag-status ${stCls}"><i class="dot ${ok ? 'ok' : 'warn'}"></i>${esc(stTxt)}</span>
+          </div>
+          <div class="ag-col-action">${item.action}</div>
+        </div>`;
+    }).join('');
+
+    box.style.display = 'block';
     box.innerHTML = `
-      <div class="env-top">
-        <div class="env-pills">
-          ${pill('Node.js', node)}
-          ${pill('npm', npm)}
-          ${pill('Git', git)}
-        </div>
-        <div class="env-right">
-          <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
-            <input type="checkbox" id="optNpmCnMirror" ${checked ? 'checked' : ''} onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
-            <span>国内加速</span>
-          </label>
-          ${fixAct}
-        </div>
+      <div class="dep-list-hd">
+        <span>依赖与路径（默认绿色随程序目录存放）</span>
+        <span>状态</span>
+        <span style="text-align:right">操作</span>
       </div>
-      <div class="env-path-row">
+      <div class="rows">${listHtml}</div>
+      <div class="env-path-row" style="margin-top:10px">
         <span class="env-path-label">依赖存放目录</span>
         <code class="env-path-val mono" title="${esc(rdir)}">${esc(rdir)}</code>
-        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改</button>
+        <button class="btn sm" type="button" onclick="pickRuntimeDir()">更改目录</button>
       </div>`;
   }
 
@@ -297,6 +339,8 @@
     if (el) el.style.display = onlyDownloads ? 'flex' : 'none';
     const dot = document.getElementById('dirTabDot');
     if (dot) dot.style.display = onlyDownloads ? 'inline-block' : 'none';
+    const sdot = document.getElementById('setDirDot');
+    if (sdot) sdot.style.display = onlyDownloads ? 'inline-block' : 'none';
   };
 })();
 
@@ -317,12 +361,25 @@ window.renderProvidersList = function () {
   const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
-    const formTags = [];
-    if (p.hasCli) formTags.push('<span class="form-chip on">命令行版</span>');
-    if (p.hasDesktop) formTags.push('<span class="form-chip on">桌面版</span>');
-    if (!formTags.length) {
-      formTags.push('<span class="form-chip">命令行版</span><span class="form-chip">桌面版</span>');
-    }
+    const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
+    const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
+    const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
+    const canCliInstall = p.installMethod === 'npm' || p.installMethod === 'script';
+
+    const desktopChip = p.hasDesktop
+      ? `<span class="form-chip on" title="已检测到桌面版">桌面版</span>`
+      : (safeHome
+          ? `<button type="button" class="form-chip clickable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">桌面版</button>`
+          : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`);
+
+    const cliChip = p.hasCli
+      ? `<span class="form-chip on" title="已检测到命令行 CLI 版">CLI版</span>`
+      : (canCliInstall
+          ? `<button type="button" class="form-chip clickable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">CLI版</button>`
+          : (safeHome
+              ? `<button type="button" class="form-chip clickable" title="前往官网获取命令行 CLI 版" onclick="openAgentHomepage('${safeHome}')">CLI版</button>`
+              : `<span class="form-chip" title="未检测到命令行 CLI 版">CLI版</span>`));
+
     const subParts = [];
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
@@ -338,9 +395,6 @@ window.renderProvidersList = function () {
     let stText = '未安装';
     let stCls = 'ag-st-off';
     let primaryBtn = '';
-    const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
-    const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
-    const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
 
     if (p.available) {
       if (managed && p.running) {
@@ -354,20 +408,18 @@ window.renderProvidersList = function () {
         primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = p.installMethod === 'npm'
-          ? `<button class="btn sm ag-act-btn" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">检查更新</button>`
-          : `<span class="ag-act-placeholder">已接入</span>`;
+        primaryBtn = `<span class="ag-ready-tag" title="发消息时按需自动拉起，无需常驻进程">随需调用</span>`;
       }
-    } else if (p.installMethod === 'npm' || p.installMethod === 'script') {
+    } else if (canCliInstall) {
       primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
     } else if (safeHome) {
       primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 
-    let auxBtn = '';
+    let auxBtn = `<span class="ag-icon-spacer"></span>`;
     if (p.custom) {
       auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
-    } else if (p.available && p.installMethod === 'npm' && managed) {
+    } else if (p.available && p.installMethod === 'npm') {
       auxBtn = `<button class="ag-icon-btn" title="检查 ${safeName} 新版本" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">↻</button>`;
     }
 
@@ -380,10 +432,11 @@ window.renderProvidersList = function () {
         <div class="ag-col-main">
           ${agentLogoSvg(p.id, 28)}
           <div class="ag-name-wrap">
-            <div class="ag-name-line">${nameHtml}${formTags.join('')}${updBadge}</div>
-            <div class="ag-sub mono">${subParts.join(' · ') || '支持命令行版一键安装与桌面版自动接入'}</div>
+            <div class="ag-name-line">${nameHtml}${updBadge}</div>
+            <div class="ag-sub mono">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
           </div>
         </div>
+        <div class="ag-col-forms">${desktopChip}${cliChip}</div>
         <div class="ag-col-status">
           <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
         </div>
