@@ -1,4 +1,8 @@
-/* MeshDesk Website Components v10 — Strictly Driven by site/tokens.css (4px Grid) */
+/* MeshDesk Website Components — Strictly Driven by site/tokens.css (4px Grid) */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: 180ms; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; overflow-x: clip; }
 body {
@@ -44,9 +48,10 @@ button, a { cursor: pointer; }
   padding: 0 var(--sp-3) 0 var(--sp-5);
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5);
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   border: 1px solid var(--border);
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  transform: translateZ(0); contain: layout style;
   color: var(--fg);
   transition: background 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
@@ -256,7 +261,8 @@ button, a { cursor: pointer; }
   padding: var(--sp-6); display: flex; flex-direction: column; justify-content: space-between; gap: var(--sp-5);
   min-width: 0; max-width: 100%;
 }
-.tier-card > div, .dl-card, .dl-card > div, .feat-card, .doc-block, .arch-master, .doc-article { min-width: 0; max-width: 100%; }
+.tier-card > div, .dl-card, .dl-card > div, .feat-card, .doc-block, .arch-master { min-width: 0; max-width: 100%; }
+.doc-article { min-width: 0; }
 .tier-card[data-surface="dark"] { background: var(--bg); border-color: var(--c-midnight-700); }
 .tier-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .tier-card h3 { margin: 0; font-size: var(--fs-h3); font-weight: var(--fw-bold); }
@@ -346,7 +352,7 @@ button, a { cursor: pointer; }
 }
 .cmdk-out.show { display: block; }
 
-.reveal { opacity: 0; transform: translateY(var(--sp-4)); transition: opacity 380ms var(--ease), transform 420ms var(--ease); will-change: opacity, transform; }
+.reveal { opacity: 0; transform: translateY(10px); transition: opacity 260ms var(--ease), transform 280ms var(--ease); }
 .reveal.is-in { opacity: 1; transform: translateY(0); }
 .dl-card:nth-child(2) { transition-delay: 60ms; }
 .dl-card:nth-child(3) { transition-delay: 120ms; }

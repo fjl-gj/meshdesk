@@ -65,25 +65,37 @@
         return { x: cx + x1 * R * sc, y: cy + y2 * R * sc, z: z2, sc };
       });
 
+      /* Batched 4-bucket stroke pass: cuts ~400 draw calls down to 4 per frame */
       ctx.lineWidth = 0.9;
+      const buckets = [[], [], [], []];
       for (let k = 0; k < edges.length; k++) {
         const a = proj[edges[k][0]], b = proj[edges[k][1]];
         const depth = (a.z + b.z) * 0.5;
         if (depth < -0.55) continue;
-        const al = Math.max(0.03, (depth + 0.65) * 0.14);
-        ctx.strokeStyle = `rgba(127, 200, 255, ${al.toFixed(3)})`;
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        const bi = Math.min(3, Math.max(0, Math.floor((depth + 0.55) * 2.5)));
+        buckets[bi].push(a.x, a.y, b.x, b.y);
+      }
+      const bucketAlphas = ['0.045', '0.095', '0.155', '0.22'];
+      for (let bi = 0; bi < 4; bi++) {
+        const segs = buckets[bi];
+        if (!segs.length) continue;
+        ctx.strokeStyle = `rgba(127, 200, 255, ${bucketAlphas[bi]})`;
+        ctx.beginPath();
+        for (let s = 0; s < segs.length; s += 4) { ctx.moveTo(segs[s], segs[s + 1]); ctx.lineTo(segs[s + 2], segs[s + 3]); }
+        ctx.stroke();
       }
 
       for (let i = 0; i < proj.length; i++) {
         const p = proj[i];
         const al = Math.max(0.12, Math.min(0.92, (p.z + 1.15) * 0.44));
         const rad = (p.z > 0.35 ? 2.1 : 1.3) * p.sc * 0.85;
-        ctx.fillStyle = `rgba(166, 216, 255, ${al.toFixed(3)})`;
+        ctx.fillStyle = `rgba(166, 216, 255, ${al.toFixed(2)})`;
         ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
       }
 
       if (!reduced && edges.length) {
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.92)';
+        ctx.beginPath();
         for (const pl of pulses) {
           pl.t = (pl.t + pl.spd * 0.016) % 1;
           const [ia, ib] = edges[pl.e];
@@ -91,18 +103,32 @@
           if ((a.z + b.z) * 0.5 < -0.2) continue;
           const px = a.x + (b.x - a.x) * pl.t;
           const py = a.y + (b.y - a.y) * pl.t;
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.92)';
-          ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
+          ctx.moveTo(px + 2.3, py); ctx.arc(px, py, 2.3, 0, Math.PI * 2);
         }
+        ctx.fill();
       }
     }
 
     resize();
     window.addEventListener('resize', resize, { passive: true });
     if (reduced) { draw(0.8); return; }
-    const loop = (now) => { draw(now * 0.001); raf = requestAnimationFrame(loop); };
-    raf = requestAnimationFrame(loop);
-    window.addEventListener('beforeunload', () => cancelAnimationFrame(raf));
+    let inView = true;
+    const loop = (now) => {
+      if (!inView || document.hidden) { raf = 0; return; }
+      draw(now * 0.001);
+      raf = requestAnimationFrame(loop);
+    };
+    const start = () => { if (!raf && inView && !document.hidden) raf = requestAnimationFrame(loop); };
+    const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        inView = entries[0]?.isIntersecting ?? true;
+        inView ? start() : stop();
+      }, { rootMargin: '120px 0px' }).observe(canvas);
+    }
+    document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
+    start();
+    window.addEventListener('beforeunload', stop);
   }
 
   /* 2. Authentic Supported AI Coding Apps Marquee (Official Brand SVGs) */
@@ -253,29 +279,47 @@
         requestAnimationFrame(tick);
       });
     };
-    const sweep = () => {
-      const vh = window.innerHeight || 900;
-      els.forEach((el) => { if (el.getBoundingClientRect().top < vh * 1.25) activate(el); });
-    };
-    if (window.innerWidth <= 760) {
+    if (window.innerWidth <= 760 || !('IntersectionObserver' in window)) {
       els.forEach(activate);
       return;
     }
-    if ('IntersectionObserver' in window) {
-      const io = new IntersectionObserver((entries) => {
-        entries.forEach((en) => { if (en.isIntersecting) { activate(en.target); io.unobserve(en.target); } });
-      }, { threshold: 0.01, rootMargin: '120px 0px' });
-      els.forEach((e) => io.observe(e));
-    }
-    window.addEventListener('scroll', sweep, { passive: true });
-    sweep();
+    const vh = window.innerHeight || 900;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) { activate(en.target); io.unobserve(en.target); } });
+    }, { threshold: 0.01, rootMargin: '180px 0px' });
+    els.forEach((el) => {
+      if (el.getBoundingClientRect().top < vh * 1.15) activate(el);
+      else io.observe(el);
+    });
   }
 
+  let navRaf = 0, lastNavSurface = '';
   function syncNavTheme() {
-    const navWrap = document.getElementById('navWrap'), lightBand = document.getElementById('lightBand');
-    if (!navWrap || !lightBand) return;
-    const rect = lightBand.getBoundingClientRect();
-    navWrap.dataset.surface = (rect.top <= 76 && rect.bottom > 76) ? 'light' : 'dark';
+    if (navRaf) return;
+    navRaf = requestAnimationFrame(() => {
+      navRaf = 0;
+      const navWrap = document.getElementById('navWrap'), lightBand = document.getElementById('lightBand');
+      if (!navWrap || !lightBand) return;
+      const rect = lightBand.getBoundingClientRect();
+      const next = (rect.top <= 76 && rect.bottom > 76) ? 'light' : 'dark';
+      if (next !== lastNavSurface) { lastNavSurface = next; navWrap.dataset.surface = next; }
+    });
+  }
+
+  function initLinkPrefetch() {
+    const seen = new Set();
+    const warm = (a) => {
+      const href = a?.getAttribute('href');
+      if (!href || !href.startsWith('/') || href.startsWith('/#') || seen.has(href)) return;
+      seen.add(href);
+      const link = document.createElement('link');
+      link.rel = 'prefetch'; link.as = 'document'; link.href = href;
+      document.head.appendChild(link);
+    };
+    document.querySelectorAll('a[href^="/"]').forEach((a) => {
+      a.addEventListener('pointerenter', () => warm(a), { once: true, passive: true });
+      a.addEventListener('touchstart', () => warm(a), { once: true, passive: true });
+    });
   }
 
   const GITHUB_DL = 'https://github.com/fjl-gj/meshdesk/releases/latest/download/';
@@ -371,6 +415,7 @@
   }
 
   initMobileMenu();
+  initLinkPrefetch();
   initMeshGlobe('heroWave', false); initMeshGlobe('ctaWave', true); initMarquee();
   initScrollReveal(); applyLang(currentLang); applyDownloadRoute(routeMode); syncNavTheme();
   const verBadge = document.getElementById('versionBadge');
