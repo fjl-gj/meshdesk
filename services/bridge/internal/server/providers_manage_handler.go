@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +83,7 @@ func resolveNpmInstallArgs(id string, useCnMirror bool) (string, []string, strin
 	if err != nil {
 		return "", nil, "", fmt.Errorf("未检测到 npm，请先安装 Node.js LTS 后再重试")
 	}
-	args := []string{"install", "-g", spec.PackageName + "@latest", "--no-audit", "--no-fund"}
+	args := []string{"install", "-g", spec.PackageName + "@latest", "--no-audit", "--no-fund", "--loglevel=http"}
 	if useCnMirror {
 		args = append(args, "--registry=https://registry.npmmirror.com")
 	}
@@ -105,10 +106,14 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		useMirror = *body.UseCnMirror
 	}
 	isRuntimeJob := id == "nodejs" || id == "git"
+	spec, hasSpec := provider.LookupInstallSpec(id)
 	if !isRuntimeJob {
-		spec, ok := provider.LookupInstallSpec(id)
-		if !ok || spec.InstallMethod != "npm" || spec.PackageName == "" {
+		if !hasSpec || (spec.InstallMethod != "npm" && spec.InstallMethod != "script") {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体不支持 CLI 一键安装，请前往官网下载"})
+			return
+		}
+		if spec.InstallMethod == "script" && runtime.GOOS != "windows" {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "当前系统暂请前往 " + spec.Homepage + " 下载安装客户端"})
 			return
 		}
 	}
@@ -176,29 +181,48 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Auto-bootstrap managed Node.js + npm seamlessly when missing on host.
-	bin, args, label, err := resolveNpmInstallArgs(id, useMirror)
-	if err != nil {
-		emit("status", map[string]any{"text": "[1/2] 未检测到 Node.js/npm，先自动配置内置官方 Node.js LTS..."})
-		if _, nerr := provider.InstallManagedNode(ctx, useMirror, logLine); nerr != nil {
-			emit("error", map[string]any{"text": "自动配置 Node.js 失败: " + nerr.Error()})
+	var bin string
+	var args []string
+	var label string
+	var cmd *exec.Cmd
+
+	if spec.InstallMethod == "script" && id == "antigravity" {
+		ps, err := exec.LookPath("powershell.exe")
+		if err != nil {
+			emit("error", map[string]any{"text": "未找到 PowerShell，请前往 https://antigravity.google 下载安装"})
 			return
 		}
+		label = "Antigravity CLI (agy)"
+		bin = ps
+		args = []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://antigravity.google/cli/install.ps1 | iex"}
+		emit("status", map[string]any{"text": "正在通过官方脚本安装 Antigravity CLI (agy)..."})
+		emit("log", map[string]any{"text": "$ irm https://antigravity.google/cli/install.ps1 | iex"})
+		cmd = procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+	} else {
+		// Auto-bootstrap managed Node.js + npm seamlessly when missing on host.
+		var err error
 		bin, args, label, err = resolveNpmInstallArgs(id, useMirror)
 		if err != nil {
-			emit("error", map[string]any{"text": err.Error()})
-			return
+			emit("status", map[string]any{"text": "[1/2] 未检测到 Node.js/npm，先自动配置内置官方 Node.js LTS..."})
+			if _, nerr := provider.InstallManagedNode(ctx, useMirror, logLine); nerr != nil {
+				emit("error", map[string]any{"text": "自动配置 Node.js 失败: " + nerr.Error()})
+				return
+			}
+			bin, args, label, err = resolveNpmInstallArgs(id, useMirror)
+			if err != nil {
+				emit("error", map[string]any{"text": err.Error()})
+				return
+			}
+			emit("status", map[string]any{"text": fmt.Sprintf("[2/2] Node.js 已就绪，正在安装 %s ...", label)})
+		} else {
+			emit("status", map[string]any{"text": fmt.Sprintf("正在下载并安装 %s ...", label)})
 		}
-		emit("status", map[string]any{"text": fmt.Sprintf("[2/2] Node.js 已就绪，正在安装 %s ...", label)})
-	} else {
-		emit("status", map[string]any{"text": fmt.Sprintf("开始安装 %s ...", label)})
+		emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
+		cmd = procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+		npmPrefix := provider.ManagedNpmPrefix()
+		_ = os.MkdirAll(npmPrefix, 0o755)
+		cmd.Env = append(os.Environ(), "NPM_CONFIG_PREFIX="+npmPrefix)
 	}
-	emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(args, " ")})
-
-	cmd := procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
-	npmPrefix := provider.ManagedNpmPrefix()
-	_ = os.MkdirAll(npmPrefix, 0o755)
-	cmd.Env = append(os.Environ(), "NPM_CONFIG_PREFIX="+npmPrefix)
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw

@@ -63,21 +63,26 @@ var builtinInstallSpecs = map[string]InstallSpec{
 	},
 	"antigravity": {
 		ID:            "antigravity",
-		InstallMethod: "website",
+		InstallMethod: "script",
 		Homepage:      "https://antigravity.google",
-		InstallHint:   "前往官网安装 Antigravity IDE 或启用内置 agy CLI",
+		InstallHint:   "irm https://antigravity.google/cli/install.ps1 | iex",
+		LoginHint:     "agy",
 	},
 	"dsh": {
 		ID:            "dsh",
-		InstallMethod: "website",
+		InstallMethod: "npm",
+		PackageName:   "@deepseek-ai/dsh",
 		Homepage:      "https://www.deepseek.com",
-		InstallHint:   "前往官网安装 DeepSeek Harness 桌面端（内置 dsh CLI）",
+		InstallHint:   "npm install -g @deepseek-ai/dsh@latest",
+		LoginHint:     "dsh",
 	},
 	"workbuddy": {
 		ID:            "workbuddy",
-		InstallMethod: "website",
+		InstallMethod: "npm",
+		PackageName:   "@tencent-ai/codebuddy-code",
 		Homepage:      "https://www.codebuddy.ai",
-		InstallHint:   "前往官网安装 WorkBuddy / CodeBuddy 桌面端",
+		InstallHint:   "npm install -g @tencent-ai/codebuddy-code@latest",
+		LoginHint:     "codebuddy",
 	},
 }
 

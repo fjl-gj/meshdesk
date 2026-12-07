@@ -34,7 +34,7 @@
             </div>
           </div>
         </div>
-        <button class="ghost-btn" id="btnOpenUpdate" onclick="openUpdateModal()" title="检查更新" aria-label="检查更新">
+        <button class="ghost-btn" id="btnOpenUpdate" onclick="openUpdateModal()" title="检查 MeshDesk AI 客户端更新" aria-label="检查客户端更新">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span class="upd-dot" id="updDot"></span>
         </button>
@@ -106,15 +106,29 @@
 
       <section class="panel active" id="panel-agents">
         <div id="portNoticeBanner" class="box" style="display:none;margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,.08);padding:10px 14px;font-size:12.5px;line-height:1.5"></div>
+
         <div class="sec-hd">
-          <h2>智能体</h2>
-          <div style="display:flex;gap:8px">
-            <button class="btn" id="btnCheckAgentUpdates" onclick="checkAllAgentUpdates()">检查更新</button>
-            <button class="btn" onclick="toggleAddAcpRow()">添加 ACP</button>
-            <button class="btn" onclick="loadState(true, true)">刷新</button>
+          <div class="sec-title-wrap">
+            <h2>运行依赖</h2>
+            <span class="sec-sub">Node.js / npm / Git 基础环境（默认绿色随程序目录存放）</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn sm" onclick="pickRuntimeDir()">更改依赖目录</button>
+            <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
           </div>
         </div>
         <div id="agentEnvBar" class="env-bar" style="display:none"></div>
+
+        <div class="sec-hd" style="margin-top:16px">
+          <div class="sec-title-wrap">
+            <h2>AI 编程软件</h2>
+            <span class="sec-sub mono" id="agentCountBadge"></span>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn sm" onclick="toggleAddAcpRow()">添加 ACP</button>
+            <button class="btn sm" onclick="loadState(true, true)">刷新</button>
+          </div>
+        </div>
         <div class="box">
           <div id="provList" class="rows"></div>
           <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
@@ -125,7 +139,31 @@
           </div>
         </div>
 
-        <div class="sec-hd" style="margin-top:14px"><h2>本机 OpenRouter 兼容网关</h2></div>
+        <div class="sec-hd" style="margin-top:16px">
+          <div class="sec-title-wrap">
+            <h2>授权项目目录</h2>
+            <span class="sec-sub">手机端仅允许访问以下项目文件夹，其余磁盘目录完全隔离</span>
+          </div>
+        </div>
+        <div class="box">
+          <div id="downloadsDirHint" class="dir-hint" style="display:none">
+            <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
+            <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
+          </div>
+          <div id="dirList" class="rows"></div>
+          <div class="add-row">
+            <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
+            <button class="btn desktop-only" onclick="browseDir()">浏览</button>
+            <button class="btn primary" onclick="addDir()">添加</button>
+          </div>
+        </div>
+
+        <div class="sec-hd" style="margin-top:16px">
+          <div class="sec-title-wrap">
+            <h2>本机 OpenRouter 兼容网关</h2>
+            <span class="sec-sub">开发者可选 · 仅限本机回环调用</span>
+          </div>
+        </div>
         <div class="box">
           <div class="row">
             <div class="row-main" style="min-width:0">
@@ -142,20 +180,6 @@
             <div class="muted" style="font-size:11.5px;line-height:1.45">
               仅限本机回环 · 兼容 <code>/chat/completions</code> &amp; <code>/models</code> · 支持 <code>model: "dsh/deepseek-v4-pro"</code> 路由、<code>X-MeshDesk-Session-Key</code> 复用与默认只读模式
             </div>
-          </div>
-        </div>
-
-        <div class="sec-hd" style="margin-top:14px"><h2>允许目录</h2></div>
-        <div class="box">
-          <div id="downloadsDirHint" class="dir-hint" style="display:none">
-            <span>检测到当前仅授权了下载目录（Downloads），建议添加你的真实代码项目目录以便手机远程访问。</span>
-            <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
-          </div>
-          <div id="dirList" class="rows"></div>
-          <div class="add-row">
-            <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
-            <button class="btn desktop-only" onclick="browseDir()">浏览</button>
-            <button class="btn primary" onclick="addDir()">添加</button>
           </div>
         </div>
       </section>
@@ -416,14 +440,22 @@
     <div class="task-bar"><i id="taskBar" style="width:15%"></i></div>
   </div>
   <div class="modal-mask" id="agentInstallModal" onclick="if(event.target===this)closeAgentInstallModal()">
-    <div class="modal" style="max-width:560px">
+    <div class="modal" style="max-width:580px">
       <div class="modal-hd">
         <span id="agentInstallTitle">安装智能体</span>
-        <button class="task-close" id="agentInstallCloseBtn" onclick="closeAgentInstallModal()" aria-label="关闭">×</button>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span id="agentInstallTimer" class="mono muted" style="font-size:12px"></span>
+          <button class="task-close" id="agentInstallCloseBtn" onclick="closeAgentInstallModal()" aria-label="关闭">×</button>
+        </div>
       </div>
-      <div id="agentInstallStatus" class="mono muted" style="font-size:12px;margin-bottom:8px">准备中...</div>
+      <div id="agentInstallProgress" class="install-progress running"><i></i></div>
+      <div id="agentInstallStatus" class="mono muted" style="font-size:12px;margin:10px 0 8px">准备中...</div>
       <pre id="agentInstallLog" class="install-log-box mono"></pre>
       <div id="agentInstallLoginHint" class="dir-hint" style="display:none;margin-top:10px"></div>
+      <div class="install-foot">
+        <button class="btn danger sm" id="agentInstallCancelBtn" type="button" onclick="cancelAgentInstall()">取消安装</button>
+        <button class="btn primary sm" id="agentInstallDoneBtn" type="button" style="display:none" onclick="closeAgentInstallModal()">完成</button>
+      </div>
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

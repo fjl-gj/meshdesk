@@ -89,9 +89,9 @@
         </div>
       </div>
       <div class="env-path-row">
-        <span class="env-path-label">安装目录</span>
+        <span class="env-path-label">依赖存放目录</span>
         <code class="env-path-val mono" title="${esc(rdir)}">${esc(rdir)}</code>
-        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改目录</button>
+        <button class="link-btn" type="button" onclick="pickRuntimeDir()">更改</button>
       </div>`;
   }
 
@@ -104,9 +104,38 @@
     } catch (_) {}
   };
 
+  window.checkSingleAgentUpdate = async function (id, name, btnEl) {
+    if (!id) return;
+    const oldText = btnEl ? btnEl.textContent : '';
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = '…'; }
+    try {
+      const r = await fetch('/local/providers/updates?id=' + encodeURIComponent(id));
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      const upd = (d.updates || {})[id];
+      if (upd) window.__agentUpdates[id] = upd;
+      if (typeof window.rerenderProvidersList === 'function') window.rerenderProvidersList();
+      if (upd && upd.error) {
+        toast(`${name || id} 检查更新失败：${upd.error}`);
+      } else if (upd && upd.hasUpdate && upd.latestVersion) {
+        toast(`${name || id} 发现新版本 v${upd.latestVersion}，可点击「一键升级」`);
+      } else {
+        const cur = (upd && (upd.installedVersion || upd.latestVersion)) ? ` (v${upd.installedVersion || upd.latestVersion})` : '';
+        toast(`${name || id} 已是最新版本${cur}`);
+      }
+    } catch (e) {
+      toast(`${name || id} 检查更新失败：` + (e.message || '网络异常'));
+    } finally {
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldText; }
+    }
+  };
+
   window.checkAllAgentUpdates = async function (silent = false) {
-    const btn = document.getElementById('btnCheckAgentUpdates');
-    if (btn) { btn.disabled = true; btn.textContent = '检查中...'; }
+    const provs = (window.__lastProviders || []).filter(p => p.available && p.installMethod === 'npm');
+    if (provs.length === 0) {
+      if (!silent) toast('当前尚未安装任何可托管的 CLI 智能体');
+      return;
+    }
     try {
       const r = await fetch('/local/providers/updates');
       const d = await r.json();
@@ -115,18 +144,23 @@
       const updCnt = Object.values(window.__agentUpdates).filter(u => u && u.hasUpdate).length;
       if (typeof window.rerenderProvidersList === 'function') window.rerenderProvidersList();
       if (!silent) {
-        toast(updCnt > 0 ? `发现 ${updCnt} 个智能体可升级` : '所有受管 CLI 智能体均已是最新版本');
+        toast(updCnt > 0 ? `发现 ${updCnt} 个智能体可升级` : '已安装的 CLI 智能体均为最新版本');
       }
     } catch (e) {
       if (!silent) toast('检查更新失败：' + (e.message || '网络异常'));
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '检查更新'; }
+    }
+  };
+
+  window.__agentInstallAbort = null;
+  window.cancelAgentInstall = function () {
+    if (window.__agentInstallAbort) {
+      window.__agentInstallAbort.abort();
     }
   };
 
   window.closeAgentInstallModal = function () {
     if (window.__agentInstallBusy) {
-      toast('正在安装中，请等待当前任务完成');
+      toast('安装进行中，可点击右下角「取消安装」中断');
       return;
     }
     const m = document.getElementById('agentInstallModal');
@@ -141,19 +175,33 @@
     const modal = document.getElementById('agentInstallModal');
     const titleEl = document.getElementById('agentInstallTitle');
     const statusEl = document.getElementById('agentInstallStatus');
+    const timerEl = document.getElementById('agentInstallTimer');
+    const progEl = document.getElementById('agentInstallProgress');
     const logEl = document.getElementById('agentInstallLog');
     const hintEl = document.getElementById('agentInstallLoginHint');
     const closeBtn = document.getElementById('agentInstallCloseBtn');
+    const cancelBtn = document.getElementById('agentInstallCancelBtn');
+    const doneBtn = document.getElementById('agentInstallDoneBtn');
 
     if (!modal || !logEl) return;
     window.__agentInstallBusy = true;
+    const ctrl = new AbortController();
+    window.__agentInstallAbort = ctrl;
     const actText = action === 'upgrade' ? '升级' : '安装';
     titleEl.textContent = `${actText} ${title || id}`;
-    statusEl.textContent = `正在${actText}...`;
+    statusEl.textContent = `正在准备${actText}环境...`;
     statusEl.className = 'mono muted';
-    logEl.textContent = '';
+    if (progEl) progEl.className = 'install-progress running';
+    const t0 = Date.now();
+    if (timerEl) timerEl.textContent = '已用时 0s';
+    const ticker = setInterval(() => {
+      if (timerEl) timerEl.textContent = `已用时 ${Math.floor((Date.now() - t0) / 1000)}s`;
+    }, 1000);
+    logEl.textContent = `> 正在连接官方源并启动 ${title || id} ${actText}任务...`;
     if (hintEl) { hintEl.style.display = 'none'; hintEl.innerHTML = ''; }
     if (closeBtn) closeBtn.disabled = true;
+    if (cancelBtn) { cancelBtn.style.display = 'inline-flex'; cancelBtn.disabled = false; }
+    if (doneBtn) doneBtn.style.display = 'none';
     modal.classList.add('show');
 
     const appendLog = (line) => {
@@ -166,6 +214,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, action, useCnMirror: useCnNpmMirror() }),
+        signal: ctrl.signal,
       });
       const ct = resp.headers.get('content-type') || '';
       if (!resp.ok || !ct.includes('text/event-stream')) {
@@ -192,14 +241,16 @@
           else if (evt.type === 'error') {
             statusEl.textContent = evt.text || '安装失败';
             statusEl.className = 'mono state-warn';
+            if (progEl) progEl.className = 'install-progress fail';
             appendLog('[ERROR] ' + (evt.text || '安装失败'));
           } else if (evt.type === 'done') {
             ok = true;
             statusEl.textContent = evt.text || `${actText}成功`;
             statusEl.className = 'mono state-ok';
+            if (progEl) progEl.className = 'install-progress done';
             appendLog('[OK] ' + (evt.text || `${actText}完成`));
             if (evt.env) { window.__agentEnv = evt.env; renderEnvBar(evt.env); }
-            if (id !== 'nodejs' && window.__agentUpdates[id]) {
+            if (id !== 'nodejs' && id !== 'git' && window.__agentUpdates[id]) {
               window.__agentUpdates[id].hasUpdate = false;
             }
           }
@@ -214,12 +265,18 @@
         if (typeof window.loadState === 'function') await window.loadState(false, true);
       }
     } catch (e) {
-      statusEl.textContent = '失败：' + (e.message || '未知错误');
+      const aborted = e && e.name === 'AbortError';
+      statusEl.textContent = aborted ? '已取消安装' : ('失败：' + (e.message || '未知错误'));
       statusEl.className = 'mono state-warn';
-      appendLog('[ERROR] ' + (e.message || '未知错误'));
+      if (progEl) progEl.className = 'install-progress fail';
+      appendLog(aborted ? '[CANCELLED] 用户已中止当前安装任务' : ('[ERROR] ' + (e.message || '未知错误')));
     } finally {
+      clearInterval(ticker);
       window.__agentInstallBusy = false;
+      window.__agentInstallAbort = null;
       if (closeBtn) closeBtn.disabled = false;
+      if (cancelBtn) cancelBtn.style.display = 'none';
+      if (doneBtn) doneBtn.style.display = 'inline-flex';
     }
   };
 
@@ -240,13 +297,19 @@ window.renderProvidersList = function () {
   const agyCnt = window.__lastAgyCount || 0;
   const updates = window.__agentUpdates || {};
 
-  listEl.innerHTML = provs.map(p => {
+  const badgeEl = document.getElementById('agentCountBadge');
+  if (badgeEl) {
+    const readyCnt = provs.filter(p => p.available).length;
+    badgeEl.textContent = `已就绪 ${readyCnt} / ${provs.length}`;
+  }
+
+  const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
     const subParts = [];
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
-    else if (p.protocol) subParts.push(p.protocol.toUpperCase());
+    else subParts.push(p.installMethod === 'npm' ? 'CLI 智能体' : '桌面客户端');
     if (models > 0) subParts.push(`${models} 模型`);
     if (sess > 0) subParts.push(`${sess} 会话`);
 
@@ -276,23 +339,26 @@ window.renderProvidersList = function () {
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
         primaryBtn = p.installMethod === 'npm'
-          ? `<button class="btn sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">检查升级</button>`
+          ? `<button class="btn sm ag-act-btn" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">检查更新</button>`
           : `<span class="ag-act-placeholder">已接入</span>`;
       }
-    } else if (p.installMethod === 'npm') {
+    } else if (p.installMethod === 'npm' || p.installMethod === 'script') {
       primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
-    } else if (p.id === 'antigravity' && agyCnt > 0) {
-      dot = 'warn'; stText = '缺 CLI'; stCls = 'ag-st-warn';
-      primaryBtn = `<button class="btn sm ag-act-btn" onclick="copyInstallAgy()">安装命令</button>`;
     } else if (safeHome) {
       primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 
-    const auxBtn = p.custom
-      ? `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`
-      : (safeHome
-          ? `<button class="ag-icon-btn" title="打开 ${safeName} 官网" onclick="openAgentHomepage('${safeHome}')">↗</button>`
-          : `<span class="ag-icon-spacer"></span>`);
+    // Per-software update icon on installed npm CLIs whose main button is start/stop
+    let auxBtn = '';
+    if (p.custom) {
+      auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
+    } else if (p.available && p.installMethod === 'npm' && managed) {
+      auxBtn = `<button class="ag-icon-btn" title="检查 ${safeName} 新版本" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">↻</button>`;
+    } else if (safeHome) {
+      auxBtn = `<button class="ag-icon-btn" title="打开 ${safeName} 官网" onclick="openAgentHomepage('${safeHome}')">↗</button>`;
+    } else {
+      auxBtn = `<span class="ag-icon-spacer"></span>`;
+    }
 
     return `
       <div class="agent-row">
@@ -300,7 +366,7 @@ window.renderProvidersList = function () {
           ${agentLogoSvg(p.id, 28)}
           <div class="ag-name-wrap">
             <div class="ag-name-line"><span class="row-title">${esc(p.name)}</span>${updBadge}</div>
-            <div class="ag-sub mono">${subParts.join(' · ') || '本地桥接'}</div>
+            <div class="ag-sub mono">${subParts.join(' · ')}</div>
           </div>
         </div>
         <div class="ag-col-status">
@@ -309,7 +375,20 @@ window.renderProvidersList = function () {
         <div class="ag-col-action">${primaryBtn}</div>
         <div class="ag-col-aux">${auxBtn}</div>
       </div>`;
-  }).join('');
+  };
+
+  const cliGroup = provs.filter(p => p.installMethod === 'npm');
+  const appGroup = provs.filter(p => p.installMethod !== 'npm');
+  let html = '';
+  if (cliGroup.length) {
+    html += `<div class="ag-group-hd"><span>CLI 编程智能体</span><em>支持一键自动安装与独立检查更新</em></div>`;
+    html += cliGroup.map(renderRow).join('');
+  }
+  if (appGroup.length) {
+    html += `<div class="ag-group-hd${cliGroup.length ? ' sep' : ''}"><span>独立官方客户端</span><em>支持官方脚本一键安装或桌面端自动同步</em></div>`;
+    html += appGroup.map(renderRow).join('');
+  }
+  listEl.innerHTML = html;
 };
 window.rerenderProvidersList = window.renderProvidersList;
 if (Array.isArray(window.__lastProviders)) {
