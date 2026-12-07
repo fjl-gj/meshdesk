@@ -5,6 +5,16 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; overflow-x: clip; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(143, 155, 176, 0.24); border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(127, 200, 255, 0.5); }
+::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-width: thin; scrollbar-color: rgba(143, 155, 176, 0.28) transparent; }
+}
 body {
   margin: 0; background: var(--bg); color: var(--fg);
   font-family: var(--font-sans); font-size: var(--fs-body); font-weight: var(--fw-regular);
