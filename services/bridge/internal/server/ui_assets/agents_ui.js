@@ -339,6 +339,8 @@
     if (el) el.style.display = onlyDownloads ? 'flex' : 'none';
     const dot = document.getElementById('dirTabDot');
     if (dot) dot.style.display = onlyDownloads ? 'inline-block' : 'none';
+    const sdot = document.getElementById('setDirDot');
+    if (sdot) sdot.style.display = onlyDownloads ? 'inline-block' : 'none';
   };
 })();
 

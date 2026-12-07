@@ -49,7 +49,7 @@ window.agentLogoSvg = agentLogoSvg;
 window.agentDisplayName = agentDisplayName;
 
 function switchTab(tab) {
-  const tabs = ['sessions', 'agents', 'dirs', 'conn', 'relay', 'api'];
+  const tabs = ['sessions', 'agents', 'conn', 'relay', 'settings'];
   if (!tabs.includes(tab)) tab = 'agents';
   tabs.forEach(t => {
     const nav = document.getElementById('nav-' + t);
@@ -59,9 +59,33 @@ function switchTab(tab) {
   });
   localStorage.setItem('meshdesk_ui_tab', tab);
   if (tab === 'relay') loadRelays(true);
+  if (tab === 'settings') syncSettingsPane();
   if (tab === 'sessions' && typeof window.onDesktopSessionsTabActive === 'function') {
     window.onDesktopSessionsTabActive();
   }
+}
+
+function switchSettingsSubTab(tab) {
+  const tabs = ['general', 'dirs', 'api'];
+  if (!tabs.includes(tab)) tab = 'general';
+  tabs.forEach(k => {
+    document.getElementById('setSubTab-' + k)?.classList.toggle('active', k === tab);
+    document.getElementById('setPane-' + k)?.classList.toggle('active', k === tab);
+  });
+  const actDirs = document.getElementById('setActs-dirs');
+  if (actDirs) actDirs.style.display = tab === 'dirs' ? 'flex' : 'none';
+}
+
+function openPairModal() {
+  const m = document.getElementById('pairModal');
+  if (m) m.classList.add('show');
+  if (!curUri || Date.now() >= expireMs - 5000) {
+    refreshPair();
+  }
+}
+function closePairModal() {
+  const m = document.getElementById('pairModal');
+  if (m) m.classList.remove('show');
 }
 
 function syncModeButtons(hasRelay) {
@@ -131,59 +155,10 @@ async function loadState(notify = false, forceRefresh = false) {
     </div>`).join('');
 
   const devs = s.devices || [];
+  window.__lastDevices = devs;
   const phoneSvg = '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
   const usbSvg = '<svg viewBox="0 0 24 24"><circle cx="10" cy="7" r="1.5"/><circle cx="4" cy="20" r="1.5"/><path d="M4.7 19.3 19 5m2-2-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>';
-  const fmtRelTime = (iso) => {
-    if (!iso) return '';
-    const t = Date.parse(iso);
-    if (!Number.isFinite(t) || t <= 0) return '';
-    const diff = Math.max(0, Math.floor((Date.now() - t) / 1000));
-    if (diff < 90) return '刚刚活跃';
-    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-    const dt = new Date(t);
-    return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-  };
-  document.getElementById('devList').innerHTML = devs.length ? devs.map(d => {
-    const m = d.meta || {};
-    const name = (d.name || d.id || '').trim();
-    const rawOs = (m.androidVer || '').trim();
-    const shortOs = rawOs.replace(/\s*\(API\s*\d+\)\s*$/i, '').trim();
-    const lastSeenMs = d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0;
-    const activeNow = Number.isFinite(lastSeenMs) && lastSeenMs > 0 && (Date.now() - lastSeenMs) < 10 * 60 * 1000;
-    const rel = fmtRelTime(d.lastSeenAt || d.pairedAt);
-    const kv = [];
-    if (m.model && !name.toLowerCase().includes(String(m.model).toLowerCase())) {
-      kv.push(['型号', m.model]);
-    }
-    if (m.device && m.device !== m.model) kv.push(['代号', m.device]);
-    if (m.mac) kv.push(['MAC', m.mac]);
-    else if (m.lastIp) kv.push(['IP', m.lastIp]);
-    if (m.adbSerial) kv.push(['ADB', m.adbSerial]);
-    kv.push(['ID', m.androidId ? m.androidId.slice(0, 8) : String(d.id || '').slice(0, 8)]);
-    if (rel && !activeNow) kv.push(['活跃', rel]);
-    return `
-      <div class="dev-row">
-        <div class="dev-avatar" title="${esc(rawOs || name)}">
-          ${phoneSvg}
-          ${activeNow ? '<span class="dev-online" title="近期活跃"></span>' : ''}
-        </div>
-        <div class="dev-body">
-          <div class="dev-head">
-            <span class="dev-name" title="${esc(name)}">${esc(name)}</span>
-            ${shortOs ? `<span class="dev-badge" title="${esc(rawOs)}">${esc(shortOs)}</span>` : ''}
-            ${m.appVersion ? `<span class="dev-badge mono">v${esc(String(m.appVersion).replace(/^v/i, ''))}</span>` : ''}
-            ${activeNow ? `<span class="dev-badge ok">${esc(rel || '在线')}</span>` : ''}
-          </div>
-          <div class="dev-sub mono">
-            ${kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('')}
-          </div>
-        </div>
-        <div class="dev-actions">
-          <button class="btn-revoke" data-id="${esc(d.id)}" data-name="${esc(name)}" onclick="revokeDev(this.dataset.id, this.dataset.name)">吊销</button>
-        </div>
-      </div>`;
-  }).join('') : `<div class="dev-empty">${phoneSvg}<div>暂无已绑定设备，请使用手机端扫码配对</div></div>`;
+  renderBoundDevices();
 
   const adbs = s.adbDevices || [];
   const adbBox = document.getElementById('adbBox');
@@ -872,10 +847,81 @@ async function toggleAutoStart(val) {
   }
 }
 
-function openSettingsModal() {
-  const pop = document.getElementById('notifPop');
-  if (pop) pop.classList.remove('show');
-  document.getElementById('settingsModal').classList.add('show');
+function renderBoundDevices() {
+  const listEl = document.getElementById('devList');
+  if (!listEl) return;
+  const phoneSvg = '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+  const allDevs = (window.__lastDevices || []).slice().sort((a, b) => {
+    const ta = Date.parse(a.lastSeenAt || a.pairedAt || '') || 0;
+    const tb = Date.parse(b.lastSeenAt || b.pairedAt || '') || 0;
+    return tb - ta;
+  });
+  const q = (document.getElementById('devSearchInput')?.value || '').trim().toLowerCase();
+  const devs = q ? allDevs.filter(d => {
+    const m = d.meta || {};
+    const hay = [d.name, d.id, m.model, m.device, m.androidVer, m.lastIp, m.mac, m.androidId].join(' ').toLowerCase();
+    return hay.includes(q);
+  }) : allDevs;
+  const fmtRelTime = (iso) => {
+    if (!iso) return '';
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t) || t <= 0) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (diff < 90) return '刚刚活跃';
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+    const dt = new Date(t);
+    return `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  };
+  if (!allDevs.length) {
+    listEl.innerHTML = `<div class="dev-empty">${phoneSvg}<div>暂无已绑定设备，点击扫码绑定你的手机或平板</div><button class="btn primary sm" style="margin-top:8px" onclick="openPairModal()">立即扫码绑定</button></div>`;
+    return;
+  }
+  if (!devs.length) {
+    listEl.innerHTML = `<div class="dev-empty"><div>未找到匹配 “${esc(q)}” 的设备</div></div>`;
+    return;
+  }
+  listEl.innerHTML = devs.map(d => {
+    const m = d.meta || {};
+    const name = (d.name || d.id || '').trim();
+    const rawOs = (m.androidVer || '').trim();
+    const shortOs = rawOs.replace(/\s*\(API\s*\d+\)\s*$/i, '').trim();
+    const lastSeenMs = d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0;
+    const activeNow = Number.isFinite(lastSeenMs) && lastSeenMs > 0 && (Date.now() - lastSeenMs) < 10 * 60 * 1000;
+    const rel = fmtRelTime(d.lastSeenAt || d.pairedAt);
+    const kv = [];
+    if (m.model && !name.toLowerCase().includes(String(m.model).toLowerCase())) kv.push(['型号', m.model]);
+    if (m.device && m.device !== m.model) kv.push(['代号', m.device]);
+    if (m.mac) kv.push(['MAC', m.mac]);
+    else if (m.lastIp) kv.push(['IP', m.lastIp]);
+    if (m.adbSerial) kv.push(['ADB', m.adbSerial]);
+    kv.push(['ID', m.androidId ? m.androidId.slice(0, 8) : String(d.id || '').slice(0, 8)]);
+    if (rel && !activeNow) kv.push(['活跃', rel]);
+    return `
+      <div class="dev-row">
+        <div class="dev-avatar" title="${esc(rawOs || name)}">
+          ${phoneSvg}
+          ${activeNow ? '<span class="dev-online" title="近期活跃"></span>' : ''}
+        </div>
+        <div class="dev-body">
+          <div class="dev-head">
+            <span class="dev-name" title="${esc(name)}">${esc(name)}</span>
+            ${shortOs ? `<span class="dev-badge" title="${esc(rawOs)}">${esc(shortOs)}</span>` : ''}
+            ${m.appVersion ? `<span class="dev-badge mono">v${esc(String(m.appVersion).replace(/^v/i, ''))}</span>` : ''}
+            ${activeNow ? `<span class="dev-badge ok">${esc(rel || '在线')}</span>` : ''}
+          </div>
+          <div class="dev-sub mono">
+            ${kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('')}
+          </div>
+        </div>
+        <div class="dev-actions">
+          <button class="btn-revoke" data-id="${esc(d.id)}" data-name="${esc(name)}" onclick="revokeDev(this.dataset.id, this.dataset.name)">吊销</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function syncSettingsPane() {
   setTheme(uiPrefs.theme);
   const ad = document.getElementById('optAutoDismiss');
   const dn = document.getElementById('optDesktopNotif');
@@ -890,9 +936,13 @@ function openSettingsModal() {
   }
 }
 
-function closeSettingsModal() {
-  document.getElementById('settingsModal').classList.remove('show');
+function openSettingsModal() {
+  const pop = document.getElementById('notifPop');
+  if (pop) pop.classList.remove('show');
+  switchTab('settings');
 }
+
+function closeSettingsModal() {}
 
 const taskCardEl = document.getElementById('taskCard');
 if (taskCardEl) {
@@ -916,6 +966,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   closeUpdateModal();
   closeSettingsModal();
+  closePairModal();
   const pop = document.getElementById('notifPop');
   if (pop) pop.classList.remove('show');
 });
