@@ -57,7 +57,8 @@
 
     const pill = (label, t) => {
       const cls = t.available ? 'env-ok' : 'env-miss';
-      const v = t.available ? (String(t.version || '').split(/\s+/)[0] || '就绪') : '未安装';
+      const m = String(t.version || '').match(/\d+\.\d+\.\d+/);
+      const v = t.available ? (m ? 'v' + m[0] : (String(t.version || '').split(/\s+/)[0] || '就绪')) : '未安装';
       return `<span class="env-pill ${cls}" title="${esc(t.path || '点击右侧一键自动配置')}"><i></i>${label} <em>${esc(v)}</em></span>`;
     };
 
