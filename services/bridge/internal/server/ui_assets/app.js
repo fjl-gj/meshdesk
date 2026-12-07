@@ -49,8 +49,9 @@ window.agentLogoSvg = agentLogoSvg;
 window.agentDisplayName = agentDisplayName;
 
 function switchTab(tab) {
-  if (!['sessions', 'agents', 'conn', 'relay'].includes(tab)) tab = 'agents';
-  ['sessions', 'agents', 'conn', 'relay'].forEach(t => {
+  const tabs = ['sessions', 'agents', 'dirs', 'conn', 'relay', 'api'];
+  if (!tabs.includes(tab)) tab = 'agents';
+  tabs.forEach(t => {
     const nav = document.getElementById('nav-' + t);
     const pnl = document.getElementById('panel-' + t);
     if (nav) nav.classList.toggle('active', t === tab);

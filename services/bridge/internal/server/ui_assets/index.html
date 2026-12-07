@@ -56,10 +56,15 @@
     <div class="layout" id="appLayout">
       <aside class="sidebar">
         <nav class="nav" aria-label="主导航">
+          <div class="nav-group-label">工作台</div>
           <button class="nav-item" id="nav-sessions" onclick="switchTab('sessions')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>会话</span></button>
-          <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg><span>智能体</span></button>
+          <button class="nav-item active" id="nav-agents" onclick="switchTab('agents')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M9 2v2M15 20v2M9 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg><span>智能体</span><i class="nav-dot warn" id="navAgentsDot" style="display:none"></i></button>
+          <button class="nav-item" id="nav-dirs" onclick="switchTab('dirs')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>项目目录</span><i class="nav-dot info" id="dirTabDot" style="display:none"></i></button>
+
+          <div class="nav-group-label sep">连接与服务</div>
           <button class="nav-item" id="nav-conn" onclick="switchTab('conn')"><svg class="nav-ic" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg><span>设备连接</span></button>
           <button class="nav-item" id="nav-relay" onclick="switchTab('relay')"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span>云端中继</span></button>
+          <button class="nav-item" id="nav-api" onclick="switchTab('api')"><svg class="nav-ic" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><span>本地 API</span></button>
         </nav>
 
         <div class="side-meta mono" id="metaHost"></div>
@@ -104,37 +109,41 @@
         </div>
       </section>
 
-      <section class="panel active" id="panel-agents">
+      <section class="panel active panel-narrow" id="panel-agents">
         <div id="portNoticeBanner" class="box" style="display:none;margin-bottom:14px;border-color:#f59e0b;background:rgba(245,158,11,.08);padding:10px 14px;font-size:12.5px;line-height:1.5"></div>
 
-        <div class="sec-hd">
-          <h2>智能体</h2>
-          <div style="display:flex;gap:8px">
-            <button class="btn sm" onclick="switchAgentSubTab('apps');toggleAddAcpRow()">添加 ACP</button>
+        <div class="ag-toolbar">
+          <div class="ag-subtabs" role="tablist" aria-label="智能体与运行环境">
+            <button class="ag-subtab active" id="agSubTab-apps" type="button" onclick="switchAgentSubTab('apps')">
+              <span>编程软件</span>
+              <span class="ag-tab-cnt mono" id="agentCountBadge"></span>
+            </button>
+            <button class="ag-subtab" id="agSubTab-deps" type="button" onclick="switchAgentSubTab('deps')">
+              <span>运行依赖</span>
+              <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
+            </button>
+          </div>
+          <div class="ag-toolbar-acts" id="agActs-apps">
+            <button class="btn sm" onclick="toggleAddAcpRow()">+ 添加 ACP</button>
             <button class="btn sm" onclick="loadState(true, true)">刷新</button>
           </div>
-        </div>
-
-        <div class="ag-subtabs" role="tablist" aria-label="智能体管理分类">
-          <button class="ag-subtab active" id="agSubTab-apps" type="button" onclick="switchAgentSubTab('apps')">
-            <span>编程软件</span>
-            <span class="ag-tab-cnt mono" id="agentCountBadge"></span>
-          </button>
-          <button class="ag-subtab" id="agSubTab-deps" type="button" onclick="switchAgentSubTab('deps')">
-            <span>运行依赖</span>
-            <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
-          </button>
-          <button class="ag-subtab" id="agSubTab-dirs" type="button" onclick="switchAgentSubTab('dirs')">
-            <span>授权目录</span>
-            <i class="ag-tab-dot info" id="dirTabDot" style="display:none"></i>
-          </button>
-          <button class="ag-subtab" id="agSubTab-api" type="button" onclick="switchAgentSubTab('api')">
-            <span>本地 API</span>
-          </button>
+          <div class="ag-toolbar-acts" id="agActs-deps" style="display:none">
+            <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
+              <input type="checkbox" id="optNpmCnMirror" checked onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
+              <span>国内加速</span>
+            </label>
+            <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
+          </div>
         </div>
 
         <div class="ag-pane active" id="agPane-apps">
           <div class="box">
+            <div class="ag-list-hd">
+              <span>软件与版本</span>
+              <span>形态</span>
+              <span>状态</span>
+              <span style="text-align:right">操作</span>
+            </div>
             <div id="provList" class="rows"></div>
             <div class="add-row" id="addAcpRow" style="display:none;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:12px">
               <input id="acpIdInput" class="mono" style="flex:0 0 110px" placeholder="ID (opencode)" />
@@ -146,63 +155,54 @@
         </div>
 
         <div class="ag-pane" id="agPane-deps">
-          <div class="sec-hd" style="margin-bottom:10px">
-            <div class="sec-title-wrap">
-              <span class="sec-sub">Node.js / npm / Git 基础运行环境（默认绿色随程序目录存放）</span>
-            </div>
-            <div style="display:flex;gap:10px;align-items:center">
-              <label class="env-mirror" title="国内推荐勾选 npmmirror 镜像，下载更快且自动校验 SHA-256">
-                <input type="checkbox" id="optNpmCnMirror" checked onchange="localStorage.setItem('meshdesk_npm_cn_mirror', this.checked ? '1' : '0')" />
-                <span>国内加速</span>
-              </label>
-              <button class="btn sm" onclick="loadAgentEnv(true)">重新检测</button>
-            </div>
-          </div>
           <div id="agentEnvBar" class="box" style="display:none"></div>
         </div>
+      </section>
 
-        <div class="ag-pane" id="agPane-dirs">
-          <div class="sec-hd" style="margin-bottom:8px">
-            <div class="sec-title-wrap">
-              <span class="sec-sub">手机端仅允许访问以下授权项目文件夹，其余磁盘目录完全隔离</span>
-            </div>
+      <section class="panel panel-narrow" id="panel-dirs">
+        <div class="sec-hd">
+          <div class="sec-title-wrap">
+            <h2>项目目录</h2>
+            <span class="sec-sub">手机端仅允许访问以下授权文件夹，其余磁盘目录完全隔离</span>
           </div>
-          <div class="box">
-            <div id="downloadsDirHint" class="dir-hint" style="display:none">
-              <span>当前仅授权了下载目录（Downloads），请添加你的真实代码项目文件夹以便手机远程开发。</span>
-              <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
-            </div>
-            <div id="dirList" class="rows"></div>
-            <div class="add-row">
-              <input id="dirInput" class="mono" placeholder="输入目录路径，如 E:\apps" />
-              <button class="btn desktop-only" onclick="browseDir()">浏览</button>
-              <button class="btn primary" onclick="addDir()">添加</button>
-            </div>
+          <button class="btn sm primary desktop-only" onclick="browseDir()">+ 选择目录</button>
+        </div>
+        <div class="box">
+          <div id="downloadsDirHint" class="dir-hint" style="display:none">
+            <span>当前仅授权了下载目录（Downloads），建议添加你的真实代码项目文件夹以便手机远程开发。</span>
+            <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
+          </div>
+          <div id="dirList" class="rows"></div>
+          <div class="add-row">
+            <input id="dirInput" class="mono" placeholder="输入项目路径，如 E:\apps" />
+            <button class="btn desktop-only" onclick="browseDir()">浏览</button>
+            <button class="btn primary" onclick="addDir()">添加</button>
           </div>
         </div>
+      </section>
 
-        <div class="ag-pane" id="agPane-api">
-          <div class="sec-hd" style="margin-bottom:8px">
-            <div class="sec-title-wrap">
-              <span class="sec-sub">把本机已装的编程助手开放为标准 OpenAI 接口，供 Cherry Studio、翻译插件或脚本本地复用</span>
+      <section class="panel panel-narrow" id="panel-api">
+        <div class="sec-hd">
+          <div class="sec-title-wrap">
+            <h2>本地 API</h2>
+            <span class="sec-sub">把本机编程助手开放为标准 OpenAI / OpenRouter 接口，供 Cherry Studio、翻译插件或脚本复用</span>
+          </div>
+        </div>
+        <div class="box">
+          <div class="row">
+            <div class="row-main" style="min-width:0">
+              <span class="dot ok"></span>
+              <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
+            </div>
+            <div class="row-meta">
+              <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
+              <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
+              <button class="btn sm" onclick="copyGatewayCurl()">复制示例</button>
             </div>
           </div>
-          <div class="box">
-            <div class="row">
-              <div class="row-main" style="min-width:0">
-                <span class="dot ok"></span>
-                <span class="row-title mono" id="localGatewayUrl">http://127.0.0.1:7890/local/v1</span>
-              </div>
-              <div class="row-meta">
-                <button class="btn sm" onclick="copyGatewayUrl()">复制地址</button>
-                <button class="btn sm" onclick="copyGatewayKey()">复制 Key</button>
-                <button class="btn sm" onclick="copyGatewayCurl()">复制调用示例</button>
-              </div>
-            </div>
-            <div class="row" style="padding:6px 0 2px">
-              <div class="muted" style="font-size:12px;line-height:1.55">
-                仅限 <code>127.0.0.1</code> 本机访问且默认只读（不修改文件、不执行高危命令）。兼容 <code>/chat/completions</code> 与 <code>/models</code>，模型名按 <code>工具/模型</code> 指定（如 <code>dsh/deepseek-v4-pro</code>）。
-              </div>
+          <div class="row" style="padding:8px 0 2px">
+            <div class="muted" style="font-size:12px;line-height:1.6">
+              仅监听 <code>127.0.0.1</code> 本机回环且默认只读（不修改文件、不执行高危命令）。兼容 <code>/chat/completions</code> 与 <code>/models</code>，模型名按 <code>工具/模型</code> 指定（如 <code>dsh/deepseek-v4-pro</code>）。
             </div>
           </div>
         </div>

@@ -20,9 +20,12 @@
   }
 
   window.switchAgentSubTab = function (tab) {
-    ['apps', 'deps', 'dirs', 'api'].forEach(k => {
+    if (tab !== 'deps') tab = 'apps';
+    ['apps', 'deps'].forEach(k => {
       document.getElementById('agSubTab-' + k)?.classList.toggle('active', k === tab);
       document.getElementById('agPane-' + k)?.classList.toggle('active', k === tab);
+      const act = document.getElementById('agActs-' + k);
+      if (act) act.style.display = k === tab ? 'flex' : 'none';
     });
   };
 
@@ -104,6 +107,8 @@
     const needDep = !node.available || !npm.available || !git.available;
     const depDot = document.getElementById('depTabDot');
     if (depDot) depDot.style.display = needDep ? 'inline-block' : 'none';
+    const navDot = document.getElementById('navAgentsDot');
+    if (navDot) navDot.style.display = needDep ? 'inline-block' : 'none';
 
     const listHtml = rows.map(item => {
       const ok = Boolean(item.t.available);
@@ -129,6 +134,11 @@
 
     box.style.display = 'block';
     box.innerHTML = `
+      <div class="dep-list-hd">
+        <span>依赖与路径（默认绿色随程序目录存放）</span>
+        <span>状态</span>
+        <span style="text-align:right">操作</span>
+      </div>
       <div class="rows">${listHtml}</div>
       <div class="env-path-row" style="margin-top:10px">
         <span class="env-path-label">依赖存放目录</span>
@@ -349,8 +359,25 @@ window.renderProvidersList = function () {
   const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
-    const desktopChip = `<span class="form-chip${p.hasDesktop ? ' on' : ''}">桌面版</span>`;
-    const cliChip = `<span class="form-chip${p.hasCli ? ' on' : ''}">CLI版</span>`;
+    const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
+    const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
+    const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
+    const canCliInstall = p.installMethod === 'npm' || p.installMethod === 'script';
+
+    const desktopChip = p.hasDesktop
+      ? `<span class="form-chip on" title="已检测到桌面版">桌面版</span>`
+      : (safeHome
+          ? `<button type="button" class="form-chip clickable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">桌面版</button>`
+          : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`);
+
+    const cliChip = p.hasCli
+      ? `<span class="form-chip on" title="已检测到命令行 CLI 版">CLI版</span>`
+      : (canCliInstall
+          ? `<button type="button" class="form-chip clickable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">CLI版</button>`
+          : (safeHome
+              ? `<button type="button" class="form-chip clickable" title="前往官网获取命令行 CLI 版" onclick="openAgentHomepage('${safeHome}')">CLI版</button>`
+              : `<span class="form-chip" title="未检测到命令行 CLI 版">CLI版</span>`));
+
     const subParts = [];
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
@@ -366,9 +393,6 @@ window.renderProvidersList = function () {
     let stText = '未安装';
     let stCls = 'ag-st-off';
     let primaryBtn = '';
-    const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
-    const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
-    const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
 
     if (p.available) {
       if (managed && p.running) {
@@ -382,20 +406,18 @@ window.renderProvidersList = function () {
         primaryBtn = `<button class="btn sm ag-act-btn" onclick="startProviderDaemon('${esc(p.id)}')">启动</button>`;
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = p.installMethod === 'npm'
-          ? `<button class="btn sm ag-act-btn" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">检查更新</button>`
-          : `<span class="ag-act-placeholder">已接入</span>`;
+        primaryBtn = `<span class="ag-ready-tag" title="发消息时按需自动拉起，无需常驻进程">随需调用</span>`;
       }
-    } else if (p.installMethod === 'npm' || p.installMethod === 'script') {
+    } else if (canCliInstall) {
       primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
     } else if (safeHome) {
       primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 
-    let auxBtn = '';
+    let auxBtn = `<span class="ag-icon-spacer"></span>`;
     if (p.custom) {
       auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
-    } else if (p.available && p.installMethod === 'npm' && managed) {
+    } else if (p.available && p.installMethod === 'npm') {
       auxBtn = `<button class="ag-icon-btn" title="检查 ${safeName} 新版本" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}',this)">↻</button>`;
     }
 
