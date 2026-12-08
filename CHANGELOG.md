@@ -1,6 +1,22 @@
 # Changelog
 
-All notable changes to **MeshDesk** are documented in this file.
+All notable changes to **MeshDesk AI** are documented in this file.
+
+## [v0.12.22] - 2026-12-08
+- **DeepSeek Harness (`dsh`) Web-Account Zero-Key ACP Inheritance (`dsh_account.go`, `dsh.go`, `catalog.go`)**: Automatically mirrors `dsh --profile web` (`deepseek-account`) sign-in into `~/.dsh/profiles/acp/cordis.patch.yml` when `DEEPSEEK_API_KEY` is unset (preserving user-customized ACP configs), updates `LoginHint` to `dsh --profile web`, and surfaces clear bilingual auth guidance.
+- **Auto-Executing CLI Login Terminal (`terminal_launch_*.go`)**: Clicking a green `● CLI版` chip or `Open Terminal` now launches the provider's CLI login/interactive command (`claude`, `codebuddy`, `codex login`, `dsh --profile web`, `opencode`, `agy`) immediately while keeping the console open on exit.
+- **One-Click Desktop App Installer & Refreshed Form Chips (`catalog.go`, `provider_forms.go`, `providers_manage_handler.go`, `agents_ui.js`, `style.css`)**: Added Windows `winget`-backed one-click desktop app installs (`Anthropic.Claude`, `OpenAI.ChatGPT`, `Anomaly.OpenCode.Desktop`, `Tencent.WorkBuddy`, `Google.Antigravity`) with live SSE logs, automatic official-website fallback button, expanded desktop path detection, and clear clickable `↓ 桌面版` / `↓ CLI版` / `↗ Web端` chips.
+- **Filtered Internal `<synthetic>` Model Placeholder (`discovery/claude.go`)**: Prevents unauthenticated Claude Code error runs from displaying `<synthetic>` in session lists.
+
+## [v0.12.21] - 2026-12-08
+- **Desktop Live Stream SSE Auth Fix & New Session Modal (`local_ui.go`, `local_sessions.go`, `sessions_ui.js`)**: Enabled query-token auth on `/local/sessions/*/stream` to eliminate EventSource `403` errors and added desktop `+ New Session` (`POST /local/sessions`) with live cross-device sync.
+
+## [v0.12.20] - 2026-12-08
+- **Mobile E2EE Remote Terminal Stability (`direct_bridge_client.dart`)**: Added automatic TLS handshake retry (up to 3 attempts with fresh E2EE nonces) for streaming terminal and prompt endpoints, eliminating transient `HandshakeException` failures over relays.
+- **Pairing, Session Persistence & Two-Layer CLI Uninstall (`add_device_sheet.dart`, `link_parser.dart`, `session_store.go`, `providers_manage_handler.go`)**: Disabled Gboard autocorrect on pairing URI input with automatic HTTPS default, persisted derived `ProjectName` and first-prompt auto-title, added fallback global `npm uninstall -g` for pre-installed CLIs, and refined mobile AppBar/i18n/floating-dock spacing.
+
+## [v0.12.18] - [v0.12.19] - 2026-12-08
+- **OpenCode & WorkBuddy Reliability**: Passed `--pure` to `opencode acp`, improved Windows CLI terminal launch stability, and refined post-install terminal launch UX.
 
 ## [v0.12.17] - 2026-12-07
 - **Fixed All 6 Desktop Download Links & Browser Redirect (`catalog.go`, `agents_ui.js`)**: Replaced broken/403/404 links (`developers.openai.com/codex/cli`, `www.codebuddy.ai`, CLI doc pages) with verified `200 OK` official desktop download URLs (`chatgpt.com/download`, `claude.ai/download`, `opencode.ai/download`, `antigravity.google/download`, `copilot.tencent.com`, `www.deepseek.com`), and fixed `openAgentUrl` browser fallback.
