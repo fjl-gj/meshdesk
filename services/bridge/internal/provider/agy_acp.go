@@ -228,7 +228,19 @@ func (c *agyACPClient) ensureStarted(ctx context.Context) error {
 		"clientInfo":         map[string]any{"name": "meshdesk", "version": "0.12.5"},
 	})
 	if err != nil {
+		procCmd := c.cmd
 		c.resetLocked()
+		if procCmd != nil {
+			done := make(chan struct{})
+			go func() {
+				_ = procCmd.Wait()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
 		if detail := stderrBuf.String(); detail != "" {
 			return fmt.Errorf("%s acp initialize failed: %w (%s)", c.providerID, err, detail)
 		}
