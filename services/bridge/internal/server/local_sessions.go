@@ -14,6 +14,7 @@ import (
 
 // handleLocalSessionsRoute serves loopback-only desktop UI session mirror endpoints:
 //   GET  /local/sessions
+//   POST /local/sessions
 //   GET  /local/sessions/{id}
 //   POST /local/sessions/{id}/messages
 //   GET  /local/sessions/{id}/stream
@@ -25,6 +26,10 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 		writePlainJSON(w, http.StatusOK, map[string]any{
 			"sessions": s.listMergedSessions(),
 		})
+		return
+	}
+	if rel == "" && r.Method == http.MethodPost {
+		s.handleLocalCreateSession(w, r)
 		return
 	}
 	parts := strings.Split(rel, "/")
@@ -60,6 +65,43 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+}
+
+func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProviderID string `json:"providerId"`
+		Title      string `json:"title"`
+		Workdir    string `json:"workdir"`
+		Model      string `json:"model"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	pid := strings.TrimSpace(body.ProviderID)
+	if _, ok := s.registry.Get(pid); !ok {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
+		return
+	}
+	dir := strings.TrimSpace(body.Workdir)
+	if dir == "" {
+		if dirs := s.getAllowedDirs(); len(dirs) > 0 {
+			dir = dirs[0]
+		}
+	}
+	safeDir, err := security.ValidateWorkdir(dir, s.getAllowedDirs())
+	if err != nil {
+		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	sess := s.store.Create(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+	s.invalidateSessionsCache()
+	s.emitHubEvent(HubEvent{
+		Type:      "session_created",
+		SessionID: sess.ID,
+		Title:     sess.Title,
+	})
+	writePlainJSON(w, http.StatusCreated, map[string]any{"session": sess})
 }
 
 func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, id string) {

@@ -146,7 +146,10 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		isGateway ||
 		(p == "/local/window/show" && r.Method == http.MethodPost)
 	if !tokenExempt {
-		allowQuery := (p == "/local/events" || p == "/local/qr.png") && r.Method == http.MethodGet
+		allowQuery := (p == "/local/events" ||
+			p == "/local/qr.png" ||
+			(strings.HasPrefix(p, "/local/sessions/") && strings.HasSuffix(p, "/stream"))) &&
+			r.Method == http.MethodGet
 		if !s.checkLocalToken(r, allowQuery) {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "missing or invalid local session token"})
 			return true

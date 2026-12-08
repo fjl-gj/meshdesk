@@ -383,7 +383,8 @@
     closeLiveES();
     const assistantMsg = { role: 'assistant', content: '', tools: [] };
     let started = false;
-    liveES = new EventSource('/local/sessions/' + encodeURIComponent(id) + '/stream');
+    const esTok = window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : '';
+    liveES = new EventSource('/local/sessions/' + encodeURIComponent(id) + '/stream' + esTok);
     liveES.onmessage = (e) => {
       try {
         const evt = JSON.parse(e.data);
@@ -604,6 +605,69 @@
       hubES.onerror = () => { hubConnected = false; };
     } catch (_) {}
   }
+
+  window.openNewDesktopSessionModal = function () {
+    const provSel = document.getElementById('newSessProvider');
+    const dirSel = document.getElementById('newSessWorkdir');
+    const titleInp = document.getElementById('newSessTitle');
+    const modal = document.getElementById('newSessModal');
+    if (!provSel || !dirSel || !modal) return;
+    const provs = (window.__lastProviders || []).filter(p => p && p.available);
+    const list = provs.length ? provs : (window.__lastProviders || []);
+    provSel.innerHTML = list.map(p =>
+      `<option value="${escHtml(p.id)}">${escHtml(p.name || nameOf(p.id))}${p.available ? '' : ' (未安装)'}</option>`
+    ).join('');
+    const dirs = window.__lastAllowedDirs || [];
+    dirSel.innerHTML = dirs.length
+      ? dirs.map(d => `<option value="${escHtml(d)}">${escHtml(d)}</option>`).join('')
+      : '<option value="">默认授权目录</option>';
+    if (titleInp) titleInp.value = '';
+    modal.classList.add('open');
+  };
+
+  window.closeNewDesktopSessionModal = function () {
+    const modal = document.getElementById('newSessModal');
+    if (modal) modal.classList.remove('open');
+  };
+
+  window.submitNewDesktopSession = async function () {
+    const provSel = document.getElementById('newSessProvider');
+    const dirSel = document.getElementById('newSessWorkdir');
+    const titleInp = document.getElementById('newSessTitle');
+    const btn = document.getElementById('btnCreateDeskSess');
+    const providerId = (provSel?.value || '').trim();
+    if (!providerId) {
+      if (window.showToast) window.showToast('请先安装并选择一个智能体');
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch('/local/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId,
+          workdir: (dirSel?.value || '').trim(),
+          title: (titleInp?.value || '').trim(),
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.session?.id) {
+        if (window.showToast) window.showToast(data.error || ('创建失败 HTTP ' + resp.status));
+        return;
+      }
+      window.closeNewDesktopSessionModal();
+      await window.loadDesktopSessions(false);
+      await window.openDesktopSession(data.session.id, false);
+      const inp = document.getElementById('deskChatInput');
+      if (inp) inp.focus();
+      if (window.showToast) window.showToast('已创建会话，手机端已实时同步');
+    } catch (e) {
+      if (window.showToast) window.showToast('创建失败：' + e.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
 
   window.onDesktopSessionsTabActive = function () {
     ensureHubEvents();

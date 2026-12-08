@@ -186,6 +186,7 @@ async function loadState(notify = false, forceRefresh = false) {
   const sessCounts = s.sessionCounts || { antigravity: agyCnt, codex: cdxCnt };
   window.__gatewayKey = s.gatewayKey || '';
   window.__lastProviders = s.providers || [];
+  window.__lastAllowedDirs = s.allowedDirs || [];
   window.__lastSessionCounts = sessCounts;
   window.__lastAgyCount = agyCnt;
   if (typeof window.renderProvidersList === 'function') window.renderProvidersList();

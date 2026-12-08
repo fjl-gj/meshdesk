@@ -19,6 +19,7 @@ func newTestLocalServer(t *testing.T) *Server {
 		t.Fatalf("NewAuthManager: %v", err)
 	}
 	reg := provider.NewRegistry()
+	reg.Register(provider.NewOpenCodeProvider())
 	st, err := store.NewSessionStore(dir + "/sessions.json")
 	if err != nil {
 		t.Fatalf("NewSessionStore: %v", err)
@@ -87,5 +88,33 @@ func TestLocalControlSecuritySEC01(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for local window show, got %d", rec.Code)
+	}
+
+	// 6. POST /local/sessions creates a session with derived projectName
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7890/local/sessions", strings.NewReader(`{"providerId":"opencode"}`))
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-MeshDesk-Local-Token", srv.LocalToken())
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"providerId":"opencode"`) {
+		t.Fatalf("expected 201 from POST /local/sessions, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. GET /local/sessions/{id}/stream rejects missing token and accepts ?token= for EventSource
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/sessions/s_missing/stream", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for stream without token, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/sessions/s_missing/stream?token="+srv.LocalToken(), nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"idle"`) {
+		t.Fatalf("expected 200 SSE idle for stream with query token, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
