@@ -59,7 +59,7 @@ func (o *OpenCodeProvider) ACPClient() (*agyACPClient, error) {
 		ProviderID:     "opencode",
 		DisplayName:    "OpenCode",
 		Bin:            bin,
-		Args:           []string{"acp"},
+		Args:           []string{"acp", "--pure"},
 		EffortConfigID: "reasoning_effort",
 	}), nil
 }

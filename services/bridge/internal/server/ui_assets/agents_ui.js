@@ -355,8 +355,14 @@
       }
       if (ok) {
         if (loginHint && hintEl) {
-          hintEl.style.display = 'block';
-          hintEl.innerHTML = `首次使用请在电脑终端运行 <code>${esc(loginHint)}</code> 完成账号登录，随后即可通过手机远程派活。`;
+          const safeId = esc(id).replace(/'/g, '&#39;');
+          const safeTitle = esc(title || id).replace(/'/g, '&#39;');
+          hintEl.style.display = 'flex';
+          hintEl.style.alignItems = 'center';
+          hintEl.style.justifyContent = 'space-between';
+          hintEl.style.gap = '10px';
+          hintEl.innerHTML = `<span>首次使用请在电脑终端运行 <code>${esc(loginHint)}</code> 完成账号登录，随后即可通过手机远程派活。</span>`
+            + `<button type="button" class="btn sm" style="flex-shrink:0" onclick="openProviderTerminal('${safeId}','${safeTitle}')">打开终端</button>`;
         }
         toast(`${title || id} ${actText}成功`);
         if (typeof window.loadState === 'function') await window.loadState(false, true);

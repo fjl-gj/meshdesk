@@ -49,17 +49,22 @@ export default {
       return new Response('Not Found', { status: 404, headers: CORS });
     }
 
+    const upstreamHeaders = { 'User-Agent': 'MeshDesk-DL-Worker/1.0' };
+    const reqRange = request.headers.get('Range');
+    if (reqRange) upstreamHeaders['Range'] = reqRange;
+
     const res = await fetch(upstream, {
       method: request.method,
       redirect: 'follow',
-      headers: { 'User-Agent': 'MeshDesk-DL-Worker/1.0' },
+      headers: upstreamHeaders,
     });
 
     const headers = new Headers(res.headers);
     Object.entries(CORS).forEach(([k, v]) => headers.set(k, v));
+    headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
     if (path.endsWith('.json')) {
       headers.set('Cache-Control', 'public, max-age=120');
-    } else if (res.ok) {
+    } else if (res.ok || res.status === 206) {
       headers.set('Cache-Control', 'public, max-age=3600');
     }
 

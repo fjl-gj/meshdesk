@@ -10,7 +10,10 @@ import (
 	"syscall"
 )
 
-const createNewConsole = 0x00000010
+func sanitizeCmdArg(s string) string {
+	r := strings.NewReplacer("\"", "", "&", " ", "|", " ", "<", " ", ">", " ", "%", "", "\r", "", "\n", "")
+	return strings.TrimSpace(r.Replace(s))
+}
 
 // OpenProviderTerminal launches a visible interactive Windows console window
 // with MeshDesk's portable runtime directories (Node.js / npm-global / Git)
@@ -39,13 +42,21 @@ func OpenProviderTerminal(providerID, workdir string) error {
 		dir, _ = os.UserHomeDir()
 	}
 
-	banner := fmt.Sprintf(
-		"title %s & echo [MeshDesk AI] Portable CLI environment ready (Node.js + npm-global in PATH) & echo Recommended command: %s & echo.",
-		title, hint,
+	safeTitle := sanitizeCmdArg(title)
+	safeHint := sanitizeCmdArg(hint)
+	// Use `cmd.exe /c start "<title>" cmd.exe /k ...` with HideWindow on the
+	// launcher so Windows allocates a real detached interactive console (CONIN$)
+	// instead of inheriting Go os/exec's NUL stdin (which causes `cmd /k` to EOF-exit).
+	cmdLine := fmt.Sprintf(
+		`cmd.exe /c start "%s" cmd.exe /k "echo [MeshDesk AI] Portable CLI ready (Node.js + npm-global in PATH) & echo Recommended command: %s & echo."`,
+		safeTitle, safeHint,
 	)
-	cmd := exec.Command("cmd.exe", "/k", banner)
+	cmd := exec.Command("cmd.exe")
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow: true,
+		CmdLine:    cmdLine,
+	}
 	return cmd.Start()
 }
