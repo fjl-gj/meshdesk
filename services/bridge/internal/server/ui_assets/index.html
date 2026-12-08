@@ -92,6 +92,7 @@
           <div class="sess-list-col box">
             <div class="sess-bar">
               <input id="sessSearch" placeholder="搜索项目或会话..." oninput="renderDesktopSessions()" />
+              <button class="btn sm primary" onclick="openNewDesktopSessionModal()">+ 新建</button>
               <button class="btn sm" onclick="loadDesktopSessions(true)">刷新</button>
             </div>
             <div class="sess-tabs" id="desktopSessTabs" role="tablist"></div>
@@ -639,6 +640,29 @@
       <div class="install-foot">
         <button class="btn danger sm" id="agentInstallCancelBtn" type="button" onclick="cancelAgentInstall()">取消安装</button>
         <button class="btn primary sm" id="agentInstallDoneBtn" type="button" style="display:none" onclick="closeAgentInstallModal()">完成</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-mask" id="newSessModal" onclick="if(event.target===this)closeNewDesktopSessionModal()">
+    <div class="modal" style="max-width:440px">
+      <div class="modal-hd">
+        <span>新建会话</span>
+        <button class="task-close" onclick="closeNewDesktopSessionModal()" aria-label="关闭">×</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;margin:10px 0 14px">
+        <label class="muted" style="font-size:12px">智能体 (Agent)
+          <select id="newSessProvider" class="pref-select" style="width:100%;margin-top:4px"></select>
+        </label>
+        <label class="muted" style="font-size:12px">项目目录 (Workdir)
+          <select id="newSessWorkdir" class="pref-select mono" style="width:100%;margin-top:4px"></select>
+        </label>
+        <label class="muted" style="font-size:12px">自定义标题（可选）
+          <input id="newSessTitle" placeholder="留空将根据首条消息自动生成" style="width:100%;margin-top:4px" />
+        </label>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="closeNewDesktopSessionModal()">取消</button>
+        <button class="btn primary" style="flex:1" id="btnCreateDeskSess" onclick="submitNewDesktopSession()">创建并开始对话</button>
       </div>
     </div>
   </div>
