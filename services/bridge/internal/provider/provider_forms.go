@@ -18,6 +18,17 @@ func detectProviderForms(id, binPath string, available bool) (hasCLI, hasDesktop
 		return err == nil
 	}
 
+	localApp := os.Getenv("LOCALAPPDATA")
+	progFiles := os.Getenv("ProgramFiles")
+	existsAny := func(paths ...string) bool {
+		for _, p := range paths {
+			if p != "" && exists(p) {
+				return true
+			}
+		}
+		return false
+	}
+
 	switch strings.ToLower(strings.TrimSpace(id)) {
 	case "codex":
 		if strings.Contains(lowBin, "windowsapps") || strings.Contains(lowBin, "codex.app") {
@@ -34,9 +45,33 @@ func detectProviderForms(id, binPath string, available bool) (hasCLI, hasDesktop
 		if p, _ := detectBinary("codex.cmd", "codex"); p != "" && !strings.Contains(strings.ToLower(p), "windowsapps") {
 			hasCLI = true
 		}
+	case "claude":
+		hasCLI = available
+		if localApp != "" && existsAny(
+			filepath.Join(localApp, "AnthropicClaude", "claude.exe"),
+			filepath.Join(localApp, "Programs", "claude-desktop", "Claude.exe"),
+		) {
+			hasDesktop = true
+		}
+		if exists("/Applications/Claude.app") {
+			hasDesktop = true
+		}
+	case "opencode":
+		hasCLI = available
+		if localApp != "" && existsAny(
+			filepath.Join(localApp, "Programs", "OpenCode", "OpenCode.exe"),
+			filepath.Join(localApp, "OpenCode", "OpenCode.exe"),
+		) {
+			hasDesktop = true
+		}
+		if exists("/Applications/OpenCode.app") {
+			hasDesktop = true
+		}
 	case "antigravity":
 		hasCLI = available
-		if home != "" && exists(filepath.Join(home, ".gemini", "antigravity", "conversation_summaries.db")) {
+		if (home != "" && exists(filepath.Join(home, ".gemini", "antigravity", "conversation_summaries.db"))) ||
+			(localApp != "" && exists(filepath.Join(localApp, "Programs", "Antigravity", "Antigravity.exe"))) ||
+			exists("/Applications/Antigravity.app") {
 			hasDesktop = true
 		}
 	case "dsh":
@@ -58,7 +93,13 @@ func detectProviderForms(id, binPath string, available bool) (hasCLI, hasDesktop
 		} else if available {
 			hasCLI = true
 		}
-		if home != "" && exists(filepath.Join(home, ".workbuddy")) {
+		if (home != "" && exists(filepath.Join(home, ".workbuddy"))) ||
+			(localApp != "" && existsAny(
+				filepath.Join(localApp, "Programs", "WorkBuddy", "WorkBuddy.exe"),
+				filepath.Join(localApp, "WorkBuddy", "WorkBuddy.exe"),
+			)) ||
+			(progFiles != "" && exists(filepath.Join(progFiles, "WorkBuddy", "WorkBuddy.exe"))) ||
+			exists("/Applications/WorkBuddy.app") {
 			hasDesktop = true
 		}
 	default:

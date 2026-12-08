@@ -161,8 +161,8 @@ func peekClaudeHeader(path string) (id, cwd, title, model string) {
 		if cwd == "" && row.CWD != "" {
 			cwd = row.CWD
 		}
-		if row.Message.Model != "" {
-			model = row.Message.Model
+		if m := sanitizeClaudeModel(row.Message.Model); m != "" {
+			model = m
 		}
 		if title == "" && row.Type == "user" {
 			if txt := extractClaudeContent(row.Message.Content); txt != "" {
@@ -205,8 +205,8 @@ func parseClaudeSession(path string) (cwd, title, model string, msgs []store.Mes
 		if cwd == "" && row.CWD != "" {
 			cwd = row.CWD
 		}
-		if row.Message.Model != "" {
-			model = row.Message.Model
+		if m := sanitizeClaudeModel(row.Message.Model); m != "" {
+			model = m
 		}
 		if row.Type != "user" && row.Type != "assistant" {
 			continue
@@ -341,4 +341,17 @@ func summarizeToolArgs(raw string) string {
 		raw = strings.TrimSpace(raw[:nl])
 	}
 	return trimTraceRunes(raw, 140)
+}
+
+func sanitizeClaudeModel(raw string) string {
+	m := strings.TrimSpace(raw)
+	if m == "" {
+		return ""
+	}
+	// Claude Code emits internal placeholder model names such as "<synthetic>"
+	// for unauthenticated/error turns; hide those from session lists.
+	if strings.HasPrefix(m, "<") && strings.HasSuffix(m, ">") {
+		return ""
+	}
+	return m
 }
