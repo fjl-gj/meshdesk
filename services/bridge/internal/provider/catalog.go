@@ -4,12 +4,13 @@ import "strings"
 
 // InstallSpec describes safe, whitelisted install/update metadata for a built-in provider.
 type InstallSpec struct {
-	ID            string `json:"id"`
-	InstallMethod string `json:"installMethod"` // "npm" | "website"
-	PackageName   string `json:"packageName,omitempty"`
-	Homepage      string `json:"homepage,omitempty"`
-	InstallHint   string `json:"installHint,omitempty"`
-	LoginHint     string `json:"loginHint,omitempty"`
+	ID              string `json:"id"`
+	InstallMethod   string `json:"installMethod"` // "npm" | "script" | "website"
+	PackageName     string `json:"packageName,omitempty"`
+	Homepage        string `json:"homepage,omitempty"`
+	InstallHint     string `json:"installHint,omitempty"`
+	LoginHint       string `json:"loginHint,omitempty"`
+	DesktopWingetID string `json:"desktopWingetId,omitempty"`
 }
 
 // VersionCheckResult reports installed vs upstream version for one provider.
@@ -38,35 +39,39 @@ type HostEnvStatus struct {
 
 var builtinInstallSpecs = map[string]InstallSpec{
 	"codex": {
-		ID:            "codex",
-		InstallMethod: "npm",
-		PackageName:   "@openai/codex",
-		Homepage:      "https://chatgpt.com/download",
-		InstallHint:   "npm install -g @openai/codex@latest",
-		LoginHint:     "codex login",
+		ID:              "codex",
+		InstallMethod:   "npm",
+		PackageName:     "@openai/codex",
+		Homepage:        "https://chatgpt.com/download",
+		InstallHint:     "npm install -g @openai/codex@latest",
+		LoginHint:       "codex login",
+		DesktopWingetID: "OpenAI.ChatGPT",
 	},
 	"claude": {
-		ID:            "claude",
-		InstallMethod: "npm",
-		PackageName:   "@anthropic-ai/claude-code",
-		Homepage:      "https://claude.ai/download",
-		InstallHint:   "npm install -g @anthropic-ai/claude-code@latest",
-		LoginHint:     "claude",
+		ID:              "claude",
+		InstallMethod:   "npm",
+		PackageName:     "@anthropic-ai/claude-code",
+		Homepage:        "https://claude.ai/download",
+		InstallHint:     "npm install -g @anthropic-ai/claude-code@latest",
+		LoginHint:       "claude",
+		DesktopWingetID: "Anthropic.Claude",
 	},
 	"opencode": {
-		ID:            "opencode",
-		InstallMethod: "npm",
-		PackageName:   "opencode-ai",
-		Homepage:      "https://opencode.ai/download",
-		InstallHint:   "npm install -g opencode-ai@latest",
-		LoginHint:     "opencode",
+		ID:              "opencode",
+		InstallMethod:   "npm",
+		PackageName:     "opencode-ai",
+		Homepage:        "https://opencode.ai/download",
+		InstallHint:     "npm install -g opencode-ai@latest",
+		LoginHint:       "opencode",
+		DesktopWingetID: "Anomaly.OpenCode.Desktop",
 	},
 	"antigravity": {
-		ID:            "antigravity",
-		InstallMethod: "script",
-		Homepage:      "https://antigravity.google/download",
-		InstallHint:   "irm https://antigravity.google/cli/install.ps1 | iex",
-		LoginHint:     "agy",
+		ID:              "antigravity",
+		InstallMethod:   "script",
+		Homepage:        "https://antigravity.google/download",
+		InstallHint:     "irm https://antigravity.google/cli/install.ps1 | iex",
+		LoginHint:       "agy",
+		DesktopWingetID: "Google.Antigravity",
 	},
 	"dsh": {
 		ID:            "dsh",
@@ -74,15 +79,16 @@ var builtinInstallSpecs = map[string]InstallSpec{
 		PackageName:   "@deepseek-ai/dsh",
 		Homepage:      "https://www.deepseek.com",
 		InstallHint:   "npm install -g @deepseek-ai/dsh@latest",
-		LoginHint:     "dsh",
+		LoginHint:     "dsh --profile web",
 	},
 	"workbuddy": {
-		ID:            "workbuddy",
-		InstallMethod: "npm",
-		PackageName:   "@tencent-ai/codebuddy-code",
-		Homepage:      "https://copilot.tencent.com",
-		InstallHint:   "npm install -g @tencent-ai/codebuddy-code@latest",
-		LoginHint:     "codebuddy",
+		ID:              "workbuddy",
+		InstallMethod:   "npm",
+		PackageName:     "@tencent-ai/codebuddy-code",
+		Homepage:        "https://www.codebuddy.cn/work",
+		InstallHint:     "npm install -g @tencent-ai/codebuddy-code@latest",
+		LoginHint:       "codebuddy",
+		DesktopWingetID: "Tencent.WorkBuddy",
 	},
 }
 

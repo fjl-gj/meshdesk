@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -87,6 +88,7 @@ func (r *Registry) ListInfo() []ProviderInfo {
 			info.Homepage = spec.Homepage
 			info.InstallHint = spec.InstallHint
 			info.LoginHint = spec.LoginHint
+			info.DesktopInstallable = runtime.GOOS == "windows" && spec.DesktopWingetID != ""
 		}
 		out = append(out, info)
 	}
@@ -121,9 +123,12 @@ func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, 
 		}
 		c.setPinned(true)
 	case "dsh":
+		if syncDshHostAccount() {
+			stopACPClientByProvider("dsh")
+		}
 		c := getDshACPClient(info.BinaryPath)
 		if err := c.ensureStarted(ctx); err != nil {
-			return info, err
+			return info, formatDshError(err)
 		}
 		c.setPinned(true)
 	default:

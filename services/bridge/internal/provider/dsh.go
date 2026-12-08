@@ -66,6 +66,12 @@ func (d *DshProvider) Info() ProviderInfo {
 	}
 }
 
+func syncDshHostAccount() bool {
+	home, _ := os.UserHomeDir()
+	hasKey := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")) != ""
+	return syncDshWebAccountToACP(home, hasKey)
+}
+
 func (d *DshProvider) RunTurn(
 	ctx context.Context,
 	req TurnRequest,
@@ -75,8 +81,16 @@ func (d *DshProvider) RunTurn(
 	if bin == "" {
 		return TurnResult{}, fmt.Errorf("未检测到 DeepSeek Harness (dsh)，请先安装 DeepSeek Harness 桌面端或 dsh CLI")
 	}
+	if syncDshHostAccount() {
+		// Patch updated after a fresh `dsh --profile web` login: restart idle/stale ACP daemon so it picks up the new route.
+		stopACPClientByProvider("dsh")
+	}
 	req.ReasoningEffort = normalizeDshEffort(req.ReasoningEffort)
-	return getDshACPClient(bin).runTurn(ctx, req, emit)
+	res, err := getDshACPClient(bin).runTurn(ctx, req, emit)
+	if err != nil {
+		return res, formatDshError(err)
+	}
+	return res, nil
 }
 
 func normalizeDshEffort(raw string) string {

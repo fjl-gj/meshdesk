@@ -284,7 +284,13 @@
     window.__agentInstallBusy = true;
     const ctrl = new AbortController();
     window.__agentInstallAbort = ctrl;
-    const actText = action === 'upgrade' ? '升级' : (action === 'reinstall' ? '重装' : (action === 'uninstall' ? '卸载' : '安装'));
+    const actText = action === 'upgrade'
+      ? '升级'
+      : (action === 'reinstall'
+          ? '重装'
+          : (action === 'uninstall'
+              ? '卸载'
+              : (action === 'install_desktop' ? '安装桌面版' : '安装')));
     titleEl.textContent = `${actText} ${title || id}`;
     statusEl.textContent = `正在准备${actText}环境...`;
     statusEl.className = 'mono muted';
@@ -340,6 +346,15 @@
             statusEl.className = 'mono state-warn';
             if (progEl) progEl.className = 'install-progress fail';
             appendLog('[ERROR] ' + (evt.text || '安装失败'));
+            if (evt.fallbackUrl && hintEl) {
+              const safeUrl = esc(evt.fallbackUrl).replace(/'/g, '&#39;');
+              hintEl.style.display = 'flex';
+              hintEl.style.alignItems = 'center';
+              hintEl.style.justifyContent = 'space-between';
+              hintEl.style.gap = '10px';
+              hintEl.innerHTML = `<span>自动安装未能完成，可直接前往官网下载官方安装程序：</span>`
+                + `<button type="button" class="btn primary sm" style="flex-shrink:0" onclick="openAgentHomepage('${safeUrl}')">前往官网下载 ↗</button>`;
+            }
           } else if (evt.type === 'done') {
             ok = true;
             statusEl.textContent = evt.text || `${actText}成功`;
@@ -430,16 +445,20 @@ window.renderProvidersList = function () {
 
     const desktopChip = p.hasDesktop
       ? `<span class="form-chip on" title="已检测到桌面版"><i class="chip-dot"></i>桌面版</span>`
-      : (safeHome
-          ? `<button type="button" class="form-chip clickable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">桌面版</button>`
-          : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`);
+      : (p.desktopInstallable
+          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装 ${safeName} 桌面版（通过 Windows 官方包管理器 winget）" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install_desktop','')">↓ 桌面版</button>`
+          : (p.id === 'dsh' && p.hasCli
+              ? `<button type="button" class="form-chip clickable installable" title="点击打开 DeepSeek Harness 网页登录与交互界面（dsh --profile web）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')">↗ Web端</button>`
+              : (safeHome
+                  ? `<button type="button" class="form-chip clickable installable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">↗ 官网</button>`
+                  : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`)));
 
     const cliChip = p.hasCli
-      ? `<button type="button" class="form-chip on clickable" title="点击打开命令行终端（已自动注入内置 PATH，可直接登录或交互）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')"><i class="chip-dot"></i>CLI版</button>`
+      ? `<button type="button" class="form-chip on clickable" title="点击打开终端并自动执行 ${safeLogin || esc(p.id)}（已自动注入内置 PATH）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')"><i class="chip-dot"></i>CLI版</button>`
       : (canCliInstall
-          ? `<button type="button" class="form-chip clickable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">CLI版</button>`
+          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">↓ CLI版</button>`
           : (safeHome
-              ? `<button type="button" class="form-chip clickable" title="前往官网获取命令行 CLI 版" onclick="openAgentHomepage('${safeHome}')">CLI版</button>`
+              ? `<button type="button" class="form-chip clickable installable" title="前往官网获取命令行 CLI 版" onclick="openAgentHomepage('${safeHome}')">↗ CLI版</button>`
               : `<span class="form-chip" title="未检测到命令行 CLI 版">CLI版</span>`));
 
     const subParts = [];

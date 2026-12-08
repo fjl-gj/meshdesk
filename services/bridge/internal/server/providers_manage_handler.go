@@ -105,16 +105,31 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	if body.UseCnMirror != nil {
 		useMirror = *body.UseCnMirror
 	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action == "" {
+		action = "install"
+	}
 	isRuntimeJob := id == "nodejs" || id == "git"
 	spec, hasSpec := provider.LookupInstallSpec(id)
 	if !isRuntimeJob {
-		if !hasSpec || (spec.InstallMethod != "npm" && spec.InstallMethod != "script") {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体不支持 CLI 一键安装，请前往官网下载"})
-			return
-		}
-		if spec.InstallMethod == "script" && runtime.GOOS != "windows" {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "当前系统暂请前往 " + spec.Homepage + " 下载安装客户端"})
-			return
+		if action == "install_desktop" {
+			if !hasSpec || spec.DesktopWingetID == "" {
+				writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体暂不支持一键安装桌面版，请前往官网下载"})
+				return
+			}
+			if runtime.GOOS != "windows" {
+				writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "桌面版一键安装当前仅支持 Windows，请前往 " + spec.Homepage + " 下载"})
+				return
+			}
+		} else {
+			if !hasSpec || (spec.InstallMethod != "npm" && spec.InstallMethod != "script") {
+				writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体不支持 CLI 一键安装，请前往官网下载"})
+				return
+			}
+			if spec.InstallMethod == "script" && runtime.GOOS != "windows" {
+				writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "当前系统暂请前往 " + spec.Homepage + " 下载安装客户端"})
+				return
+			}
 		}
 	}
 
@@ -132,10 +147,6 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		installJobMu.Unlock()
 	}()
 
-	action := strings.ToLower(strings.TrimSpace(body.Action))
-	if action == "" {
-		action = "install"
-	}
 	if !isRuntimeJob && (action == "upgrade" || action == "reinstall" || action == "uninstall") {
 		s.registry.StopProvider(id)
 	}
@@ -190,7 +201,25 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	var label string
 	var cmd *exec.Cmd
 
-	if action == "uninstall" {
+	if action == "install_desktop" {
+		wingetBin, err := exec.LookPath("winget.exe")
+		if err != nil {
+			wingetBin, err = exec.LookPath("winget")
+		}
+		if err != nil {
+			emit("error", map[string]any{
+				"text":        "当前系统未检测到 Windows 包管理器 (winget)，请点击下方按钮前往官网下载桌面版安装包",
+				"fallbackUrl": spec.Homepage,
+			})
+			return
+		}
+		label = spec.DesktopWingetID
+		bin = wingetBin
+		args = []string{"install", "--id", spec.DesktopWingetID, "-e", "--accept-package-agreements", "--accept-source-agreements"}
+		emit("status", map[string]any{"text": fmt.Sprintf("正在通过微软官方包管理器 (winget) 安装 %s 桌面版...", label)})
+		emit("log", map[string]any{"text": "$ winget " + strings.Join(args, " ")})
+		cmd = procutil.HideWindow(exec.CommandContext(ctx, bin, args...))
+	} else if action == "uninstall" {
 		if spec.InstallMethod != "npm" || spec.PackageName == "" {
 			emit("error", map[string]any{"text": "该软件由系统或独立安装程序管理，请在系统「应用和功能」中卸载"})
 			return
@@ -289,8 +318,14 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 			failVerb = "卸载"
 		} else if action == "reinstall" {
 			failVerb = "重装"
+		} else if action == "install_desktop" {
+			failVerb = "桌面版安装"
 		}
-		emit("error", map[string]any{"text": failVerb + "失败: " + waitErr.Error()})
+		errPayload := map[string]any{"text": failVerb + "失败: " + waitErr.Error()}
+		if action == "install_desktop" && spec.Homepage != "" {
+			errPayload["fallbackUrl"] = spec.Homepage
+		}
+		emit("error", errPayload)
 		return
 	}
 	if action == "uninstall" {
@@ -325,7 +360,9 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	}
 	freshProviders := s.registry.ListInfo()
 	doneMsg := fmt.Sprintf("%s 安装/升级完成！", label)
-	if action == "uninstall" {
+	if action == "install_desktop" {
+		doneMsg = fmt.Sprintf("%s 桌面版安装完成！", label)
+	} else if action == "uninstall" {
 		remained := false
 		for _, info := range freshProviders {
 			if info.ID == id && info.Available {

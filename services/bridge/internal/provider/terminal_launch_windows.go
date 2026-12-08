@@ -47,10 +47,21 @@ func OpenProviderTerminal(providerID, workdir string) error {
 	// Use `cmd.exe /c start "<title>" cmd.exe /k ...` with HideWindow on the
 	// launcher so Windows allocates a real detached interactive console (CONIN$)
 	// instead of inheriting Go os/exec's NUL stdin (which causes `cmd /k` to EOF-exit).
-	cmdLine := fmt.Sprintf(
-		`cmd.exe /c start "%s" cmd.exe /k "echo [MeshDesk AI] Portable CLI ready (Node.js + npm-global in PATH) & echo Recommended command: %s & echo."`,
-		safeTitle, safeHint,
-	)
+	// When a specific provider is requested, auto-execute its CLI command via `call`
+	// (so .cmd shims return cleanly to the prompt on exit) instead of leaving an empty prompt.
+	var innerCmd string
+	if id != "" && safeHint != "" {
+		innerCmd = fmt.Sprintf(
+			`echo [MeshDesk AI] Portable CLI ready & echo Running: %s & echo. & call %s`,
+			safeHint, safeHint,
+		)
+	} else {
+		innerCmd = fmt.Sprintf(
+			`echo [MeshDesk AI] Portable CLI ready (Node.js + npm-global in PATH) & echo Recommended command: %s & echo.`,
+			safeHint,
+		)
+	}
+	cmdLine := fmt.Sprintf(`cmd.exe /c start "%s" cmd.exe /k "%s"`, safeTitle, innerCmd)
 	cmd := exec.Command("cmd.exe")
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
