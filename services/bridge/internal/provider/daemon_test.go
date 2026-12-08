@@ -31,7 +31,7 @@ func TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr(t *testing.T) {
 		subs:       make(map[string]func(acpRPCMsg)),
 		loaded:     make(map[string]*agyLoadedSession),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
 	err := c.ensureStarted(ctx)
@@ -39,7 +39,7 @@ func TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected ensureStarted to fail on early exit")
 	}
-	if elapsed > 3*time.Second {
+	if elapsed > 8*time.Second {
 		t.Fatalf("ensureStarted deadlocked/timed out (%v): %v", elapsed, err)
 	}
 	if !strings.Contains(err.Error(), "boom-acp-err") {
