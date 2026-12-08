@@ -1,27 +1,37 @@
 {
-  "version": "0.12.9",
+  "version": "0.12.22",
   "zh": [
     {
-      "tag": "官方托管中继",
-      "title": "Relay v0.10.5 新增无状态多租户 mdk1.* 凭证鉴权与内置发码工具",
-      "desc": "在 100% 兼容开源自建口令的同时，支持基于 HMAC-SHA256 的无状态托管凭证（含套餐、到期自动熔断、并发主机上限与多租户节点隔离），并提供内置 -issue-token 一键签发命令行。"
+      "tag": "智能体一键部署",
+      "title": "6 大 AI 编程智能体支持 CLI + 桌面版一键安装与自动登录终端",
+      "desc": "Windows 支持通过微软官方 winget 一键安装 5 大桌面端（含官网降级通道），点击绿色 CLI 版标签自动打开终端并执行对应登录命令。"
     },
     {
-      "tag": "双模式接入",
-      "title": "桌面端与移动端同步升级「官方云中继 / Self-Host 自建」双模式",
-      "desc": "桌面端云端中继页新增 MeshDesk Cloud 一键校验并启用卡片，移动端弹窗支持一键切换官方云中继与自建模式，自动展示套餐额度、到期日期与续费/切自建提示。"
+      "tag": "DeepSeek 免 Key",
+      "title": "DeepSeek Harness (dsh) 网页登录自动继承到 ACP 常驻会话",
+      "desc": "完成 dsh --profile web 账号登录后自动同步配置到 ACP 通道，无需额外申请 API Key 即可从手机端随时多轮续聊。"
+    },
+    {
+      "tag": "跨端同步与安全",
+      "title": "桌面端 ↔ 手机端双向实时同步、重装恢复历史会话与远程终端加固",
+      "desc": "新增桌面端新建会话与实时流同步、远程 E2EE 终端握手自动重试与全链路安全加固（SEC-01 ~ SEC-08）。"
     }
   ],
   "en": [
     {
-      "tag": "Cloud Relay",
-      "title": "Relay v0.10.5 Stateless Multi-Tenant mdk1.* Token Auth & CLI Issuer",
-      "desc": "Adds HMAC-SHA256 managed relay tokens with expiry enforcement, concurrent host quotas, per-tenant node isolation, admin-only update protection, and a built-in -issue-token CLI while keeping Self-Host secrets 100% compatible."
+      "tag": "One-Click Setup",
+      "title": "One-Click CLI & Desktop App Installs + Auto-Run Login Terminal",
+      "desc": "Install desktop apps on Windows via official winget manifests (with homepage fallback) and click any green CLI chip to open a pre-configured terminal that launches the login command automatically."
     },
     {
-      "tag": "Dual-Mode UI",
-      "title": "Desktop & Mobile Dual-Mode (Managed Cloud vs. Self-Host) Relay Setup",
-      "desc": "Adds a one-click MeshDesk Cloud token activation card on Desktop and a Self-Host / Managed Cloud switcher in Mobile Relay settings with clear plan, quota, and expiry diagnostics."
+      "tag": "Zero-Key DeepSeek",
+      "title": "DeepSeek Harness (dsh) Web Sign-In Auto-Inherited by ACP",
+      "desc": "Automatically mirrors `dsh --profile web` account sign-in into the ACP profile when DEEPSEEK_API_KEY is unset so mobile multi-turn chats work out of the box."
+    },
+    {
+      "tag": "Sync & Hardening",
+      "title": "Bidirectional PC ↔ Mobile Sync, Reinstall Restore & E2EE Terminal Retry",
+      "desc": "Adds desktop new-session sync, automatic TLS handshake retries for remote E2EE terminals, and full SEC-01~SEC-08 hardening."
     }
   ]
 }
