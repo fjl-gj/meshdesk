@@ -12,6 +12,9 @@ import '../services/app_updater.dart';
 String cleanRelayDisplayName(String rawName, String normalizedUrl) {
   final name = rawName.trim();
   if (name.isEmpty) return S.t('默认中继', 'Default Relay');
+  if (name == '云端中继' || name.toLowerCase() == 'cloud relay') {
+    return S.t('云端中继', 'Cloud Relay');
+  }
   final uri = Uri.tryParse(normalizedUrl);
   if (uri == null || uri.host.isEmpty) return name;
   final hostOnly = uri.host;
@@ -21,6 +24,7 @@ String cleanRelayDisplayName(String rawName, String normalizedUrl) {
     final esc = RegExp.escape(token);
     cleaned = cleaned.replaceFirst(RegExp(r'\s*[\(（]' + esc + r'[\)）]\s*$'), '').trim();
   }
+  if (cleaned == '云端中继') return S.t('云端中继', 'Cloud Relay');
   return cleaned.isEmpty ? S.t('默认中继', 'Default Relay') : cleaned;
 }
 

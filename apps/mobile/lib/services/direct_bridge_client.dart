@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
@@ -487,33 +488,81 @@ class DirectBridgeClient {
     return out;
   }
 
+  static bool _isRetryableConnectError(Object error) {
+    if (error is HandshakeException || error is TlsException || error is SocketException) {
+      return true;
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('handshake') ||
+        msg.contains('connection terminated') ||
+        msg.contains('connection reset') ||
+        msg.contains('connection closed before full header');
+  }
+
+  Future<({http.Client client, http.StreamedResponse response, SignedContext ctx})>
+      _openSignedStream({
+    required String method,
+    required String path,
+    Map<String, dynamic>? payload,
+    Duration timeout = const Duration(seconds: 20),
+    int maxAttempts = 3,
+  }) async {
+    Object? lastErr;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      final client = http.Client();
+      try {
+        final hasBody = payload != null;
+        final ctx = await _sign(method, path, body: hasBody, sse: true);
+        final req = http.Request(method, Uri.parse('$_base$path'));
+        req.headers.addAll(ctx.headers);
+        if (hasBody) {
+          final env = await E2eeService.encryptJson(
+            sharedKeyB64: device.sharedKey!,
+            payload: payload,
+            aad: ctx.aad,
+          );
+          req.body = jsonEncode(env);
+        }
+        final streamed = await client.send(req).timeout(timeout);
+        return (client: client, response: streamed, ctx: ctx);
+      } catch (e) {
+        client.close();
+        lastErr = e;
+        if (attempt < maxAttempts && _isRetryableConnectError(e)) {
+          await Future<void>.delayed(Duration(milliseconds: 350 * attempt));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw lastErr ?? Exception('Stream connection failed');
+  }
+
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
     String? model,
     String? reasoningEffort,
   }) async* {
-    final client = http.Client();
+    http.Client? client;
     try {
       final path = '/api/v1/sessions/$sessionId/messages';
-      final ctx = await _sign('POST', path, body: true, sse: true);
-      final env = await E2eeService.encryptJson(
-        sharedKeyB64: device.sharedKey!,
+      final opened = await _openSignedStream(
+        method: 'POST',
+        path: path,
         payload: {
           'prompt': prompt,
           if (model != null && model.isNotEmpty) 'model': model,
           if (reasoningEffort != null && reasoningEffort.isNotEmpty)
             'reasoningEffort': reasoningEffort,
         },
-        aad: ctx.aad,
+        timeout: const Duration(seconds: 20),
       );
-      final req = http.Request('POST', Uri.parse('$_base$path'));
-      req.headers.addAll(ctx.headers);
-      req.body = jsonEncode(env);
-
-      final streamed = await client.send(req).timeout(const Duration(seconds: 20));
+      client = opened.client;
+      final streamed = opened.response;
+      final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
-        var detail = '请求被拒绝 (HTTP ${streamed.statusCode})';
+        var detail = S.t('请求被拒绝 (HTTP ${streamed.statusCode})', 'Request rejected (HTTP ${streamed.statusCode})');
         try {
           final bodyBytes = await streamed.stream.toBytes();
           final resp = http.Response.bytes(bodyBytes, streamed.statusCode);
@@ -545,26 +594,33 @@ class DirectBridgeClient {
           );
           yield BridgeStreamEvent.fromJson(plain);
         } catch (e) {
-          yield BridgeStreamEvent(type: 'error', text: '流事件解密失败：$e');
+          yield BridgeStreamEvent(
+            type: 'error',
+            text: S.t('流事件解密失败：$e', 'Stream decryption failed: $e'),
+          );
         }
       }
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
   /// Subscribes to an already-running detached turn on the Bridge Session Hub,
   /// replaying buffered events and streaming subsequent deltas live.
   Stream<BridgeStreamEvent> attachSessionStream(String sessionId) async* {
-    final client = http.Client();
+    http.Client? client;
     try {
       final path = '/api/v1/sessions/$sessionId/stream';
-      final ctx = await _sign('GET', path, sse: true);
-      final req = http.Request('GET', Uri.parse('$_base$path'));
-      req.headers.addAll(ctx.headers);
-      final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+      final opened = await _openSignedStream(
+        method: 'GET',
+        path: path,
+        timeout: const Duration(seconds: 15),
+      );
+      client = opened.client;
+      final streamed = opened.response;
+      final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
         yield const BridgeStreamEvent(type: 'idle');
         return;
@@ -588,7 +644,7 @@ class DirectBridgeClient {
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
@@ -779,7 +835,10 @@ class DirectBridgeClient {
       aad: ctx.aad,
     );
     if (resp.statusCode != 200) {
-      throw Exception(data['error'] ?? '读取诊断日志失败 (HTTP ${resp.statusCode})');
+      throw Exception(
+        data['error'] ??
+            S.t('读取诊断日志失败 (HTTP ${resp.statusCode})', 'Failed to load diagnostics (HTTP ${resp.statusCode})'),
+      );
     }
     return BridgeDiagnosticsSnapshot.fromJson(data);
   }
@@ -789,26 +848,25 @@ class DirectBridgeClient {
     required String command,
     String cwd = '',
   }) async* {
-    final client = http.Client();
+    http.Client? client;
     try {
       const path = '/api/v1/terminal/exec';
-      final ctx = await _sign('POST', path, body: true, sse: true);
-      final env = await E2eeService.encryptJson(
-        sharedKeyB64: device.sharedKey!,
+      final opened = await _openSignedStream(
+        method: 'POST',
+        path: path,
         payload: {'runId': runId, 'command': command, 'cwd': cwd},
-        aad: ctx.aad,
+        timeout: const Duration(seconds: 20),
       );
-      final req = http.Request('POST', Uri.parse('$_base$path'));
-      req.headers.addAll(ctx.headers);
-      req.body = jsonEncode(env);
-      final streamed = await client.send(req).timeout(const Duration(seconds: 20));
+      client = opened.client;
+      final streamed = opened.response;
+      final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
         final raw = await streamed.stream.bytesToString();
         yield TerminalStreamEvent(
           type: 'error',
           text: streamed.statusCode == 404
-              ? '电脑端 Bridge 版本过旧，请升级至 v0.10.35+ 后使用穿透终端'
-              : '终端请求失败 (HTTP ${streamed.statusCode}): $raw',
+              ? S.t('电脑端 Bridge 版本过旧，请升级至 v0.10.35+ 后使用穿透终端', 'Desktop Bridge is too old; update to v0.10.35+ to use E2EE terminal')
+              : S.t('终端请求失败 (HTTP ${streamed.statusCode}): $raw', 'Terminal request failed (HTTP ${streamed.statusCode}): $raw'),
         );
         return;
       }
@@ -829,9 +887,12 @@ class DirectBridgeClient {
         } catch (_) {}
       }
     } catch (e) {
-      yield TerminalStreamEvent(type: 'error', text: '终端连接中断：$e');
+      yield TerminalStreamEvent(
+        type: 'error',
+        text: S.t('终端连接中断：$e', 'Terminal connection interrupted: $e'),
+      );
     } finally {
-      client.close();
+      client?.close();
     }
   }
 

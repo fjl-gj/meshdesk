@@ -125,9 +125,11 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
     int totalSessions,
     bool hasRunning,
   ) {
+    final projWord = widget.projects.length == 1 ? 'project' : 'projects';
+    final sessWord = totalSessions == 1 ? 'session' : 'sessions';
     final summary = S.t(
       '${widget.projects.length} 个项目 · $totalSessions 条会话',
-      '${widget.projects.length} projects · $totalSessions sessions',
+      '${widget.projects.length} $projWord · $totalSessions $sessWord',
     );
     return InkWell(
       borderRadius: BorderRadius.circular(10),

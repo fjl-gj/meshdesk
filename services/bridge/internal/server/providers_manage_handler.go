@@ -293,15 +293,57 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 		emit("error", map[string]any{"text": failVerb + "失败: " + waitErr.Error()})
 		return
 	}
+	if action == "uninstall" {
+		stillInstalled := false
+		for _, info := range s.registry.ListInfo() {
+			if info.ID == id && info.Available {
+				stillInstalled = true
+				break
+			}
+		}
+		if stillInstalled {
+			emit("status", map[string]any{"text": fmt.Sprintf("检测到系统全局副本，继续卸载 %s ...", label)})
+			sysArgs := []string{"uninstall", "-g", spec.PackageName, "--loglevel=http"}
+			emit("log", map[string]any{"text": "$ " + bin + " " + strings.Join(sysArgs, " ") + " (global)"})
+			sysCmd := procutil.HideWindow(exec.CommandContext(ctx, bin, sysArgs...))
+			var envNoPrefix []string
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(strings.ToUpper(kv), "NPM_CONFIG_PREFIX=") {
+					envNoPrefix = append(envNoPrefix, kv)
+				}
+			}
+			sysCmd.Env = envNoPrefix
+			if out, serr := sysCmd.CombinedOutput(); len(out) > 0 || serr != nil {
+				for _, ln := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+					if t := strings.TrimSpace(ln); t != "" {
+						emit("log", map[string]any{"text": t})
+					}
+				}
+			}
+			provider.ClearBinaryCache()
+		}
+	}
+	freshProviders := s.registry.ListInfo()
 	doneMsg := fmt.Sprintf("%s 安装/升级完成！", label)
 	if action == "uninstall" {
-		doneMsg = fmt.Sprintf("%s 已从托管目录卸载（若仍检测到全局系统安装，可手动卸载系统副本）", label)
+		remained := false
+		for _, info := range freshProviders {
+			if info.ID == id && info.Available {
+				remained = true
+				break
+			}
+		}
+		if remained {
+			doneMsg = fmt.Sprintf("%s 已从 npm 目录卸载，但检测到独立安装副本，请在系统应用管理中移除", label)
+		} else {
+			doneMsg = fmt.Sprintf("%s 已彻底卸载！", label)
+		}
 	} else if action == "reinstall" {
 		doneMsg = fmt.Sprintf("%s 已覆盖重装完成！", label)
 	}
 	emit("done", map[string]any{
 		"text":      doneMsg,
-		"providers": s.registry.ListInfo(),
+		"providers": freshProviders,
 		"env":       provider.DetectHostEnv(),
 	})
 }

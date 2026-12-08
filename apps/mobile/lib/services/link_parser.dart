@@ -192,13 +192,29 @@ class LinkParser {
     );
   }
 
+  static bool _shouldDefaultTls(Uri uri) {
+    final tlsParam = uri.queryParameters['tls']?.trim().toLowerCase();
+    if (tlsParam == '1' || tlsParam == 'true') return true;
+    if (tlsParam == '0' || tlsParam == 'false') return false;
+    if (uri.hasPort && uri.port == 443) return true;
+    if (uri.hasPort) return false;
+    final h = uri.host.trim().toLowerCase();
+    if (h.isEmpty || h == 'localhost' || h.endsWith('.local') || h.endsWith('.lan')) {
+      return false;
+    }
+    // IPv4 / IPv6 literals default to plain HTTP unless tls=1 is explicitly set.
+    if (h.contains(':') || RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(h)) {
+      return false;
+    }
+    return h.contains('.');
+  }
+
   static ParsedLink? _parsePairUri(Uri uri) {
     if (uri.host.isEmpty) return null;
     final code = uri.queryParameters['code']?.trim();
     final pub = uri.queryParameters['pub']?.trim();
     if (code == null || code.isEmpty || pub == null || pub.isEmpty) return null;
-    final useTls = uri.queryParameters['tls'] == '1' ||
-        uri.queryParameters['tls'] == 'true';
+    final useTls = _shouldDefaultTls(uri);
     final scheme = useTls ? 'https' : 'http';
     final portPart = uri.hasPort ? ':${uri.port}' : '';
     final cleanPath = uri.path.endsWith('/')

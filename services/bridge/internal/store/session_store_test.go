@@ -52,3 +52,29 @@ func TestSessionStorePersistsAssistantThoughtAndToolSteps(t *testing.T) {
 		t.Fatalf("unexpected persisted trace: %+v", m)
 	}
 }
+
+func TestSessionStoreDerivesProjectNameAndAutoUpdatesTitle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	st, err := NewSessionStore(path)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	sess := st.Create("opencode", "", `C:\Users\admin\Desktop`, "default")
+	if sess.ProjectName != "Desktop" {
+		t.Fatalf("expected ProjectName Desktop, got %q", sess.ProjectName)
+	}
+	if err := st.AppendMessage(sess.ID, "user", "Summarize recent commits\nsecond line", ""); err != nil {
+		t.Fatalf("append user msg: %v", err)
+	}
+	reloaded, err := NewSessionStore(path)
+	if err != nil {
+		t.Fatalf("reload store: %v", err)
+	}
+	got, ok := reloaded.Get(sess.ID)
+	if !ok {
+		t.Fatalf("missing session after reload")
+	}
+	if got.Title != "Summarize recent commits second line" {
+		t.Fatalf("expected auto-updated title, got %q", got.Title)
+	}
+}

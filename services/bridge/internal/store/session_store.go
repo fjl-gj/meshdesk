@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,6 +28,7 @@ type Message struct {
 type Session struct {
 	ID              string    `json:"id"`
 	ProviderID      string    `json:"providerId"`
+	ProjectName     string    `json:"projectName,omitempty"`
 	Title           string    `json:"title"`
 	Workdir         string    `json:"workdir"`
 	Model           string    `json:"model,omitempty"`
@@ -34,6 +36,31 @@ type Session struct {
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	Messages        []Message `json:"messages"`
+}
+
+func deriveProjectName(workdir string) string {
+	clean := strings.TrimRight(strings.TrimSpace(workdir), `/\`)
+	if clean == "" {
+		return ""
+	}
+	idx := strings.LastIndexAny(clean, `/\`)
+	if idx >= 0 && idx+1 < len(clean) {
+		return clean[idx+1:]
+	}
+	return clean
+}
+
+func isPlaceholderSessionTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" || t == "未命名会话" || strings.EqualFold(t, "untitled") {
+		return true
+	}
+	if strings.Contains(t, " 会话 ") || strings.Contains(t, " · ") {
+		if len(t) >= 5 && t[len(t)-3] == ':' {
+			return true
+		}
+	}
+	return false
 }
 
 type SessionStore struct {
@@ -85,17 +112,18 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 	defer s.mu.Unlock()
 	now := time.Now()
 	if title == "" {
-		title = fmt.Sprintf("%s 会话 %s", providerID, now.Format("15:04"))
+		title = fmt.Sprintf("%s · %s", providerID, now.Format("15:04"))
 	}
 	sess := &Session{
-		ID:         fmt.Sprintf("s_%d", now.UnixNano()),
-		ProviderID: providerID,
-		Title:      title,
-		Workdir:    workdir,
-		Model:      model,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-		Messages:   []Message{},
+		ID:          fmt.Sprintf("s_%d", now.UnixNano()),
+		ProviderID:  providerID,
+		ProjectName: deriveProjectName(workdir),
+		Title:       title,
+		Workdir:     workdir,
+		Model:       model,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		Messages:    []Message{},
 	}
 	s.sessions[sess.ID] = sess
 	_ = s.persistLocked()
@@ -150,6 +178,15 @@ func (s *SessionStore) appendMessageWithTrace(
 		}
 	}
 	now := time.Now()
+	if role == "user" && isPlaceholderSessionTitle(sess.Title) {
+		firstLine := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(content, "\r", " "), "\n", " "))
+		if firstLine != "" {
+			sess.Title = truncateRunes(firstLine, 36)
+		}
+	}
+	if sess.ProjectName == "" && sess.Workdir != "" {
+		sess.ProjectName = deriveProjectName(sess.Workdir)
+	}
 	sess.Messages = append(sess.Messages, Message{
 		ID:        fmt.Sprintf("m_%d", now.UnixNano()),
 		Role:      role,

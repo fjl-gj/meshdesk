@@ -133,20 +133,20 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
         final list = widget.repo.relays;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('云端中继'),
+            title: Text(S.t('云端中继', 'Cloud Relays')),
             actions: [
               IconButton(
-                tooltip: '从电脑同步中继',
+                tooltip: S.t('从电脑同步中继', 'Sync relays from desktop'),
                 icon: const Icon(Icons.cloud_download_outlined),
                 onPressed: _syncFromBridge,
               ),
               IconButton(
-                tooltip: '刷新状态',
+                tooltip: S.t('刷新状态', 'Refresh status'),
                 icon: const Icon(Icons.refresh_rounded),
                 onPressed: _probeAll,
               ),
               IconButton(
-                tooltip: '添加云端中继',
+                tooltip: S.t('添加云端中继', 'Add Cloud Relay'),
                 icon: const Icon(Icons.add_rounded),
                 onPressed: () => _addOrEdit(),
               ),
@@ -161,14 +161,24 @@ class _RelayManageScreenState extends State<RelayManageScreen> {
                       children: [
                         Icon(Icons.cloud_off_rounded, size: 44, color: p.textSecondary),
                         const SizedBox(height: 12),
-                        Text('暂无云端中继服务器', style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                        Text(
+                          S.t('暂无云端中继服务器', 'No Cloud Relay Servers'),
+                          style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
                         const SizedBox(height: 6),
-                        Text('扫码添加通过中继连接的主机后会自动录入，也可以手动添加管理。', textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                        Text(
+                          S.t(
+                            '扫码添加通过中继连接的主机后会自动录入，也可以手动添加管理。',
+                            'Relays are added automatically when pairing via cloud relay, or you can add one manually.',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.textSecondary, fontSize: 13),
+                        ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: () => _addOrEdit(),
                           icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('添加云端中继'),
+                          label: Text(S.t('添加云端中继', 'Add Cloud Relay')),
                         ),
                       ],
                     ),

@@ -166,6 +166,10 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
           TextField(
             controller: _linkCtrl,
             onChanged: _onLinkChanged,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
             decoration: InputDecoration(
               labelText: S.t('E2EE 配对链接 / 官方远控链接', 'E2EE Pairing / Remote Link'),
               hintText: S.t(

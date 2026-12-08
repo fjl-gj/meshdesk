@@ -16,8 +16,9 @@ class EmptyDeviceView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bottomPad = MediaQuery.of(context).padding.bottom + 132;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
       children: [
         Container(
           padding: const EdgeInsets.all(22),
