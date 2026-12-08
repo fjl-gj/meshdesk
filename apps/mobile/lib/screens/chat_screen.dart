@@ -546,6 +546,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final s = t.trim().toLowerCase();
     return s.isEmpty ||
         s == '未命名会话' ||
+        s == 'untitled session' ||
         s == '新会话' ||
         s == 'new session' ||
         s == _session.providerId.toLowerCase() ||
@@ -753,11 +754,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: p.textSecondary),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: p.textSecondary),
+                        if (otherRunning > 0)
+                          Positioned(
+                            right: -2,
+                            top: -1,
+                            child: Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(color: p.brandStart, shape: BoxShape.circle),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
                 Text(
-                  '${_session.projectName}${_selectedModel.isNotEmpty ? ' · $_selectedModel' : ''}',
+                  '${_session.displayProjectName}${_selectedModel.isNotEmpty ? ' · $_selectedModel' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.textSecondary, fontSize: 11),
@@ -810,46 +826,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          ListenableBuilder(
-            listenable: WorkspacePrefs.instance,
-            builder: (context, _) {
-              final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
-              return IconButton(
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: EdgeInsets.zero,
-                tooltip: watched
-                    ? S.t('已开启重要结束提醒（点击关闭）', 'Important alert on (tap to disable)')
-                    : S.t('设为重要会话（结束强提醒）', 'Alert me strongly when finished'),
-                onPressed: () async {
-                  await WorkspacePrefs.instance.toggleWatchSession(_session.id);
-                  unawaited(widget.client.putWorkspaceSync({
-                    'watchedSessions': WorkspacePrefs.instance.watchedSessions.toList(),
-                  }));
-                  AppPreferences.instance.hapticLight();
-                  if (!context.mounted) return;
-                  final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
-                  ScaffoldMessenger.of(context)
-                    ..hideCurrentSnackBar()
-                    ..showSnackBar(
-                      SnackBar(
-                        duration: const Duration(seconds: 2),
-                        content: Text(
-                          nowOn
-                              ? S.t('已设为重要会话：结束后将弹窗强提醒', 'Marked important: high-priority alert when done')
-                              : S.t('已取消重要会话提醒', 'Important alert disabled'),
-                        ),
-                      ),
-                    );
-                },
-                icon: Icon(
-                  watched ? LucideIcons.bellRing : LucideIcons.bell,
-                  size: 18,
-                  color: watched ? const Color(0xFFF59E0B) : p.textPrimary,
-                ),
-              );
-            },
-          ),
           IconButton(
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
@@ -869,7 +845,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 MaterialPageRoute(
                   builder: (_) => TerminalSessionScreen.bridge(
                     client: widget.client,
-                    title: '${_session.projectName} · Shell',
+                    title: '${_session.displayProjectName} · Shell',
                     initialCwd: _session.workdir,
                   ),
                 ),
@@ -877,35 +853,34 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             },
             icon: Icon(LucideIcons.terminal, size: 18, color: p.textPrimary),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            tooltip: S.t('切换会话', 'Switch Session'),
-            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(Icons.forum_outlined, size: 19, color: p.textPrimary),
-                if (otherRunning > 0)
-                  Positioned(
-                    right: -3,
-                    top: -3,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(color: p.brandStart, shape: BoxShape.circle),
-                    ),
-                  ),
-              ],
-            ),
-          ),
           PopupMenuButton<String>(
             padding: EdgeInsets.zero,
             tooltip: S.t('更多操作', 'More'),
             icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
-            onSelected: (action) {
-              if (action == 'search') {
+            onSelected: (action) async {
+              if (action == 'watch') {
+                await WorkspacePrefs.instance.toggleWatchSession(_session.id);
+                unawaited(widget.client.putWorkspaceSync({
+                  'watchedSessions': WorkspacePrefs.instance.watchedSessions.toList(),
+                }));
+                AppPreferences.instance.hapticLight();
+                if (!context.mounted) return;
+                final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        nowOn
+                            ? S.t('已设为重要会话：结束后将弹窗强提醒', 'Marked important: high-priority alert when done')
+                            : S.t('已取消重要会话提醒', 'Important alert disabled'),
+                      ),
+                    ),
+                  );
+              } else if (action == 'switch') {
+                _scaffoldKey.currentState?.openDrawer();
+              } else if (action == 'search') {
                 setState(() {
                   _showArtifacts = false;
                   _searching = !_searching;
@@ -919,28 +894,59 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 unawaited(_copyTranscriptMarkdown());
               }
             },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'search',
-                child: Row(
-                  children: [
-                    const Icon(LucideIcons.search, size: 16),
-                    const SizedBox(width: 10),
-                    Text(S.t('搜索消息', 'Search Messages')),
-                  ],
+            itemBuilder: (_) {
+              final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
+              return [
+                PopupMenuItem(
+                  value: 'watch',
+                  child: Row(
+                    children: [
+                      Icon(
+                        watched ? LucideIcons.bellRing : LucideIcons.bell,
+                        size: 16,
+                        color: watched ? const Color(0xFFF59E0B) : null,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        watched
+                            ? S.t('关闭结束强提醒', 'Disable finish alert')
+                            : S.t('开启结束强提醒', 'Alert when finished'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'export',
-                child: Row(
-                  children: [
-                    const Icon(LucideIcons.fileText, size: 16),
-                    const SizedBox(width: 10),
-                    Text(S.t('复制对话 Markdown', 'Copy Transcript (MD)')),
-                  ],
+                PopupMenuItem(
+                  value: 'switch',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.forum_outlined, size: 16),
+                      const SizedBox(width: 10),
+                      Text(S.t('切换会话', 'Switch Session')),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                PopupMenuItem(
+                  value: 'search',
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.search, size: 16),
+                      const SizedBox(width: 10),
+                      Text(S.t('搜索消息', 'Search Messages')),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'export',
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.fileText, size: 16),
+                      const SizedBox(width: 10),
+                      Text(S.t('复制对话 Markdown', 'Copy Transcript (MD)')),
+                    ],
+                  ),
+                ),
+              ];
+            },
           ),
         ],
       ),
@@ -1091,7 +1097,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       : messages.isEmpty
                           ? ChatEmptyStarter(
                               providerId: _session.providerId,
-                              projectName: _session.projectName,
+                              projectName: _session.displayProjectName,
                               modelName: _displayModelName(),
                               onPickPrompt: (prompt) => unawaited(_send(prompt)),
                             )

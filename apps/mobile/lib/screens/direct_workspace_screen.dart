@@ -653,7 +653,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     padding: const EdgeInsets.only(top: 64),
                     child: Center(
                       child: Text(
-                        S.t('暂无匹配的会话', 'No matching sessions'),
+                        _query.trim().isEmpty && _providerFilter == null
+                            ? S.t('暂无会话，点击右上角新建', 'No sessions yet — tap + above to start')
+                            : S.t('暂无匹配的会话', 'No matching sessions'),
                         style: TextStyle(color: p.textSecondary, fontSize: 13.5),
                       ),
                     ),

@@ -724,7 +724,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   }
 
   Widget _buildUnavailableToggle(AppPalette p, List<AgentProviderInfo> unavail) {
-    final names = unavail.map((e) => providerShortLabel(e.id)).join('、');
+    final names = unavail.map((e) => providerShortLabel(e.id)).join(S.t('、', ', '));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

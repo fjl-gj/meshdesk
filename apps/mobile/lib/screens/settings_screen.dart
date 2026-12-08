@@ -100,7 +100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final relayCount = widget.relayRepo?.relays.length ?? 0;
         final updTag = alerts.availableUpdateTag;
         final bottomPad =
-            MediaQuery.paddingOf(context).bottom + (widget.embedded ? 84.0 : 20.0);
+            MediaQuery.paddingOf(context).bottom + (widget.embedded ? 124.0 : 24.0);
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,

@@ -171,7 +171,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                       Text(
                         S.t(
                           '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} 条会话${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
-                          '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} sessions${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
+                          '${providerSummary.isNotEmpty ? '$providerSummary · ' : ''}${widget.sessions.length} ${widget.sessions.length == 1 ? 'session' : 'sessions'}${latest != null ? ' · ${formatRelativeTime(latest)}' : ''}',
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

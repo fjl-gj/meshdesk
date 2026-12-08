@@ -1,3 +1,5 @@
+import '../l10n/app_strings.dart';
+
 class ModelOption {
   const ModelOption({
     required this.id,
@@ -196,6 +198,26 @@ class AgentSession {
   final int startIndex;
   final bool hasMore;
 
+  static String deriveProjectName(String workdir) {
+    final trimmed = workdir.trim().replaceAll(RegExp(r'[/\\]+$'), '');
+    if (trimmed.isEmpty) return '';
+    final idx = trimmed.lastIndexOf(RegExp(r'[/\\]'));
+    if (idx >= 0 && idx + 1 < trimmed.length) {
+      return trimmed.substring(idx + 1);
+    }
+    return trimmed;
+  }
+
+  String get displayProjectName {
+    final p = projectName.trim();
+    if (p.isEmpty || p == '未分组' || p.toLowerCase() == 'ungrouped') {
+      final derived = deriveProjectName(workdir);
+      if (derived.isNotEmpty) return derived;
+      return S.t('未分组', 'Ungrouped');
+    }
+    return p;
+  }
+
   factory AgentSession.fromJson(
     Map<String, dynamic> j, {
     List<dynamic>? rawQueue,
@@ -210,13 +232,17 @@ class AgentSession {
         .whereType<Map<String, dynamic>>()
         .map(ServerQueuedTurn.fromJson)
         .toList();
-    final proj = (j['projectName'] as String? ?? '').trim();
+    final workdir = j['workdir'] as String? ?? '';
+    final rawProj = (j['projectName'] as String? ?? '').trim();
+    final proj = (rawProj.isEmpty || rawProj == '未分组')
+        ? deriveProjectName(workdir)
+        : rawProj;
     return AgentSession(
       id: j['id'] as String? ?? '',
       providerId: j['providerId'] as String? ?? 'codex',
-      projectName: proj.isEmpty ? '未分组' : proj,
-      title: j['title'] as String? ?? '未命名会话',
-      workdir: j['workdir'] as String? ?? '',
+      projectName: proj.isEmpty ? S.t('未分组', 'Ungrouped') : proj,
+      title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
+      workdir: workdir,
       model: j['model'] as String? ?? '',
       running: (j['running'] as bool?) ?? false,
       source: j['source'] as String? ?? 'local',
