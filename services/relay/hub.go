@@ -58,6 +58,7 @@ func newNodeConn(sess *yamux.Session) *nodeConn {
 			pr.Out.URL.RawPath = ""
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			setProxyErrorCORS(w)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(map[string]string{
@@ -110,6 +111,12 @@ func NewRelayHubWithTokenKey(secret, tokenKey string, disableUpdate bool) *Relay
 		authLimiter:   newIPRateLimiter(30, time.Minute),
 		proxyLimiter:  newIPRateLimiter(300, time.Minute),
 	}
+}
+
+func setProxyErrorCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MeshDesk-Device, X-MeshDesk-Ts, X-MeshDesk-Nonce, X-MeshDesk-Sig, X-MeshDesk-Sig-Ver")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 }
 
 func writeRateLimitExceeded(w http.ResponseWriter) {
@@ -207,6 +214,7 @@ func (h *RelayHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/r/") {
 		if !h.proxyLimiter.Allow(relayClientIP(r)) {
+			setProxyErrorCORS(w)
 			writeRateLimitExceeded(w)
 			return
 		}
@@ -323,6 +331,11 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	nc, ok := h.nodes[nodeID]
 	h.mu.RUnlock()
 	if !ok || nc.sess.IsClosed() {
+		setProxyErrorCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -332,6 +345,11 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if nc.ownerUID != "" && h.isRevoked(nc.ownerUID) {
 		_ = nc.sess.Close()
+		setProxyErrorCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -342,6 +360,11 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if nc.expiresAt > 0 && time.Now().Unix() > nc.expiresAt {
 		_ = nc.sess.Close()
+		setProxyErrorCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -355,6 +378,11 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	case nc.sem <- struct{}{}:
 		defer func() { <-nc.sem }()
 	default:
+		setProxyErrorCORS(w)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_ = json.NewEncoder(w).Encode(map[string]string{

@@ -16,6 +16,7 @@ const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
 const state = {
   hosts: [],
   activeHostId: '',
+  hostEpoch: 0,
   statuses: {},
   providers: [],
   providerMap: {},
@@ -24,11 +25,15 @@ const state = {
   expandedProjs: new Set(),
   activeSession: null,
   streaming: null,
+  refreshAbort: null,
   chatAbort: null,
   eventsAbort: null,
   termHostId: '',
+  termLogs: {},
+  termCwds: {},
   termAbort: null,
   termRunId: '',
+  lastVisibleAt: 0,
   qrStream: null,
   qrTimer: null,
 };
@@ -82,11 +87,33 @@ function updateHeaderAndBadges() {
   }
 }
 
+function switchActiveHost(nextId) {
+  state.hostEpoch += 1;
+  if (state.refreshAbort) state.refreshAbort.abort();
+  if (state.eventsAbort) state.eventsAbort.abort();
+  if (state.chatAbort) state.chatAbort.abort();
+  state.refreshAbort = null;
+  state.eventsAbort = null;
+  state.chatAbort = null;
+  state.sessions = [];
+  state.providers = [];
+  state.providerMap = {};
+  state.expandedProjs.clear();
+  state.activeSession = null;
+  state.streaming = null;
+  $('chatView').classList.remove('open');
+  renderApprovals($('approvalBanner'), []);
+  state.activeHostId = nextId || '';
+  setActiveHostId(state.activeHostId);
+}
+
 async function pingHost(h) {
   try {
     const res = await BridgeApi.health(h);
+    if (!state.hosts.some((x) => x.id === h.id)) return;
     state.statuses[h.id] = { online: true, latencyMs: res.latencyMs };
   } catch {
+    if (!state.hosts.some((x) => x.id === h.id)) return;
     state.statuses[h.id] = { online: false, latencyMs: 0 };
   }
   updateHeaderAndBadges();
@@ -94,11 +121,13 @@ async function pingHost(h) {
   renderTerminalHub($('termHubRoot'), state.hosts, state.statuses);
 }
 
-async function refreshApprovals() {
+async function refreshApprovals(signal = undefined) {
   const h = activeHost();
+  const epoch = state.hostEpoch;
   if (!h) { renderApprovals($('approvalBanner'), []); return; }
   try {
-    const res = await BridgeApi.approvals(h);
+    const res = await BridgeApi.approvals(h, signal);
+    if (epoch !== state.hostEpoch) return;
     renderApprovals($('approvalBanner'), res.approvals || []);
   } catch {}
 }
@@ -106,14 +135,15 @@ async function refreshApprovals() {
 function startEventsLoop() {
   if (state.eventsAbort) state.eventsAbort.abort();
   const h = activeHost();
+  const epoch = state.hostEpoch;
   if (!h) return;
   const ac = new AbortController();
   state.eventsAbort = ac;
   (async () => {
-    while (!ac.signal.aborted) {
+    while (!ac.signal.aborted && epoch === state.hostEpoch) {
       try {
         await BridgeApi.eventsStream(h, (evt) => {
-          if (!evt || !evt.type) return;
+          if (epoch !== state.hostEpoch || !evt || !evt.type) return;
           if (evt.type.startsWith('approval_')) refreshApprovals();
           if (evt.type === 'session_created' || evt.type === 'session_deleted' || evt.type === 'session_updated') {
             refreshSessions(true);
@@ -123,7 +153,7 @@ function startEventsLoop() {
           }
         }, ac.signal);
       } catch {}
-      if (ac.signal.aborted) break;
+      if (ac.signal.aborted || epoch !== state.hostEpoch) break;
       await new Promise((r) => setTimeout(r, 3500));
     }
   })();
@@ -157,17 +187,19 @@ function renderSessionsList() {
   );
 }
 
-async function refreshSessions(silent = false) {
+async function refreshSessions(silent = false, signal = undefined) {
   const h = activeHost();
+  const epoch = state.hostEpoch;
   if (!h) {
     renderSessionsList();
     return;
   }
   try {
     const [pRes, sRes] = await Promise.all([
-      BridgeApi.providers(h).catch(() => ({ providers: state.providers })),
-      BridgeApi.sessions(h),
+      BridgeApi.providers(h, signal).catch(() => ({ providers: state.providers })),
+      BridgeApi.sessions(h, signal),
     ]);
+    if (epoch !== state.hostEpoch) return;
     state.providers = pRes.providers || [];
     state.providerMap = Object.fromEntries(state.providers.map((p) => [p.id, p]));
     state.sessions = sRes.sessions || [];
@@ -175,21 +207,26 @@ async function refreshSessions(silent = false) {
     updateHeaderAndBadges();
     renderSessionsList();
   } catch (err) {
-    if (!silent) toast(err.message || '刷新会话失败');
+    if (epoch === state.hostEpoch && !silent && err?.name !== 'AbortError') {
+      toast(err.message || '刷新会话失败');
+    }
   }
 }
 
 async function refreshAll() {
   const h = activeHost();
+  const epoch = state.hostEpoch;
+  if (state.refreshAbort) state.refreshAbort.abort();
+  const ac = h ? new AbortController() : null;
+  state.refreshAbort = ac;
   renderHosts($('hostsRoot'), state.hosts, state.activeHostId, state.statuses);
   renderTerminalHub($('termHubRoot'), state.hosts, state.statuses);
+  renderSessionsList();
   updateHeaderAndBadges();
-  if (!h) {
-    renderSessionsList();
-    return;
-  }
+  if (!h) return;
   await pingHost(h);
-  await Promise.all([refreshSessions(true), refreshApprovals()]);
+  if (epoch !== state.hostEpoch) return;
+  await Promise.all([refreshSessions(true, ac.signal), refreshApprovals(ac.signal)]);
 }
 
 function syncChatModelControls(sess) {
@@ -231,9 +268,11 @@ function scrollChatBottom() {
 
 async function openChat(sessionId) {
   const h = activeHost();
+  const epoch = state.hostEpoch;
   if (!h) return;
   try {
     const res = await BridgeApi.sessionDetail(h, sessionId, 80);
+    if (epoch !== state.hostEpoch) return;
     state.activeSession = res.session;
     $('chatTitle').textContent = res.session.title || '会话';
     const provName = state.providerMap[res.session.providerId]?.name || res.session.providerId;
@@ -244,15 +283,18 @@ async function openChat(sessionId) {
     scrollChatBottom();
     if (res.session.running) attachActiveStream(sessionId);
   } catch (err) {
-    toast(err.message || '无法加载会话');
+    if (epoch === state.hostEpoch) toast(err.message || '无法加载会话');
   }
 }
 
 async function reloadActiveSession() {
   const h = activeHost();
-  if (!h || !state.activeSession) return;
+  const epoch = state.hostEpoch;
+  const sid = state.activeSession?.id;
+  if (!h || !sid) return;
   try {
-    const res = await BridgeApi.sessionDetail(h, state.activeSession.id, 80);
+    const res = await BridgeApi.sessionDetail(h, sid, 80);
+    if (epoch !== state.hostEpoch || state.activeSession?.id !== sid) return;
     state.activeSession = res.session;
     renderChatMessages($('chatMessages'), res.session.messages || [], state.streaming);
     scrollChatBottom();
@@ -380,44 +422,72 @@ function openScanFlow() {
   else setTimeout(() => $('pairUri').focus(), 120);
 }
 
+function appendTermLog(hostId, chunk) {
+  const prev = state.termLogs[hostId] ?? 'E2EE 加密穿透终端已就绪。';
+  let next = prev + chunk;
+  if (next.length > 65536) next = next.slice(-65536);
+  state.termLogs[hostId] = next;
+  if (state.termHostId === hostId) {
+    const out = $('termOut');
+    out.textContent = next;
+    out.scrollTop = out.scrollHeight;
+  }
+}
+
 function openTermHost(hostId) {
   const h = state.hosts.find((x) => x.id === hostId);
   if (!h) return;
+  if (state.termHostId && state.termHostId !== hostId && state.termAbort) {
+    const prevHost = state.hosts.find((x) => x.id === state.termHostId);
+    state.termAbort.abort();
+    if (prevHost && state.termRunId) BridgeApi.terminalCancel(prevHost, state.termRunId).catch(() => {});
+  }
   state.termHostId = h.id;
   $('termTitle').textContent = `${h.name || '主机'} · Shell`;
-  $('termCwd').value = '';
-  $('termCwdLabel').textContent = '~';
+  const cwd = state.termCwds[h.id] || '';
+  $('termCwd').value = cwd;
+  $('termCwdLabel').textContent = cwd || '~';
+  const out = $('termOut');
+  out.textContent = state.termLogs[h.id] ?? 'E2EE 加密穿透终端已就绪。';
+  out.scrollTop = out.scrollHeight;
   $('termView').classList.add('open');
 }
 
 async function execTermCommand(cmd) {
-  const h = state.hosts.find((x) => x.id === state.termHostId) || activeHost();
+  const targetId = state.termHostId || state.activeHostId;
+  const h = state.hosts.find((x) => x.id === targetId) || activeHost();
   if (!h) { toast('请先配对并连接电脑主机'); return; }
-  if (cmd === 'clear') { $('termOut').textContent = ''; return; }
+  if (cmd === 'clear') {
+    state.termLogs[h.id] = '';
+    if (state.termHostId === h.id) $('termOut').textContent = '';
+    return;
+  }
   if (state.termAbort) {
     state.termAbort.abort();
     if (state.termRunId) BridgeApi.terminalCancel(h, state.termRunId).catch(() => {});
   }
-  const out = $('termOut');
-  out.textContent += `\n$ ${cmd}\n`;
-  out.scrollTop = out.scrollHeight;
+  appendTermLog(h.id, `\n$ ${cmd}\n`);
   const ac = new AbortController();
   state.termAbort = ac;
   state.termRunId = 'tr_' + randomHex(6);
   $('btnTermRun').textContent = '运行中';
   try {
-    await BridgeApi.terminalExec(h, $('termCwd').value.trim(), cmd, state.termRunId, (evt) => {
-      if (evt.type === 'cwd' && evt.cwd) { $('termCwd').value = evt.cwd; $('termCwdLabel').textContent = evt.cwd; }
-      if (evt.type === 'stdout' || evt.type === 'stderr' || evt.type === 'error') out.textContent += evt.text || '';
-      else if (evt.type === 'exit' && evt.code) out.textContent += `\n[exit ${evt.code}]\n`;
-      out.scrollTop = out.scrollHeight;
+    await BridgeApi.terminalExec(h, state.termCwds[h.id] || '', cmd, state.termRunId, (evt) => {
+      if (evt.type === 'cwd' && evt.cwd) {
+        state.termCwds[h.id] = evt.cwd;
+        if (state.termHostId === h.id) { $('termCwd').value = evt.cwd; $('termCwdLabel').textContent = evt.cwd; }
+      }
+      if (evt.type === 'stdout' || evt.type === 'stderr' || evt.type === 'error') appendTermLog(h.id, evt.text || '');
+      else if (evt.type === 'exit' && evt.code) appendTermLog(h.id, `\n[exit ${evt.code}]\n`);
     }, ac.signal);
   } catch (err) {
-    if (!ac.signal.aborted) out.textContent += `\n[error] ${err.message}\n`;
+    if (!ac.signal.aborted) appendTermLog(h.id, `\n[error] ${err.message}\n`);
   } finally {
-    $('btnTermRun').textContent = '运行';
-    state.termAbort = null;
-    state.termRunId = '';
+    if (state.termAbort === ac) {
+      $('btnTermRun').textContent = '运行';
+      state.termAbort = null;
+      state.termRunId = '';
+    }
   }
 }
 
@@ -474,7 +544,10 @@ function bindEvents() {
     if (h && state.activeSession) await BridgeApi.cancelSession(h, state.activeSession.id).catch(() => {});
   });
   $('btnTermBack').addEventListener('click', () => $('termView').classList.remove('open'));
-  $('btnTermClear').addEventListener('click', () => { $('termOut').textContent = ''; });
+  $('btnTermClear').addEventListener('click', () => {
+    if (state.termHostId) state.termLogs[state.termHostId] = '';
+    $('termOut').textContent = '';
+  });
   $('termForm').addEventListener('submit', (e) => { e.preventDefault(); const c = $('termCmd').value.trim(); if (c) { $('termCmd').value = ''; execTermCommand(c); } });
   document.querySelectorAll('[data-term-cmd]').forEach((b) => b.addEventListener('click', () => execTermCommand(b.dataset.termCmd)));
   $('btnClearLocal').addEventListener('click', () => {
@@ -489,7 +562,7 @@ async function onDoPair() {
   try {
     const host = await pairHost($('pairUri').value, $('pairName').value);
     state.hosts = upsertHost(host);
-    state.activeHostId = host.id;
+    switchActiveHost(host.id);
     $('pairUri').value = '';
     $('pairName').value = '';
     closeModal('pairModal');
@@ -545,17 +618,34 @@ async function onDelegatedClick(e) {
     if (state.expandedProjs.has(p)) state.expandedProjs.delete(p); else state.expandedProjs.add(p);
     renderSessionsList();
   } else if (act === 'connect-host' || act === 'use-host') {
-    state.activeHostId = id; setActiveHostId(id);
+    if (id !== state.activeHostId) {
+      switchActiveHost(id);
+      await refreshAll();
+      startEventsLoop();
+    }
     if (act === 'connect-host') switchTab('sessions');
-    await refreshAll(); startEventsLoop();
   } else if (act === 'ping-host') {
     e.stopPropagation();
     const target = state.hosts.find((x) => x.id === id);
     if (target) await pingHost(target);
   } else if (act === 'del-host') {
     e.stopPropagation();
-    state.hosts = removeHost(id); state.activeHostId = getActiveHostId();
-    await refreshAll(); startEventsLoop();
+    delete state.statuses[id];
+    delete state.termLogs[id];
+    delete state.termCwds[id];
+    if (state.termHostId === id) {
+      if (state.termAbort) state.termAbort.abort();
+      state.termHostId = '';
+      $('termView').classList.remove('open');
+    }
+    const wasActive = state.activeHostId === id;
+    state.hosts = removeHost(id);
+    const nextId = getActiveHostId();
+    if (wasActive || nextId !== state.activeHostId) {
+      switchActiveHost(nextId);
+      startEventsLoop();
+    }
+    await refreshAll();
   } else if ((act === 'approve-yes' || act === 'approve-no') && h) {
     await BridgeApi.decideApproval(h, id, act === 'approve-yes').catch(() => {}); await refreshApprovals();
   } else if (act === 'open-diff-file' && h && state.activeSession) {
@@ -576,6 +666,18 @@ async function boot() {
   state.activeHostId = getActiveHostId() || state.hosts[0]?.id || '';
   if (state.activeHostId) setActiveHostId(state.activeHostId);
   bindEvents();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now - state.lastVisibleAt < 2000) return;
+    state.lastVisibleAt = now;
+    if (!activeHost()) return;
+    refreshAll();
+    startEventsLoop();
+    if ($('chatView').classList.contains('open') && !state.streaming) {
+      reloadActiveSession();
+    }
+  });
   switchTab(state.hosts.length ? 'sessions' : 'hosts');
   await refreshAll();
   if (activeHost()) startEventsLoop();
