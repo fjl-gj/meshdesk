@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="apple-touch-icon" href="/icon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=6" />
+  <link rel="stylesheet" href="/css/app.css?v=7" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
@@ -99,6 +99,8 @@
               <div class="muted mono" style="font-size:12px">E2EE X25519 · 移动端协同控制台</div>
             </div>
           </div>
+          <div class="sec-lbl">云端账号与加密同步（可选）</div>
+          <div id="accountCard" class="shad-card stack" style="padding:14px"></div>
           <div class="sec-lbl">外观与主题</div>
           <div class="shad-card set-group">
             <div class="set-item">
@@ -282,7 +284,43 @@
     </div>
   </div>
 
-  <script src="/js/jsqr.min.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=6"></script>
+  <!-- Account Login Modal -->
+  <div id="accountLoginModal" class="modal" style="display:none">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-hd">
+        <h3>登录 / 注册 MeshDesk 账号</h3>
+        <button class="ic-sq sm" data-close="accountLoginModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="sheet-body stack">
+        <div class="callout">免密码邮箱验证码登录；局域网与开源自建可继续免登录使用。</div>
+        <label class="fld"><span>邮箱地址</span><input id="acctEmailIn" type="email" class="inp" placeholder="you@example.com" /></label>
+        <div class="code-row">
+          <input id="acctOtpIn" inputmode="numeric" maxlength="6" class="inp mono" placeholder="6 位邮箱验证码" />
+          <button type="button" class="btn outline sm" id="btnSendOtp">获取验证码</button>
+        </div>
+        <button type="button" class="btn btn-grad full" id="btnVerifyOtp">验证并登录</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zero-Knowledge Vault Modal -->
+  <div id="vaultModal" class="modal" style="display:none">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-hd">
+        <h3 id="vaultModalTitle">零知识加密同步</h3>
+        <button class="ic-sq sm" data-close="vaultModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="sheet-body stack">
+        <div id="vaultWarnText" class="callout">同步口令仅在本地浏览器用于 PBKDF2 + AES-256-GCM 加解密，服务器不保存口令且无法找回。</div>
+        <label id="vaultPassField" class="fld"><span>同步口令（至少 8 位）</span><input id="vaultPassIn" type="password" class="inp" placeholder="输入同步口令" /></label>
+        <button type="button" class="btn btn-grad full" id="btnVaultSubmit">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/jsqr.min.js?v=7"></script>
+  <script type="module" src="/js/app.js?v=7"></script>
 </body>
 </html>

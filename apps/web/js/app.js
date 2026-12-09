@@ -1,14 +1,15 @@
-import { BridgeApi, pairHost } from './api.js?v=6';
-import { randomHex } from './crypto.js';
+import { createAccountController } from './account_ui.js?v=7';
+import { BridgeApi, pairHost } from './api.js?v=7';
+import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
   extractPairUri, getActiveHostId, getTheme, loadHosts, removeHost,
   setActiveHostId, setTheme, upsertHost,
-} from './store.js?v=6';
+} from './store.js?v=7';
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=6';
+} from './views.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -39,7 +40,19 @@ const state = {
   lastVisibleAt: 0,
   qrStream: null,
   qrTimer: null,
+  account: { smtpConfigured: false, user: null, vaultVersion: 0, tokens: [], relayUrl: '', unlockedPassphrase: '' },
 };
+
+const acct = createAccountController({
+  $, state, toast, openModal, closeModal,
+  async onHostsRestored(merged) {
+    state.hosts = merged;
+    if (!state.activeHostId && merged[0]) state.activeHostId = merged[0].id;
+    if (state.activeHostId) { switchActiveHost(state.activeHostId); startEventsLoop(); }
+    await refreshAll();
+    if (state.hosts.length) switchTab('sessions');
+  },
+});
 
 let toastTimer = null;
 function toast(msg) {
@@ -672,6 +685,7 @@ function bindEvents() {
   $('btnClearLocal').addEventListener('click', () => {
     if (confirm('确定清除本机所有已保存的主机配对密钥吗？')) { localStorage.clear(); location.reload(); }
   });
+  acct.bind();
   document.body.addEventListener('click', onDelegatedClick);
 }
 
@@ -687,6 +701,7 @@ async function onDoPair() {
     $('pairName').value = '';
     closeModal('pairModal');
     toast(`已配对 ${host.name}`);
+    acct.renderCard();
     switchTab('sessions');
     await refreshAll();
     startEventsLoop();
@@ -732,6 +747,10 @@ async function onDelegatedClick(e) {
   const h = activeHost();
   if (act === 'open-scan') openScanFlow();
   else if (act === 'open-pair') openModal('pairModal');
+  else if (act === 'open-account-login') openModal('accountLoginModal');
+  else if (act === 'account-logout') await acct.logout();
+  else if (act === 'redeem-code') await acct.redeem();
+  else if (act === 'open-vault') acct.openVault(el.dataset.mode || 'unlock');
   else if (act === 'open-new-sess') openModal('newSessModal');
   else if (act === 'new-in-proj') {
     e.stopPropagation();
@@ -782,6 +801,7 @@ async function onDelegatedClick(e) {
       startEventsLoop();
     }
     await refreshAll();
+    acct.renderCard();
   } else if ((act === 'approve-yes' || act === 'approve-no') && h) {
     await BridgeApi.decideApproval(h, id, act === 'approve-yes').catch(() => {}); await refreshApprovals();
   } else if (act === 'open-diff-file' && h && state.activeSession) {
@@ -822,6 +842,7 @@ async function boot() {
     $('pairUri').value = hashPair;
   }
   await refreshAll();
+  acct.refresh();
   if (activeHost()) startEventsLoop();
 }
 

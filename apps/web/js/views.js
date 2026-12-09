@@ -1,4 +1,4 @@
-import { agentLogoHtml, providerLabel, providerTag } from './icons.js?v=6';
+import { agentLogoHtml, providerLabel, providerTag } from './icons.js?v=7';
 import { escHtml, renderMarkdown } from './markdown.js';
 
 const PROVIDER_ORDER = ['antigravity', 'codex', 'dsh', 'workbuddy', 'opencode', 'claude'];
@@ -50,6 +50,7 @@ export function renderHosts(root, hosts, activeId, statuses) {
         </div>
         <button type="button" class="btn btn-grad full" data-action="open-scan">扫码添加主机</button>
         <button type="button" class="btn outline full" style="height:44px" data-action="open-pair">粘贴链接或配置直连地址</button>
+        <button type="button" class="btn ghost full" style="height:40px" data-action="open-account-login">登录账号恢复已绑定电脑</button>
       </div>
       <div class="steps-card">
         <strong style="font-size:14px">3 步快速开始</strong>
@@ -377,4 +378,51 @@ export function renderGitStatus(root, res) {
       <span class="mono truncate">${escHtml(f.status || 'M')} ${escHtml(f.path)}</span>
       <span class="mono muted">+${f.added || 0} -${f.deleted || 0}</span>
     </div>`).join('') + `<div id="diffCodeArea"></div>`;
+}
+
+export function renderAccountCard(root, acct, hostCount) {
+  if (!root) return;
+  if (!acct?.user) {
+    root.innerHTML = `<div class="acct-row">
+        <div>
+          <strong style="font-size:14px">零知识云端同步（未登录）</strong>
+          <div class="acct-meta">局域网与自建中继永久免登录；登录邮箱可跨设备加密同步已配对主机与 mdk1.* 凭证。</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-grad full" data-action="open-account-login">登录 / 注册</button>`;
+    return;
+  }
+  const tokens = Array.isArray(acct.tokens) ? acct.tokens : [];
+  const tokenHtml = tokens.length ? tokens.slice(0, 3).map((t) => {
+    const exp = String(t.expiresAt || '').slice(0, 10);
+    return `<div class="token-chip">
+      <div style="min-width:0">
+        <div class="mono truncate" style="font-size:12.5px">mdk1.***${escHtml(t.tokenTail || '')} <span class="pill ${t.status === 'active' ? 'live' : ''}">${escHtml(t.plan || 'trial')}</span></div>
+        <div class="acct-meta">到期 ${escHtml(exp || '-')} · ${escHtml(t.status || 'active')}</div>
+      </div>
+      ${t.token ? `<button type="button" class="btn outline sm" data-copy-code="${encodeURIComponent(t.token)}">复制</button>` : ''}
+    </div>`;
+  }).join('') : `<div class="acct-meta">暂无已激活的云中继凭证，输入早鸟体验码即可领取。</div>`;
+
+  const hasVault = acct.vaultVersion > 0;
+  root.innerHTML = `<div class="acct-row">
+      <div style="min-width:0">
+        <div class="bar-title-row">
+          <strong class="truncate" style="font-size:14px">${escHtml(acct.user.email)}</strong>
+          <span class="pill live">${escHtml(acct.user.plan || 'free')}</span>
+        </div>
+        <div class="acct-meta">云端钥匙串：${hasVault ? `已加密存储 (v${acct.vaultVersion})` : '尚未上传备份'} · 本机 ${hostCount} 台主机</div>
+      </div>
+      <button type="button" class="btn ghost sm" data-action="account-logout">退出</button>
+    </div>
+    ${tokenHtml}
+    <div class="code-row">
+      <input id="redeemCodeIn" class="inp mono" placeholder="早鸟体验码 MDK-XXXX-XXXX" />
+      <button type="button" class="btn outline sm" data-action="redeem-code">兑换</button>
+    </div>
+    <div class="row-gap">
+      <button type="button" class="btn btn-grad sm" style="flex:1" data-action="open-vault" data-mode="upload">上传加密备份</button>
+      ${hasVault ? `<button type="button" class="btn outline sm" style="flex:1" data-action="open-vault" data-mode="unlock">从云端恢复</button>` : ''}
+      ${hasVault ? `<button type="button" class="btn danger sm" data-action="open-vault" data-mode="reset">重置</button>` : ''}
+    </div>`;
 }

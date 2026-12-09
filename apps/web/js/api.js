@@ -1,5 +1,5 @@
-import { decryptJson, encryptJson, preparePairing, randomHex, signRequest } from './crypto.js';
-import { getWebDeviceId, parsePairUri } from './store.js?v=6';
+import { decryptJson, encryptJson, preparePairing, randomHex, signRequest } from './crypto.js?v=7';
+import { getWebDeviceId, parsePairUri } from './store.js?v=7';
 
 function detectClientLabel() {
   const ua = navigator.userAgent || '';
