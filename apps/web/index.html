@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MeshDesk AI" />
+  <title>MeshDesk AI · Web Beta</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <link rel="stylesheet" href="/css/app.css?v=1" />
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <!-- Global HITL Approval Banner -->
+  <div id="approvalBanner" class="approval-bar" style="display:none"></div>
+
+  <!-- Main Shell (4 Tabs) -->
+  <div id="mainShell" class="shell">
+    <header class="app-bar">
+      <div class="bar-left">
+        <img src="/icon.png" alt="MeshDesk AI" class="bar-logo" />
+        <div class="bar-title-wrap">
+          <div class="bar-title-row">
+            <strong id="barTitle">MeshDesk AI</strong>
+            <span class="beta-pill">Beta</span>
+          </div>
+          <div id="barSub" class="bar-sub mono">未连接主机</div>
+        </div>
+      </div>
+      <div class="bar-acts">
+        <button class="ic-btn" id="btnNewSess" title="新建会话" style="display:none">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="ic-btn" id="btnRefresh" title="刷新">
+          <svg class="ic" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="viewport">
+      <!-- Sessions Tab -->
+      <section class="tab-pane active" id="tab-sessions">
+        <div class="filter-row">
+          <input id="sessSearch" class="inp" placeholder="搜索会话或项目..." />
+          <select id="provFilter" class="inp sel-sm"><option value="all">全部智能体</option></select>
+        </div>
+        <div id="sessionsRoot" class="list-stack"></div>
+      </section>
+
+      <!-- Hosts Tab -->
+      <section class="tab-pane" id="tab-hosts">
+        <div class="pane-hd">
+          <h3>已配对主机</h3>
+          <button class="btn primary sm" id="btnAddHost">+ 配对新主机</button>
+        </div>
+        <div id="hostsRoot" class="list-stack"></div>
+      </section>
+
+      <!-- Terminal Tab -->
+      <section class="tab-pane" id="tab-terminal">
+        <div class="term-wrap">
+          <div class="term-bar">
+            <input id="termCwd" class="inp mono" placeholder="工作目录（留空默认项目根目录）" />
+            <button class="btn ghost sm" id="btnTermClear">清空</button>
+          </div>
+          <pre id="termOut" class="term-out mono">E2EE 加密项目终端已就绪，输入命令后回车执行。</pre>
+          <form id="termForm" class="term-input-row">
+            <input id="termCmd" class="inp mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="输入命令，例如 pwd / git status" />
+            <button class="btn primary sm" id="btnTermRun" type="submit">运行</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Settings Tab -->
+      <section class="tab-pane" id="tab-settings">
+        <div class="card stack">
+          <div class="set-row"><span>外观主题</span><button class="btn outline sm" id="btnThemeToggle">深色 / 浅色</button></div>
+          <div class="set-row"><span>实验版本</span><span class="mono muted">Web PWA Beta · E2EE X25519</span></div>
+          <div class="set-row"><span>添加到 iPhone 主屏幕</span><span class="muted">Safari 底部共享 → 添加到主屏幕</span></div>
+        </div>
+        <div class="card stack">
+          <div class="callout">所有 X25519 密钥与对话明文均仅在你的浏览器本地加解密，中继服务器无法解密任何内容。</div>
+          <button class="btn danger sm" id="btnClearLocal">清除本机已保存配对密钥</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Bottom Dock -->
+    <nav class="dock" id="bottomDock">
+      <button class="dock-btn active" data-tab="sessions">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>会话</span>
+      </button>
+      <button class="dock-btn" data-tab="hosts">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>主机</span>
+      </button>
+      <button class="dock-btn" data-tab="terminal">
+        <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>终端</span>
+      </button>
+      <button class="dock-btn" data-tab="settings">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+  </div>
+
+
+  <!-- Full-Screen Chat Overlay -->
+  <div id="chatView" class="chat-view" style="display:none">
+    <header class="app-bar chat-bar">
+      <button class="ic-btn" id="btnChatBack" title="返回">
+        <svg class="ic" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <div class="bar-title-wrap">
+        <strong id="chatTitle" class="truncate">会话</strong>
+        <div id="chatSub" class="bar-sub mono truncate"></div>
+      </div>
+      <div class="bar-acts">
+        <button class="ic-btn" id="btnChatGit" title="Git 变更">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+        </button>
+        <button class="ic-btn" id="btnChatRefresh" title="同步会话">
+          <svg class="ic" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="chatMessages" class="chat-list"></div>
+    <form id="chatForm" class="composer">
+      <div class="composer-opts">
+        <select id="chatModel" class="chip-sel mono"></select>
+        <select id="chatEffort" class="chip-sel mono" style="display:none"></select>
+        <span id="chatStatus" class="stream-badge" style="display:none"></span>
+      </div>
+      <div class="composer-row">
+        <textarea id="chatInput" class="composer-in" rows="1" placeholder="输入指令发送给电脑端智能体..."></textarea>
+        <button type="submit" id="btnChatSend" class="send-btn" title="发送">
+          <svg class="ic" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+        <button type="button" id="btnChatStop" class="send-btn stop" title="停止" style="display:none">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Pair Host Modal -->
+  <div id="pairModal" class="modal" style="display:none">
+    <div class="sheet">
+      <div class="sheet-hd">
+        <h3>配对电脑主机</h3>
+        <button class="ic-btn sm" data-close="pairModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="sheet-body stack">
+        <label class="fld">
+          <span>配对链接</span>
+          <textarea id="pairUri" class="inp mono" rows="3" placeholder="meshdesk-pair://..."></textarea>
+        </label>
+        <div class="row-gap">
+          <button type="button" class="btn outline sm" id="btnPasteUri">从剪贴板粘贴</button>
+          <button type="button" class="btn outline sm" id="btnScanQr" style="display:none">相机扫码</button>
+        </div>
+        <div id="qrCamWrap" class="qr-cam" style="display:none">
+          <video id="qrVideo" playsinline autoplay muted></video>
+          <button type="button" class="btn ghost sm" id="btnStopQr">关闭相机</button>
+        </div>
+        <label class="fld">
+          <span>主机备注（可选）</span>
+          <input id="pairName" class="inp" placeholder="例如 办公室主机" />
+        </label>
+        <button type="button" class="btn primary full" id="btnDoPair">建立端到端加密配对</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Session Modal -->
+  <div id="newSessModal" class="modal" style="display:none">
+    <div class="sheet">
+      <div class="sheet-hd">
+        <h3>新建远程会话</h3>
+        <button class="ic-btn sm" data-close="newSessModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="sheet-body stack">
+        <label class="fld"><span>智能体</span><select id="nsProv" class="inp"></select></label>
+        <label class="fld"><span>模型（可选）</span><select id="nsModel" class="inp mono"></select></label>
+        <label class="fld"><span>项目路径（留空使用默认目录）</span><input id="nsDir" class="inp mono" placeholder="例如 E:\projects\demo" /></label>
+        <label class="fld"><span>会话标题（可选）</span><input id="nsTitle" class="inp" placeholder="输入简短标题" /></label>
+        <button type="button" class="btn primary full" id="btnDoNewSess">创建并进入对话</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Git Diff Modal -->
+  <div id="diffModal" class="modal" style="display:none">
+    <div class="sheet tall">
+      <div class="sheet-hd">
+        <h3 id="diffTitle">Git 变更</h3>
+        <button class="ic-btn sm" data-close="diffModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div id="diffBody" class="sheet-body stack"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js?v=1"></script>
+</body>
+</html>

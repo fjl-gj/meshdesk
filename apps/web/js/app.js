@@ -1,0 +1,547 @@
+import { BridgeApi, pairHost } from './api.js';
+import { randomHex } from './crypto.js';
+import {
+  getActiveHostId, getTheme, loadHosts, removeHost,
+  setActiveHostId, setTheme, upsertHost,
+} from './store.js';
+import {
+  renderApprovals, renderChatMessages, renderDiffLines,
+  renderGitStatus, renderHosts, renderSessions,
+} from './views.js';
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  hosts: [],
+  activeHostId: '',
+  statuses: {},
+  providers: [],
+  providerMap: {},
+  sessions: [],
+  activeSession: null,
+  streaming: null,
+  chatAbort: null,
+  eventsAbort: null,
+  termAbort: null,
+  termRunId: '',
+  qrStream: null,
+  qrTimer: null,
+};
+
+let toastTimer = null;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function activeHost() {
+  return state.hosts.find((h) => h.id === state.activeHostId) || null;
+}
+
+function openModal(id) { $(id).style.display = 'flex'; }
+function closeModal(id) {
+  $(id).style.display = 'none';
+  if (id === 'pairModal') stopQrCamera();
+}
+
+function updateHeader() {
+  const h = activeHost();
+  const st = h ? state.statuses[h.id] : null;
+  $('btnNewSess').style.display = h ? 'inline-flex' : 'none';
+  if (!h) {
+    $('barSub').innerHTML = '<span class="dot"></span>未连接主机';
+    return;
+  }
+  const dotCls = st ? (st.online ? 'ok' : 'err') : '';
+  const text = !st ? `${h.name} · 连接中...`
+    : st.online ? `${h.name} · ${st.latencyMs}ms` : `${h.name} · 离线`;
+  $('barSub').innerHTML = `<span class="dot ${dotCls}"></span>${text}`;
+}
+
+async function pingHost(h) {
+  try {
+    const res = await BridgeApi.health(h);
+    state.statuses[h.id] = { online: true, latencyMs: res.latencyMs };
+  } catch {
+    state.statuses[h.id] = { online: false, latencyMs: 0 };
+  }
+  updateHeader();
+  renderHosts($('hostsRoot'), state.hosts, state.activeHostId, state.statuses);
+}
+
+async function refreshApprovals() {
+  const h = activeHost();
+  if (!h) { renderApprovals($('approvalBanner'), []); return; }
+  try {
+    const res = await BridgeApi.approvals(h);
+    renderApprovals($('approvalBanner'), res.approvals || []);
+  } catch {}
+}
+
+function startEventsLoop() {
+  if (state.eventsAbort) state.eventsAbort.abort();
+  const h = activeHost();
+  if (!h) return;
+  const ac = new AbortController();
+  state.eventsAbort = ac;
+  (async () => {
+    while (!ac.signal.aborted) {
+      try {
+        await BridgeApi.eventsStream(h, (evt) => {
+          if (!evt || !evt.type) return;
+          if (evt.type.startsWith('approval_')) refreshApprovals();
+          if (evt.type === 'session_created' || evt.type === 'session_deleted' || evt.type === 'session_updated') {
+            refreshSessions(true);
+            if (state.activeSession && evt.sessionId === state.activeSession.id && !state.streaming) {
+              reloadActiveSession();
+            }
+          }
+        }, ac.signal);
+      } catch {}
+      if (ac.signal.aborted) break;
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+  })();
+}
+
+function syncProviderSelects() {
+  const filter = $('provFilter');
+  const curFilter = filter.value || 'all';
+  const avail = state.providers.filter((p) => p.available);
+  filter.innerHTML = '<option value="all">全部智能体</option>' +
+    state.providers.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+  filter.value = state.providers.some((p) => p.id === curFilter) ? curFilter : 'all';
+
+  const nsProv = $('nsProv');
+  const list = avail.length ? avail : state.providers;
+  nsProv.innerHTML = list.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+  syncNewSessionModels();
+}
+
+function syncNewSessionModels() {
+  const p = state.providerMap[$('nsProv').value];
+  const models = p?.models || [];
+  $('nsModel').innerHTML = '<option value="">使用默认模型</option>' +
+    models.map((m) => `<option value="${m.id}">${m.name || m.id}</option>`).join('');
+}
+
+async function refreshSessions(silent = false) {
+  const h = activeHost();
+  if (!h) {
+    renderSessions($('sessionsRoot'), [], '', 'all', {}, false);
+    return;
+  }
+  try {
+    const [pRes, sRes] = await Promise.all([
+      BridgeApi.providers(h).catch(() => ({ providers: state.providers })),
+      BridgeApi.sessions(h),
+    ]);
+    state.providers = pRes.providers || [];
+    state.providerMap = Object.fromEntries(state.providers.map((p) => [p.id, p]));
+    state.sessions = sRes.sessions || [];
+    syncProviderSelects();
+    renderSessions($('sessionsRoot'), state.sessions, $('sessSearch').value, $('provFilter').value, state.providerMap, true);
+  } catch (err) {
+    if (!silent) toast(err.message || '刷新会话失败');
+  }
+}
+
+async function refreshAll() {
+  const h = activeHost();
+  renderHosts($('hostsRoot'), state.hosts, state.activeHostId, state.statuses);
+  updateHeader();
+  if (!h) {
+    renderSessions($('sessionsRoot'), [], '', 'all', {}, false);
+    return;
+  }
+  await pingHost(h);
+  await Promise.all([refreshSessions(true), refreshApprovals()]);
+}
+
+function syncChatModelControls(sess) {
+  const prov = state.providerMap[sess.providerId];
+  const models = prov?.models || [];
+  const sel = $('chatModel');
+  sel.innerHTML = '<option value="">默认模型</option>' +
+    models.map((m) => `<option value="${m.id}">${m.name || m.id}</option>`).join('');
+  if (sess.model && !models.some((m) => m.id === sess.model)) {
+    sel.insertAdjacentHTML('beforeend', `<option value="${sess.model}">${sess.model}</option>`);
+  }
+  sel.value = sess.model || '';
+  updateChatEffortOptions();
+}
+
+function updateChatEffortOptions() {
+  const sess = state.activeSession;
+  const prov = sess ? state.providerMap[sess.providerId] : null;
+  const m = prov?.models?.find((x) => x.id === $('chatModel').value);
+  const levels = m?.reasoningLevels || [];
+  const eff = $('chatEffort');
+  if (!levels.length) { eff.style.display = 'none'; eff.innerHTML = ''; return; }
+  eff.style.display = 'inline-block';
+  eff.innerHTML = levels.map((lv) => `<option value="${lv}">${lv}</option>`).join('');
+  if (m.defaultReasoning && levels.includes(m.defaultReasoning)) eff.value = m.defaultReasoning;
+}
+
+function setChatStreamingUI(active, label = '') {
+  $('btnChatSend').style.display = active ? 'none' : 'flex';
+  $('btnChatStop').style.display = active ? 'flex' : 'none';
+  $('chatStatus').style.display = active ? 'inline' : 'none';
+  $('chatStatus').textContent = label || '生成中...';
+}
+
+function scrollChatBottom() {
+  const el = $('chatMessages');
+  el.scrollTop = el.scrollHeight;
+}
+
+async function openChat(sessionId) {
+  const h = activeHost();
+  if (!h) return;
+  try {
+    const res = await BridgeApi.sessionDetail(h, sessionId, 80);
+    state.activeSession = res.session;
+    $('chatTitle').textContent = res.session.title || '会话';
+    const provName = state.providerMap[res.session.providerId]?.name || res.session.providerId;
+    $('chatSub').textContent = `${provName} · ${res.session.workdir || ''}`;
+    syncChatModelControls(res.session);
+    $('chatView').style.display = 'flex';
+    renderChatMessages($('chatMessages'), res.session.messages || [], null);
+    scrollChatBottom();
+    if (res.session.running) attachActiveStream(sessionId);
+  } catch (err) {
+    toast(err.message || '无法加载会话');
+  }
+}
+
+async function reloadActiveSession() {
+  const h = activeHost();
+  if (!h || !state.activeSession) return;
+  try {
+    const res = await BridgeApi.sessionDetail(h, state.activeSession.id, 80);
+    state.activeSession = res.session;
+    renderChatMessages($('chatMessages'), res.session.messages || [], state.streaming);
+    scrollChatBottom();
+  } catch {}
+}
+
+function applyStreamEvent(evt) {
+  if (!state.streaming || !evt) return;
+  if (evt.type === 'thought') {
+    state.streaming.thought += evt.text || '';
+    setChatStreamingUI(true, '思考中...');
+  } else if (evt.type === 'delta') {
+    state.streaming.text += evt.text || '';
+    setChatStreamingUI(true, '输出中...');
+  } else if (evt.type === 'tool') {
+    state.streaming.toolSteps.push({ toolName: evt.toolName || 'tool', summary: evt.text || '' });
+    setChatStreamingUI(true, `工具: ${evt.toolName || 'running'}`);
+  } else if (evt.type === 'status') {
+    state.streaming.status = evt.text || '';
+    setChatStreamingUI(true, evt.text || '执行中...');
+  } else if (evt.type === 'queued') {
+    toast(evt.text || '已加入电脑端队列');
+  } else if (evt.type === 'error') {
+    toast(evt.text || '执行出错');
+  }
+  renderChatMessages($('chatMessages'), state.activeSession?.messages || [], state.streaming);
+  scrollChatBottom();
+}
+
+async function attachActiveStream(sessionId) {
+  const h = activeHost();
+  if (!h) return;
+  if (state.chatAbort) state.chatAbort.abort();
+  const ac = new AbortController();
+  state.chatAbort = ac;
+  state.streaming = { thought: '', text: '', toolSteps: [], status: '正在同步实时输出...' };
+  setChatStreamingUI(true, '实时同步中...');
+  try {
+    await BridgeApi.attachStream(h, sessionId, applyStreamEvent, ac.signal);
+  } catch {}
+  state.streaming = null;
+  setChatStreamingUI(false);
+  await reloadActiveSession();
+}
+
+async function sendChatPrompt(e) {
+  e.preventDefault();
+  const h = activeHost();
+  const sess = state.activeSession;
+  const prompt = $('chatInput').value.trim();
+  if (!h || !sess || !prompt || state.streaming) return;
+  $('chatInput').value = '';
+  $('chatInput').style.height = 'auto';
+  sess.messages = [...(sess.messages || []), { role: 'user', content: prompt }];
+  state.streaming = { thought: '', text: '', toolSteps: [], status: '已加密发送，等待智能体响应...' };
+  renderChatMessages($('chatMessages'), sess.messages, state.streaming);
+  scrollChatBottom();
+  if (state.chatAbort) state.chatAbort.abort();
+  const ac = new AbortController();
+  state.chatAbort = ac;
+  setChatStreamingUI(true, '思考中...');
+  try {
+    await BridgeApi.sendMessageStream(h, sess.id, {
+      prompt,
+      model: $('chatModel').value || '',
+      reasoningEffort: $('chatEffort').style.display !== 'none' ? $('chatEffort').value : '',
+    }, applyStreamEvent, ac.signal);
+  } catch (err) {
+    if (!ac.signal.aborted) toast(err.message || '发送失败');
+  } finally {
+    state.streaming = null;
+    setChatStreamingUI(false);
+    await reloadActiveSession();
+    refreshSessions(true);
+  }
+}
+
+async function openGitModal() {
+  const h = activeHost();
+  const sess = state.activeSession;
+  if (!h || !sess) return;
+  $('diffTitle').textContent = 'Git 变更';
+  $('diffBody').innerHTML = '<div class="muted">正在读取工作区变更...</div>';
+  openModal('diffModal');
+  try {
+    const res = await BridgeApi.gitStatus(h, sess.id);
+    renderGitStatus($('diffBody'), res);
+  } catch (err) {
+    $('diffBody').innerHTML = `<div class="callout">${err.message || '读取失败'}</div>`;
+  }
+}
+
+function stopQrCamera() {
+  clearInterval(state.qrTimer);
+  state.qrTimer = null;
+  if (state.qrStream) {
+    state.qrStream.getTracks().forEach((t) => t.stop());
+    state.qrStream = null;
+  }
+  $('qrCamWrap').style.display = 'none';
+}
+
+async function startQrCamera() {
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
+    toast('当前浏览器不支持原生扫码，请直接粘贴配对链接');
+    return;
+  }
+  try {
+    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+    state.qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const vid = $('qrVideo');
+    vid.srcObject = state.qrStream;
+    await vid.play();
+    $('qrCamWrap').style.display = 'flex';
+    state.qrTimer = setInterval(async () => {
+      try {
+        const codes = await detector.detect(vid);
+        const hit = codes.find((c) => c.rawValue?.startsWith('meshdesk-pair://'));
+        if (hit) {
+          $('pairUri').value = hit.rawValue;
+          stopQrCamera();
+          toast('已识别配对二维码');
+        }
+      } catch {}
+    }, 320);
+  } catch {
+    toast('无法打开相机，请改用粘贴配对链接');
+  }
+}
+
+async function runTerminal(e) {
+  e.preventDefault();
+  const h = activeHost();
+  const cmd = $('termCmd').value.trim();
+  if (!h) { toast('请先配对并连接电脑主机'); return; }
+  if (!cmd) return;
+  if (state.termAbort) {
+    state.termAbort.abort();
+    if (state.termRunId) BridgeApi.terminalCancel(h, state.termRunId).catch(() => {});
+  }
+  const out = $('termOut');
+  out.textContent += `\n$ ${cmd}\n`;
+  out.scrollTop = out.scrollHeight;
+  $('termCmd').value = '';
+  const ac = new AbortController();
+  state.termAbort = ac;
+  state.termRunId = 'tr_' + randomHex(6);
+  $('btnTermRun').textContent = '运行中';
+  try {
+    await BridgeApi.terminalExec(h, $('termCwd').value.trim(), cmd, state.termRunId, (evt) => {
+      if (evt.type === 'cwd' && evt.cwd) $('termCwd').value = evt.cwd;
+      if (evt.type === 'stdout' || evt.type === 'stderr' || evt.type === 'error') {
+        out.textContent += evt.text || '';
+      } else if (evt.type === 'exit' && evt.code) {
+        out.textContent += `\n[exit ${evt.code}]\n`;
+      }
+      out.scrollTop = out.scrollHeight;
+    }, ac.signal);
+  } catch (err) {
+    if (!ac.signal.aborted) out.textContent += `\n[error] ${err.message}\n`;
+  } finally {
+    $('btnTermRun').textContent = '运行';
+    state.termAbort = null;
+    state.termRunId = '';
+  }
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('.tab-pane').forEach((el) => el.classList.toggle('active', el.id === `tab-${tab}`));
+  document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+}
+
+function bindEvents() {
+  document.querySelectorAll('.dock-btn').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
+  $('btnRefresh').addEventListener('click', () => refreshAll());
+  $('btnAddHost').addEventListener('click', () => openModal('pairModal'));
+  $('btnNewSess').addEventListener('click', () => openModal('newSessModal'));
+  $('nsProv').addEventListener('change', syncNewSessionModels);
+  $('sessSearch').addEventListener('input', () =>
+    renderSessions($('sessionsRoot'), state.sessions, $('sessSearch').value, $('provFilter').value, state.providerMap, Boolean(activeHost())));
+  $('provFilter').addEventListener('change', () =>
+    renderSessions($('sessionsRoot'), state.sessions, $('sessSearch').value, $('provFilter').value, state.providerMap, Boolean(activeHost())));
+
+  $('btnPasteUri').addEventListener('click', async () => {
+    try { $('pairUri').value = await navigator.clipboard.readText(); toast('已粘贴配对链接'); }
+    catch { toast('请长按输入框手动粘贴'); }
+  });
+  if ('BarcodeDetector' in window) $('btnScanQr').style.display = 'inline-flex';
+  $('btnScanQr').addEventListener('click', startQrCamera);
+  $('btnStopQr').addEventListener('click', stopQrCamera);
+
+  $('btnDoPair').addEventListener('click', async () => {
+    const btn = $('btnDoPair');
+    btn.disabled = true;
+    try {
+      const host = await pairHost($('pairUri').value, $('pairName').value);
+      state.hosts = upsertHost(host);
+      state.activeHostId = host.id;
+      $('pairUri').value = '';
+      $('pairName').value = '';
+      closeModal('pairModal');
+      toast(`已配对 ${host.name}`);
+      switchTab('sessions');
+      await refreshAll();
+      startEventsLoop();
+    } catch (err) {
+      toast(err.message || '配对失败');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnDoNewSess').addEventListener('click', async () => {
+    const h = activeHost();
+    if (!h) return;
+    const btn = $('btnDoNewSess');
+    btn.disabled = true;
+    try {
+      const res = await BridgeApi.createSession(h, {
+        providerId: $('nsProv').value,
+        model: $('nsModel').value || '',
+        workdir: $('nsDir').value.trim(),
+        title: $('nsTitle').value.trim(),
+      });
+      closeModal('newSessModal');
+      $('nsTitle').value = '';
+      await refreshSessions(true);
+      if (res.session?.id) openChat(res.session.id);
+    } catch (err) {
+      toast(err.message || '创建会话失败');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnChatBack').addEventListener('click', () => {
+    if (state.chatAbort) state.chatAbort.abort();
+    state.streaming = null;
+    state.activeSession = null;
+    $('chatView').style.display = 'none';
+  });
+  $('btnChatRefresh').addEventListener('click', reloadActiveSession);
+  $('btnChatGit').addEventListener('click', openGitModal);
+  $('chatModel').addEventListener('change', updateChatEffortOptions);
+  $('chatForm').addEventListener('submit', sendChatPrompt);
+  $('chatInput').addEventListener('input', (e) => {
+    e.target.style.height = 'auto';
+    e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px';
+  });
+  $('btnChatStop').addEventListener('click', async () => {
+    const h = activeHost();
+    if (state.chatAbort) state.chatAbort.abort();
+    if (h && state.activeSession) await BridgeApi.cancelSession(h, state.activeSession.id).catch(() => {});
+  });
+  $('termForm').addEventListener('submit', runTerminal);
+  $('btnTermClear').addEventListener('click', () => { $('termOut').textContent = ''; });
+  $('btnThemeToggle').addEventListener('click', () => setTheme(getTheme() === 'dark' ? 'light' : 'dark'));
+  $('btnClearLocal').addEventListener('click', () => {
+    if (!confirm('确定清除本机所有已保存的主机配对密钥吗？')) return;
+    localStorage.clear();
+    location.reload();
+  });
+
+  document.body.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-code]');
+    if (copyBtn) {
+      await navigator.clipboard.writeText(decodeURIComponent(copyBtn.dataset.copyCode)).catch(() => {});
+      toast('已复制代码');
+      return;
+    }
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const act = el.dataset.action;
+    const id = el.dataset.id;
+    const h = activeHost();
+    if (act === 'open-pair') openModal('pairModal');
+    else if (act === 'open-new-sess') openModal('newSessModal');
+    else if (act === 'open-sess') openChat(id);
+    else if (act === 'use-host') {
+      state.activeHostId = id;
+      setActiveHostId(id);
+      await refreshAll();
+      startEventsLoop();
+      toast('已切换主机');
+    } else if (act === 'ping-host') {
+      const target = state.hosts.find((x) => x.id === id);
+      if (target) await pingHost(target);
+    } else if (act === 'del-host') {
+      state.hosts = removeHost(id);
+      state.activeHostId = getActiveHostId();
+      await refreshAll();
+      startEventsLoop();
+    } else if ((act === 'approve-yes' || act === 'approve-no') && h) {
+      await BridgeApi.decideApproval(h, id, act === 'approve-yes').catch(() => {});
+      await refreshApprovals();
+    } else if (act === 'open-diff-file' && h && state.activeSession) {
+      const area = $('diffCodeArea');
+      area.innerHTML = '<div class="muted">加载差异中...</div>';
+      try {
+        const res = await BridgeApi.gitDiff(h, state.activeSession.id, el.dataset.path, el.dataset.untracked === '1');
+        area.innerHTML = `<pre class="diff-pre">${renderDiffLines(res.diff || '(无差异内容)')}</pre>`;
+      } catch (err) {
+        area.innerHTML = `<div class="callout">${err.message || '读取 Diff 失败'}</div>`;
+      }
+    }
+  });
+}
+
+async function boot() {
+  setTheme(getTheme());
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  state.hosts = loadHosts();
+  state.activeHostId = getActiveHostId() || state.hosts[0]?.id || '';
+  if (state.activeHostId) setActiveHostId(state.activeHostId);
+  bindEvents();
+  await refreshAll();
+  if (activeHost()) startEventsLoop();
+}
+
+boot();
