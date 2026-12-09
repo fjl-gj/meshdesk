@@ -1,19 +1,21 @@
-const CACHE = 'meshdesk-pwa-v6';
+const CACHE = 'meshdesk-pwa-v7';
 const SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.png',
-  '/css/app.css?v=6',
+  '/css/app.css?v=7',
   '/js/x25519.js',
-  '/js/crypto.js',
-  '/js/store.js?v=6',
-  '/js/api.js?v=6',
+  '/js/crypto.js?v=7',
+  '/js/store.js?v=7',
+  '/js/api.js?v=7',
+  '/js/account.js?v=7',
+  '/js/account_ui.js?v=7',
   '/js/markdown.js',
-  '/js/icons.js?v=6',
-  '/js/views.js?v=6',
-  '/js/jsqr.min.js?v=6',
-  '/js/app.js?v=6',
+  '/js/icons.js?v=7',
+  '/js/views.js?v=7',
+  '/js/jsqr.min.js?v=7',
+  '/js/app.js?v=7',
 ];
 
 self.addEventListener('install', (e) => {
@@ -30,6 +32,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/account-api/') || url.pathname.startsWith('/r/')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {
