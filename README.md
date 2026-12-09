@@ -50,7 +50,7 @@ Your prompts, source code, diffs, and keys stay strictly between your own device
 |---|---|---|---|---|
 | **OpenCode (`opencode`)** | CLI (`npm`) + Desktop (`winget`) | Persistent ACP (`opencode acp --pure`) | Bridge & ACP sessions | Yes (`session/resume`) |
 | **WorkBuddy (`codebuddy`)** | CLI (`npm`) + Desktop (`winget`) | `stream-json` + `--resume` | `~/.workbuddy/projects/*/*.jsonl` | Yes (`--resume`) |
-| **DeepSeek Harness (`dsh`)** | CLI (`npm`) + Web UI (`dsh --profile web`) | Persistent ACP (`dsh --profile acp`) | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | Yes (`session/resume`) |
+| **DeepSeek Harness (`dsh`)** | CLI (`npm`) + Desktop (Official CDN) | Persistent ACP (`dsh --profile acp`) | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | Yes (`session/resume`) |
 | **Claude Code (`claude`)** | CLI (`npm`) + Desktop (`winget`) | `stream-json` (`--include-partial-messages`) | `~/.claude/projects/*/*.jsonl` | Yes (`--resume`) |
 | **ChatGPT / Codex (`codex`)** | CLI (`npm`) + Desktop (`winget`) | Persistent `codex app-server` JSON-RPC v2 | `~/.codex/sessions/*.jsonl` | Yes (`thread/resume`) |
 | **Antigravity (`agy`)** | Official script + Desktop (`winget`) | Persistent ACP (`agy acp --stdio`) | `conversation_summaries.db` + `transcript.jsonl` | Yes (IDE & CLI) |
