@@ -6,9 +6,9 @@ import {
   setActiveHostId, setTheme, upsertHost,
 } from './store.js';
 import {
-  renderApprovals, renderChatMessages, renderDiffLines,
-  renderGitStatus, renderHosts, renderSessions, renderTerminalHub,
-} from './views.js';
+  renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
+  renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
+} from './views.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -20,9 +20,12 @@ const state = {
   statuses: {},
   providers: [],
   providerMap: {},
+  provFilter: 'all',
   sessions: [],
   viewMode: 'projects',
   expandedProjs: new Set(),
+  collapsedProvs: new Set(),
+  seededHostKey: '',
   activeSession: null,
   streaming: null,
   refreshAbort: null,
@@ -51,7 +54,16 @@ function activeHost() {
   return state.hosts.find((h) => h.id === state.activeHostId) || null;
 }
 
-function openModal(id) { $(id).style.display = 'flex'; }
+function openModal(id) {
+  if (id === 'pairModal') showQrHint('');
+  $(id).style.display = 'flex';
+}
+function showQrHint(msg) {
+  const el = $('qrHint');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
 function closeModal(id) {
   $(id).style.display = 'none';
   if (id === 'pairModal') stopQrCamera();
@@ -98,7 +110,10 @@ function switchActiveHost(nextId) {
   state.sessions = [];
   state.providers = [];
   state.providerMap = {};
+  state.provFilter = 'all';
   state.expandedProjs.clear();
+  state.collapsedProvs.clear();
+  state.seededHostKey = '';
   state.activeSession = null;
   state.streaming = null;
   $('chatView').classList.remove('open');
@@ -160,17 +175,26 @@ function startEventsLoop() {
 }
 
 function syncProviderSelects() {
-  const filter = $('provFilter');
-  const curFilter = filter.value || 'all';
   const avail = state.providers.filter((p) => p.available);
-  filter.innerHTML = '<option value="all">全部智能体</option>' +
-    state.providers.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.name)}</option>`).join('');
-  filter.value = state.providers.some((p) => p.id === curFilter) ? curFilter : 'all';
+  renderProviderPicker($('provFilterBtn'), $('provPickerList'), state.providers, state.sessions, state.provFilter);
 
   const nsProv = $('nsProv');
   const list = avail.length ? avail : state.providers;
   nsProv.innerHTML = list.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.name)}</option>`).join('');
   syncNewSessionModels();
+}
+
+function seedDefaultExpandedProjects() {
+  if (!state.activeHostId || !state.sessions.length || state.seededHostKey === state.activeHostId) return;
+  state.seededHostKey = state.activeHostId;
+  const sorted = [...state.sessions].sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0));
+  const seenProv = new Set();
+  for (const s of sorted) {
+    const pid = s.providerId || 'other';
+    const raw = String(s.workdir || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const pName = raw ? (raw.split('/').filter(Boolean).pop() || raw) : '未分组';
+    if (!seenProv.has(pid)) { seenProv.add(pid); state.expandedProjs.add(`${pid}::${pName}`); }
+  }
 }
 
 function syncNewSessionModels() {
@@ -181,9 +205,10 @@ function syncNewSessionModels() {
 }
 
 function renderSessionsList() {
+  renderProviderPicker($('provFilterBtn'), $('provPickerList'), state.providers, state.sessions, state.provFilter);
   renderSessions(
-    $('sessionsRoot'), state.sessions, $('sessSearch').value, $('provFilter').value,
-    Boolean(activeHost()), state.viewMode, state.expandedProjs,
+    $('sessionsRoot'), state.sessions, $('sessSearch').value, state.provFilter,
+    Boolean(activeHost()), state.viewMode, state.expandedProjs, state.collapsedProvs,
   );
 }
 
@@ -203,6 +228,7 @@ async function refreshSessions(silent = false, signal = undefined) {
     state.providers = pRes.providers || [];
     state.providerMap = Object.fromEntries(state.providers.map((p) => [p.id, p]));
     state.sessions = sRes.sessions || [];
+    seedDefaultExpandedProjects();
     syncProviderSelects();
     updateHeaderAndBadges();
     renderSessionsList();
@@ -386,40 +412,105 @@ function stopQrCamera() {
   $('qrCamWrap').style.display = 'none';
 }
 
+async function buildQrDecoder() {
+  if ('BarcodeDetector' in window && typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+    try {
+      const fmts = await window.BarcodeDetector.getSupportedFormats();
+      if (Array.isArray(fmts) && fmts.includes('qr_code')) {
+        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+        return async (src, canvas, ctx) => {
+          const codes = await det.detect(src);
+          return codes.find((c) => c.rawValue)?.rawValue || '';
+        };
+      }
+    } catch {}
+  }
+  return async (src, canvas, ctx) => {
+    if (typeof window.jsQR !== 'function') return '';
+    const sw = src.videoWidth || src.naturalWidth || src.width || 0;
+    const sh = src.videoHeight || src.naturalHeight || src.height || 0;
+    if (!sw || !sh) return '';
+    const scale = Math.min(1, 720 / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+    canvas.width = w; canvas.height = h;
+    ctx.drawImage(src, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    const res = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+    return res?.data || '';
+  };
+}
+
+function handleScannedQr(raw) {
+  if (!raw || !raw.startsWith('meshdesk-pair://')) return false;
+  $('pairUri').value = raw;
+  stopQrCamera();
+  showQrHint('');
+  toast('已识别配对二维码');
+  return true;
+}
+
 async function startQrCamera() {
-  if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
-    toast('当前浏览器不支持原生扫码，请直接粘贴配对链接');
-    $('pairUri').focus();
+  stopQrCamera();
+  showQrHint('');
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    showQrHint('当前浏览器环境不支持网页相机调用，请点击「拍照 / 相册识图」或直接粘贴配对链接。');
     return;
   }
   try {
-    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-    state.qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    } catch (e) {
+      if (e?.name === 'OverconstrainedError' || e?.name === 'ConstraintNotSatisfiedError') {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } else throw e;
+    }
+    state.qrStream = stream;
     const vid = $('qrVideo');
-    vid.srcObject = state.qrStream;
-    await vid.play();
+    vid.muted = true; vid.playsInline = true; vid.setAttribute('playsinline', '');
+    vid.srcObject = stream;
     $('qrCamWrap').style.display = 'flex';
+    await vid.play();
+    const decode = await buildQrDecoder();
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     state.qrTimer = setInterval(async () => {
-      try {
-        const codes = await detector.detect(vid);
-        const hit = codes.find((c) => c.rawValue?.startsWith('meshdesk-pair://'));
-        if (hit) {
-          $('pairUri').value = hit.rawValue;
-          stopQrCamera();
-          toast('已识别配对二维码');
-        }
-      } catch {}
-    }, 320);
-  } catch {
-    toast('无法打开相机，请改用粘贴配对链接');
-    $('pairUri').focus();
+      try { handleScannedQr(await decode(vid, canvas, ctx)); } catch {}
+    }, 260);
+  } catch (err) {
+    stopQrCamera();
+    const name = err?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      showQrHint('未授予相机权限：请在浏览器地址栏或系统设置中允许访问相机，或使用下方「拍照 / 相册识图」。');
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      showQrHint('未检测到可用摄像头，请使用「拍照 / 相册识图」或直接粘贴配对链接。');
+    } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+      showQrHint('相机正被其他应用占用，请关闭占用后重试，或点击「拍照 / 相册识图」。');
+    } else {
+      showQrHint('无法在当前浏览器直接预览相机（若在微信/小红书内打开，请改用系统浏览器或点「拍照 / 相册识图」）。');
+    }
   }
+}
+
+async function decodeQrImageFile(file) {
+  if (!file) return;
+  showQrHint('');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const decode = await buildQrDecoder();
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const val = await decode(img, canvas, ctx);
+    if (!handleScannedQr(val)) showQrHint('未在图片中识别到有效的 meshdesk-pair:// 配对二维码，请重试。');
+  } catch { showQrHint('图片解析失败，请直接粘贴配对链接。'); }
+  finally { URL.revokeObjectURL(url); }
 }
 
 function openScanFlow() {
   openModal('pairModal');
-  if ('BarcodeDetector' in window) startQrCamera();
-  else setTimeout(() => $('pairUri').focus(), 120);
+  startQrCamera();
 }
 
 function appendTermLog(hostId, chunk) {
@@ -511,8 +602,22 @@ function bindEvents() {
   $('btnAddHost').addEventListener('click', () => openModal('pairModal'));
   $('btnNewSess').addEventListener('click', () => openModal('newSessModal'));
   $('nsProv').addEventListener('change', syncNewSessionModels);
-  $('sessSearch').addEventListener('input', renderSessionsList);
-  $('provFilter').addEventListener('change', renderSessionsList);
+  $('sessSearch').addEventListener('input', (e) => {
+    $('btnClearSearch').style.display = e.target.value ? 'inline-flex' : 'none';
+    renderSessionsList();
+  });
+  $('btnClearSearch').addEventListener('click', () => {
+    $('sessSearch').value = '';
+    $('btnClearSearch').style.display = 'none';
+    renderSessionsList();
+  });
+  $('provFilterBtn').addEventListener('click', () => {
+    renderProviderPicker($('provFilterBtn'), $('provPickerList'), state.providers, state.sessions, state.provFilter);
+    openModal('provPickerModal');
+  });
+  document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => {
+    if (e.target === m) closeModal(m.id);
+  }));
   document.querySelectorAll('#viewSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
     state.viewMode = b.dataset.view;
     document.querySelectorAll('#viewSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
@@ -523,8 +628,13 @@ function bindEvents() {
     try { $('pairUri').value = await navigator.clipboard.readText(); toast('已粘贴配对链接'); }
     catch { toast('请长按输入框手动粘贴'); }
   });
-  if ('BarcodeDetector' in window) $('btnScanQr').style.display = 'inline-flex';
   $('btnScanQr').addEventListener('click', startQrCamera);
+  $('btnPickQrImg').addEventListener('click', () => $('qrFileInput').click());
+  $('qrFileInput').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) decodeQrImageFile(f);
+  });
   $('btnStopQr').addEventListener('click', stopQrCamera);
   $('btnDoPair').addEventListener('click', onDoPair);
   $('btnDoNewSess').addEventListener('click', onDoNewSess);
@@ -611,7 +721,21 @@ async function onDelegatedClick(e) {
   if (act === 'open-scan') openScanFlow();
   else if (act === 'open-pair') openModal('pairModal');
   else if (act === 'open-new-sess') openModal('newSessModal');
-  else if (act === 'open-sess') openChat(id);
+  else if (act === 'new-in-proj') {
+    e.stopPropagation();
+    const prov = el.dataset.prov || '';
+    if (prov && [...$('nsProv').options].some((o) => o.value === prov)) { $('nsProv').value = prov; syncNewSessionModels(); }
+    $('nsDir').value = el.dataset.dir || '';
+    openModal('newSessModal');
+  } else if (act === 'pick-prov') {
+    state.provFilter = id || 'all';
+    closeModal('provPickerModal');
+    renderSessionsList();
+  } else if (act === 'toggle-prov') {
+    const prov = el.dataset.prov;
+    if (state.collapsedProvs.has(prov)) state.collapsedProvs.delete(prov); else state.collapsedProvs.add(prov);
+    renderSessionsList();
+  } else if (act === 'open-sess') openChat(id);
   else if (act === 'open-term-host') openTermHost(id);
   else if (act === 'toggle-proj') {
     const p = el.dataset.proj;

@@ -1,5 +1,12 @@
-import { agentLogoHtml, providerLabel, providerTag } from './icons.js';
+import { agentLogoHtml, providerLabel, providerTag } from './icons.js?v=5';
 import { escHtml, renderMarkdown } from './markdown.js';
+
+const PROVIDER_ORDER = ['antigravity', 'codex', 'dsh', 'workbuddy', 'opencode', 'claude'];
+
+function isUngrouped(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return !n || n === '未分组' || n === 'ungrouped';
+}
 
 export function formatRelTime(iso) {
   if (!iso) return '';
@@ -22,6 +29,11 @@ function projectNameOf(workdir) {
 
 const FOLDER_SVG = '<svg class="ic" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
 const FOLDER_OPEN_SVG = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>';
+const INBOX_SVG = '<svg class="ic" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>';
+const PLUS_SVG = '<svg class="ic" style="width:16px;height:16px" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+const CHEV_R_SVG = '<svg class="ic muted" style="width:16px;height:16px" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
+const CHEV_D_SVG = '<svg class="ic muted" style="width:18px;height:18px" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>';
+const CHECK_SVG = '<svg class="ic prov-opt-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
 const MONITOR_SVG = '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>';
 const TERM_SVG = '<svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
 
@@ -122,8 +134,84 @@ function renderSessionTile(s, showProject) {
   </div>`;
 }
 
-export function renderSessions(root, sessions, query, provFilter, hasHost, viewMode, expandedSet) {
+function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, provId) {
+  return itemsByProj.map(([pName, items], idx) => {
+    const ungrouped = isUngrouped(pName);
+    const rowKey = `${keyPrefix}::${pName}`;
+    const isOpen = q ? true : expandedSet.has(rowKey);
+    const hasRun = items.some((s) => s.running);
+    const rel = formatRelTime(items[0].updatedAt || items[0].createdAt);
+    const tags = showBadge ? [...new Set(items.map((s) => providerTag(s.providerId)))].join(' / ') : '';
+    const subText = `${tags ? `${tags} · ` : ''}${items.length} 条会话${rel ? ` · ${rel}` : ''}`;
+    const icSvg = ungrouped ? INBOX_SVG : (isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG);
+    const workdir = items[0].workdir || '';
+    const tray = isOpen ? `<div class="proj-tray">${items.map((s) => renderSessionTile(s, false)).join('<div class="sess-divider"></div>')}</div>` : '';
+    const addBtn = (!ungrouped && workdir)
+      ? `<button type="button" class="proj-add-btn" data-action="new-in-proj" data-dir="${escHtml(workdir)}" data-prov="${escHtml(provId || items[0].providerId || '')}" title="在此项目新建会话">${PLUS_SVG}</button>` : '';
+    const div = idx < itemsByProj.length - 1 ? '<div class="proj-divider"></div>' : '';
+    return `<div class="proj-row-hd" data-action="toggle-proj" data-proj="${escHtml(rowKey)}">
+        <div class="proj-ic ${hasRun ? 'run' : ''}">${icSvg}</div>
+        <div class="proj-meta">
+          <div class="bar-title-row">
+            <span class="proj-name ${ungrouped ? 'muted-name' : ''}">${escHtml(ungrouped ? '未分组 · 非项目会话' : pName)}</span>
+            ${hasRun && !isOpen ? '<span class="pill live">运行中</span>' : ''}
+          </div>
+          <div class="proj-sub mono">${escHtml(subText)}</div>
+        </div>
+        ${addBtn}
+        <span style="display:inline-flex;transform:rotate(${isOpen ? 90 : 0}deg);transition:transform .16s">${CHEV_R_SVG}</span>
+      </div>${tray}${div}`;
+  }).join('');
+}
+
+function groupByProject(list) {
+  const map = new Map();
+  for (const s of list) {
+    const pName = projectNameOf(s.workdir);
+    if (!map.has(pName)) map.set(pName, []);
+    map.get(pName).push(s);
+  }
+  return [...map.entries()].sort(([a], [b]) => (isUngrouped(a) === isUngrouped(b) ? 0 : (isUngrouped(a) ? 1 : -1)));
+}
+
+export function renderProviderPicker(btnEl, listEl, providers, sessions, selectedId) {
+  const counts = {};
+  for (const s of (sessions || [])) counts[s.providerId] = (counts[s.providerId] || 0) + 1;
+  const availIds = new Set((providers || []).filter((p) => p.available).map((p) => p.id));
+  const opts = [
+    { id: '', label: '全部应用', count: (sessions || []).length, online: false },
+    { id: 'antigravity', label: 'Antigravity', count: counts.antigravity || 0, online: availIds.has('antigravity') },
+    { id: 'codex', label: 'Codex', count: counts.codex || 0, online: availIds.has('codex') },
+    { id: 'dsh', label: 'DeepSeek', count: counts.dsh || 0, online: availIds.has('dsh') },
+    { id: 'workbuddy', label: 'WorkBuddy', count: counts.workbuddy || 0, online: availIds.has('workbuddy') },
+    { id: 'opencode', label: 'OpenCode', count: counts.opencode || 0, online: availIds.has('opencode') },
+    { id: 'claude', label: 'Claude', count: counts.claude || 0, online: availIds.has('claude') },
+  ];
+  const seen = new Set(opts.map((o) => o.id));
+  for (const p of (providers || [])) if (p.id && !seen.has(p.id)) { seen.add(p.id); opts.push({ id: p.id, label: p.name || p.id, count: counts[p.id] || 0, online: !!p.available }); }
+  const activeKey = (!selectedId || selectedId === 'all') ? '' : selectedId;
+  const cur = opts.find((o) => o.id === activeKey) || opts[0];
+  if (btnEl) {
+    btnEl.innerHTML = `${agentLogoHtml(cur.id || '', 26)}<span class="prov-drop-main">${escHtml(cur.label)}</span>` +
+      `${cur.online ? '<span class="prov-online">在线</span>' : ''}${cur.count > 0 ? `<span class="prov-cnt">${cur.count}</span>` : ''}${CHEV_D_SVG}`;
+  }
+  if (listEl) {
+    listEl.innerHTML = opts.map((o) => {
+      const active = o.id === activeKey;
+      return `<button type="button" class="prov-opt ${active ? 'active' : ''}" data-action="pick-prov" data-id="${escHtml(o.id || 'all')}">
+        ${agentLogoHtml(o.id || '', 30)}<span class="prov-opt-name">${escHtml(o.label)}</span>
+        ${o.online ? '<span class="prov-online">在线</span>' : ''}${o.count > 0 ? `<span class="prov-cnt">${o.count}</span>` : ''}${active ? CHECK_SVG : ''}
+      </button>`;
+    }).join('');
+  }
+}
+
+export function renderSessions(root, sessions, query, provFilter, hasHost, viewMode, expandedSet, collapsedProvSet = new Set()) {
+  const projLbl = document.getElementById('segProjectsLabel');
+  const recLbl = document.getElementById('segRecentLabel');
   if (!hasHost) {
+    if (projLbl) projLbl.textContent = '项目';
+    if (recLbl) recLbl.textContent = '最近';
     root.innerHTML = `<div class="empty-center">
       <div class="ic-sq" style="width:52px;height:52px;border-radius:16px">
         <svg class="ic" style="width:24px;height:24px" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -136,53 +224,59 @@ export function renderSessions(root, sessions, query, provFilter, hasHost, viewM
   }
   const q = String(query || '').trim().toLowerCase();
   const filtered = (sessions || []).filter((s) => {
-    if (provFilter !== 'all' && s.providerId !== provFilter) return false;
+    if (provFilter && provFilter !== 'all' && s.providerId !== provFilter) return false;
     if (!q) return true;
-    const hay = `${s.title || ''} ${s.workdir || ''} ${s.providerId || ''} ${s.model || ''}`.toLowerCase();
+    const hay = `${s.title || ''} ${s.workdir || ''} ${s.providerId || ''} ${s.model || ''} ${providerTag(s.providerId)}`.toLowerCase();
     return hay.includes(q);
-  });
+  }).sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0));
+
+  let projCount = 0;
+  if (provFilter && provFilter !== 'all') projCount = groupByProject(filtered).length;
+  else {
+    const byP = new Set();
+    for (const s of filtered) byP.add(`${s.providerId}::${projectNameOf(s.workdir)}`);
+    projCount = byP.size;
+  }
+  if (projLbl) projLbl.textContent = `项目 (${projCount})`;
+  if (recLbl) recLbl.textContent = `最近 (${filtered.length})`;
+
   if (!filtered.length) {
-    root.innerHTML = `<div class="empty-center">
-      <strong>暂无匹配会话</strong>
-      <button type="button" class="btn btn-grad sm" data-action="open-new-sess">+ 新建远程会话</button>
-    </div>`;
+    root.innerHTML = `<div class="empty-center"><strong>暂无匹配会话</strong><button type="button" class="btn btn-grad sm" data-action="open-new-sess">+ 新建远程会话</button></div>`;
     return;
   }
   if (viewMode === 'recent') {
-    const sorted = [...filtered].sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0));
-    root.innerHTML = `<div class="shad-card" style="padding:6px">${sorted.map((s) => renderSessionTile(s, true)).join('')}</div>`;
+    root.innerHTML = `<div class="proj-group-card" style="padding:4px">${filtered.map((s) => renderSessionTile(s, true)).join('<div class="sess-divider"></div>')}</div>`;
     return;
   }
-  const groups = new Map();
+  if (provFilter && provFilter !== 'all') {
+    const projs = groupByProject(filtered);
+    root.innerHTML = `<div class="proj-group-card">${renderProjectRows(projs, false, expandedSet, provFilter, q, provFilter)}</div>`;
+    return;
+  }
+  const byProv = new Map();
   for (const s of filtered) {
-    const pName = projectNameOf(s.workdir);
-    if (!groups.has(pName)) groups.set(pName, []);
-    groups.get(pName).push(s);
+    const pid = s.providerId || 'other';
+    if (!byProv.has(pid)) byProv.set(pid, []);
+    byProv.get(pid).push(s);
   }
-  let idx = 0;
-  let html = '';
-  for (const [pName, items] of groups.entries()) {
-    const isOpen = expandedSet.has(pName) || (expandedSet.size === 0 && idx === 0);
-    const hasRun = items.some((s) => s.running);
-    const tags = [...new Set(items.map((s) => providerTag(s.providerId)))].join(' / ');
-    const rel = formatRelTime(items[0].updatedAt || items[0].createdAt);
-    html += `<div class="proj-card">
-      <div class="proj-hd" data-action="toggle-proj" data-proj="${escHtml(pName)}">
-        <div class="proj-ic ${hasRun ? 'run' : ''}">${isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG}</div>
-        <div class="proj-meta">
-          <div class="bar-title-row">
-            <span class="proj-name">${escHtml(pName)}</span>
-            ${hasRun && !isOpen ? '<span class="pill live">运行中</span>' : ''}
-          </div>
-          <div class="proj-sub mono"><span>${escHtml(tags)}</span><span>· ${items.length}</span>${rel ? `<span>· ${escHtml(rel)}</span>` : ''}</div>
-        </div>
-        <svg class="ic muted" style="transform:rotate(${isOpen ? 90 : 0}deg);transition:transform .15s" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
-      </div>
-      ${isOpen ? `<div class="proj-body">${items.map((s) => renderSessionTile(s, false)).join('')}</div>` : ''}
-    </div>`;
-    idx++;
-  }
-  root.innerHTML = html;
+  const provIds = [...byProv.keys()].sort((a, b) => {
+    const ia = PROVIDER_ORDER.indexOf(a), ib = PROVIDER_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  root.innerHTML = provIds.map((pid) => {
+    const list = byProv.get(pid);
+    const projs = groupByProject(list);
+    const open = !collapsedProvSet.has(pid) || !!q;
+    const hasRun = list.some((s) => s.running);
+    const body = open ? `<div class="proj-group-card">${renderProjectRows(projs, false, expandedSet, pid, q, pid)}</div>` : '';
+    return `<div class="prov-sec">
+      <div class="prov-sec-hd" data-action="toggle-prov" data-prov="${escHtml(pid)}">
+        ${agentLogoHtml(pid, 22)}<span class="prov-sec-name">${escHtml(providerTag(pid))}</span>
+        <span class="prov-sec-sum">${projs.length} 个项目 · ${list.length} 条会话</span>
+        ${hasRun && !open ? '<span class="dot pulse"></span>' : ''}
+        <span style="display:inline-flex;transform:rotate(${open ? 90 : 0}deg);transition:transform .16s">${CHEV_R_SVG}</span>
+      </div>${body}</div>`;
+  }).join('');
 }
 
 function renderTraceBlock(thought, toolSteps, isOpen = false) {

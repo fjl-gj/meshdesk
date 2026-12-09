@@ -11,7 +11,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="apple-touch-icon" href="/icon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=4" />
+  <link rel="stylesheet" href="/css/app.css?v=5" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
@@ -42,13 +42,18 @@
         </header>
         <div id="sessHostChips" class="chip-strip" style="display:none"></div>
         <div class="sess-tools">
-          <div class="filter-row">
-            <input id="sessSearch" class="inp" placeholder="搜索项目或会话..." />
-            <select id="provFilter" class="inp sel-sm"><option value="all">全部智能体</option></select>
+          <div class="search-wrap">
+            <svg class="ic search-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="sessSearch" class="search-in" placeholder="搜索项目、对话或智能体..." />
+            <button type="button" id="btnClearSearch" class="search-clear" title="清空" style="display:none"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
           </div>
+          <button type="button" id="provFilterBtn" class="prov-drop" aria-haspopup="dialog" aria-expanded="false">
+            <span class="prov-drop-main">全部智能体</span>
+            <svg class="ic muted" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
           <div class="seg-ctrl" id="viewSeg">
-            <button type="button" class="seg-btn active" data-view="projects">项目</button>
-            <button type="button" class="seg-btn" data-view="recent">最近</button>
+            <button type="button" class="seg-btn active" data-view="projects"><span id="segProjectsLabel">项目</span></button>
+            <button type="button" class="seg-btn" data-view="recent"><span id="segRecentLabel">最近</span></button>
           </div>
         </div>
         <div id="sessionsRoot" class="pane-scroll"></div>
@@ -216,11 +221,17 @@
       <div class="sheet-body stack">
         <label class="fld"><span>配对链接</span><textarea id="pairUri" class="inp mono" rows="3" placeholder="meshdesk-pair://..."></textarea></label>
         <div class="row-gap">
-          <button type="button" class="btn outline sm" id="btnPasteUri">从剪贴板粘贴</button>
-          <button type="button" class="btn outline sm" id="btnScanQr" style="display:none">相机扫码</button>
+          <button type="button" class="btn outline sm" id="btnScanQr">相机扫码</button>
+          <button type="button" class="btn outline sm" id="btnPickQrImg">拍照 / 相册识图</button>
+          <button type="button" class="btn outline sm" id="btnPasteUri">粘贴链接</button>
         </div>
+        <input id="qrFileInput" type="file" accept="image/*" style="display:none" />
+        <div id="qrHint" class="qr-hint" style="display:none"></div>
         <div id="qrCamWrap" class="qr-cam" style="display:none">
-          <video id="qrVideo" playsinline autoplay muted></video>
+          <div class="qr-cam-box">
+            <video id="qrVideo" playsinline autoplay muted></video>
+            <div class="qr-reticle" aria-hidden="true"></div>
+          </div>
           <button type="button" class="btn ghost sm" id="btnStopQr">关闭相机</button>
         </div>
         <label class="fld"><span>主机备注（可选）</span><input id="pairName" class="inp" placeholder="例如 办公室主机" /></label>
@@ -247,6 +258,18 @@
     </div>
   </div>
 
+  <!-- Provider Picker Sheet -->
+  <div id="provPickerModal" class="modal" style="display:none">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-hd">
+        <h3>选择智能体应用</h3>
+        <button class="ic-sq sm" data-close="provPickerModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div id="provPickerList" class="sheet-body prov-list"></div>
+    </div>
+  </div>
+
   <!-- Git Diff Modal -->
   <div id="diffModal" class="modal" style="display:none">
     <div class="sheet tall">
@@ -259,6 +282,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=4"></script>
+  <script src="/js/jsqr.min.js?v=5"></script>
+  <script type="module" src="/js/app.js?v=5"></script>
 </body>
 </html>
