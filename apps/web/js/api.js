@@ -1,0 +1,172 @@
+import { decryptJson, encryptJson, preparePairing, randomHex, signRequest } from './crypto.js';
+import { getWebDeviceId, parsePairUri } from './store.js';
+
+function detectClientLabel() {
+  const ua = navigator.userAgent || '';
+  if (/iPhone/i.test(ua)) return 'iPhone Web PWA';
+  if (/iPad/i.test(ua)) return 'iPad Web PWA';
+  if (/Android/i.test(ua)) return 'Android Web PWA';
+  if (/Macintosh/i.test(ua)) return 'macOS Browser';
+  return 'Web Browser PWA';
+}
+
+export async function pairHost(rawUri, customName = '') {
+  const parsed = parsePairUri(rawUri);
+  const deviceId = getWebDeviceId();
+  const mat = await preparePairing({
+    bridgePubB64: parsed.pub,
+    pairCode: parsed.code,
+    deviceId,
+  });
+  const resp = await fetch(`${parsed.baseUrl}/api/v1/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      deviceId,
+      deviceName: detectClientLabel(),
+      clientPub: mat.clientPubB64,
+      pairCode: parsed.code,
+      proof: mat.proofB64,
+      meta: { model: detectClientLabel(), os: 'Web/PWA' },
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.paired) {
+    throw new Error(data.error || `配对失败 (HTTP ${resp.status})`);
+  }
+  return {
+    id: 'h_' + randomHex(6),
+    name: customName.trim() || data.bridgeName || parsed.name,
+    baseUrl: parsed.baseUrl,
+    deviceId,
+    sharedKey: mat.sharedKeyB64,
+    version: data.version || '',
+    pairedAt: new Date().toISOString(),
+  };
+}
+
+export async function signedJson(host, method, pathWithQuery, payload = null, signal = undefined) {
+  const hasBody = payload !== null && payload !== undefined;
+  const ctx = await signRequest({
+    deviceId: host.deviceId,
+    sharedKey: host.sharedKey,
+    method,
+    pathWithQuery,
+    jsonBody: hasBody,
+    sse: false,
+  });
+  let body;
+  if (hasBody) {
+    const env = await encryptJson(host.sharedKey, payload, ctx.aad);
+    body = JSON.stringify(env);
+  }
+  const resp = await fetch(`${host.baseUrl}${pathWithQuery}`, {
+    method,
+    headers: ctx.headers,
+    body,
+    signal,
+  });
+  const text = (await resp.text()).trim();
+  if (!text) throw new Error(`服务端空响应 (HTTP ${resp.status})`);
+  let raw;
+  try { raw = JSON.parse(text); } catch {
+    if (resp.status === 502) throw new Error('电脑端当前离线或正在重连 (HTTP 502)');
+    throw new Error(`响应异常 (HTTP ${resp.status})`);
+  }
+  const decoded = (raw && raw.v === 1 && raw.n && raw.c)
+    ? await decryptJson(host.sharedKey, raw, ctx.aad)
+    : raw;
+  if (!resp.ok) {
+    throw new Error(decoded.error || `请求失败 (HTTP ${resp.status})`);
+  }
+  return decoded;
+}
+
+export async function openEncryptedSSE(host, method, pathWithQuery, payload, onEvent, signal) {
+  const hasBody = payload !== null && payload !== undefined;
+  const ctx = await signRequest({
+    deviceId: host.deviceId,
+    sharedKey: host.sharedKey,
+    method,
+    pathWithQuery,
+    jsonBody: hasBody,
+    sse: true,
+  });
+  let body;
+  if (hasBody) {
+    const env = await encryptJson(host.sharedKey, payload, ctx.aad);
+    body = JSON.stringify(env);
+  }
+  const resp = await fetch(`${host.baseUrl}${pathWithQuery}`, {
+    method,
+    headers: ctx.headers,
+    body,
+    signal,
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    let msg = `连接流失败 (HTTP ${resp.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      const dec = parsed?.v === 1 ? await decryptJson(host.sharedKey, parsed, ctx.aad) : parsed;
+      if (dec?.error) msg = dec.error;
+    } catch {}
+    throw new Error(msg);
+  }
+  if (!resp.body) throw new Error('浏览器不支持流式读取');
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const frames = buf.split('\n\n');
+    buf = frames.pop() || '';
+    for (const frame of frames) {
+      for (const line of frame.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const obj = JSON.parse(jsonStr);
+          const evt = (obj && obj.v === 1 && obj.n && obj.c)
+            ? await decryptJson(host.sharedKey, obj, ctx.aad)
+            : obj;
+          onEvent(evt);
+        } catch {}
+      }
+    }
+  }
+}
+
+export const BridgeApi = {
+  async health(host) {
+    const t0 = performance.now();
+    const data = await signedJson(host, 'GET', '/health');
+    return { ...data, latencyMs: Math.round(performance.now() - t0) };
+  },
+  providers: (host) => signedJson(host, 'GET', '/api/v1/providers'),
+  sessions: (host) => signedJson(host, 'GET', '/api/v1/sessions'),
+  sessionDetail: (host, id, limit = 60) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}?limit=${limit}`),
+  createSession: (host, body) => signedJson(host, 'POST', '/api/v1/sessions', body),
+  deleteSession: (host, id) => signedJson(host, 'DELETE', `/api/v1/sessions/${encodeURIComponent(id)}`),
+  cancelSession: (host, id) => signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/cancel`, {}),
+  sendMessageStream: (host, id, body, onEvent, signal) =>
+    openEncryptedSSE(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/messages`, body, onEvent, signal),
+  attachStream: (host, id, onEvent, signal) =>
+    openEncryptedSSE(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/stream`, null, onEvent, signal),
+  eventsStream: (host, onEvent, signal) =>
+    openEncryptedSSE(host, 'GET', '/api/v1/events', null, onEvent, signal),
+  approvals: (host) => signedJson(host, 'GET', '/api/v1/approvals'),
+  decideApproval: (host, id, approved) =>
+    signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { approved }),
+  gitStatus: (host, id) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/git/status`),
+  gitDiff: (host, id, path = '', untracked = false) =>
+    signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked }),
+  terminalExec: (host, cwd, command, runId, onEvent, signal) =>
+    openEncryptedSSE(host, 'POST', '/api/v1/terminal/exec', { cwd, command, runId }, onEvent, signal),
+  terminalCancel: (host, runId) =>
+    signedJson(host, 'POST', '/api/v1/terminal/cancel', { runId }),
+};
