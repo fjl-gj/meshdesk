@@ -88,6 +88,7 @@ function switchTab(tab) {
     setSide.style.display = tab === 'settings' ? 'flex' : 'none';
   }
   localStorage.setItem('meshdesk_ui_tab', tab);
+  if (tab === 'conn') loadState(false);
   if (tab === 'relay') loadRelays(true);
   if (tab === 'settings') syncSettingsPane();
   if (tab === 'sessions' && typeof window.onDesktopSessionsTabActive === 'function') {
@@ -120,6 +121,8 @@ function closePairModal() {
   const m = document.getElementById('pairModal');
   if (m) m.classList.remove('show');
 }
+window.loadState = loadState;
+window.closePairModal = closePairModal;
 
 function syncModeButtons(hasRelay) {
   const rb = document.getElementById('mode-relay');

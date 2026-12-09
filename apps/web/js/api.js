@@ -1,5 +1,5 @@
 import { decryptJson, encryptJson, preparePairing, randomHex, signRequest } from './crypto.js';
-import { getWebDeviceId, parsePairUri } from './store.js';
+import { getWebDeviceId, parsePairUri } from './store.js?v=6';
 
 function detectClientLabel() {
   const ua = navigator.userAgent || '';
@@ -12,13 +12,16 @@ function detectClientLabel() {
 
 export async function pairHost(rawUri, customName = '') {
   const parsed = parsePairUri(rawUri);
+  if (globalThis.location?.protocol === 'https:' && parsed.baseUrl.startsWith('http://')) {
+    throw new Error('网页版受浏览器 HTTPS 安全限制，无法直连局域网 http:// 地址；请在电脑端将配对二维码切到「云端中继」模式后再扫码或粘贴链接。');
+  }
   const deviceId = getWebDeviceId();
   const mat = await preparePairing({
     bridgePubB64: parsed.pub,
     pairCode: parsed.code,
     deviceId,
   });
-  const resp = await fetch(`${parsed.baseUrl}/api/v1/pair`, {
+  const resp = await safeFetch(`${parsed.baseUrl}/api/v1/pair`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -27,7 +30,7 @@ export async function pairHost(rawUri, customName = '') {
       clientPub: mat.clientPubB64,
       pairCode: parsed.code,
       proof: mat.proofB64,
-      meta: { model: detectClientLabel(), os: 'Web/PWA' },
+      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: 'v6' },
     }),
   });
   const data = await resp.json().catch(() => ({}));

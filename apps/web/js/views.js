@@ -1,4 +1,4 @@
-import { agentLogoHtml, providerLabel, providerTag } from './icons.js?v=5';
+import { agentLogoHtml, providerLabel, providerTag } from './icons.js?v=6';
 import { escHtml, renderMarkdown } from './markdown.js';
 
 const PROVIDER_ORDER = ['antigravity', 'codex', 'dsh', 'workbuddy', 'opencode', 'claude'];

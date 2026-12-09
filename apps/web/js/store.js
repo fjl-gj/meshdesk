@@ -70,11 +70,26 @@ export function removeHost(id) {
   return list;
 }
 
+// Extract `meshdesk-pair://...` directly or from `#pair=` / `?pair=` wrapper URLs
+export function extractPairUri(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^meshdesk-pair:\/\//i.test(s)) return s;
+  try {
+    const u = new URL(s);
+    const hash = u.hash ? u.hash.replace(/^#/, '') : '';
+    const fromHash = hash ? new URLSearchParams(hash).get('pair') : '';
+    const cand = fromHash || u.searchParams.get('pair') || '';
+    if (cand && /^meshdesk-pair:\/\//i.test(cand)) return cand;
+  } catch {}
+  return s;
+}
+
 // Parse `meshdesk-pair://host/r/node?code=...&name=...&pub=...&tls=1`
 export function parsePairUri(raw) {
-  const input = String(raw || '').trim();
+  const input = extractPairUri(raw);
   if (!input) throw new Error('请粘贴配对链接');
-  if (!input.startsWith('meshdesk-pair://')) {
+  if (!/^meshdesk-pair:\/\//i.test(input)) {
     throw new Error('仅支持 meshdesk-pair:// 端到端加密配对链接');
   }
   const normalized = input.replace(/^meshdesk-pair:\/\//i, 'https://');

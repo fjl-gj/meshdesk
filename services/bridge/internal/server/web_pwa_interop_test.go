@@ -30,6 +30,8 @@ func TestWebPWAInterop(t *testing.T) {
 	}
 	reg := provider.NewRegistry(provider.NewCodexProvider())
 	srv := New("TestDesktop", []string{tmp}, "0.12.23-test", auth, reg, st)
+	ch, unsub := srv.bus().subscribe()
+	defer unsub()
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -69,5 +71,13 @@ console.log('INTEROP_PASS', host.name, health.latencyMs, provs.providers.length)
 	}
 	if !strings.Contains(string(out), "INTEROP_PASS") {
 		t.Fatalf("unexpected output: %s", string(out))
+	}
+	select {
+	case evt := <-ch:
+		if evt.Type != "device_paired" {
+			t.Fatalf("expected device_paired event, got %+v", evt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for device_paired event")
 	}
 }

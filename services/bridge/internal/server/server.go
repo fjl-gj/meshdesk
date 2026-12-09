@@ -225,6 +225,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request, ip string) {
 	}
 	s.auth.UpdateDeviceMeta(dev.ID, body.DeviceName, meta)
 	s.limiter.Reset(ip)
+	s.emitHubEvent(HubEvent{Type: "device_paired", Source: dev.ID, Title: dev.Name})
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"paired":     true,
 		"deviceId":   dev.ID,

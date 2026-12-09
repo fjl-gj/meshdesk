@@ -583,6 +583,13 @@
             return;
           }
           hubConnected = true;
+          if (evt.type === 'device_paired') {
+            if (typeof window.loadState === 'function') window.loadState(false);
+            const pm = document.getElementById('pairModal');
+            if (pm && pm.classList.contains('show') && typeof window.closePairModal === 'function') window.closePairModal();
+            if (typeof window.toast === 'function') window.toast('已绑定新设备' + (evt.title ? '：' + evt.title : ''));
+            return;
+          }
           if (evt.type === 'approval_requested' || evt.type === 'approval_resolved') {
             window.loadDesktopApprovals();
           }
@@ -687,4 +694,5 @@
       }, 3000);
     }
   };
+  setTimeout(ensureHubEvents, 300);
 })();
