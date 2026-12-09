@@ -9,12 +9,32 @@ export function escHtml(s) {
   }[c]));
 }
 
+function safeHttpUrl(escapedRaw) {
+  const unescaped = String(escapedRaw || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+  if (/[\s"'<>\\\x00-\x1f]/.test(unescaped)) return '';
+  try {
+    const u = new URL(unescaped);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return escHtml(u.href);
+  } catch {
+    return '';
+  }
+}
+
 function renderInline(line) {
   let out = escHtml(line);
   out = out.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (full, label, rawUrl) => {
+    const clean = safeHttpUrl(rawUrl);
+    return clean ? `<a href="${clean}" target="_blank" rel="noopener noreferrer">${label}</a>` : full;
+  });
   return out;
 }
 

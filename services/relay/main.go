@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const relayVersion = "0.10.8"
+const relayVersion = "0.10.9"
 
 func envBool(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
@@ -91,6 +91,7 @@ func main() {
 		Handler:           hub,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	log.Fatal(srv.ListenAndServe())
 }
