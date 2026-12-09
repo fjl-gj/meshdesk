@@ -45,6 +45,25 @@ export async function pairHost(rawUri, customName = '') {
   };
 }
 
+function formatHttpError(status, decoded) {
+  const code = decoded?.code;
+  if (code === 'token_revoked') return decoded.error || '该主机的官方中继凭证已被吊销';
+  if (code === 'token_expired') return decoded.error || '该主机的官方中继凭证已到期，请续费或切换模式';
+  if (code === 'rate_limited') return '请求过于频繁，请稍后重试';
+  if (code === 'node_busy') return '电脑端并发任务已满，请稍后重试';
+  if (status === 502) return '电脑端当前离线或正在重连 (HTTP 502)';
+  return decoded?.error || `请求失败 (HTTP ${status})`;
+}
+
+async function safeFetch(url, opts) {
+  try {
+    return await fetch(url, opts);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new Error('无法连接主机（网络断开或主机已离线）');
+  }
+}
+
 export async function signedJson(host, method, pathWithQuery, payload = null, signal = undefined) {
   const hasBody = payload !== null && payload !== undefined;
   const ctx = await signRequest({
@@ -60,24 +79,26 @@ export async function signedJson(host, method, pathWithQuery, payload = null, si
     const env = await encryptJson(host.sharedKey, payload, ctx.aad);
     body = JSON.stringify(env);
   }
-  const resp = await fetch(`${host.baseUrl}${pathWithQuery}`, {
+  const resp = await safeFetch(`${host.baseUrl}${pathWithQuery}`, {
     method,
     headers: ctx.headers,
     body,
     signal,
   });
   const text = (await resp.text()).trim();
-  if (!text) throw new Error(`服务端空响应 (HTTP ${resp.status})`);
+  if (!text) {
+    if (resp.status === 502) throw new Error(formatHttpError(502, null));
+    throw new Error(`服务端空响应 (HTTP ${resp.status})`);
+  }
   let raw;
   try { raw = JSON.parse(text); } catch {
-    if (resp.status === 502) throw new Error('电脑端当前离线或正在重连 (HTTP 502)');
-    throw new Error(`响应异常 (HTTP ${resp.status})`);
+    throw new Error(formatHttpError(resp.status, null));
   }
   const decoded = (raw && raw.v === 1 && raw.n && raw.c)
     ? await decryptJson(host.sharedKey, raw, ctx.aad)
     : raw;
   if (!resp.ok) {
-    throw new Error(decoded.error || `请求失败 (HTTP ${resp.status})`);
+    throw new Error(formatHttpError(resp.status, decoded));
   }
   return decoded;
 }
@@ -97,7 +118,7 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
     const env = await encryptJson(host.sharedKey, payload, ctx.aad);
     body = JSON.stringify(env);
   }
-  const resp = await fetch(`${host.baseUrl}${pathWithQuery}`, {
+  const resp = await safeFetch(`${host.baseUrl}${pathWithQuery}`, {
     method,
     headers: ctx.headers,
     body,
@@ -105,13 +126,12 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    let msg = `连接流失败 (HTTP ${resp.status})`;
+    let dec = null;
     try {
       const parsed = JSON.parse(errText);
-      const dec = parsed?.v === 1 ? await decryptJson(host.sharedKey, parsed, ctx.aad) : parsed;
-      if (dec?.error) msg = dec.error;
+      dec = parsed?.v === 1 ? await decryptJson(host.sharedKey, parsed, ctx.aad) : parsed;
     } catch {}
-    throw new Error(msg);
+    throw new Error(formatHttpError(resp.status, dec));
   }
   if (!resp.body) throw new Error('浏览器不支持流式读取');
   const reader = resp.body.getReader();
@@ -147,9 +167,9 @@ export const BridgeApi = {
     const data = await signedJson(host, 'GET', '/health');
     return { ...data, latencyMs: Math.round(performance.now() - t0) };
   },
-  providers: (host) => signedJson(host, 'GET', '/api/v1/providers'),
-  sessions: (host) => signedJson(host, 'GET', '/api/v1/sessions'),
-  sessionDetail: (host, id, limit = 60) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}?limit=${limit}`),
+  providers: (host, signal) => signedJson(host, 'GET', '/api/v1/providers', null, signal),
+  sessions: (host, signal) => signedJson(host, 'GET', '/api/v1/sessions', null, signal),
+  sessionDetail: (host, id, limit = 60, signal) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}?limit=${limit}`, null, signal),
   createSession: (host, body) => signedJson(host, 'POST', '/api/v1/sessions', body),
   deleteSession: (host, id) => signedJson(host, 'DELETE', `/api/v1/sessions/${encodeURIComponent(id)}`),
   cancelSession: (host, id) => signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/cancel`, {}),
@@ -159,7 +179,7 @@ export const BridgeApi = {
     openEncryptedSSE(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/stream`, null, onEvent, signal),
   eventsStream: (host, onEvent, signal) =>
     openEncryptedSSE(host, 'GET', '/api/v1/events', null, onEvent, signal),
-  approvals: (host) => signedJson(host, 'GET', '/api/v1/approvals'),
+  approvals: (host, signal) => signedJson(host, 'GET', '/api/v1/approvals', null, signal),
   decideApproval: (host, id, approved) =>
     signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { approved }),
   gitStatus: (host, id) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/git/status`),
