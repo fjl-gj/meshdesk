@@ -50,7 +50,7 @@
 |---|---|---|---|---|
 | **OpenCode (`opencode`)** | CLI (`npm`) + 桌面版 (`winget`) | 常驻 ACP (`opencode acp --pure`) | Bridge 与 ACP 会话 | 支持 (`session/resume`) |
 | **WorkBuddy (`codebuddy`)** | CLI (`npm`) + 桌面版 (`winget`) | `stream-json` + `--resume` | `~/.workbuddy/projects/*/*.jsonl` | 支持 (`--resume`) |
-| **DeepSeek Harness (`dsh`)** | CLI (`npm`) + Web 端 (`dsh --profile web`) | 常驻 ACP (`dsh --profile acp`) | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | 支持 (`session/resume`) |
+| **DeepSeek Harness (`dsh`)** | CLI (`npm`) + 桌面版 (官方直装) | 常驻 ACP (`dsh --profile acp`) | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | 支持 (`session/resume`) |
 | **Claude Code (`claude`)** | CLI (`npm`) + 桌面版 (`winget`) | `stream-json` (`--include-partial-messages`) | `~/.claude/projects/*/*.jsonl` | 支持 (`--resume`) |
 | **ChatGPT / Codex (`codex`)** | CLI (`npm`) + 桌面版 (`winget`) | 常驻 `codex app-server` JSON-RPC v2 | `~/.codex/sessions/*.jsonl` | 支持 (`thread/resume`) |
 | **Antigravity (`agy`)** | 官方脚本 + 桌面版 (`winget`) | 常驻 ACP (`agy acp --stdio`) | `conversation_summaries.db` + `transcript.jsonl` | 支持（桌面 IDE & CLI） |

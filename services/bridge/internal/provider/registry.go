@@ -88,7 +88,7 @@ func (r *Registry) ListInfo() []ProviderInfo {
 			info.Homepage = spec.Homepage
 			info.InstallHint = spec.InstallHint
 			info.LoginHint = spec.LoginHint
-			info.DesktopInstallable = runtime.GOOS == "windows" && spec.DesktopWingetID != ""
+			info.DesktopInstallable = runtime.GOOS == "windows" && (spec.DesktopWingetID != "" || spec.DesktopFeedURL != "")
 		}
 		out = append(out, info)
 	}

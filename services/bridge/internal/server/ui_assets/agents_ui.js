@@ -446,12 +446,10 @@ window.renderProvidersList = function () {
     const desktopChip = p.hasDesktop
       ? `<span class="form-chip on" title="已检测到桌面版"><i class="chip-dot"></i>桌面版</span>`
       : (p.desktopInstallable
-          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装 ${safeName} 桌面版（通过 Windows 官方包管理器 winget）" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install_desktop','')">↓ 桌面版</button>`
-          : (p.id === 'dsh' && p.hasCli
-              ? `<button type="button" class="form-chip clickable installable" title="点击打开 DeepSeek Harness 网页登录与交互界面（dsh --profile web）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')">↗ Web端</button>`
-              : (safeHome
-                  ? `<button type="button" class="form-chip clickable installable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">↗ 官网</button>`
-                  : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`)));
+          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装 ${safeName} 桌面版（官方源校验安装）" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install_desktop','')">↓ 桌面版</button>`
+          : (safeHome
+              ? `<button type="button" class="form-chip clickable installable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">↗ 官网</button>`
+              : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`));
 
     const cliChip = p.hasCli
       ? `<button type="button" class="form-chip on clickable" title="点击打开终端并自动执行 ${safeLogin || esc(p.id)}（已自动注入内置 PATH）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')"><i class="chip-dot"></i>CLI版</button>`

@@ -113,7 +113,7 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	spec, hasSpec := provider.LookupInstallSpec(id)
 	if !isRuntimeJob {
 		if action == "install_desktop" {
-			if !hasSpec || spec.DesktopWingetID == "" {
+			if !hasSpec || (spec.DesktopWingetID == "" && spec.DesktopFeedURL == "") {
 				writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "该智能体暂不支持一键安装桌面版，请前往官网下载"})
 				return
 			}
@@ -200,6 +200,26 @@ func (s *Server) handleLocalProviderInstall(w http.ResponseWriter, r *http.Reque
 	var args []string
 	var label string
 	var cmd *exec.Cmd
+
+	if action == "install_desktop" && spec.DesktopFeedURL != "" {
+		emit("status", map[string]any{"text": fmt.Sprintf("正在从官方源下载并安装 %s 桌面版...", spec.ID)})
+		ver, err := provider.InstallDesktopFromFeed(ctx, spec.DesktopFeedURL, logLine)
+		provider.ClearBinaryCache()
+		if err != nil {
+			errPayload := map[string]any{"text": "桌面版安装失败: " + err.Error()}
+			if spec.Homepage != "" {
+				errPayload["fallbackUrl"] = spec.Homepage
+			}
+			emit("error", errPayload)
+			return
+		}
+		emit("done", map[string]any{
+			"text":      fmt.Sprintf("%s 桌面版 v%s 安装完成！", spec.ID, ver),
+			"providers": s.registry.ListInfo(),
+			"env":       provider.DetectHostEnv(),
+		})
+		return
+	}
 
 	if action == "install_desktop" {
 		wingetBin, err := exec.LookPath("winget.exe")

@@ -11,6 +11,7 @@ type InstallSpec struct {
 	InstallHint     string `json:"installHint,omitempty"`
 	LoginHint       string `json:"loginHint,omitempty"`
 	DesktopWingetID string `json:"desktopWingetId,omitempty"`
+	DesktopFeedURL  string `json:"desktopFeedUrl,omitempty"`
 }
 
 // VersionCheckResult reports installed vs upstream version for one provider.
@@ -74,12 +75,13 @@ var builtinInstallSpecs = map[string]InstallSpec{
 		DesktopWingetID: "Google.Antigravity",
 	},
 	"dsh": {
-		ID:            "dsh",
-		InstallMethod: "npm",
-		PackageName:   "@deepseek-ai/dsh",
-		Homepage:      "https://www.deepseek.com",
-		InstallHint:   "npm install -g @deepseek-ai/dsh@latest",
-		LoginHint:     "dsh --profile web",
+		ID:             "dsh",
+		InstallMethod:  "npm",
+		PackageName:    "@deepseek-ai/dsh",
+		Homepage:       "https://download.deepseek.com/",
+		InstallHint:    "npm install -g @deepseek-ai/dsh@latest",
+		LoginHint:      "dsh --profile web",
+		DesktopFeedURL: "https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml",
 	},
 	"workbuddy": {
 		ID:              "workbuddy",

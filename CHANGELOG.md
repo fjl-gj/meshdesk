@@ -2,6 +2,9 @@
 
 All notable changes to **MeshDesk AI** are documented in this file.
 
+## [v0.12.23] - 2026-12-09
+- **DeepSeek Harness (`dsh`) Official Desktop One-Click Installer (`desktop_feed.go`, `catalog.go`, `providers_manage_handler.go`, `agents_ui.js`)**: Added direct official feed installer (`https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml`) with live download progress, strict SHA-512 verification, and silent NSIS setup, bringing all 6 built-in agents to unified `↓ 桌面版` one-click install parity.
+
 ## [v0.12.22] - 2026-12-08
 - **DeepSeek Harness (`dsh`) Web-Account Zero-Key ACP Inheritance (`dsh_account.go`, `dsh.go`, `catalog.go`)**: Automatically mirrors `dsh --profile web` (`deepseek-account`) sign-in into `~/.dsh/profiles/acp/cordis.patch.yml` when `DEEPSEEK_API_KEY` is unset (preserving user-customized ACP configs), updates `LoginHint` to `dsh --profile web`, and surfaces clear bilingual auth guidance.
 - **Auto-Executing CLI Login Terminal (`terminal_launch_*.go`)**: Clicking a green `● CLI版` chip or `Open Terminal` now launches the provider's CLI login/interactive command (`claude`, `codebuddy`, `codex login`, `dsh --profile web`, `opencode`, `agy`) immediately while keeping the console open on exit.
