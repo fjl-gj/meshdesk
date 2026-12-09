@@ -1,14 +1,14 @@
-import { BridgeApi, pairHost } from './api.js';
+import { BridgeApi, pairHost } from './api.js?v=6';
 import { randomHex } from './crypto.js';
 import { escHtml } from './markdown.js';
 import {
-  getActiveHostId, getTheme, loadHosts, removeHost,
+  extractPairUri, getActiveHostId, getTheme, loadHosts, removeHost,
   setActiveHostId, setTheme, upsertHost,
-} from './store.js';
+} from './store.js?v=6';
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=5';
+} from './views.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -412,7 +412,7 @@ function stopQrCamera() {
   $('qrCamWrap').style.display = 'none';
 }
 
-async function buildQrDecoder() {
+async function buildQrDecoder(maxEdge = 1024) {
   if ('BarcodeDetector' in window && typeof window.BarcodeDetector.getSupportedFormats === 'function') {
     try {
       const fmts = await window.BarcodeDetector.getSupportedFormats();
@@ -425,27 +425,36 @@ async function buildQrDecoder() {
       }
     } catch {}
   }
+  const scanCrop = (canvas, ctx, src, sx, sy, sw, sh, tw, th) => {
+    canvas.width = tw; canvas.height = th;
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, tw, th);
+    const img = ctx.getImageData(0, 0, tw, th);
+    return window.jsQR(img.data, tw, th, { inversionAttempts: 'attemptBoth' })?.data || '';
+  };
   return async (src, canvas, ctx) => {
     if (typeof window.jsQR !== 'function') return '';
     const sw = src.videoWidth || src.naturalWidth || src.width || 0;
     const sh = src.videoHeight || src.naturalHeight || src.height || 0;
     if (!sw || !sh) return '';
-    const scale = Math.min(1, 720 / Math.max(sw, sh));
+    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
     const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
-    canvas.width = w; canvas.height = h;
-    ctx.drawImage(src, 0, 0, w, h);
-    const img = ctx.getImageData(0, 0, w, h);
-    const res = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    return res?.data || '';
+    const full = scanCrop(canvas, ctx, src, 0, 0, sw, sh, w, h);
+    if (full) return full;
+    const cw = Math.round(sw * 0.65), ch = Math.round(sh * 0.65);
+    const cx = Math.round((sw - cw) / 2), cy = Math.round((sh - ch) / 2);
+    const scale2 = Math.min(1, maxEdge / Math.max(cw, ch));
+    return scanCrop(canvas, ctx, src, cx, cy, cw, ch, Math.max(1, Math.round(cw * scale2)), Math.max(1, Math.round(ch * scale2)));
   };
 }
 
 function handleScannedQr(raw) {
-  if (!raw || !raw.startsWith('meshdesk-pair://')) return false;
-  $('pairUri').value = raw;
+  const uri = extractPairUri(raw);
+  if (!uri || !/^meshdesk-pair:\/\//i.test(uri)) return false;
+  $('pairUri').value = uri;
   stopQrCamera();
   showQrHint('');
-  toast('已识别配对二维码');
+  toast('已识别二维码，正在建立加密配对...');
+  onDoPair();
   return true;
 }
 
@@ -499,7 +508,7 @@ async function decodeQrImageFile(file) {
   try {
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
-    const decode = await buildQrDecoder();
+    const decode = await buildQrDecoder(1600);
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const val = await decode(img, canvas, ctx);
@@ -669,6 +678,7 @@ function bindEvents() {
 async function onDoPair() {
   const btn = $('btnDoPair');
   btn.disabled = true;
+  showQrHint('');
   try {
     const host = await pairHost($('pairUri').value, $('pairName').value);
     state.hosts = upsertHost(host);
@@ -681,7 +691,9 @@ async function onDoPair() {
     await refreshAll();
     startEventsLoop();
   } catch (err) {
-    toast(err.message || '配对失败');
+    const msg = err.message || '配对失败';
+    showQrHint(msg);
+    toast(msg);
   } finally {
     btn.disabled = false;
   }
@@ -803,6 +815,12 @@ async function boot() {
     }
   });
   switchTab(state.hosts.length ? 'sessions' : 'hosts');
+  const hashPair = extractPairUri(location.href);
+  if (hashPair && /^meshdesk-pair:\/\//i.test(hashPair)) {
+    history.replaceState(null, '', location.pathname + location.search);
+    openModal('pairModal');
+    $('pairUri').value = hashPair;
+  }
   await refreshAll();
   if (activeHost()) startEventsLoop();
 }
