@@ -2,6 +2,11 @@
 
 All notable changes to **MeshDesk AI** are documented in this file.
 
+## [v0.12.24] - 2026-12-10
+- **Real-Time Pairing Feedback (`server.go`, `event_bus.go`, `ui_assets/app.js`, `ui_assets/sessions_ui.js`)**: Bridge now emits `device_paired` over `/local/events` when a new mobile/Web client pairs, immediately refreshing the Desktop Bound Devices list and auto-closing the QR pairing modal.
+- **iOS / Browser Beta PWA Upgrade (`apps/web/` `v6`)**: Added experimental iOS/browser PWA (`app.meshdeskai.com`) with X25519 + AES-256-GCM E2EE, APK-parity provider-to-project grouping, dark agent filter modal, offline `jsQR` camera + album QR decode fallback, and HTTPS LAN `tls=0` guard.
+- **Relay `v0.10.9` & Security Hardening (`services/relay/`, `apps/web/`)**: Hardened anti-spoof `clientIP` parsing, `MaxHeaderBytes` caps, safe `/r/` error CORS headers, strict Web CSP, and Markdown link sanitization.
+
 ## [v0.12.23] - 2026-12-09
 - **DeepSeek Harness (`dsh`) Official Desktop One-Click Installer (`desktop_feed.go`, `catalog.go`, `providers_manage_handler.go`, `agents_ui.js`)**: Added direct official feed installer (`https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml`) with live download progress, strict SHA-512 verification, and silent NSIS setup, bringing all 6 built-in agents to unified `↓ 桌面版` one-click install parity.
 

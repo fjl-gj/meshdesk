@@ -1,37 +1,37 @@
 {
-  "version": "0.12.22",
+  "version": "0.12.24",
   "zh": [
     {
-      "tag": "智能体一键部署",
-      "title": "6 大 AI 编程智能体支持 CLI + 桌面版一键安装与自动登录终端",
-      "desc": "Windows 支持通过微软官方 winget 一键安装 5 大桌面端（含官网降级通道），点击绿色 CLI 版标签自动打开终端并执行对应登录命令。"
+      "tag": "配对体验优化",
+      "title": "扫码配对成功桌面端秒级自动刷新并收起二维码",
+      "desc": "新增 device_paired 实时事件推送，手机或浏览器扫码完成配对后桌面端自动刷新「已绑定设备」列表并关闭弹窗，无需手动刷新。"
     },
     {
-      "tag": "DeepSeek 免 Key",
-      "title": "DeepSeek Harness (dsh) 网页登录自动继承到 ACP 常驻会话",
-      "desc": "完成 dsh --profile web 账号登录后自动同步配置到 ACP 通道，无需额外申请 API Key 即可从手机端随时多轮续聊。"
+      "tag": "iOS / 浏览器 Beta",
+      "title": "Web PWA 升级至 v6：APK 同款项目分组与离线扫码纠偏",
+      "desc": "对齐 Android 客户端按智能体与项目分组展示会话、深色智能体筛选弹窗、内置 jsQR 离线相机/相册识图以及 HTTPS 访问局域网明文连接提醒。"
     },
     {
-      "tag": "跨端同步与安全",
-      "title": "桌面端 ↔ 手机端双向实时同步、重装恢复历史会话与远程终端加固",
-      "desc": "新增桌面端新建会话与实时流同步、远程 E2EE 终端握手自动重试与全链路安全加固（SEC-01 ~ SEC-08）。"
+      "tag": "安全与中继 v0.10.9",
+      "title": "防 IP 伪造限流、/r/ 错误 CORS 透传与 Web CSP 隔离加固",
+      "desc": "中继节点升级 MaxHeaderBytes 与抗伪造 clientIP 解析，Web 端加强主机密钥隔离、Markdown URL 校验与严格 CSP 策略。"
     }
   ],
   "en": [
     {
-      "tag": "One-Click Setup",
-      "title": "One-Click CLI & Desktop App Installs + Auto-Run Login Terminal",
-      "desc": "Install desktop apps on Windows via official winget manifests (with homepage fallback) and click any green CLI chip to open a pre-configured terminal that launches the login command automatically."
+      "tag": "Pairing UX",
+      "title": "Instant Desktop Device Refresh & Auto-Close on Pairing",
+      "desc": "Bridge emits device_paired over SSE when a mobile or Web client pairs, automatically refreshing Bound Devices and closing the QR modal."
     },
     {
-      "tag": "Zero-Key DeepSeek",
-      "title": "DeepSeek Harness (dsh) Web Sign-In Auto-Inherited by ACP",
-      "desc": "Automatically mirrors `dsh --profile web` account sign-in into the ACP profile when DEEPSEEK_API_KEY is unset so mobile multi-turn chats work out of the box."
+      "tag": "iOS / Web Beta",
+      "title": "Web PWA v6 with APK-Parity Grouping & Offline jsQR Decoding",
+      "desc": "Brings APK-parity provider-to-project session grouping, dark agent picker, offline jsQR camera and photo decoding, and HTTPS LAN guards."
     },
     {
-      "tag": "Sync & Hardening",
-      "title": "Bidirectional PC ↔ Mobile Sync, Reinstall Restore & E2EE Terminal Retry",
-      "desc": "Adds desktop new-session sync, automatic TLS handshake retries for remote E2EE terminals, and full SEC-01~SEC-08 hardening."
+      "tag": "Security & Relay v0.10.9",
+      "title": "Anti-Spoof clientIP, Safe /r/ Error CORS & Strict Web CSP",
+      "desc": "Hardens Relay MaxHeaderBytes and clientIP parsing along with host key isolation, Markdown URL sanitization, and strict CSP in Web PWA."
     }
   ]
 }

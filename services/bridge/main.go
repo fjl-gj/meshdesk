@@ -22,7 +22,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-var bridgeVersion = "0.12.23"
+var bridgeVersion = "0.12.24"
 
 func main() {
 	hostname, _ := os.Hostname()
