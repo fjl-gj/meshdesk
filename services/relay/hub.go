@@ -48,6 +48,9 @@ func newNodeConn(sess *yamux.Session) *nodeConn {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = "bridge.local"
 			pr.Out.Host = "bridge.local"
+			realIP := relayClientIP(pr.In)
+			pr.Out.Header.Set("X-Real-IP", realIP)
+			pr.Out.Header.Set("X-Forwarded-For", realIP)
 			rest := strings.TrimPrefix(pr.In.URL.Path, "/r/")
 			parts := strings.SplitN(rest, "/", 2)
 			if len(parts) == 2 {

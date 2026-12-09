@@ -63,14 +63,20 @@ func relayClientIP(r *http.Request) string {
 		host = strings.TrimSpace(r.RemoteAddr)
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-			return cf
+		// Only trust Nginx-overwritten X-Real-IP or rightmost X-Forwarded-For hop.
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if parsed := net.ParseIP(xri); parsed != nil {
+				return parsed.String()
+			}
 		}
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			if idx := strings.Index(xff, ","); idx > 0 {
-				return strings.TrimSpace(xff[:idx])
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				cand := strings.TrimSpace(parts[i])
+				if parsed := net.ParseIP(cand); parsed != nil {
+					return parsed.String()
+				}
 			}
-			return xff
 		}
 	}
 	if host == "" {

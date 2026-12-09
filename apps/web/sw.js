@@ -1,10 +1,10 @@
-const CACHE = 'meshdesk-pwa-v3';
+const CACHE = 'meshdesk-pwa-v4';
 const SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.png',
-  '/css/app.css?v=3',
+  '/css/app.css?v=4',
   '/js/x25519.js',
   '/js/crypto.js',
   '/js/store.js',
@@ -12,7 +12,7 @@ const SHELL = [
   '/js/markdown.js',
   '/js/icons.js',
   '/js/views.js',
-  '/js/app.js?v=3',
+  '/js/app.js?v=4',
 ];
 
 self.addEventListener('install', (e) => {

@@ -41,3 +41,29 @@ func TestRelayAuthRateLimitSEC04(t *testing.T) {
 		t.Fatalf("expected 200 for separate IP, got %d", rec2.Code)
 	}
 }
+
+func TestRelayClientIPAntiSpoof(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/_relay/token/verify", nil)
+	req.RemoteAddr = "127.0.0.1:45678"
+	req.Header.Set("CF-Connecting-IP", "1.1.1.1")
+	req.Header.Set("X-Forwarded-For", "9.9.9.9, 198.51.100.7")
+	req.Header.Set("X-Real-IP", "198.51.100.7")
+	if got := relayClientIP(req); got != "198.51.100.7" {
+		t.Fatalf("expected X-Real-IP 198.51.100.7, got %q", got)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/_relay/token/verify", nil)
+	req2.RemoteAddr = "127.0.0.1:45678"
+	req2.Header.Set("CF-Connecting-IP", "1.1.1.1")
+	req2.Header.Set("X-Forwarded-For", "9.9.9.9, 203.0.113.42")
+	if got := relayClientIP(req2); got != "203.0.113.42" {
+		t.Fatalf("expected rightmost X-Forwarded-For 203.0.113.42, got %q", got)
+	}
+
+	req3 := httptest.NewRequest(http.MethodGet, "/_relay/token/verify", nil)
+	req3.RemoteAddr = "203.0.113.99:5555"
+	req3.Header.Set("X-Real-IP", "8.8.8.8")
+	if got := relayClientIP(req3); got != "203.0.113.99" {
+		t.Fatalf("non-loopback RemoteAddr must ignore proxy headers, got %q", got)
+	}
+}
