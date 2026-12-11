@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-skin="soft" data-theme="light" data-accent="ink" data-scale="100" data-motion="subtle">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk AI</title>
   <link rel="icon" type="image/png" href="/local/ui/favicon.png" />
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.24" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.25-heroui3" />
 </head>
 <body>
   <div class="shell">
@@ -292,7 +292,7 @@
               <div class="pref-row">
                 <div class="pref-label">
                   <div class="pref-name">界面风格</div>
-                  <div class="pref-sub">经典深炭（类似 Comfort 深色导航栏）或极简浅灰</div>
+                  <div class="pref-sub">柔和护眼（默认）、极简浅灰或经典深炭侧边栏</div>
                 </div>
                 <div class="seg seg-3 pref-seg" role="tablist">
                   <button class="seg-btn" id="skin-comfort" onclick="setSkin('comfort')">经典深炭</button>
@@ -337,7 +337,7 @@
                 </div>
                 <div class="font-picker-wrap">
                   <select id="uiFontSelect" class="pref-select" aria-label="界面字体" onchange="setUiFont(this.value)">
-                    <option value="bundled">默认精配（Inter + MiSans）</option>
+                    <option value="bundled">精配无衬线（Inter + MiSans）</option>
                     <option value="system">系统默认（雅黑 / 苹方）</option>
                     <option value="source-han">思源黑体（Source Han）</option>
                     <option value="yahei">微软雅黑</option>
@@ -667,9 +667,9 @@
     </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.12.24"></script>
+  <script src="/local/ui/app.js?v=0.12.25-heroui3"></script>
   <script src="/local/ui/agents_ui.js?v=0.12.24"></script>
-  <script src="/local/ui/sessions_ui.js?v=0.12.24"></script>
-  <script src="/local/ui/i18n.js?v=0.12.24"></script>
+  <script src="/local/ui/sessions_ui.js?v=0.12.25-heroui3"></script>
+  <script src="/local/ui/i18n.js?v=0.12.25-heroui3"></script>
 </body>
 </html>

@@ -629,12 +629,12 @@
       ? dirs.map(d => `<option value="${escHtml(d)}">${escHtml(d)}</option>`).join('')
       : '<option value="">默认授权目录</option>';
     if (titleInp) titleInp.value = '';
-    modal.classList.add('open');
+    modal.classList.add('show');
   };
 
   window.closeNewDesktopSessionModal = function () {
     const modal = document.getElementById('newSessModal');
-    if (modal) modal.classList.remove('open');
+    if (modal) modal.classList.remove('show');
   };
 
   window.submitNewDesktopSession = async function () {
