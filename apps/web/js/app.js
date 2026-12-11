@@ -842,8 +842,100 @@ async function boot() {
     $('pairUri').value = hashPair;
   }
   await refreshAll();
+  initA2HS();
   acct.refresh();
   if (activeHost()) startEventsLoop();
+}
+
+function initA2HS() {
+  const banner = $('a2hsBanner');
+  const titleEl = $('a2hsTitle');
+  const descEl = $('a2hsDesc');
+  const btnInst = $('btnA2hsInstall');
+  const btnClose = $('btnA2hsClose');
+  const setStatus = $('a2hsSetStatus');
+  const btnSetInst = $('btnA2hsSetInstall');
+  const pcBar = $('pcSwitchBar');
+  const ua = navigator.userAgent || '';
+  const isIOS = /iphone|ipad|ipod/i.test(ua);
+  const isMobile = isIOS || /android|mobile|harmonyos|micromessenger/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || window.innerWidth <= 820;
+  const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+  if (pcBar) pcBar.style.display = (!isStandalone && !isMobile && window.innerWidth > 820) ? 'flex' : 'none';
+  if (!banner) return;
+
+  const DISMISS_KEY = 'meshdesk_a2hs_dismissed_at';
+  const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+  let deferredPrompt = null;
+
+  const isDismissed = () => {
+    const ts = Number(localStorage.getItem(DISMISS_KEY) || 0);
+    return ts > 0 && Date.now() - ts < SEVEN_DAYS;
+  };
+  const hideBanner = () => { banner.style.display = 'none'; };
+  const syncBanner = () => {
+    if (isStandalone || !isMobile) { hideBanner(); return; }
+    if (isStandalone) return;
+    if (isIOS) {
+      titleEl.textContent = '添加到主屏幕，下次免开官网';
+      descEl.textContent = '点击 Safari 底部「共享」→「添加到主屏幕」';
+      btnInst.style.display = 'none';
+      if (setStatus) setStatus.textContent = 'Safari 共享 → 添加到主屏幕';
+    } else if (deferredPrompt) {
+      titleEl.textContent = '添加到手机桌面，一键直达';
+      descEl.textContent = '像原生 App 一样全屏运行，无需再打开官网';
+      btnInst.style.display = 'inline-flex';
+      if (btnSetInst) btnSetInst.style.display = 'inline-flex';
+      if (setStatus) setStatus.textContent = '可一键安装到桌面';
+    } else {
+      titleEl.textContent = '添加到手机桌面，一键直达';
+      descEl.textContent = '打开浏览器右上角菜单 →「添加到主屏幕」';
+      btnInst.style.display = 'none';
+      if (setStatus) setStatus.textContent = '浏览器菜单 → 添加到主屏幕';
+    }
+    banner.style.display = isDismissed() ? 'none' : 'flex';
+  };
+
+  if (isStandalone) {
+    hideBanner();
+    if (setStatus) setStatus.textContent = '已添加到主屏幕';
+    if (btnSetInst) btnSetInst.style.display = 'none';
+    return;
+  }
+
+  const triggerInstall = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const res = await deferredPrompt.userChoice.catch(() => null);
+    deferredPrompt = null;
+    if (res?.outcome === 'accepted') {
+      hideBanner();
+      if (btnSetInst) btnSetInst.style.display = 'none';
+      if (setStatus) setStatus.textContent = '已添加到主屏幕';
+      toast('已添加到主屏幕');
+    } else {
+      syncBanner();
+    }
+  };
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    syncBanner();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    hideBanner();
+    if (btnSetInst) btnSetInst.style.display = 'none';
+    if (setStatus) setStatus.textContent = '已添加到主屏幕';
+    toast('已添加到主屏幕');
+  });
+  btnClose?.addEventListener('click', () => {
+    localStorage.setItem(DISMISS_KEY, String(Date.now()));
+    hideBanner();
+  });
+  btnInst?.addEventListener('click', triggerInstall);
+  btnSetInst?.addEventListener('click', triggerInstall);
+  syncBanner();
 }
 
 boot();

@@ -1,37 +1,27 @@
 {
-  "version": "0.12.24",
+  "version": "0.12.25",
   "zh": [
     {
-      "tag": "配对体验优化",
-      "title": "扫码配对成功桌面端秒级自动刷新并收起二维码",
-      "desc": "新增 device_paired 实时事件推送，手机或浏览器扫码完成配对后桌面端自动刷新「已绑定设备」列表并关闭弹窗，无需手动刷新。"
+      "tag": "桌面端界面焕新",
+      "title": "HeroUI 轻盈交互改版与默认柔光主题优化",
+      "desc": "采用默认柔光卡片与清爽侧栏层次，将设备操作「吊销」调整为「移除」，并修复桌面端「+ 新建」会话弹窗无法打开的问题。"
     },
     {
-      "tag": "iOS / 浏览器 Beta",
-      "title": "Web PWA 升级至 v6：APK 同款项目分组与离线扫码纠偏",
-      "desc": "对齐 Android 客户端按智能体与项目分组展示会话、深色智能体筛选弹窗、内置 jsQR 离线相机/相册识图以及 HTTPS 访问局域网明文连接提醒。"
-    },
-    {
-      "tag": "安全与中继 v0.10.9",
-      "title": "防 IP 伪造限流、/r/ 错误 CORS 透传与 Web CSP 隔离加固",
-      "desc": "中继节点升级 MaxHeaderBytes 与抗伪造 clientIP 解析，Web 端加强主机密钥隔离、Markdown URL 校验与严格 CSP 策略。"
+      "tag": "Web PWA 分流与引导",
+      "title": "PC 自动进用户中心 · 手机端主屏幕一键直达",
+      "desc": "桌面浏览器访问 app.meshdeskai.com 自动切至 account.meshdeskai.com（支持 ?mode=mobile 预览），手机端新增添加到主屏幕引导横幅。"
     }
   ],
   "en": [
     {
-      "tag": "Pairing UX",
-      "title": "Instant Desktop Device Refresh & Auto-Close on Pairing",
-      "desc": "Bridge emits device_paired over SSE when a mobile or Web client pairs, automatically refreshing Bound Devices and closing the QR modal."
+      "tag": "Desktop UI Refresh",
+      "title": "HeroUI Tactile Polish & Default Light Theme",
+      "desc": "Refined card depth and comfort sidebar contrast, renamed device revoke to Remove, and fixed the desktop + New Session modal open state."
     },
     {
-      "tag": "iOS / Web Beta",
-      "title": "Web PWA v6 with APK-Parity Grouping & Offline jsQR Decoding",
-      "desc": "Brings APK-parity provider-to-project session grouping, dark agent picker, offline jsQR camera and photo decoding, and HTTPS LAN guards."
-    },
-    {
-      "tag": "Security & Relay v0.10.9",
-      "title": "Anti-Spoof clientIP, Safe /r/ Error CORS & Strict Web CSP",
-      "desc": "Hardens Relay MaxHeaderBytes and clientIP parsing along with host key isolation, Markdown URL sanitization, and strict CSP in Web PWA."
+      "tag": "Web PWA Routing & A2HS",
+      "title": "Smart PC/Mobile Routing & Add-to-Home-Screen Prompt",
+      "desc": "Desktop browsers visiting app.meshdeskai.com route to account.meshdeskai.com (with ?mode=mobile preview), while mobile gains proactive A2HS prompts."
     }
   ]
 }

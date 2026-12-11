@@ -8,16 +8,32 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="MeshDesk AI" />
   <title>MeshDesk AI · Web Beta</title>
+  <script src="/js/route.js?v=9"></script>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="apple-touch-icon" href="/icon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=7" />
+  <link rel="stylesheet" href="/css/app.css?v=10" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
   <div id="approvalBanner" class="approval-bar" style="display:none"></div>
 
   <div id="mainShell" class="shell">
+    <div id="pcSwitchBar" class="pc-switch-bar" style="display:none">
+      <span>电脑预览移动控制台</span>
+      <a href="https://account.meshdeskai.com/" class="pc-switch-link">返回用户中心 →</a>
+    </div>
+    <div id="a2hsBanner" class="a2hs-bar" style="display:none">
+      <img src="/icon.png" alt="" class="a2hs-ic" />
+      <div class="a2hs-copy">
+        <strong id="a2hsTitle">添加到主屏幕，下次直达</strong>
+        <span id="a2hsDesc">Safari 底部「共享」→「添加到主屏幕」</span>
+      </div>
+      <div class="a2hs-acts">
+        <button type="button" id="btnA2hsInstall" class="btn btn-grad sm" style="display:none">安装</button>
+        <button type="button" id="btnA2hsClose" class="a2hs-close" aria-label="关闭">×</button>
+      </div>
+    </div>
     <main class="viewport">
       <!-- Tab 0: Sessions -->
       <section class="tab-pane" id="tab-sessions">
@@ -112,7 +128,10 @@
             </div>
             <div class="set-item">
               <span>主屏幕应用</span>
-              <span class="muted" style="font-size:12px">Safari 共享 → 添加到主屏幕</span>
+              <div class="row-gap">
+                <span id="a2hsSetStatus" class="muted" style="font-size:12px">Safari 共享 → 添加到主屏幕</span>
+                <button type="button" id="btnA2hsSetInstall" class="btn outline sm" style="display:none">一键安装</button>
+              </div>
             </div>
           </div>
           <div class="sec-lbl">隐私与安全</div>
@@ -321,6 +340,6 @@
   </div>
 
   <script src="/js/jsqr.min.js?v=7"></script>
-  <script type="module" src="/js/app.js?v=7"></script>
+  <script type="module" src="/js/app.js?v=9"></script>
 </body>
 </html>

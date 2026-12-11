@@ -542,12 +542,12 @@ async function removeDir(dir) {
 
 async function revokeDev(id, name) {
   const label = name || id;
-  if (!confirm(`确定要吊销「${label}」的授权吗？吊销后需重新扫码配对。`)) return;
+  if (!confirm(`确定要移除「${label}」吗？移除后需重新扫码配对。`)) return;
   await fetch('/local/devices/revoke', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: id })
   });
   await loadState();
-  toast('已吊销设备');
+  toast('已移除设备');
 }
 
 let latestTag = '';
@@ -622,12 +622,12 @@ let taskHovering = false;
 let taskFinalState = '';
 
 const uiPrefs = {
-  theme: localStorage.getItem('meshdesk_theme') || 'system',
-  skin: localStorage.getItem('meshdesk_skin') || 'comfort',
+  theme: localStorage.getItem('meshdesk_theme') || 'light',
+  skin: localStorage.getItem('meshdesk_skin') || 'soft',
   accent: localStorage.getItem('meshdesk_accent') || 'ink',
   scale: localStorage.getItem('meshdesk_scale') || '100',
-  motion: localStorage.getItem('meshdesk_motion') || 'standard',
-  font: localStorage.getItem('meshdesk_font') || 'bundled',
+  motion: localStorage.getItem('meshdesk_motion') || 'subtle',
+  font: localStorage.getItem('meshdesk_font') || 'mono',
   fontCustom: localStorage.getItem('meshdesk_font_custom') || '',
   autoDismiss: localStorage.getItem('meshdesk_auto_dismiss') !== '0',
   desktopNotif: localStorage.getItem('meshdesk_desktop_notif') === '1',
@@ -837,7 +837,7 @@ function setTheme(mode) {
 }
 
 function setSkin(skin) {
-  if (!['comfort', 'minimal', 'soft'].includes(skin)) skin = 'comfort';
+  if (!['comfort', 'minimal', 'soft'].includes(skin)) skin = 'soft';
   uiPrefs.skin = skin;
   localStorage.setItem('meshdesk_skin', skin);
   document.documentElement.setAttribute('data-skin', skin);
@@ -867,7 +867,7 @@ function setUiScale(scale) {
 }
 
 function setMotion(motion) {
-  if (!['standard', 'subtle', 'off'].includes(motion)) motion = 'standard';
+  if (!['standard', 'subtle', 'off'].includes(motion)) motion = 'subtle';
   uiPrefs.motion = motion;
   localStorage.setItem('meshdesk_motion', motion);
   document.documentElement.setAttribute('data-motion', motion);
@@ -891,7 +891,7 @@ function applyFontStack() {
     const clean = uiPrefs.fontCustom.replace(/[;{}<>]/g, '').trim();
     root.style.setProperty('--font-sans', `${clean}, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif`);
   } else {
-    root.style.setProperty('--font-sans', UI_FONT_STACKS[uiPrefs.font] || UI_FONT_STACKS.bundled);
+    root.style.setProperty('--font-sans', UI_FONT_STACKS[uiPrefs.font] || UI_FONT_STACKS.mono);
   }
   const sel = document.getElementById('uiFontSelect');
   if (sel && sel.value !== uiPrefs.font) sel.value = uiPrefs.font;
@@ -903,7 +903,7 @@ function applyFontStack() {
 }
 
 function setUiFont(font) {
-  if (!UI_FONT_STACKS[font] && font !== 'custom') font = 'bundled';
+  if (!UI_FONT_STACKS[font] && font !== 'custom') font = 'mono';
   uiPrefs.font = font;
   localStorage.setItem('meshdesk_font', font);
   applyFontStack();
@@ -926,14 +926,14 @@ function applyAllAppearance() {
 }
 
 function resetAppearance() {
-  setSkin('comfort');
-  setTheme('system');
+  setSkin('soft');
+  setTheme('light');
   setAccent('ink');
   setUiScale('100');
-  setMotion('standard');
+  setMotion('subtle');
   uiPrefs.fontCustom = '';
   localStorage.removeItem('meshdesk_font_custom');
-  setUiFont('bundled');
+  setUiFont('mono');
   toast('已恢复默认外观设置');
 }
 
@@ -1071,7 +1071,7 @@ function renderBoundDevices() {
           </div>
         </div>
         <div class="dev-actions">
-          <button class="btn-revoke" data-id="${esc(d.id)}" data-name="${esc(name)}" onclick="revokeDev(this.dataset.id, this.dataset.name)">吊销</button>
+          <button class="btn-revoke" data-id="${esc(d.id)}" data-name="${esc(name)}" onclick="revokeDev(this.dataset.id, this.dataset.name)">移除</button>
         </div>
       </div>`;
   }).join('');
