@@ -2,6 +2,10 @@
 
 All notable changes to **MeshDesk AI** are documented in this file.
 
+## [v0.12.25] - 2026-12-11
+- **Desktop HeroUI Tactile Refresh (`ui_assets/style.css`, `app.js`, `i18n.js`, `sessions_ui.js`, `index.html`)**: Unified default `soft / light` theme with refined comfort sidebar contrast, subtle tactile shadows/radii, `吊销` renamed to `移除`, and fixed the `+ 新建` desktop session modal open trigger (`'open'` → `'show'`).
+- **Web PWA A2HS Prompt & PC/Mobile Smart Routing (`apps/web/`)**: Added proactive iOS Safari & Android `beforeinstallprompt` Add-to-Home-Screen guidance, auto-routing desktop browsers from `app.meshdeskai.com` to `account.meshdeskai.com` while keeping mobile/PWA/narrow viewports and `?mode=mobile` previews seamless, and constrained desktop-preview `.overlay-screen` drawer leak.
+
 ## [v0.12.24] - 2026-12-10
 - **Real-Time Pairing Feedback (`server.go`, `event_bus.go`, `ui_assets/app.js`, `ui_assets/sessions_ui.js`)**: Bridge now emits `device_paired` over `/local/events` when a new mobile/Web client pairs, immediately refreshing the Desktop Bound Devices list and auto-closing the QR pairing modal.
 - **iOS / Browser Beta PWA Upgrade (`apps/web/` `v6`)**: Added experimental iOS/browser PWA (`app.meshdeskai.com`) with X25519 + AES-256-GCM E2EE, APK-parity provider-to-project grouping, dark agent filter modal, offline `jsQR` camera + album QR decode fallback, and HTTPS LAN `tls=0` guard.
