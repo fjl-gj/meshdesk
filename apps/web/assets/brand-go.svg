@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg-b-geist-white-go" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#242731"/><stop offset="100%" stop-color="#14161D"/></linearGradient>
+    <linearGradient id="legL-b-geist-white-go" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#D7DCE3"/><stop offset="50%" stop-color="#F6F8FA"/><stop offset="100%" stop-color="#FFFFFF"/></linearGradient>
+    <linearGradient id="legM-b-geist-white-go" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="80%" stop-color="#F4F6F9"/><stop offset="100%" stop-color="#DCE1E8"/></linearGradient>
+    <linearGradient id="legR-b-geist-white-go" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E6EBF1"/></linearGradient>
+    <linearGradient id="cyan-b-geist-white-go" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#00F0DF"/><stop offset="100%" stop-color="#00C4B8"/></linearGradient>
+    <clipPath id="clipR-b-geist-white-go"><polygon points="588,266 742,266 864,654 720,756"/></clipPath>
+  </defs>
+  <rect x="24" y="24" width="976" height="976" rx="228" fill="url(#bg-b-geist-white-go)"/>
+  <g transform="translate(122,-86) scale(0.76)">
+    <polygon points="266,266 420,266 300,756 160,654" fill="url(#legL-b-geist-white-go)"/>
+    <polygon points="588,266 742,266 576,684 422,684" fill="#DFE4EC"/>
+    <polygon points="266,266 420,266 576,684 422,684" fill="url(#legM-b-geist-white-go)"/>
+    <g clip-path="url(#clipR-b-geist-white-go)">
+      <polygon points="588,266 742,266 864,654 720,756" fill="url(#legR-b-geist-white-go)"/>
+      <polygon points="670,586 890,636 720,780" fill="url(#cyan-b-geist-white-go)"/>
+    </g>
+  </g>
+  <g fill="#F8FAFC" stroke="#F8FAFC" stroke-width="6" stroke-linejoin="round" paint-order="stroke fill"><path d="M375 -16Q271 -16 196.0 30.5Q121 77 80.5 160.0Q40 243 40 354Q40 461 81.5 545.0Q123 629 201.0 677.5Q279 726 389 726Q486 726 552.5 695.5Q619 665 659.5 607.0Q700 549 717 467L514 459Q505 512 476.0 540.5Q447 569 391 569Q343 569 309.5 542.0Q276 515 258.5 467.0Q241 419 241 354Q241 290 257.5 242.0Q274 194 308.0 167.5Q342 141 395 141Q432 141 458.5 153.5Q485 166 501.5 189.5Q518 213 523 246H390V376H719V0H605L595 144L617 140Q608 93 574.5 58.0Q541 23 489.5 3.5Q438 -16 375 -16Z" transform="translate(387.06,868.00) scale(0.15200,-0.15200)"/><path d="M400.0287356321839 -16Q288 -16 207.0 29.0Q126 74 83.0 157.0Q40 240 40 354Q40 468 83.0 551.5Q126 635 206.7520325203252 680.5Q287.5040650406504 726 400 726Q513.1497975708502 726 593.5748987854251 680.5Q674 635 717.0 551.5Q760 468 760 354Q760 240 717.0 157.0Q674 74 593.5833333333333 29.0Q513.1666666666666 -16 400.0287356321839 -16ZM399.7857142857143 141Q450 141 485.54347826086956 166.1530612244898Q521.0869565217391 191.30612244897958 540.0434782608695 238.6530612244898Q559 286 559 354Q559 422 540.0 469.8863636363636Q521 517.7727272727273 485.375 543.3863636363636Q449.75 569 399.5357142857143 569Q350 569 314.45652173913044 543.3863636363636Q278.9130434782609 517.7727272727273 259.95652173913044 469.8863636363636Q241 422 241 354Q241 286 260.0 238.6530612244898Q279 191.30612244897958 314.625 166.1530612244898Q350.25 141 399.7857142857143 141Z" transform="translate(515.34,868.00) scale(0.15200,-0.15200)"/></g>
+</svg>

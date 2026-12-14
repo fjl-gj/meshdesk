@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
@@ -42,10 +43,22 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 		s.handleLocalGetSession(w, r, id)
 		return
 	}
+	if len(parts) >= 2 {
+		sub := "/" + strings.Join(parts[1:], "/")
+		if s.handleLocalSessionGitRoute(w, r, id, sub) {
+			return
+		}
+	}
 	if len(parts) == 2 {
 		switch {
 		case parts[1] == "messages" && r.Method == http.MethodPost:
 			s.handleLocalSendMessage(w, r, id)
+			return
+		case parts[1] == "steer" && r.Method == http.MethodPost:
+			s.handleLocalSteerSession(w, r, id)
+			return
+		case parts[1] == "permission" && r.Method == http.MethodPost:
+			s.handleLocalSetPermission(w, r, id)
 			return
 		case parts[1] == "stream" && r.Method == http.MethodGet:
 			s.handleLocalStreamSession(w, r, id)
@@ -69,10 +82,12 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ProviderID string `json:"providerId"`
-		Title      string `json:"title"`
-		Workdir    string `json:"workdir"`
-		Model      string `json:"model"`
+		ProviderID     string `json:"providerId"`
+		Title          string `json:"title"`
+		Workdir        string `json:"workdir"`
+		Model          string `json:"model"`
+		WorktreeBranch string `json:"worktreeBranch"`
+		PermissionMode string `json:"permissionMode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -94,7 +109,24 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
+	wtBranch := strings.TrimSpace(body.WorktreeBranch)
+	if wtBranch != "" {
+		wt, werr := createGitWorktree(r.Context(), safeDir, wtBranch)
+		if werr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "创建隔离 Worktree 失败: " + werr.Error()})
+			return
+		}
+		safeDir = wt.Path
+		wtBranch = wt.Branch
+	}
 	sess := s.store.Create(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+	if wtBranch != "" {
+		s.store.SetWorktreeBranch(sess.ID, wtBranch)
+		sess.WorktreeBranch = wtBranch
+	}
+	if strings.TrimSpace(body.PermissionMode) != "" {
+		sess.PermissionMode = s.SetSessionPermissionMode(sess.ID, body.PermissionMode)
+	}
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_created",
@@ -121,6 +153,7 @@ func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, i
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
+	sliced.PermissionMode = s.GetSessionPermissionMode(id)
 	hasLiveRun := s.getRun(id, sess.RemoteSessionID) != nil
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"session":    sliced,
@@ -177,6 +210,37 @@ func (s *Server) handleLocalStreamSession(w http.ResponseWriter, r *http.Request
 		remoteID = sess.RemoteSessionID
 	}
 	s.pipeRunToPlainSSE(w, r, s.getRun(id, remoteID))
+}
+
+func (s *Server) handleLocalSetPermission(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	mode := s.SetSessionPermissionMode(id, body.Mode)
+	s.emitHubEvent(HubEvent{Type: "permission_changed", SessionID: id, Title: mode})
+	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "permissionMode": mode})
+}
+
+func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request, id string) {
+	remoteID := ""
+	if sess, ok := s.loadAnySession(id); ok {
+		remoteID = sess.RemoteSessionID
+	}
+	if run := s.getRun(id, remoteID); run != nil {
+		run.cancel()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if s.getRun(id, remoteID) == nil {
+				break
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	s.handleLocalSendMessage(w, r, id)
 }
 
 func (s *Server) handleLocalCancelSession(w http.ResponseWriter, id string) {

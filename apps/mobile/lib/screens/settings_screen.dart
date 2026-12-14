@@ -284,7 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     children: [
                       Text(
-                        'MeshDesk',
+                        'MeshDesk Go',
                         style: TextStyle(
                           color: p.textPrimary,
                           fontSize: 15.5,

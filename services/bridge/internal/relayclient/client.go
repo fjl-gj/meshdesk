@@ -24,15 +24,38 @@ type Status struct {
 
 // Manager manages a single outbound relay tunnel that can be reconfigured live.
 type Manager struct {
-	mu        sync.RWMutex
-	handler   http.Handler
-	cancel    context.CancelFunc
-	connected bool
-	lastErr   string
+	mu         sync.RWMutex
+	handler    http.Handler
+	cancel     context.CancelFunc
+	activeSess *yamux.Session
+	activeConn net.Conn
+	wakeCh     chan struct{}
+	connected  bool
+	lastErr    string
 }
 
 func NewManager(handler http.Handler) *Manager {
-	return &Manager{handler: handler}
+	return &Manager{handler: handler, wakeCh: make(chan struct{}, 1)}
+}
+
+// ForceReconnect drops any stale tunnel session and wakes the reconnect loop immediately.
+func (m *Manager) ForceReconnect(reason string) {
+	m.mu.Lock()
+	sess, conn := m.activeSess, m.activeConn
+	m.mu.Unlock()
+	if reason != "" {
+		log.Printf("[relay] force reconnect triggered (%s)", reason)
+	}
+	if sess != nil {
+		_ = sess.Close()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	select {
+	case m.wakeCh <- struct{}{}:
+	default:
+	}
 }
 
 func (m *Manager) Status() Status {
@@ -58,7 +81,26 @@ func (m *Manager) Apply(relayURL, secret, nodeID string) {
 	m.cancel = cancel
 	m.mu.Unlock()
 
+	go m.watchClockJump(ctx)
 	go m.runLoop(ctx, u, strings.TrimSpace(secret), strings.TrimSpace(nodeID))
+}
+
+func (m *Manager) watchClockJump(ctx context.Context) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	lastWall := time.Now().Round(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			nowWall := time.Now().Round(0)
+			if nowWall.Sub(lastWall) > 12*time.Second {
+				m.ForceReconnect("sleep/clock-jump detected")
+			}
+			lastWall = nowWall
+		}
+	}
 }
 
 func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) {
@@ -87,6 +129,8 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.wakeCh:
+			backoff = 2 * time.Second
 		case <-time.After(backoff):
 		}
 		if backoff < 15*time.Second {
@@ -142,8 +186,8 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	_ = conn.SetDeadline(time.Time{})
 
 	cfg := yamux.DefaultConfig()
-	cfg.KeepAliveInterval = 15 * time.Second
-	cfg.ConnectionWriteTimeout = 20 * time.Second
+	cfg.KeepAliveInterval = 10 * time.Second
+	cfg.ConnectionWriteTimeout = 10 * time.Second
 	cfg.LogOutput = io.Discard
 
 	var tunnelConn net.Conn = conn
@@ -168,9 +212,19 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 	defer close(done)
 
 	m.mu.Lock()
+	m.activeSess = sess
+	m.activeConn = conn
 	m.connected = true
 	m.lastErr = ""
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if m.activeSess == sess {
+			m.activeSess = nil
+			m.activeConn = nil
+		}
+		m.mu.Unlock()
+	}()
 	log.Printf("[relay] connected to %s as node '%s'", u.Host, nodeID)
 	srv := &http.Server{Handler: m.handler}
 	return true, srv.Serve(sess)

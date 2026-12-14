@@ -38,10 +38,12 @@
     liveStreaming = running;
     const badge = document.getElementById('deskLiveBadge');
     const stopBtn = document.getElementById('deskBtnStop');
+    const steerBtn = document.getElementById('deskBtnSteer');
     const sendBtn = document.getElementById('deskBtnSend');
     const statusEl = document.getElementById('deskChatStatus');
     if (badge) badge.style.display = running ? 'inline-flex' : 'none';
     if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
+    if (steerBtn) steerBtn.style.display = running ? 'inline-flex' : 'none';
     if (sendBtn) sendBtn.textContent = running ? (window.t ? window.t('排队', 'Queue') : '排队') : (window.t ? window.t('发送', 'Send') : '发送');
     if (statusEl) statusEl.textContent = hint || '';
   }
@@ -281,11 +283,17 @@
           out += `<div class="sess-proj-children">`;
           for (const s of pItems) {
             const active = s.id === activeSessId ? 'active' : '';
-            const indicator = s.running ? '<i class="dot ok" title="运行中"></i>' : '<i class="sess-leaf-dot"></i>';
+            const indicator = s.hasPendingApproval
+              ? '<i class="dot warn wb-pulse" title="等待审批确认"></i>'
+              : s.running
+                ? '<i class="dot info wb-pulse" title="运行中"></i>'
+                : '<i class="sess-leaf-dot"></i>';
+            const wtBadge = s.worktreeBranch ? `<span class="wb-wt-tag mono" title="隔离 Worktree 分支: ${escHtml(s.worktreeBranch)}">${escHtml(s.worktreeBranch)}</span>` : '';
             const when = fmtSessTime(s.updatedAt);
             out += `<div class="sess-item ${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
               ${indicator}
               <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
+              ${wtBadge}
               ${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}
             </div>`;
           }
@@ -423,6 +431,7 @@
       if (metaEl) {
         const pills = [];
         if (s.projectName) pills.push(`<span class="sess-pill" title="${escHtml(s.workdir || s.projectName)}">${miniFolderSvg}${escHtml(s.projectName)}</span>`);
+        if (s.worktreeBranch) pills.push(`<span class="sess-pill mono wb-wt-pill" title="Git Worktree 隔离分支">⎇ ${escHtml(s.worktreeBranch)}</span>`);
         if (s.providerId) pills.push(`<span class="sess-pill">${escHtml(nameOf(s.providerId))}</span>`);
         if (s.model) pills.push(`<span class="sess-pill mono" title="${escHtml(s.model)}">${escHtml(s.model)}</span>`);
         metaEl.innerHTML = pills.join('');
@@ -438,6 +447,7 @@
       renderQueue();
       setLiveState(Boolean(s.running || d.hasLiveRun));
       if (d.hasLiveRun && !liveES) attachDesktopStream(id);
+      if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange(s);
     } catch (_) {}
   };
 
@@ -592,6 +602,12 @@
           }
           if (evt.type === 'approval_requested' || evt.type === 'approval_resolved') {
             window.loadDesktopApprovals();
+            window.loadDesktopSessions(false);
+          }
+          if (evt.type === 'checkpoint_created' || evt.type === 'session_finished') {
+            if (evt.sessionId && evt.sessionId === activeSessId && typeof window.wbRefreshGitPanel === 'function') {
+              window.wbRefreshGitPanel(true);
+            }
           }
           const panel = document.getElementById('panel-sessions');
           if (!panel || !panel.classList.contains('active')) return;
@@ -641,6 +657,8 @@
     const provSel = document.getElementById('newSessProvider');
     const dirSel = document.getElementById('newSessWorkdir');
     const titleInp = document.getElementById('newSessTitle');
+    const wtInp = document.getElementById('newSessWorktree');
+    const permSel = document.getElementById('newSessPerm');
     const btn = document.getElementById('btnCreateDeskSess');
     const providerId = (provSel?.value || '').trim();
     if (!providerId) {
@@ -656,6 +674,8 @@
           providerId,
           workdir: (dirSel?.value || '').trim(),
           title: (titleInp?.value || '').trim(),
+          worktreeBranch: (wtInp?.value || '').trim(),
+          permissionMode: (permSel?.value || 'supervised').trim(),
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -692,6 +712,50 @@
           await window.openDesktopSession(activeSessId, true);
         }
       }, 3000);
+    }
+  };
+  window.__getDeskSessions = () => deskSessions;
+  window.steerDesktopChat = async function () {
+    const inp = document.getElementById('deskChatInput');
+    const prompt = (inp?.value || '').trim();
+    if (!activeSessId || !prompt) { if (window.showToast) window.showToast('请先输入新的转向指令'); return; }
+    inp.value = '';
+    closeLiveES();
+    setLiveState(true, '正在中断当前轮并转向执行...');
+    deskMsgs.push({ role: 'user', content: prompt });
+    deskMsgs.push({ role: 'assistant', content: '', thought: '', toolSteps: [] });
+    renderMsgs();
+    try {
+      const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      if (!resp.ok || !resp.body) { setLiveState(false, ''); return; }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (const chunk of parts) {
+          const line = chunk.split('\n').find(l => l.startsWith('data:'));
+          if (!line) continue;
+          try {
+            const ev = JSON.parse(line.slice(5).trim());
+            const last = deskMsgs[deskMsgs.length - 1];
+            if (ev.type === 'delta' && last) { last.content += ev.text || ''; renderMsgs(); }
+            else if (ev.type === 'thought' && last) { last.thought += ev.text || ''; renderMsgs(); }
+            else if (ev.type === 'error' && last) { last.content += '\n[错误] ' + (ev.text || ''); renderMsgs(); }
+          } catch (_) {}
+        }
+      }
+    } finally {
+      setLiveState(false, '');
+      window.openDesktopSession(activeSessId, true);
     }
   };
   setTimeout(ensureHubEvents, 300);

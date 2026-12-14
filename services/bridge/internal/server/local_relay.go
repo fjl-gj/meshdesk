@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/keepawake"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
@@ -59,6 +60,61 @@ func (s *Server) applyRelayTarget(newURL, newSec, newNode string) {
 	if mgr != nil {
 		mgr.Apply(newURL, newSec, newNode)
 	}
+}
+
+func (s *Server) ApplySavedKeepAwake() {
+	s.mu.RLock()
+	cfgPath := s.launchCfgPath
+	s.mu.RUnlock()
+	want := true
+	if cfgPath != "" {
+		if prev, err := os.ReadFile(cfgPath); err == nil {
+			cfg := map[string]any{}
+			if json.Unmarshal(prev, &cfg) == nil {
+				if v, ok := cfg["keepAwake"].(bool); ok {
+					want = v
+				}
+			}
+		}
+	}
+	keepawake.SetEnabled(want)
+}
+
+func (s *Server) handleLocalKeepAwake(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writePlainJSON(w, http.StatusOK, map[string]any{
+			"enabled":   keepawake.Enabled(),
+			"supported": keepawake.Supported(),
+		})
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	actual := keepawake.SetEnabled(body.Enabled)
+	s.mu.RLock()
+	cfgPath := s.launchCfgPath
+	s.mu.RUnlock()
+	if cfgPath != "" {
+		_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
+		cfg := map[string]any{}
+		if prev, err := os.ReadFile(cfgPath); err == nil {
+			_ = json.Unmarshal(prev, &cfg)
+		}
+		cfg["keepAwake"] = actual
+		if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+			_ = os.WriteFile(cfgPath, raw, 0o600)
+		}
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"enabled":   actual,
+		"supported": keepawake.Supported(),
+	})
 }
 
 func (s *Server) savePreferredListenPort(port int) error {

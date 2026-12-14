@@ -1,0 +1,279 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
+)
+
+type GitCheckpoint struct {
+	Ref       string `json:"ref"`
+	Hash      string `json:"hash"`
+	CreatedAt string `json:"createdAt"`
+	Summary   string `json:"summary"`
+}
+
+var nonRefSafeRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func safeCheckpointSessionKey(sessID string) string {
+	k := nonRefSafeRe.ReplaceAllString(strings.TrimSpace(sessID), "_")
+	if len(k) > 48 {
+		k = k[:48]
+	}
+	if k == "" {
+		k = "default"
+	}
+	return k
+}
+
+func runGitEnvCmd(ctx context.Context, dir string, extraEnv []string, args ...string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	cmd := procutil.HideWindow(exec.CommandContext(cctx, "git", args...))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), extraEnv...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return stdout.String(), fmt.Errorf("%s", msg)
+	}
+	return stdout.String(), nil
+}
+
+// captureGitCheckpoint snapshots tracked + untracked workspace files into a hidden Git ref
+// (refs/meshdesk/checkpoints/<session>/<ts>) without touching the user's branch or index.
+func captureGitCheckpoint(ctx context.Context, dir, sessionID, summary string) (*GitCheckpoint, error) {
+	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
+		return nil, err
+	}
+	tmpIdx, err := os.CreateTemp("", "meshdesk-idx-*")
+	if err != nil {
+		return nil, err
+	}
+	idxPath := tmpIdx.Name()
+	_ = tmpIdx.Close()
+	_ = os.Remove(idxPath)
+	defer os.Remove(idxPath)
+
+	env := []string{
+		"GIT_INDEX_FILE=" + idxPath,
+		"GIT_AUTHOR_NAME=MeshDesk Checkpoint",
+		"GIT_AUTHOR_EMAIL=checkpoint@meshdeskai.local",
+		"GIT_COMMITTER_NAME=MeshDesk Checkpoint",
+		"GIT_COMMITTER_EMAIL=checkpoint@meshdeskai.local",
+	}
+	// Seed temporary index from HEAD if repo has commits, then add all working tree files.
+	_, _ = runGitEnvCmd(ctx, dir, env, "read-tree", "HEAD")
+	if _, err := runGitEnvCmd(ctx, dir, env, "add", "-A"); err != nil {
+		return nil, err
+	}
+	treeOut, err := runGitEnvCmd(ctx, dir, env, "write-tree")
+	if err != nil {
+		return nil, err
+	}
+	treeHash := strings.TrimSpace(treeOut)
+	if treeHash == "" {
+		return nil, fmt.Errorf("empty tree")
+	}
+	msg := strings.TrimSpace(summary)
+	if msg == "" {
+		msg = "Turn checkpoint"
+	}
+	commitArgs := []string{"commit-tree", treeHash, "-m", msg}
+	if headOut, herr := runGitCmd(ctx, dir, "rev-parse", "--verify", "HEAD"); herr == nil && strings.TrimSpace(headOut) != "" {
+		commitArgs = []string{"commit-tree", treeHash, "-p", strings.TrimSpace(headOut), "-m", msg}
+	}
+	commitOut, err := runGitEnvCmd(ctx, dir, env, commitArgs...)
+	if err != nil {
+		return nil, err
+	}
+	commitHash := strings.TrimSpace(commitOut)
+	now := time.Now().UTC()
+	ref := fmt.Sprintf("refs/meshdesk/checkpoints/%s/%d", safeCheckpointSessionKey(sessionID), now.UnixMilli())
+	if _, err := runGitCmd(ctx, dir, "update-ref", ref, commitHash); err != nil {
+		return nil, err
+	}
+	shortHash := commitHash
+	if len(shortHash) > 8 {
+		shortHash = shortHash[:8]
+	}
+	return &GitCheckpoint{
+		Ref:       ref,
+		Hash:      shortHash,
+		CreatedAt: now.Format(time.RFC3339),
+		Summary:   msg,
+	}, nil
+}
+
+func listGitCheckpoints(ctx context.Context, dir, sessionID string) []GitCheckpoint {
+	prefix := "refs/meshdesk/checkpoints/" + safeCheckpointSessionKey(sessionID) + "/"
+	out, err := runGitCmd(ctx, dir, "for-each-ref", "--sort=-committerdate", "--count=30",
+		"--format=%(refname)\t%(objectname:short)\t%(committerdate:iso-strict)\t%(subject)", prefix)
+	if err != nil {
+		return []GitCheckpoint{}
+	}
+	res := make([]GitCheckpoint, 0)
+	for _, ln := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
+		parts := strings.SplitN(ln, "\t", 4)
+		if len(parts) < 4 {
+			continue
+		}
+		res = append(res, GitCheckpoint{
+			Ref:       parts[0],
+			Hash:      parts[1],
+			CreatedAt: parts[2],
+			Summary:   parts[3],
+		})
+	}
+	return res
+}
+
+func revertToGitCheckpoint(ctx context.Context, dir, ref string) error {
+	clean := strings.TrimSpace(ref)
+	if !strings.HasPrefix(clean, "refs/meshdesk/checkpoints/") || strings.Contains(clean, "..") || strings.ContainsAny(clean, " \t\r\n") {
+		return fmt.Errorf("无效的 Checkpoint 引用")
+	}
+	if _, err := runGitCmd(ctx, dir, "rev-parse", "--verify", clean); err != nil {
+		return fmt.Errorf("Checkpoint 不存在")
+	}
+	// Restore tracked & snapshotted files from checkpoint tree without moving HEAD branch.
+	if _, err := runGitCmd(ctx, dir, "checkout", clean, "--", "."); err != nil {
+		return err
+	}
+	// Reset index back to HEAD so restored diffs remain cleanly reviewable in working tree.
+	_, _ = runGitCmd(ctx, dir, "reset", "HEAD", "--", ".")
+	return nil
+}
+
+func (s *Server) captureSessionCheckpointAsync(sessionID, summary string) {
+	if s == nil || s.store == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	dir, err := s.resolveSessionGitDir(sessionID)
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cp, err := captureGitCheckpoint(ctx, dir, sessionID, summary)
+	if err != nil || cp == nil {
+		return
+	}
+	s.emitHubEvent(HubEvent{
+		Type:      "checkpoint_created",
+		SessionID: sessionID,
+		Title:     cp.Summary,
+	})
+}
+
+func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Request, id, sub string) bool {
+	if !strings.HasPrefix(sub, "/git/") && sub != "/checkpoints" && sub != "/checkpoints/revert" && sub != "/files" {
+		return false
+	}
+	dir, err := s.resolveSessionGitDir(id)
+	if err != nil {
+		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return true
+	}
+	switch {
+	case sub == "/git/status" && r.Method == http.MethodGet:
+		res := collectGitStatus(r.Context(), dir)
+		isWt := strings.Contains(filepath.ToSlash(dir), "/.meshdesk-worktrees/")
+		writePlainJSON(w, http.StatusOK, map[string]any{
+			"isGitRepo":  res.IsGitRepo,
+			"branch":     res.Branch,
+			"workdir":    res.Workdir,
+			"files":      res.Files,
+			"isWorktree": isWt,
+		})
+	case sub == "/git/diff" && r.Method == http.MethodGet:
+		p := r.URL.Query().Get("path")
+		untracked := r.URL.Query().Get("untracked") == "1"
+		diff, truncated, derr := collectGitFileDiff(r.Context(), dir, p, untracked)
+		if derr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": derr.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"path": p, "diff": diff, "truncated": truncated})
+	case sub == "/git/discard" && r.Method == http.MethodPost:
+		var body struct {
+			Path      string `json:"path"`
+			Untracked bool   `json:"untracked"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+			return true
+		}
+		if derr := discardGitFile(r.Context(), dir, body.Path, body.Untracked); derr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": derr.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, collectGitStatus(r.Context(), dir))
+	case sub == "/git/commit" && r.Method == http.MethodPost:
+		var body struct {
+			Message  string   `json:"message"`
+			Paths    []string `json:"paths"`
+			StageAll bool     `json:"stageAll"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+			return true
+		}
+		hash, cerr := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+		if cerr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": cerr.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "commitHash": hash, "status": collectGitStatus(r.Context(), dir)})
+	case sub == "/checkpoints" && r.Method == http.MethodGet:
+		writePlainJSON(w, http.StatusOK, map[string]any{"checkpoints": listGitCheckpoints(r.Context(), dir, id)})
+	case sub == "/checkpoints" && r.Method == http.MethodPost:
+		var body struct {
+			Summary string `json:"summary"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		cp, cerr := captureGitCheckpoint(r.Context(), dir, id, body.Summary)
+		if cerr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": cerr.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "checkpoint": cp})
+	case sub == "/checkpoints/revert" && r.Method == http.MethodPost:
+		var body struct {
+			Ref string `json:"ref"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+			return true
+		}
+		if rerr := revertToGitCheckpoint(r.Context(), dir, body.Ref); rerr != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": rerr.Error()})
+			return true
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "status": collectGitStatus(r.Context(), dir)})
+	case sub == "/files" && r.Method == http.MethodGet:
+		q := r.URL.Query().Get("q")
+		writePlainJSON(w, http.StatusOK, map[string]any{"files": listWorkspaceFiles(dir, q, 30)})
+	default:
+		return false
+	}
+	return true
+}

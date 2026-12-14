@@ -34,11 +34,75 @@ type approvalWaiter struct {
 type approvalBroker struct {
 	mu      sync.Mutex
 	pending map[string]*approvalWaiter
+	modes   map[string]string // sessionId -> supervised | auto_edits | full_access
 	seq     atomic.Int64
 }
 
 func newApprovalBroker() *approvalBroker {
-	return &approvalBroker{pending: make(map[string]*approvalWaiter)}
+	return &approvalBroker{
+		pending: make(map[string]*approvalWaiter),
+		modes:   make(map[string]string),
+	}
+}
+
+func NormalizePermissionMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "auto_edits", "auto-edits", "auto":
+		return "auto_edits"
+	case "full_access", "full-access", "full":
+		return "full_access"
+	default:
+		return "supervised"
+	}
+}
+
+func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
+	norm := NormalizePermissionMode(mode)
+	id := strings.TrimSpace(sessID)
+	if id == "" {
+		return norm
+	}
+	b := s.approvals()
+	b.mu.Lock()
+	b.modes[id] = norm
+	b.mu.Unlock()
+	if s.store != nil {
+		s.store.SetPermissionMode(id, norm)
+	}
+	return norm
+}
+
+func (s *Server) GetSessionPermissionMode(sessID string) string {
+	id := strings.TrimSpace(sessID)
+	if id == "" {
+		return "supervised"
+	}
+	b := s.approvals()
+	b.mu.Lock()
+	m := b.modes[id]
+	b.mu.Unlock()
+	if m != "" {
+		return NormalizePermissionMode(m)
+	}
+	if s.store != nil {
+		if sess, ok := s.store.Get(id); ok && sess.PermissionMode != "" {
+			return NormalizePermissionMode(sess.PermissionMode)
+		}
+	}
+	return "supervised"
+}
+
+func (s *Server) PendingApprovalSessionSet() map[string]bool {
+	b := s.approvals()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]bool, len(b.pending))
+	for _, w := range b.pending {
+		if w.item.SessionID != "" {
+			out[w.item.SessionID] = true
+		}
+	}
+	return out
 }
 
 func (s *Server) approvals() *approvalBroker {
@@ -73,6 +137,13 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 		if active := s.getRun(sessID, sessID); active != nil && active.id != "" {
 			sessID = active.id
 		}
+	}
+	mode := s.GetSessionPermissionMode(sessID)
+	if mode == "full_access" {
+		return true, nil
+	}
+	if mode == "auto_edits" && strings.ToLower(risk) != "critical" {
+		return true, nil
 	}
 	item := PendingApproval{
 		ID:         id,

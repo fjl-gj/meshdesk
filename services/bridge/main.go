@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/keepawake"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
@@ -151,6 +152,9 @@ func main() {
 	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
 	srv.SetRelayManager(relayMgr, rStore, activeNode, launchCfgPath)
+	SetTrayPowerWakeHandler(func() { relayMgr.ForceReconnect("WM_POWERBROADCAST") })
+	srv.ApplySavedKeepAwake()
+	defer keepawake.SetEnabled(false)
 	addr := fmt.Sprintf("%s:%d", *host, actualPort)
 
 	srv.SetPairURIBuilder(func(mode, rURL, nID string) (string, time.Time) {

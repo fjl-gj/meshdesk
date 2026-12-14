@@ -58,6 +58,11 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	if time.Since(s.sessionsAt) < 3*time.Second && s.sessionsCache != nil {
 		cached := append([]discovery.SessionSummary(nil), s.sessionsCache...)
 		s.mu.RUnlock()
+		pendingSet := s.PendingApprovalSessionSet()
+		for i := range cached {
+			cached[i].HasPendingApproval = pendingSet[cached[i].ID] || (cached[i].RemoteSessionID != "" && pendingSet[cached[i].RemoteSessionID])
+			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+		}
 		return cached
 	}
 	s.mu.RUnlock()
@@ -70,6 +75,11 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	if time.Since(s.sessionsAt) < 3*time.Second && s.sessionsCache != nil {
 		cached := append([]discovery.SessionSummary(nil), s.sessionsCache...)
 		s.mu.RUnlock()
+		pendingSet := s.PendingApprovalSessionSet()
+		for i := range cached {
+			cached[i].HasPendingApproval = pendingSet[cached[i].ID] || (cached[i].RemoteSessionID != "" && pendingSet[cached[i].RemoteSessionID])
+			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+		}
 		return cached
 	}
 	s.mu.RUnlock()
@@ -162,11 +172,20 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			Title:           b.Title,
 			Workdir:         b.Workdir,
 			Model:           b.Model,
+			PermissionMode:  s.GetSessionPermissionMode(b.ID),
+			WorktreeBranch:  b.WorktreeBranch,
 			Running:         active,
 			RemoteSessionID: b.RemoteSessionID,
 			Source:          "bridge",
 			UpdatedAt:       b.UpdatedAt,
 		})
+	}
+	pendingSet := s.PendingApprovalSessionSet()
+	for i := range all {
+		all[i].HasPendingApproval = pendingSet[all[i].ID] || (all[i].RemoteSessionID != "" && pendingSet[all[i].RemoteSessionID])
+		if all[i].PermissionMode == "" {
+			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)
+		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
 	s.mu.Lock()

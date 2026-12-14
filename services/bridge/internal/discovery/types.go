@@ -23,9 +23,12 @@ type SessionSummary struct {
 	ProjectName     string    `json:"projectName"`
 	Title           string    `json:"title"`
 	Workdir         string    `json:"workdir"`
-	Model           string    `json:"model,omitempty"`
-	Running         bool      `json:"running,omitempty"`
-	RemoteSessionID string    `json:"remoteSessionId,omitempty"`
+	Model              string    `json:"model,omitempty"`
+	PermissionMode     string    `json:"permissionMode,omitempty"`
+	WorktreeBranch     string    `json:"worktreeBranch,omitempty"`
+	Running            bool      `json:"running,omitempty"`
+	HasPendingApproval bool      `json:"hasPendingApproval,omitempty"`
+	RemoteSessionID    string    `json:"remoteSessionId,omitempty"`
 	Source          string    `json:"source"` // local | bridge
 	ArtifactCount   int       `json:"artifactCount"`
 	UpdatedAt       time.Time `json:"updatedAt"`

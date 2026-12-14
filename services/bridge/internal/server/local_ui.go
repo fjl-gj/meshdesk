@@ -170,8 +170,12 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/agents_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/account_ui.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/account_ui.js", "application/javascript; charset=utf-8", "no-store")
+	case p == "/local/ui/workbench_ui.js" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/workbench_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/favicon.png" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/favicon.png", "image/png", "public, max-age=86400")
+	case p == "/local/ui/brand-studio.svg" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/brand-studio.svg", "image/svg+xml; charset=utf-8", "public, max-age=86400")
 	case p == "/local/events" && r.Method == http.MethodGet:
 		s.handleLocalEvents(w, r)
 	case p == "/local/approvals" && r.Method == http.MethodGet:
@@ -183,6 +187,14 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalSessionsRoute(w, r)
 	case strings.HasPrefix(p, "/local/account/"):
 		s.handleLocalAccountRoute(w, r)
+	case p == "/local/keep-awake" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		s.handleLocalKeepAwake(w, r)
+	case p == "/local/git/worktrees":
+		s.handleLocalWorktrees(w, r)
+	case p == "/local/terminal/exec" && r.Method == http.MethodPost:
+		s.handleLocalTerminalExec(w, r)
+	case p == "/local/terminal/cancel" && r.Method == http.MethodPost:
+		s.handleLocalTerminalCancel(w, r)
 	case strings.HasPrefix(p, "/local/ui/brands/") && r.Method == http.MethodGet:
 		name := filepath.Base(strings.TrimPrefix(p, "/local/ui/brands/"))
 		if strings.HasSuffix(name, ".svg") && name != ".svg" {
