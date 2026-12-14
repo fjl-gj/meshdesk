@@ -146,6 +146,25 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > /tmp/meshdesk-release.keystore
             export MESHDESK_KEYSTORE_FILE=/tmp/meshdesk-release.keystore
           fi
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          def rewriteRepos = { repos ->
+            repos.all { repo ->
+              if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                def u = repo.url?.toString() ?: ""
+                if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                  repo.setUrl(mirrorUrl)
+                }
+              }
+            }
+          }
+          beforeSettings { settings -> rewriteRepos(settings.pluginManagement.repositories) }
+          allprojects { p ->
+            rewriteRepos(p.buildscript.repositories)
+            rewriteRepos(p.repositories)
+          }
+          EOF
           MOBILE_VER=$(python3 -c 'import json; print(json.load(open("../../versions.json"))["mobile"])')
           for attempt in 1 2 3; do
             if flutter build apk --release --target-platform android-arm64 --dart-define=APP_VERSION="$MOBILE_VER"; then
