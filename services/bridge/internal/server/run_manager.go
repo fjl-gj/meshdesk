@@ -137,6 +137,7 @@ func (s *Server) unregisterRun(run *detachedRun) {
 		SessionID: run.id,
 		Running:   false,
 	})
+	go s.captureSessionCheckpointAsync(run.id, "Turn 完成自动快照")
 }
 
 func (s *Server) getRun(id, remoteID string) *detachedRun {

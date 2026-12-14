@@ -141,6 +141,59 @@ class DeviceRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<Map<String, dynamic>> exportVaultHosts() {
+    return _devices
+        .where((d) => d.mode == ConnectionMode.directBridge && d.hasE2ee)
+        .map((d) => {
+              'id': d.id,
+              'name': d.name,
+              'baseUrl': d.endpoint,
+              'deviceId': d.clientDeviceId,
+              'sharedKey': d.sharedKey,
+            })
+        .toList();
+  }
+
+  Future<int> mergeVaultHosts(List<Map<String, dynamic>> remoteHosts) async {
+    var count = 0;
+    for (final r in remoteHosts) {
+      final baseUrl = (r['baseUrl'] as String?)?.trim() ?? '';
+      final sharedKey = (r['sharedKey'] as String?)?.trim() ?? '';
+      final deviceId = (r['deviceId'] as String?)?.trim() ?? '';
+      if (baseUrl.isEmpty || sharedKey.isEmpty || deviceId.isEmpty) continue;
+      final name = ((r['name'] as String?)?.trim().isNotEmpty ?? false)
+          ? (r['name'] as String).trim()
+          : 'MeshDesk 主机';
+      final idx = _devices.indexWhere((d) =>
+          d.mode == ConnectionMode.directBridge &&
+          (d.endpoint == baseUrl && d.clientDeviceId == deviceId));
+      if (idx >= 0) {
+        _devices[idx] = _devices[idx].copyWith(
+          name: name,
+          sharedKey: sharedKey,
+        );
+      } else {
+        _devices.add(RemoteDevice(
+          id: ((r['id'] as String?)?.trim().isNotEmpty ?? false)
+              ? (r['id'] as String).trim()
+              : 'vault_${DateTime.now().microsecondsSinceEpoch}_$count',
+          name: name,
+          mode: ConnectionMode.directBridge,
+          endpoint: baseUrl,
+          clientDeviceId: deviceId,
+          sharedKey: sharedKey,
+          createdAt: DateTime.now(),
+        ));
+      }
+      count++;
+    }
+    if (count > 0) {
+      await _persist();
+      notifyListeners();
+    }
+    return count;
+  }
+
   List<RemoteDevice> _sortedDevices() {
     final copy = List<RemoteDevice>.from(_devices);
     copy.sort((a, b) {

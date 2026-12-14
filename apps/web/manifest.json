@@ -1,6 +1,6 @@
 {
-  "name": "MeshDesk AI",
-  "short_name": "MeshDesk",
+  "name": "MeshDesk Go",
+  "short_name": "MeshDesk Go",
   "description": "Zero-Trust E2EE Mobile Control Plane for Local AI Coding Agents (Beta)",
   "start_url": "/",
   "display": "standalone",

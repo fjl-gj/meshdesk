@@ -621,13 +621,18 @@ let taskStart = 0;
 let taskHovering = false;
 let taskFinalState = '';
 
+if (localStorage.getItem('meshdesk_font') === 'mono' && !localStorage.getItem('meshdesk_font_migrated_v2')) {
+  localStorage.setItem('meshdesk_font', 'bundled');
+  localStorage.setItem('meshdesk_font_migrated_v2', '1');
+}
+
 const uiPrefs = {
   theme: localStorage.getItem('meshdesk_theme') || 'light',
   skin: localStorage.getItem('meshdesk_skin') || 'soft',
   accent: localStorage.getItem('meshdesk_accent') || 'ink',
   scale: localStorage.getItem('meshdesk_scale') || '100',
   motion: localStorage.getItem('meshdesk_motion') || 'subtle',
-  font: localStorage.getItem('meshdesk_font') || 'mono',
+  font: localStorage.getItem('meshdesk_font') || 'bundled',
   fontCustom: localStorage.getItem('meshdesk_font_custom') || '',
   autoDismiss: localStorage.getItem('meshdesk_auto_dismiss') !== '0',
   desktopNotif: localStorage.getItem('meshdesk_desktop_notif') === '1',
@@ -877,7 +882,7 @@ function setMotion(motion) {
 }
 
 const UI_FONT_STACKS = {
-  bundled: '"Inter", "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif',
+  bundled: '"Inter", "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif',
   system: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif',
   'source-han': '"Source Han Sans SC", "思源黑体", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
   yahei: '"Microsoft YaHei UI", "Microsoft YaHei", "微软雅黑", "PingFang SC", sans-serif',
@@ -891,7 +896,7 @@ function applyFontStack() {
     const clean = uiPrefs.fontCustom.replace(/[;{}<>]/g, '').trim();
     root.style.setProperty('--font-sans', `${clean}, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif`);
   } else {
-    root.style.setProperty('--font-sans', UI_FONT_STACKS[uiPrefs.font] || UI_FONT_STACKS.mono);
+    root.style.setProperty('--font-sans', UI_FONT_STACKS[uiPrefs.font] || UI_FONT_STACKS.bundled);
   }
   const sel = document.getElementById('uiFontSelect');
   if (sel && sel.value !== uiPrefs.font) sel.value = uiPrefs.font;
@@ -903,7 +908,7 @@ function applyFontStack() {
 }
 
 function setUiFont(font) {
-  if (!UI_FONT_STACKS[font] && font !== 'custom') font = 'mono';
+  if (!UI_FONT_STACKS[font] && font !== 'custom') font = 'bundled';
   uiPrefs.font = font;
   localStorage.setItem('meshdesk_font', font);
   applyFontStack();
@@ -933,7 +938,7 @@ function resetAppearance() {
   setMotion('subtle');
   uiPrefs.fontCustom = '';
   localStorage.removeItem('meshdesk_font_custom');
-  setUiFont('mono');
+  setUiFont('bundled');
   toast('已恢复默认外观设置');
 }
 

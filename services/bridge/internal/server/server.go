@@ -412,7 +412,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"defaultWorkdir": defDir,
 		"allowedDirs":    dirs,
 		"version":        s.version,
-		"providers":      s.registry.ListInfo(),
+		"providers":      s.registry.ListEnabledInfo(),
 	}
 	if lans := s.detectLANEndpoints(); len(lans) > 0 {
 		payload["lanEndpoints"] = lans
@@ -428,7 +428,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
-		"providers": s.registry.ListInfo(),
+		"providers": s.registry.ListEnabledInfo(),
 	})
 }
 

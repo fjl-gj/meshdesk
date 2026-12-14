@@ -9,6 +9,7 @@ import '../services/dock_alert_center.dart';
 import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
+import '../widgets/cloud_account_card.dart';
 import '../widgets/prompt_template_sheet.dart';
 import '../widgets/update_check_card.dart';
 import 'relay_manage_screen.dart';
@@ -111,6 +112,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
             children: [
               _buildBrandCard(context, p, updTag),
+              const SizedBox(height: 12),
+              _sectionLabel(p, S.t('云端账号与加密同步', 'CLOUD ACCOUNT & SYNC')),
+              const SizedBox(height: 4),
+              CloudAccountCard(repo: widget.repo),
               const SizedBox(height: 12),
               _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
               const SizedBox(height: 4),
@@ -279,7 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     children: [
                       Text(
-                        'MeshDesk',
+                        'MeshDesk Go',
                         style: TextStyle(
                           color: p.textPrimary,
                           fontSize: 15.5,

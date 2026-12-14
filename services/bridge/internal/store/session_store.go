@@ -32,6 +32,8 @@ type Session struct {
 	Title           string    `json:"title"`
 	Workdir         string    `json:"workdir"`
 	Model           string    `json:"model,omitempty"`
+	PermissionMode  string    `json:"permissionMode,omitempty"` // supervised | auto_edits | full_access
+	WorktreeBranch  string    `json:"worktreeBranch,omitempty"`
 	RemoteSessionID string    `json:"remoteSessionId,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
@@ -225,6 +227,30 @@ func (s *SessionStore) Delete(id string) {
 	defer s.mu.Unlock()
 	delete(s.sessions, id)
 	_ = s.persistLocked()
+}
+
+func (s *SessionStore) SetPermissionMode(id, mode string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+	sess.PermissionMode = mode
+	_ = s.persistLocked()
+	return true
+}
+
+func (s *SessionStore) SetWorktreeBranch(id, branch string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+	sess.WorktreeBranch = branch
+	_ = s.persistLocked()
+	return true
 }
 
 func (s *SessionStore) persistLocked() error {

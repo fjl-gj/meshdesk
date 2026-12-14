@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>MeshDesk AI</title>
-  <link rel="icon" type="image/png" href="/local/ui/favicon.png" />
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.25" />
+  <title>MeshDesk Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/local/ui/brand-studio.svg" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.26e" />
 </head>
 <body>
   <div class="shell">
@@ -14,9 +14,9 @@
         <button class="ghost-btn" id="btnToggleSide" onclick="toggleSidebar()" title="展开/收起侧边栏" aria-label="展开或收起侧边栏">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
         </button>
-        <img src="/local/ui/favicon.png" alt="" width="18" height="18" style="border-radius:4px;flex-shrink:0;" />
-        <span class="brand-name">MeshDesk AI</span>
-        <span class="brand-ver mono" id="metaVer"></span>
+        <img src="/local/ui/brand-studio.svg" class="brand-logo" alt="MeshDesk Studio" width="24" height="24" />
+        <span class="brand-name">MeshDesk Studio</span>
+        <span class="brand-ver" id="metaVer"></span>
       </div>
       <div class="hd-right">
         <div class="notif-wrap">
@@ -64,6 +64,13 @@
         </nav>
 
         <div class="side-foot">
+          <button type="button" class="side-acct-btn" id="sideAccountBtn" onclick="openDesktopAccountModal()" title="管理 MeshDesk 云端账号与加密云通道">
+            <span class="side-acct-av" id="sideAcctAv">M</span>
+            <span class="side-acct-info">
+              <span class="side-acct-name" id="sideAcctName">登录账号</span>
+              <span class="side-acct-sub" id="sideAcctSub">同步加密云直连</span>
+            </span>
+          </button>
           <button class="nav-item" id="nav-settings" onclick="switchTab('settings')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span><i class="nav-dot info" id="dirTabDot" style="display:none"></i></button>
           <div class="side-meta mono" id="metaHost"></div>
         </div>
@@ -89,11 +96,13 @@
       <main class="main">
       <section class="panel" id="panel-sessions">
         <div class="sess-shell">
-          <div class="sess-list-col box">
+          <div class="sess-list-col box" id="sessListCol">
             <div class="sess-bar">
               <input id="sessSearch" placeholder="搜索项目或会话..." oninput="renderDesktopSessions()" />
-              <button class="btn sm primary" onclick="openNewDesktopSessionModal()">+ 新建</button>
-              <button class="btn sm" onclick="loadDesktopSessions(true)">刷新</button>
+              <button class="btn sm primary sess-new-btn" type="button" onclick="openNewDesktopSessionModal()">+ 新建</button>
+              <button class="btn sm sess-icon-btn" type="button" onclick="loadDesktopSessions(true)" title="刷新会话" aria-label="刷新会话">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              </button>
             </div>
             <div class="sess-tabs" id="desktopSessTabs" role="tablist"></div>
             <div class="sess-items" id="desktopSessList">
@@ -103,13 +112,20 @@
           <div class="sess-chat-col box">
             <div class="sess-chat-hd">
               <div class="sess-chat-hd-main">
+                <button class="ghost-btn wb-fold-btn" id="btnToggleSessList" type="button" onclick="wbToggleSessList()" title="折叠 / 展开会话列表 (Ctrl+B)" aria-label="折叠或展开会话列表">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+                </button>
                 <div id="deskChatAvatar" class="sess-chat-avatar" style="display:none"></div>
                 <div style="min-width:0;flex:1">
                   <div class="row-title" id="deskChatTitle">选择一个会话实时同屏</div>
-                  <div class="sess-meta-pills" id="deskChatMeta">手机端与桌面端共享同一条 Bridge 实时事件流</div>
+                  <div class="sess-meta-pills" id="deskChatMeta">手机端 MeshDesk Go 与桌面端共享实时事件流</div>
                 </div>
               </div>
-              <span class="live-badge" id="deskLiveBadge" style="display:none"><i class="dot ok"></i>运行中</span>
+              <div class="wb-hd-acts">
+                <button class="btn sm wb-pill-btn" id="deskDiffToggleBtn" type="button" onclick="wbToggleDiffDrawer()" style="display:none" title="展开右侧工作区（代码变更 / 终端 / 快照）">工作区</button>
+                <button class="btn sm wb-pill-btn mono" type="button" onclick="wbOpenCmdPalette()" title="全局命令面板 (Ctrl+K)">⌘K</button>
+                <span class="live-badge" id="deskLiveBadge" style="display:none"><i class="dot ok"></i>运行中</span>
+              </div>
             </div>
             <div class="sess-approval" id="deskApprovalBox" style="display:none"></div>
             <div class="sess-msgs" id="deskChatMsgs">
@@ -117,12 +133,69 @@
             </div>
             <div class="sess-status muted mono" id="deskChatStatus"></div>
             <div class="sess-queue" id="deskQueueBox" style="display:none"></div>
-            <div class="sess-compose">
-              <input id="deskChatInput" placeholder="输入指令（运行中自动排队），手机端同步可见..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendDesktopChat();}" />
-              <button class="btn danger sm" id="deskBtnStop" style="display:none" onclick="cancelDesktopChat()">停止</button>
-              <button class="btn primary sm" id="deskBtnSend" onclick="sendDesktopChat()">发送</button>
+            <div class="sess-compose wb-compose-card" style="position:relative">
+              <div class="wb-at-menu" id="deskAtMenu" style="display:none"></div>
+              <input id="deskChatInput" class="wb-chat-input" placeholder="输入指令（输入 @ 引用项目文件，运行中可排队或立即转向）..." oninput="wbHandleAtInput(this)" onkeydown="wbHandleChatKeydown(event)" />
+              <div class="wb-compose-bar">
+                <div class="wb-compose-left">
+                  <select id="deskPermSel" class="wb-perm-sel" title="控制 AI 执行高危命令或修改文件时是否需要人工确认" onchange="wbChangePermission(this.value)" style="display:none">
+                    <option value="supervised">🛡 审批模式（高危需确认）</option>
+                    <option value="auto_edits">⚡ 自动编辑（仅危险命令确认）</option>
+                    <option value="full_access">🚀 全自动（全部放行）</option>
+                  </select>
+                  <button class="wb-mini-tool" id="deskTermShortcutBtn" type="button" onclick="wbOpenRightTab('terminal')" style="display:none" title="在右侧打开终端 (Ctrl+`)">⌘ 终端</button>
+                </div>
+                <div class="wb-compose-right">
+                  <button class="btn danger sm" id="deskBtnStop" style="display:none" onclick="cancelDesktopChat()">停止</button>
+                  <button class="btn sm" id="deskBtnSteer" style="display:none" onclick="steerDesktopChat()" title="中断当前轮并立即按新指令转向">转向</button>
+                  <button class="btn primary sm" id="deskBtnSend" onclick="sendDesktopChat()">发送</button>
+                </div>
+              </div>
             </div>
           </div>
+          <aside class="wb-diff-drawer box" id="deskDiffDrawer" style="display:none">
+            <div class="wb-drawer-hd">
+              <div class="wb-drawer-tabs">
+                <button type="button" class="wb-dtab active" id="wbTabDiff" onclick="wbSwitchDrawerTab('diff')">变更</button>
+                <button type="button" class="wb-dtab" id="wbTabTerm" onclick="wbSwitchDrawerTab('terminal')">终端</button>
+                <button type="button" class="wb-dtab" id="wbTabCp" onclick="wbSwitchDrawerTab('checkpoints')">快照</button>
+              </div>
+              <div style="display:flex;gap:4px">
+                <button class="btn sm" type="button" onclick="wbRefreshGitPanel()" title="刷新当前面板">刷新</button>
+                <button class="btn sm" type="button" onclick="wbToggleDiffDrawer(false)" title="收起工作区">×</button>
+              </div>
+            </div>
+            <div class="wb-drawer-body" id="wbDiffPane">
+              <div class="wb-drawer-meta mono muted" id="wbGitBranchBar"></div>
+              <div class="wb-file-list" id="wbGitFileList"></div>
+              <pre class="wb-diff-code mono" id="wbGitDiffCode">选择上方文件查看红绿行级 Diff</pre>
+              <div class="wb-commit-bar">
+                <input id="wbCommitMsg" placeholder="提交说明（如 fix: repair login）" />
+                <button class="btn primary sm" type="button" onclick="wbCommitAll()">一键提交</button>
+              </div>
+            </div>
+            <div class="wb-drawer-body" id="wbTermPane" style="display:none">
+              <div class="wb-term-hd">
+                <span class="mono muted" id="deskTermCwd" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">当前项目目录</span>
+                <div style="display:flex;gap:4px;flex-shrink:0">
+                  <button class="btn sm danger" id="deskTermStopBtn" type="button" style="display:none" onclick="wbStopTerminal()">停止</button>
+                  <button class="btn sm" type="button" onclick="wbClearTerminal()">清空</button>
+                </div>
+              </div>
+              <pre class="wb-term-out mono" id="deskTermOut"></pre>
+              <div class="wb-term-in-row">
+                <span class="mono muted">$</span>
+                <input id="deskTermInput" class="mono" placeholder="输入命令回车执行（支持 cd / git / 测试）..." onkeydown="if(event.key==='Enter'){event.preventDefault();wbRunTerminalCmd();}" />
+              </div>
+            </div>
+            <div class="wb-drawer-body" id="wbCpPane" style="display:none">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="muted" style="font-size:12px">每轮自动存档（隐藏 Ref，不污染分支）</span>
+                <button class="btn sm" type="button" onclick="wbCreateCheckpoint()">+ 存档</button>
+              </div>
+              <div id="wbCheckpointList" class="wb-cp-list"></div>
+            </div>
+          </aside>
         </div>
       </section>
 
@@ -158,7 +231,7 @@
               <i class="ag-tab-dot warn" id="depTabDot" style="display:none"></i>
             </button>
           </div>
-          <span class="ag-bar-hint">点击灰色标签可直接下载或安装</span>
+          <span class="ag-bar-hint">点击 ⚙ 配置路径、模型与启停；灰色标签可直接安装</span>
         </div>
 
         <div class="ag-pane active" id="agPane-apps">
@@ -384,6 +457,20 @@
           </div>
 
           <div class="pref-sec">
+            <h3 class="pref-title">远程待机与电源保活</h3>
+            <div class="box" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <div>
+                <div style="font-weight:600;font-size:13.5px">防止系统自动休眠（锁屏保活）</div>
+                <div class="sec-sub" style="margin-top:3px">允许显示器正常息屏锁屏，但阻止系统进入睡眠断网；休眠唤醒时自动毫秒级重连云中继</div>
+              </div>
+              <label class="switch" title="开启防系统休眠保活">
+                <input type="checkbox" id="optKeepAwake" checked onchange="wbToggleKeepAwake(this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="pref-sec">
             <h3 class="pref-title">授权项目目录</h3>
             <div class="box">
               <div class="sec-sub" style="margin-bottom:10px">手机端仅允许访问以下授权文件夹，其余磁盘目录完全隔离</div>
@@ -450,8 +537,8 @@
       <section class="panel panel-narrow" id="panel-relay">
         <div class="ag-toolbar">
           <div class="sec-title-wrap">
-            <h2 style="margin:0;font-size:15px">云端中继</h2>
-            <span class="sec-sub">官方托管与自建零知识节点管理</span>
+            <h2 style="margin:0;font-size:15px">MeshDesk Cloud · 加密云直连</h2>
+            <span class="sec-sub">官方加密云通道与 MeshDesk Private 私有自建节点管理</span>
           </div>
           <div class="ag-toolbar-acts">
             <button class="btn sm" onclick="probeAllRelays()">批量测速</button>
@@ -460,9 +547,11 @@
           </div>
         </div>
 
+        <div class="box" id="cloudAccountBox" style="margin-bottom:16px"></div>
+
         <div class="box" style="margin-bottom:16px">
           <div class="box-hd">
-            <span>MeshDesk Cloud 官方托管中继（免买服务器 · 零知识 E2EE）</span>
+            <span>MeshDesk Cloud 官方加密云直连（免买服务器 · 零知识 E2EE）</span>
             <span class="muted mono" id="cloudTokenDiag">支持 mdk1.* 凭证 30 秒直连</span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
@@ -575,14 +664,14 @@
       <div class="box" style="margin-bottom:14px">
         <div class="row">
           <div>
-            <div class="row-title">MeshDesk Bridge（本机）</div>
+            <div class="row-title">MeshDesk Studio（桌面工作台）</div>
             <div class="muted mono" id="updDeskVer">检查中...</div>
           </div>
           <button class="btn primary sm" id="btnUpdBridge" onclick="closeUpdateModal();updateBridge()">更新 Desk</button>
         </div>
         <div class="row">
           <div>
-            <div class="row-title">MeshDesk Android（移动端）</div>
+            <div class="row-title">MeshDesk Go（移动随行端）</div>
             <div class="muted mono" id="updMobileVer">检查中...</div>
           </div>
           <a class="btn sm" id="btnDownloadApk" href="https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk" target="_blank" rel="noopener" onclick="return openExternal(event, this.href)">下载 APK</a>
@@ -659,6 +748,16 @@
         <label class="muted" style="font-size:12px">自定义标题（可选）
           <input id="newSessTitle" placeholder="留空将根据首条消息自动生成" style="width:100%;margin-top:4px" />
         </label>
+        <label class="muted" style="font-size:12px">隔离 Git Worktree 分支（可选 · 并行开发互不冲突）
+          <input id="newSessWorktree" class="mono" placeholder="留空共用主工作区；填如 feat/login 自动建独立分支" style="width:100%;margin-top:4px" />
+        </label>
+        <label class="muted" style="font-size:12px">权限审批模式
+          <select id="newSessPerm" class="pref-select" style="width:100%;margin-top:4px">
+            <option value="supervised">审批模式（高风险操作需桌面/手机确认）</option>
+            <option value="auto_edits">自动编辑（普通操作放行，关键命令需确认）</option>
+            <option value="full_access">全自动（完全放行，建议配合 Worktree 隔离使用）</option>
+          </select>
+        </label>
       </div>
       <div class="actions">
         <button class="btn" onclick="closeNewDesktopSessionModal()">取消</button>
@@ -666,10 +765,21 @@
       </div>
     </div>
   </div>
+  <div class="modal-mask" id="accountModal" onclick="if(event.target===this)closeDesktopAccountModal()">
+    <div class="modal wb-acct-modal" id="accountModalBody"></div>
+  </div>
+  <div class="modal-mask" id="cmdPaletteModal" onclick="if(event.target===this)wbCloseCmdPalette()">
+    <div class="modal wb-cmd-modal">
+      <input id="wbCmdInput" class="wb-cmd-input" placeholder="输入命令或搜索会话（ESC 关闭）..." oninput="wbRenderCmdPalette()" onkeydown="wbCmdKeydown(event)" />
+      <div id="wbCmdList" class="wb-cmd-list"></div>
+    </div>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/local/ui/app.js?v=0.12.25"></script>
-  <script src="/local/ui/agents_ui.js?v=0.12.25"></script>
-  <script src="/local/ui/sessions_ui.js?v=0.12.25"></script>
-  <script src="/local/ui/i18n.js?v=0.12.25"></script>
+  <script src="/local/ui/app.js?v=0.12.26e"></script>
+  <script src="/local/ui/agents_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/sessions_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/account_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/workbench_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/i18n.js?v=0.12.26e"></script>
 </body>
 </html>

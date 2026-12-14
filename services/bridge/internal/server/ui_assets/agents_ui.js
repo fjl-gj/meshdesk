@@ -410,6 +410,103 @@
   };
 })();
 
+window.__openProviderCfgId = window.__openProviderCfgId || '';
+
+window.toggleProviderConfigDrawer = function (id) {
+  window.__openProviderCfgId = window.__openProviderCfgId === id ? '' : id;
+  if (typeof window.renderProvidersList === 'function') window.renderProvidersList();
+};
+
+window.startSessionWithProvider = function (id) {
+  if (typeof window.switchTab === 'function') window.switchTab('sessions');
+  if (typeof window.openNewDesktopSessionModal === 'function') {
+    window.openNewDesktopSessionModal(id);
+  }
+};
+
+window.saveProviderPrefs = async function (id, overridePatch) {
+  const cur = (window.__lastProviders || []).find(x => x && x.id === id) || {};
+  const binEl = document.getElementById('agCfgBin-' + id);
+  const cmEl = document.getElementById('agCfgModels-' + id);
+  const enEl = document.getElementById('agCfgEnabled-' + id);
+  const payload = {
+    id,
+    disabled: overridePatch && typeof overridePatch.disabled === 'boolean'
+      ? overridePatch.disabled
+      : (enEl ? !enEl.checked : Boolean(cur.disabled)),
+    binaryPath: overridePatch && typeof overridePatch.binaryPath === 'string'
+      ? overridePatch.binaryPath
+      : (binEl ? binEl.value.trim() : (cur.customBinaryPath || '')),
+    customModels: overridePatch && Array.isArray(overridePatch.customModels)
+      ? overridePatch.customModels
+      : (cmEl ? cmEl.value.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean) : (cur.customModels || [])),
+    defaultModel: overridePatch && typeof overridePatch.defaultModel === 'string'
+      ? overridePatch.defaultModel
+      : (cur.defaultModel || ''),
+  };
+  try {
+    const r = await fetch('/local/providers/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status));
+    if (Array.isArray(d.providers)) window.__lastProviders = d.providers;
+    window.renderProvidersList();
+    if (typeof window.renderDesktopSessions === 'function') window.renderDesktopSessions();
+    toast('已保存智能体配置');
+  } catch (e) {
+    toast('保存失败：' + (e.message || e));
+  }
+};
+
+window.pickProviderDefaultModel = function (id, modelId) {
+  const cur = (window.__lastProviders || []).find(x => x && x.id === id) || {};
+  const next = cur.defaultModel === modelId ? '' : modelId;
+  window.saveProviderPrefs(id, { defaultModel: next });
+};
+
+function renderProviderConfigDrawer(p) {
+  const id = esc(p.id);
+  const models = Array.isArray(p.models) ? p.models : [];
+  const customModelsStr = Array.isArray(p.customModels) ? p.customModels.join(', ') : '';
+  const detectedBin = p.binaryPath || '未检测到（可填写绝对路径，如 nvm / mise 安装路径）';
+  const modelChips = models.length
+    ? models.map(m => {
+        const mid = esc(m.id || m.name || '');
+        const isDef = p.defaultModel && p.defaultModel === (m.id || m.name);
+        return `<button type="button" class="ag-model-chip mono ${isDef ? 'is-def' : ''}" title="${isDef ? '点击取消默认模型' : '点击设为新建会话默认模型'}" onclick="pickProviderDefaultModel('${id}','${mid.replace(/'/g, '&#39;')}')">${isDef ? '★ ' : ''}${mid}</button>`;
+      }).join('')
+    : '<span class="muted" style="font-size:12px">暂无自动发现的模型，可在下方手动添加模型 ID</span>';
+
+  return `
+    <div class="ag-cfg-drawer">
+      <div class="ag-cfg-row">
+        <div class="ag-cfg-label">
+          <div class="ag-cfg-title">在工作台与手机端启用</div>
+          <div class="ag-cfg-desc">关闭后仅在「智能体」页保留，不出现在会话与 MeshDesk Go 选择器中</div>
+        </div>
+        <input id="agCfgEnabled-${id}" class="pref-toggle" type="checkbox" ${p.disabled ? '' : 'checked'} onchange="saveProviderPrefs('${id}',{disabled:!this.checked})" />
+      </div>
+      <div class="ag-cfg-field">
+        <label class="ag-cfg-title" for="agCfgBin-${id}">自定义可执行路径 <span class="muted" style="font-weight:400">(Binary Path，留空自动探测)</span></label>
+        <div class="ag-cfg-inrow">
+          <input id="agCfgBin-${id}" class="mono ag-cfg-in" value="${esc(p.customBinaryPath || '')}" placeholder="${esc(detectedBin)}" />
+          ${p.customBinaryPath ? `<button class="btn sm" type="button" onclick="saveProviderPrefs('${id}',{binaryPath:''})">恢复自动</button>` : ''}
+        </div>
+      </div>
+      <div class="ag-cfg-field">
+        <div class="ag-cfg-title">可用模型 <span class="muted" style="font-weight:400">(${models.length} 个 · 点击设为默认模型)</span></div>
+        <div class="ag-model-chips">${modelChips}</div>
+        <div class="ag-cfg-inrow" style="margin-top:8px">
+          <input id="agCfgModels-${id}" class="mono ag-cfg-in" value="${esc(customModelsStr)}" placeholder="追加自定义 / 中转模型 ID（逗号分隔，如 o4-mini, claude-opus-4-6）" />
+          <button class="btn primary sm" type="button" onclick="saveProviderPrefs('${id}')">保存配置</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 window.renderProvidersList = function () {
   const listEl = document.getElementById('provList');
   if (!listEl) return;
@@ -470,58 +567,56 @@ window.renderProvidersList = function () {
     const updBadge = hasUpd ? `<span class="upd-badge">→ v${esc(upd.latestVersion)}</span>` : '';
 
     const managed = p.protocol === 'acp' || p.protocol === 'app-server';
+    const isDisabled = Boolean(p.disabled);
+    const isCfgOpen = window.__openProviderCfgId === p.id;
     let dot = '';
     let stText = '未安装';
     let stCls = 'ag-st-off';
     let primaryBtn = '';
 
-    if (p.available) {
+    if (isDisabled) {
+      dot = ''; stText = '已停用'; stCls = 'ag-st-off';
+      primaryBtn = `<button class="btn sm ag-act-btn" type="button" onclick="saveProviderPrefs('${esc(p.id)}',{disabled:false})">重新启用</button>`;
+    } else if (p.available) {
       if (managed && p.running) {
         dot = 'ok'; stText = '运行中'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn sm ag-act-btn" onclick="stopProviderDaemon('${esc(p.id)}',this)">停止</button>`;
       } else if (hasUpd && p.installMethod === 'npm') {
         dot = 'ok'; stText = '可升级'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button>`;
-      } else if (managed) {
-        dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = `<button class="btn sm ag-act-btn" title="后台预热常驻服务供手机端秒回（不弹黑框）；如需命令行交互请点「CLI版」或 ⋯ → 打开终端" onclick="startProviderDaemon('${esc(p.id)}',this)">启动</button>`;
       } else {
         dot = 'ok'; stText = '已就绪'; stCls = 'ag-st-ok';
-        primaryBtn = `<span class="ag-ready-tag" title="发消息时按需自动拉起，无需常驻进程">随需调用</span>`;
+      }
+      if (hasUpd && p.installMethod === 'npm') {
+        primaryBtn = `<button class="btn primary sm ag-act-btn" type="button" onclick="installAgentTarget('${esc(p.id)}','${safeName}','upgrade','${safeLogin}')">一键升级</button>`;
+      } else {
+        primaryBtn = `<button class="btn sm ag-act-btn" type="button" title="前往工作台使用 ${safeName} 新建会话" onclick="startSessionWithProvider('${esc(p.id)}')">新建会话</button>`;
       }
     } else if (canCliInstall) {
-      primaryBtn = `<button class="btn primary sm ag-act-btn" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
+      primaryBtn = `<button class="btn primary sm ag-act-btn" type="button" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
     } else if (safeHome) {
-      primaryBtn = `<button class="btn sm ag-act-btn" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
+      primaryBtn = `<button class="btn sm ag-act-btn" type="button" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 
-    let auxBtn = `<span class="ag-icon-spacer"></span>`;
+    const cfgBtn = `<button type="button" class="ag-icon-btn ${isCfgOpen ? 'active' : ''}" title="配置路径、模型与启停状态" aria-expanded="${isCfgOpen}" onclick="toggleProviderConfigDrawer('${esc(p.id)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>`;
+
+    let auxBtn = cfgBtn;
     if (p.custom) {
-      auxBtn = `<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
+      auxBtn = `${cfgBtn}<button class="ag-icon-btn danger" title="删除自定义智能体" onclick="deleteCustomAcp('${esc(p.id)}')">×</button>`;
     } else if (p.available) {
       const mItems = [];
-      if (p.hasCli) {
-        mItems.push(`<button type="button" class="ag-more-item" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')">打开终端</button>`);
+      if (managed && !isDisabled) {
+        if (p.running) mItems.push(`<button type="button" class="ag-more-item" onclick="stopProviderDaemon('${esc(p.id)}',this)">停止常驻服务</button>`);
+        else mItems.push(`<button type="button" class="ag-more-item" onclick="startProviderDaemon('${esc(p.id)}',this)">后台预热常驻</button>`);
       }
-      if (p.installMethod === 'npm') {
-        mItems.push(`<button type="button" class="ag-more-item" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}')">检查更新</button>`);
-      }
-      if (canCliInstall) {
-        mItems.push(`<button type="button" class="ag-more-item" onclick="installAgentTarget('${esc(p.id)}','${safeName}','reinstall','${safeLogin}')">覆盖重装</button>`);
-      }
-      if (safeHome) {
-        mItems.push(`<button type="button" class="ag-more-item" onclick="openAgentHomepage('${safeHome}')">前往官网 ↗</button>`);
-      }
+      if (p.hasCli) mItems.push(`<button type="button" class="ag-more-item" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')">打开终端</button>`);
+      if (p.installMethod === 'npm') mItems.push(`<button type="button" class="ag-more-item" onclick="checkSingleAgentUpdate('${esc(p.id)}','${safeName}')">检查更新</button>`);
+      if (canCliInstall) mItems.push(`<button type="button" class="ag-more-item" onclick="installAgentTarget('${esc(p.id)}','${safeName}','reinstall','${safeLogin}')">覆盖重装</button>`);
+      if (safeHome) mItems.push(`<button type="button" class="ag-more-item" onclick="openAgentHomepage('${safeHome}')">前往官网 ↗</button>`);
       if (p.installMethod === 'npm') {
         mItems.push(`<div class="ag-more-sep"></div>`);
         mItems.push(`<button type="button" class="ag-more-item danger" onclick="uninstallAgentTarget('${esc(p.id)}','${safeName}')">卸载 CLI</button>`);
       }
       if (mItems.length) {
-        auxBtn = `
-          <div class="ag-more-wrap">
-            <button type="button" class="ag-icon-btn" title="更多操作（检查更新 / 重装 / 卸载）" onclick="toggleAgentMoreMenu('${esc(p.id)}',event)">⋯</button>
-            <div class="ag-more-menu" id="agMoreMenu-${esc(p.id)}" role="menu">${mItems.join('')}</div>
-          </div>`;
+        auxBtn = `${cfgBtn}<div class="ag-more-wrap"><button type="button" class="ag-icon-btn" title="更多操作" onclick="toggleAgentMoreMenu('${esc(p.id)}',event)">⋯</button><div class="ag-more-menu" id="agMoreMenu-${esc(p.id)}" role="menu">${mItems.join('')}</div></div>`;
       }
     }
 
@@ -529,20 +624,25 @@ window.renderProvidersList = function () {
       ? `<a class="row-title ag-name-link" href="${safeHome}" title="点击访问 ${safeName} 官网" onclick="event.preventDefault();openAgentHomepage('${safeHome}')">${esc(p.name)}</a>`
       : `<span class="row-title">${esc(p.name)}</span>`;
 
+    const drawerHtml = isCfgOpen ? renderProviderConfigDrawer(p) : '';
+
     return `
-      <div class="agent-row">
-        <div class="ag-col-main">
-          ${agentLogoSvg(p.id, 34)}
-          <div class="ag-name-wrap">
-            <div class="ag-name-line">${nameHtml}${updBadge}</div>
-            <div class="ag-sub mono">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
+      <div class="agent-item-wrap ${isDisabled ? 'is-disabled' : ''} ${isCfgOpen ? 'cfg-open' : ''}">
+        <div class="agent-row">
+          <div class="ag-col-main">
+            ${agentLogoSvg(p.id, 34)}
+            <div class="ag-name-wrap">
+              <div class="ag-name-line">${nameHtml}${updBadge}${p.defaultModel ? `<span class="ag-def-tag mono" title="默认模型">${esc(p.defaultModel)}</span>` : ''}</div>
+              <div class="ag-sub mono" title="${esc(subParts.join(' · '))}">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
+            </div>
           </div>
+          <div class="ag-col-forms">${desktopChip}${cliChip}</div>
+          <div class="ag-col-status">
+            <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
+          </div>
+          <div class="ag-col-action">${auxBtn}${primaryBtn}</div>
         </div>
-        <div class="ag-col-forms">${desktopChip}${cliChip}</div>
-        <div class="ag-col-status">
-          <span class="ag-status ${stCls}"><i class="dot ${dot}"></i>${stText}</span>
-        </div>
-        <div class="ag-col-action">${auxBtn}${primaryBtn}</div>
+        ${drawerHtml}
       </div>`;
   };
 

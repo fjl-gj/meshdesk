@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,14 +24,32 @@ type HubEvent struct {
 	Timestamp  int64  `json:"ts"`
 }
 
+const eventHistoryLimit = 256
+
 type eventBus struct {
-	mu   sync.RWMutex
-	subs map[chan HubEvent]struct{}
-	seq  atomic.Int64
+	mu      sync.RWMutex
+	subs    map[chan HubEvent]struct{}
+	history []HubEvent
+	seq     atomic.Int64
 }
 
 func newEventBus() *eventBus {
-	return &eventBus{subs: make(map[chan HubEvent]struct{})}
+	return &eventBus{subs: make(map[chan HubEvent]struct{}), history: make([]HubEvent, 0, eventHistoryLimit)}
+}
+
+func (b *eventBus) eventsSince(since int64) []HubEvent {
+	if since <= 0 {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	var out []HubEvent
+	for _, ev := range b.history {
+		if ev.Seq > since {
+			out = append(out, ev)
+		}
+	}
+	return out
 }
 
 func (b *eventBus) subscribe() (chan HubEvent, func()) {
@@ -52,14 +72,20 @@ func (b *eventBus) publish(evt HubEvent) {
 	if evt.Timestamp == 0 {
 		evt.Timestamp = time.Now().UnixMilli()
 	}
-	b.mu.RLock()
+	b.mu.Lock()
+	if len(b.history) >= eventHistoryLimit {
+		copy(b.history, b.history[1:])
+		b.history[len(b.history)-1] = evt
+	} else {
+		b.history = append(b.history, evt)
+	}
 	for ch := range b.subs {
 		select {
 		case ch <- evt:
 		default:
 		}
 	}
-	b.mu.RUnlock()
+	b.mu.Unlock()
 }
 
 func (s *Server) bus() *eventBus {
@@ -106,18 +132,38 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, encryp
 		} else {
 			out = plain
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
-			return false
+		if evt.Seq > 0 {
+			if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", evt.Seq, out); err != nil {
+				return false
+			}
+		} else {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", out); err != nil {
+				return false
+			}
 		}
 		flusher.Flush()
 		return true
 	}
 
+	var sinceSeq int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
+		sinceSeq, _ = strconv.ParseInt(raw, 10, 64)
+	} else if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
+		sinceSeq, _ = strconv.ParseInt(raw, 10, 64)
+	}
+
 	ch, unsub := s.bus().subscribe()
 	defer unsub()
 
-	if !writeEvt(HubEvent{Type: "connected", Timestamp: time.Now().UnixMilli()}) {
+	if !writeEvt(HubEvent{Seq: s.bus().seq.Load(), Type: "connected", Timestamp: time.Now().UnixMilli()}) {
 		return
+	}
+	var lastSent int64
+	for _, past := range s.bus().eventsSince(sinceSeq) {
+		if !writeEvt(past) {
+			return
+		}
+		lastSent = past.Seq
 	}
 
 	ticker := time.NewTicker(25 * time.Second)
@@ -130,6 +176,9 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, encryp
 		case evt, ok := <-ch:
 			if !ok {
 				return
+			}
+			if lastSent > 0 && evt.Seq <= lastSent {
+				continue
 			}
 			if !writeEvt(evt) {
 				return

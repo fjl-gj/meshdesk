@@ -29,8 +29,12 @@ type ProviderInfo struct {
 	Homepage      string        `json:"homepage,omitempty"`
 	InstallHint   string        `json:"installHint,omitempty"`
 	LoginHint     string        `json:"loginHint,omitempty"`
-	Description   string        `json:"description"`
-	Models        []ModelOption `json:"models,omitempty"`
+	Description      string        `json:"description"`
+	Models           []ModelOption `json:"models,omitempty"`
+	Disabled         bool          `json:"disabled,omitempty"`
+	CustomBinaryPath string        `json:"customBinaryPath,omitempty"`
+	CustomModels     []string      `json:"customModels,omitempty"`
+	DefaultModel     string        `json:"defaultModel,omitempty"`
 }
 
 // StreamEvent is emitted over SSE while an agent executes a turn.

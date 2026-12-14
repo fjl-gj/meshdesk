@@ -40,8 +40,11 @@ const (
 	wmUser          = 0x0400
 	wmTrayCallback  = wmUser + 42
 	wmCommand       = 0x0111
-	wmClose         = 0x0010
-	wmDestroy       = 0x0002
+	wmClose               = 0x0010
+	wmDestroy             = 0x0002
+	wmPowerBroadcast      = 0x0218
+	pbtApmResumeSuspend   = 0x0007
+	pbtApmResumeAutomatic = 0x0012
 	wmLButtonUp     = 0x0202
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
@@ -97,8 +100,15 @@ var (
 	trayHwnd   syscall.Handle
 	trayOnShow func()
 	trayOnQuit func()
+	trayOnWake func()
 	trayNID    notifyIconData
 )
+
+func SetTrayPowerWakeHandler(fn func()) {
+	trayMu.Lock()
+	trayOnWake = fn
+	trayMu.Unlock()
+}
 
 func trayWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
@@ -112,6 +122,16 @@ func trayWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintpt
 			showTrayMenu(hwnd)
 		}
 		return 0
+	case wmPowerBroadcast:
+		if wParam == pbtApmResumeAutomatic || wParam == pbtApmResumeSuspend {
+			trayMu.Lock()
+			fn := trayOnWake
+			trayMu.Unlock()
+			if fn != nil {
+				go fn()
+			}
+		}
+		return 1
 	case wmClose:
 		procDestroyWindow.Call(uintptr(hwnd))
 		return 0
