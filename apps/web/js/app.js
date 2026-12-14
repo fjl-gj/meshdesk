@@ -1,4 +1,4 @@
-import { createAccountController } from './account_ui.js?v=7';
+import { createAccountController } from './account_ui.js?v=11';
 import { BridgeApi, pairHost } from './api.js?v=7';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
