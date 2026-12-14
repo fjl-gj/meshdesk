@@ -1411,3 +1411,9 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .wb-acct-dot{color:var(--muted);opacity:.55;font-size:12px;user-select:none}
 .wb-acct-skip-btn{color:var(--muted)!important}
 .wb-acct-skip-btn:hover{color:var(--fg)!important}
+.wb-confirm-modal{max-width:400px!important;padding:22px 22px 18px!important;border-radius:16px!important}
+.wb-confirm-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.wb-confirm-hd h3{margin:0;font-size:15.5px;font-weight:700;color:var(--fg)}
+.wb-confirm-desc{margin:0 0 18px;font-size:13px;line-height:1.55;word-break:break-word}
+.wb-confirm-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.wb-confirm-foot .btn{height:34px!important;padding:0 16px!important;border-radius:9px!important}

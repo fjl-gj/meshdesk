@@ -507,6 +507,61 @@ function renderProviderConfigDrawer(p) {
     </div>`;
 }
 
+let __studioConfirmCb = null;
+window.openStudioConfirm = function ({ title, desc, okText = '确认', danger = false, onConfirm }) {
+  __studioConfirmCb = typeof onConfirm === 'function' ? onConfirm : null;
+  const t = document.getElementById('agConfirmTitle');
+  const d = document.getElementById('agConfirmDesc');
+  const ok = document.getElementById('agConfirmOkBtn');
+  if (t) t.textContent = title || '确认操作';
+  if (d) d.textContent = desc || '';
+  if (ok) {
+    ok.textContent = okText || '确认';
+    ok.className = danger ? 'btn danger' : 'btn primary';
+  }
+  document.getElementById('agConfirmModal')?.classList.add('show');
+};
+window.closeStudioConfirm = function () {
+  __studioConfirmCb = null;
+  document.getElementById('agConfirmModal')?.classList.remove('show');
+};
+window.runStudioConfirmOk = function () {
+  const cb = __studioConfirmCb;
+  window.closeStudioConfirm();
+  if (cb) cb();
+};
+window.confirmProviderChipAction = function (kind, id, title, extra) {
+  if (kind === 'install_desktop') {
+    window.openStudioConfirm({
+      title: `安装 ${title} 桌面版`,
+      desc: `将从官方源下载并安装 ${title} 桌面客户端，安装过程可能需要数分钟，是否继续？`,
+      okText: '确认安装',
+      onConfirm: () => window.installAgentTarget(id, title, 'install_desktop', ''),
+    });
+  } else if (kind === 'install_cli') {
+    window.openStudioConfirm({
+      title: `安装 ${title} CLI 版`,
+      desc: `将在本机便携运行环境中安装 ${title} 命令行工具（CLI），是否继续？`,
+      okText: '确认安装',
+      onConfirm: () => window.installAgentTarget(id, title, 'install', extra || ''),
+    });
+  } else if (kind === 'terminal') {
+    window.openStudioConfirm({
+      title: `打开 ${title} 终端`,
+      desc: `将在本机打开命令行终端窗口，并自动注入 ${title} 所需的内置 PATH 运行环境，是否继续？`,
+      okText: '打开终端',
+      onConfirm: () => window.openProviderTerminal(id, title),
+    });
+  } else if (kind === 'homepage') {
+    window.openStudioConfirm({
+      title: `前往 ${title} 官网`,
+      desc: `将在系统默认浏览器中打开官方下载页（${extra || ''}），是否继续？`,
+      okText: '前往官网 ↗',
+      onConfirm: () => window.openAgentHomepage(extra || ''),
+    });
+  }
+};
+
 window.renderProvidersList = function () {
   const listEl = document.getElementById('provList');
   if (!listEl) return;
@@ -543,17 +598,17 @@ window.renderProvidersList = function () {
     const desktopChip = p.hasDesktop
       ? `<span class="form-chip on" title="已检测到桌面版"><i class="chip-dot"></i>桌面版</span>`
       : (p.desktopInstallable
-          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装 ${safeName} 桌面版（官方源校验安装）" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install_desktop','')">↓ 桌面版</button>`
+          ? `<button type="button" class="form-chip clickable installable" title="点击安装 ${safeName} 桌面版（将弹出确认）" onclick="confirmProviderChipAction('install_desktop','${esc(p.id)}','${safeName}','')">↓ 桌面版</button>`
           : (safeHome
-              ? `<button type="button" class="form-chip clickable installable" title="点击前往官网下载桌面版" onclick="openAgentHomepage('${safeHome}')">↗ 官网</button>`
+              ? `<button type="button" class="form-chip clickable installable" title="点击前往官网下载桌面版（将弹出确认）" onclick="confirmProviderChipAction('homepage','${esc(p.id)}','${safeName}','${safeHome}')">↗ 官网</button>`
               : `<span class="form-chip" title="未检测到桌面版">桌面版</span>`));
 
     const cliChip = p.hasCli
-      ? `<button type="button" class="form-chip on clickable" title="点击打开终端并自动执行 ${safeLogin || esc(p.id)}（已自动注入内置 PATH）" onclick="openProviderTerminal('${esc(p.id)}','${safeName}')"><i class="chip-dot"></i>CLI版</button>`
+      ? `<button type="button" class="form-chip on clickable" title="点击打开 ${safeName} 终端（将弹出确认）" onclick="confirmProviderChipAction('terminal','${esc(p.id)}','${safeName}','')"><i class="chip-dot"></i>CLI版</button>`
       : (canCliInstall
-          ? `<button type="button" class="form-chip clickable installable" title="点击一键安装命令行 CLI 版" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">↓ CLI版</button>`
+          ? `<button type="button" class="form-chip clickable installable" title="点击安装命令行 CLI 版（将弹出确认）" onclick="confirmProviderChipAction('install_cli','${esc(p.id)}','${safeName}','${safeLogin}')">↓ CLI版</button>`
           : (safeHome
-              ? `<button type="button" class="form-chip clickable installable" title="前往官网获取命令行 CLI 版" onclick="openAgentHomepage('${safeHome}')">↗ CLI版</button>`
+              ? `<button type="button" class="form-chip clickable installable" title="前往官网获取命令行 CLI 版（将弹出确认）" onclick="confirmProviderChipAction('homepage','${esc(p.id)}','${safeName}','${safeHome}')">↗ CLI版</button>`
               : `<span class="form-chip" title="未检测到命令行 CLI 版">CLI版</span>`));
 
     const subParts = [];
