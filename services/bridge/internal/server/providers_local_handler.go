@@ -134,3 +134,41 @@ func (s *Server) handleLocalDeleteCustomACP(w http.ResponseWriter, r *http.Reque
 	s.registry.Unregister(id)
 	writePlainJSON(w, http.StatusOK, map[string]any{"deleted": true, "providers": s.registry.ListInfo()})
 }
+
+func (s *Server) handleLocalProviderPrefs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID           string   `json:"id"`
+		Disabled     bool     `json:"disabled"`
+		BinaryPath   string   `json:"binaryPath"`
+		CustomModels []string `json:"customModels"`
+		DefaultModel string   `json:"defaultModel"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	id := strings.ToLower(strings.TrimSpace(body.ID))
+	if _, ok := s.registry.Get(id); !ok {
+		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "unknown provider: " + id})
+		return
+	}
+	prev := provider.GetProviderPref(id)
+	saved, err := provider.SaveProviderPref(id, provider.ProviderPref{
+		Disabled:     body.Disabled,
+		BinaryPath:   body.BinaryPath,
+		CustomModels: body.CustomModels,
+		DefaultModel: body.DefaultModel,
+	})
+	if err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if prev.BinaryPath != saved.BinaryPath {
+		s.registry.StopProvider(id)
+		provider.ClearBinaryCache()
+	}
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"pref":      saved,
+		"providers": s.registry.ListInfo(),
+	})
+}

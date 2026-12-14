@@ -621,6 +621,11 @@ let taskStart = 0;
 let taskHovering = false;
 let taskFinalState = '';
 
+if (localStorage.getItem('meshdesk_font') === 'mono' && !localStorage.getItem('meshdesk_font_migrated_v2')) {
+  localStorage.setItem('meshdesk_font', 'bundled');
+  localStorage.setItem('meshdesk_font_migrated_v2', '1');
+}
+
 const uiPrefs = {
   theme: localStorage.getItem('meshdesk_theme') || 'light',
   skin: localStorage.getItem('meshdesk_skin') || 'soft',
@@ -933,7 +938,7 @@ function resetAppearance() {
   setMotion('subtle');
   uiPrefs.fontCustom = '';
   localStorage.removeItem('meshdesk_font_custom');
-  setUiFont('mono');
+  setUiFont('bundled');
   toast('已恢复默认外观设置');
 }
 

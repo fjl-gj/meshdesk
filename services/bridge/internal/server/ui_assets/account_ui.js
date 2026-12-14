@@ -92,9 +92,9 @@
         </div>
         <div class="wb-acct-card mono">${tokText}</div>
         ${activeTok ? `<button class="btn primary" style="width:100%;margin-bottom:10px" type="button" onclick="desktopApplyAccountRelay()">一键同步并启用 MeshDesk Cloud</button>` : ''}
-        <div style="display:flex;gap:8px;margin-bottom:14px">
-          <input id="deskRedeemIn" class="mono" style="flex:1;min-width:0" placeholder="输入体验码 / 卡密（MDK-XXXX-XXXX）" />
-          <button class="btn sm" type="button" onclick="desktopAccountRedeem()">兑换</button>
+        <div class="wb-acct-redeem">
+          <input id="deskRedeemIn" class="mono wb-acct-redeem-in" placeholder="输入体验码 / 卡密（MDK-XXXX-XXXX）" />
+          <button class="btn wb-acct-redeem-btn" type="button" onclick="desktopAccountRedeem()">兑换</button>
         </div>
         <div class="wb-acct-foot">
           <button class="link-btn" type="button" onclick="openAgentHomepage('https://account.meshdeskai.com')">打开网页用户中心 ↗</button>
@@ -102,32 +102,26 @@
         </div>`;
       return;
     }
-    const needOtp = acctMode !== 'login';
-    const title = isWelcomePrompt ? '欢迎使用 MeshDesk Studio' : (acctMode === 'register' ? '创建 MeshDesk 账号' : acctMode === 'reset' ? '重置账号密码' : '登录 MeshDesk 账号');
-    const btnLbl = acctMode === 'register' ? '创建账号并登录' : acctMode === 'reset' ? '重置密码并登录' : '登录';
+    const title = isWelcomePrompt ? '欢迎使用 MeshDesk Studio' : '登录 MeshDesk 账号';
     body.innerHTML = `
       <div class="wb-acct-hero">
         <button class="task-close wb-acct-x" onclick="skipDesktopAccountModal()" aria-label="关闭">×</button>
-        <img src="/local/ui/brand-studio.svg" alt="MeshDesk Studio" width="56" height="56" style="border-radius:14px;box-shadow:0 8px 20px rgba(0,0,0,.18)" />
+        <img src="/local/ui/brand-studio.svg" alt="MeshDesk Studio" width="52" height="52" style="border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.18)" />
         <h3>${title}</h3>
-        <p class="muted">登录后自动同步 MeshDesk Cloud 加密云直连与多端设备</p>
+        <p class="muted">登录后同步 MeshDesk Cloud 加密云直连与多端设备</p>
       </div>
-      <div class="wb-acct-tabs">
-        <button type="button" class="${acctMode==='login'?'active':''}" onclick="setDesktopAcctMode('login')">登录</button>
-        <button type="button" class="${acctMode==='register'?'active':''}" onclick="setDesktopAcctMode('register')">创建账号</button>
-        <button type="button" class="${acctMode==='reset'?'active':''}" onclick="setDesktopAcctMode('reset')">忘记密码</button>
+      <div class="wb-acct-form">
+        <input id="deskAcctEmail" class="wb-acct-input" type="email" autocomplete="email" placeholder="邮箱地址" />
+        <input id="deskAcctPass" class="wb-acct-input" type="password" autocomplete="current-password" placeholder="输入密码" onkeydown="if(event.key==='Enter')desktopAccountSubmit()" />
+        <button class="btn primary wb-acct-submit" id="deskBtnAcctSubmit" type="button" onclick="desktopAccountSubmit()">登录</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:10px;margin:12px 0 14px">
-        <input id="deskAcctEmail" type="email" placeholder="邮箱地址" />
-        ${needOtp ? `<div style="display:flex;gap:8px">
-          <input id="deskAcctOtp" class="mono" maxlength="6" style="flex:1" placeholder="6 位邮箱验证码" />
-          <button class="btn sm" id="deskBtnSendOtp" type="button" onclick="desktopAccountSendOtp()">${otpCooldown>0?(otpCooldown+'s'):'获取验证码'}</button>
-        </div>` : ''}
-        <input id="deskAcctPass" type="password" placeholder="${needOtp?'设置密码（至少 8 位）':'输入账号密码'}" onkeydown="if(event.key==='Enter')desktopAccountSubmit()" />
-        <button class="btn primary" id="deskBtnAcctSubmit" style="width:100%" type="button" onclick="desktopAccountSubmit()">${btnLbl}</button>
-      </div>
-      <div class="wb-acct-skip">
-        <button class="link-btn" type="button" onclick="skipDesktopAccountModal()">先跳过，仅使用局域网 / 本地模式 →</button>
+      <div class="wb-acct-foot">
+        <div class="wb-acct-links">
+          <button class="link-btn" type="button" onclick="openAgentHomepage('https://account.meshdeskai.com/?mode=signup')">注册账号 ↗</button>
+          <span class="wb-acct-dot" aria-hidden="true">·</span>
+          <button class="link-btn" type="button" onclick="openAgentHomepage('https://account.meshdeskai.com/?mode=reset')">忘记密码 ↗</button>
+        </div>
+        <button class="link-btn wb-acct-skip-btn" type="button" onclick="skipDesktopAccountModal()">跳过</button>
       </div>`;
   }
 
@@ -167,44 +161,14 @@
     window.closeDesktopAccountModal();
   };
 
-  window.setDesktopAcctMode = function (mode) {
-    acctMode = mode === 'register' || mode === 'reset' ? mode : 'login';
-    renderAccountModal();
-  };
-
-  window.desktopAccountSendOtp = async function () {
-    const email = (document.getElementById('deskAcctEmail')?.value || '').trim();
-    if (!email) { toast('请输入邮箱地址'); return; }
-    const btn = document.getElementById('deskBtnSendOtp');
-    if (btn) btn.disabled = true;
-    try {
-      const res = await api('/request-code', 'POST', { email, purpose: acctMode === 'reset' ? 'reset' : 'register' });
-      toast('验证码已发送，请查收邮箱');
-      otpCooldown = Number(res.cooldownSec || 60);
-      clearInterval(otpTimer);
-      otpTimer = setInterval(() => {
-        otpCooldown -= 1;
-        const b = document.getElementById('deskBtnSendOtp');
-        if (otpCooldown <= 0) { clearInterval(otpTimer); if (b) { b.disabled = false; b.textContent = '获取验证码'; } }
-        else if (b) { b.disabled = true; b.textContent = otpCooldown + 's'; }
-      }, 1000);
-    } catch (e) {
-      if (btn) btn.disabled = false;
-      toast(e.message || '发送验证码失败');
-    }
-  };
-
   window.desktopAccountSubmit = async function () {
     const email = (document.getElementById('deskAcctEmail')?.value || '').trim();
     const password = document.getElementById('deskAcctPass')?.value || '';
-    const code = (document.getElementById('deskAcctOtp')?.value || '').trim();
     if (!email || !password) { toast('请填写邮箱与密码'); return; }
-    if (acctMode !== 'login' && code.length !== 6) { toast('请输入 6 位邮箱验证码'); return; }
     const btn = document.getElementById('deskBtnAcctSubmit');
     if (btn) btn.disabled = true;
     try {
-      const ep = acctMode === 'register' ? '/register' : acctMode === 'reset' ? '/reset-password' : '/login';
-      await api(ep, 'POST', acctMode === 'login' ? { email, password } : { email, code, password });
+      await api('/login', 'POST', { email, password });
       localStorage.setItem('meshdesk_auth_skipped', '1');
       await loadDesktopAccountState(false);
       toast('登录成功');

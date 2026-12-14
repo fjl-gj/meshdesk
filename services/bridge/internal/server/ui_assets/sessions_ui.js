@@ -158,9 +158,31 @@
     window.renderDesktopSessions();
   };
 
+  function isUngroupedProj(name) {
+    const n = String(name || '').trim().toLowerCase();
+    return !n || n === '未分组' || n === 'ungrouped' || n === '默认工作区' || n === 'default workspace';
+  }
+
+  function renderSessItemHtml(s, flat = false) {
+    const active = s.id === activeSessId ? 'active' : '';
+    const indicator = s.hasPendingApproval
+      ? '<i class="dot warn wb-pulse" title="等待审批确认"></i>'
+      : s.running
+        ? '<i class="dot info wb-pulse" title="运行中"></i>'
+        : (flat ? '' : '<i class="sess-leaf-dot"></i>');
+    const wtBadge = s.worktreeBranch ? `<span class="wb-wt-tag mono" title="隔离 Worktree 分支: ${escHtml(s.worktreeBranch)}">${escHtml(s.worktreeBranch)}</span>` : '';
+    const when = fmtSessTime(s.updatedAt);
+    return `<div class="sess-item ${flat ? 'sess-item-flat ' : ''}${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
+      ${indicator}
+      <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
+      ${wtBadge}
+      ${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}
+    </div>`;
+  }
+
   window.toggleAllDesktopProjects = function () {
     const provBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-prov-hd'));
-    const projBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-proj-hd'));
+    const projBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-proj-hd, #desktopSessList .sess-ungrouped-hd'));
     const anyOpen = projBtns.some(el => !el.classList.contains('collapsed')) ||
       (provBtns.length > 0 && projBtns.length === 0 && provBtns.some(el => !el.classList.contains('collapsed')));
     for (const el of provBtns) {
@@ -176,7 +198,8 @@
   };
 
   window.toggleDesktopProject = function (projKey) {
-    const btn = document.querySelector(`#desktopSessList .sess-proj-hd[data-proj-key="${CSS.escape(projKey)}"]`);
+    const sel = `#desktopSessList [data-proj-key="${CSS.escape(projKey)}"]`;
+    const btn = document.querySelector(sel);
     const currentlyCollapsed = btn ? btn.classList.contains('collapsed') : true;
     projectExpandOverrides.set(projKey, currentlyCollapsed);
     window.renderDesktopSessions();
@@ -260,8 +283,13 @@
     }
     const buildProjectsHtml = (pid, items, q, allowDefaultFirst) => {
       const groups = new Map();
+      const ungrouped = [];
       for (const s of items) {
-        const proj = s.projectName || '默认工作区';
+        if (isUngroupedProj(s.projectName)) {
+          ungrouped.push(s);
+          continue;
+        }
+        const proj = String(s.projectName).trim();
         if (!groups.has(proj)) groups.set(proj, []);
         groups.get(proj).push(s);
       }
@@ -280,24 +308,24 @@
         out += `<div class="sess-proj-group">`;
         out += `<button class="sess-proj-hd ${isExpanded ? '' : 'collapsed'}" data-proj-key="${escHtml(key)}" onclick="toggleDesktopProject(this.dataset.projKey)">${chevSvg}${folderSvg}<span class="sess-proj-name" title="${escHtml(proj)}">${escHtml(proj)}</span><span class="sess-proj-cnt">${pItems.length}</span></button>`;
         if (isExpanded) {
-          out += `<div class="sess-proj-children">`;
-          for (const s of pItems) {
-            const active = s.id === activeSessId ? 'active' : '';
-            const indicator = s.hasPendingApproval
-              ? '<i class="dot warn wb-pulse" title="等待审批确认"></i>'
-              : s.running
-                ? '<i class="dot info wb-pulse" title="运行中"></i>'
-                : '<i class="sess-leaf-dot"></i>';
-            const wtBadge = s.worktreeBranch ? `<span class="wb-wt-tag mono" title="隔离 Worktree 分支: ${escHtml(s.worktreeBranch)}">${escHtml(s.worktreeBranch)}</span>` : '';
-            const when = fmtSessTime(s.updatedAt);
-            out += `<div class="sess-item ${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
-              ${indicator}
-              <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
-              ${wtBadge}
-              ${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}
-            </div>`;
-          }
-          out += `</div>`;
+          out += `<div class="sess-proj-children">${pItems.map(s => renderSessItemHtml(s, false)).join('')}</div>`;
+        }
+        out += `</div>`;
+      }
+      if (ungrouped.length) {
+        const uKey = `${pid}::__ungrouped__`;
+        const hasActiveOrRun = ungrouped.some(s => s.id === activeSessId || s.running);
+        let uExpanded;
+        if (q) uExpanded = true;
+        else if (projectExpandOverrides.has(uKey)) uExpanded = projectExpandOverrides.get(uKey);
+        else uExpanded = hasActiveOrRun || allowDefaultFirst || entries.length === 0;
+        if (uExpanded) expandedAny = true;
+        const uLabel = window.t ? window.t('未分组', 'Ungrouped') : '未分组';
+        out += `<div class="sess-ungrouped-sec ${entries.length ? 'has-above' : ''}">`;
+        if (entries.length) out += `<div class="sess-ungrouped-div" aria-hidden="true"></div>`;
+        out += `<button type="button" class="sess-ungrouped-hd ${uExpanded ? '' : 'collapsed'}" data-proj-key="${escHtml(uKey)}" onclick="toggleDesktopProject(this.dataset.projKey)">${chevSvg}<span class="sess-ungrouped-title">${escHtml(uLabel)}</span><span class="sess-proj-cnt">${ungrouped.length}</span></button>`;
+        if (uExpanded) {
+          out += `<div class="sess-ungrouped-list">${ungrouped.map(s => renderSessItemHtml(s, true)).join('')}</div>`;
         }
         out += `</div>`;
       }
@@ -629,17 +657,21 @@
     } catch (_) {}
   }
 
-  window.openNewDesktopSessionModal = function () {
+  window.openNewDesktopSessionModal = function (preselectProviderId = '') {
     const provSel = document.getElementById('newSessProvider');
     const dirSel = document.getElementById('newSessWorkdir');
     const titleInp = document.getElementById('newSessTitle');
     const modal = document.getElementById('newSessModal');
     if (!provSel || !dirSel || !modal) return;
-    const provs = (window.__lastProviders || []).filter(p => p && p.available);
-    const list = provs.length ? provs : (window.__lastProviders || []);
-    provSel.innerHTML = list.map(p =>
+    const allProvs = window.__lastProviders || [];
+    const provs = allProvs.filter(p => p && p.available && (!p.disabled || p.id === preselectProviderId));
+    const list = provs.length ? provs : allProvs.filter(p => p && !p.disabled);
+    provSel.innerHTML = (list.length ? list : allProvs).map(p =>
       `<option value="${escHtml(p.id)}">${escHtml(p.name || nameOf(p.id))}${p.available ? '' : ' (未安装)'}</option>`
     ).join('');
+    if (preselectProviderId && Array.from(provSel.options).some(o => o.value === preselectProviderId)) {
+      provSel.value = preselectProviderId;
+    }
     const dirs = window.__lastAllowedDirs || [];
     dirSel.innerHTML = dirs.length
       ? dirs.map(d => `<option value="${escHtml(d)}">${escHtml(d)}</option>`).join('')
@@ -667,11 +699,13 @@
     }
     if (btn) btn.disabled = true;
     try {
+      const chosenProv = (window.__lastProviders || []).find(p => p && p.id === providerId);
       const resp = await fetch('/local/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           providerId,
+          model: (chosenProv && chosenProv.defaultModel) || '',
           workdir: (dirSel?.value || '').trim(),
           title: (titleInp?.value || '').trim(),
           worktreeBranch: (wtInp?.value || '').trim(),

@@ -232,6 +232,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		s.handleLocalProviderInstall(w, r)
 	case p == "/local/providers/runtime-dir" && r.Method == http.MethodPost:
 		s.handleLocalSetRuntimeDir(w, r)
+	case p == "/local/providers/prefs" && r.Method == http.MethodPost:
+		s.handleLocalProviderPrefs(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodGet:
 		s.handleLocalListCustomACP(w, r)
 	case p == "/local/acp-agents" && r.Method == http.MethodPost:

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -80,6 +81,33 @@ func (r *Registry) ListInfo() []ProviderInfo {
 		} else {
 			info.Running, info.PID = acpRuntimeStatus(info.ID)
 		}
+		pref := GetProviderPref(info.ID)
+		info.Disabled = pref.Disabled
+		info.CustomBinaryPath = pref.BinaryPath
+		info.CustomModels = pref.CustomModels
+		info.DefaultModel = pref.DefaultModel
+		if pref.BinaryPath != "" {
+			if st, err := os.Stat(pref.BinaryPath); err == nil && !st.IsDir() {
+				info.BinaryPath = pref.BinaryPath
+				info.Available = true
+				if info.Version == "" {
+					info.Version = probeCustomBinaryVersion(pref.BinaryPath)
+				}
+			}
+		}
+		if len(pref.CustomModels) > 0 {
+			seen := make(map[string]bool, len(info.Models))
+			for _, m := range info.Models {
+				seen[strings.ToLower(strings.TrimSpace(m.ID))] = true
+			}
+			for _, cm := range pref.CustomModels {
+				key := strings.ToLower(strings.TrimSpace(cm))
+				if key != "" && !seen[key] {
+					seen[key] = true
+					info.Models = append(info.Models, ModelOption{ID: cm, Name: cm})
+				}
+			}
+		}
 		info.CleanVersion = NormalizeSemver(info.Version)
 		info.HasCLI, info.HasDesktop = detectProviderForms(info.ID, info.BinaryPath, info.Available)
 		if spec, ok := LookupInstallSpec(info.ID); ok {
@@ -101,6 +129,18 @@ func (r *Registry) ListInfo() []ProviderInfo {
 	return out
 }
 
+// ListEnabledInfo returns only enabled providers for remote mobile/web pickers.
+func (r *Registry) ListEnabledInfo() []ProviderInfo {
+	all := r.ListInfo()
+	out := make([]ProviderInfo, 0, len(all))
+	for _, item := range all {
+		if !item.Disabled {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // StartProvider explicitly starts and pins a persistent provider daemon (user-initiated).
 func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, error) {
 	p, ok := r.Get(id)
@@ -108,6 +148,12 @@ func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, 
 		return ProviderInfo{}, fmt.Errorf("unknown provider: %s", id)
 	}
 	info := p.Info()
+	if pref := GetProviderPref(id); pref.BinaryPath != "" {
+		if st, err := os.Stat(pref.BinaryPath); err == nil && !st.IsDir() {
+			info.BinaryPath = pref.BinaryPath
+			info.Available = true
+		}
+	}
 	if !info.Available || info.BinaryPath == "" {
 		return info, fmt.Errorf("provider %s is not installed on this computer", id)
 	}

@@ -1,27 +1,37 @@
 {
-  "version": "0.12.25",
+  "version": "0.12.26",
   "zh": [
     {
-      "tag": "桌面端界面焕新",
-      "title": "HeroUI 轻盈交互改版与默认柔光主题优化",
-      "desc": "采用默认柔光卡片与清爽侧栏层次，将设备操作「吊销」调整为「移除」，并修复桌面端「+ 新建」会话弹窗无法打开的问题。"
+      "tag": "MeshDesk Studio 工作台",
+      "title": "三栏代码工作台、Worktree 隔离、快照回滚与智能体行内配置",
+      "desc": "新增可折叠会话列表（未分组下沉项目下方）、右侧全高「代码变更 Diff / 终端 / 轮次快照」三合一抽屉、运行时转向（Steer）与 @ 文件引用；智能体页支持行内展开配置启停开关、自定义 Binary Path、默认模型与自定义模型 ID，并可一键新建会话。"
     },
     {
-      "tag": "Web PWA 分流与引导",
-      "title": "PC 自动进用户中心 · 手机端主屏幕一键直达",
-      "desc": "桌面浏览器访问 app.meshdeskai.com 自动切至 account.meshdeskai.com（支持 ?mode=mobile 预览），手机端新增添加到主屏幕引导横幅。"
+      "tag": "锁屏防休眠保活",
+      "title": "电脑锁屏不断连 · 唤醒瞬时重连",
+      "desc": "新增 Keep-Awake 电源防休眠开关（Windows/macOS 原生保活），结合电源恢复事件与时钟跳变看门狗，长时间锁屏后手机端依旧秒连。"
+    },
+    {
+      "tag": "跨端账号与品牌统一",
+      "title": "MeshDesk Studio / Go / Cloud 全链路打通",
+      "desc": "桌面端与 Android / Web（MeshDesk Go）统一接入云端账号登录、体验码兑换、MeshDesk Cloud 加密云直连一键同步及零知识 E2EE 设备备份，全面启用全新矢量品牌图标与精配无衬线字体。"
     }
   ],
   "en": [
     {
-      "tag": "Desktop UI Refresh",
-      "title": "HeroUI Tactile Polish & Default Light Theme",
-      "desc": "Refined card depth and comfort sidebar contrast, renamed device revoke to Remove, and fixed the desktop + New Session modal open state."
+      "tag": "MeshDesk Studio Workbench",
+      "title": "3-Column Code Workbench, Worktree Isolation & Inline Provider Config",
+      "desc": "Added collapsible session list with flat ungrouped section below projects, unified right drawer (Git Diff, Terminal, Turn Checkpoints), mid-run Steer, @ file autocomplete, and T3-inspired inline provider drawers (enable/disable, custom Binary Path, default & custom models, quick New Session)."
     },
     {
-      "tag": "Web PWA Routing & A2HS",
-      "title": "Smart PC/Mobile Routing & Add-to-Home-Screen Prompt",
-      "desc": "Desktop browsers visiting app.meshdeskai.com route to account.meshdeskai.com (with ?mode=mobile preview), while mobile gains proactive A2HS prompts."
+      "tag": "Keep-Awake & Fast Reconnect",
+      "title": "Stay Connected Across Lock Screen & Sleep Resume",
+      "desc": "Added native Windows/macOS Keep-Awake power management plus resume hooks and clock-jump watchdogs so remote mobile sessions stay reachable after long screen locks."
+    },
+    {
+      "tag": "Unified Account & Brand Family",
+      "title": "MeshDesk Studio, Go & Cloud Account Sync",
+      "desc": "Integrated account login, redeem codes, one-click MeshDesk Cloud relay sync, and zero-knowledge E2EE Vault backup across Desktop, Android, and Web PWA with refreshed vector family logos."
     }
   ]
 }
