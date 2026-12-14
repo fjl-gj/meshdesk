@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
 import '../services/app_updater.dart';
+import '../services/cloud_account_service.dart';
 import '../services/device_repository.dart';
 import '../services/dock_alert_center.dart';
 import '../services/prompt_template_store.dart';
@@ -79,6 +80,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _openAccountSheet(BuildContext context) {
+    final p = context.palette;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: p.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            MediaQuery.of(context).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: p.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                CloudAccountCard(repo: widget.repo),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
@@ -86,6 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final prefs = AppPreferences.instance;
     final tpl = PromptTemplateStore.instance;
     final alerts = DockAlertCenter.instance;
+    final cloud = CloudAccountService.instance;
     final listenables = <Listenable>[
       widget.repo,
       if (widget.relayRepo != null) widget.relayRepo!,
@@ -94,6 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       prefs,
       tpl,
       alerts,
+      cloud,
     ];
     return ListenableBuilder(
       listenable: Listenable.merge(listenables),
@@ -112,10 +155,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
             children: [
               _buildBrandCard(context, p, updTag),
-              const SizedBox(height: 12),
-              _sectionLabel(p, S.t('云端账号与加密同步', 'CLOUD ACCOUNT & SYNC')),
-              const SizedBox(height: 4),
-              CloudAccountCard(repo: widget.repo),
               const SizedBox(height: 12),
               _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
               const SizedBox(height: 4),
@@ -259,12 +298,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 
   Widget _buildBrandCard(BuildContext context, AppPalette p, String? updTag) {
+    final cloud = CloudAccountService.instance;
+    final loggedIn = cloud.isLoggedIn;
+    final email = (cloud.user?['email'] as String?) ?? '';
     return ShadCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       radius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: () => _openUpdateSheet(context),
+        onTap: () => _openAccountSheet(context),
         child: Row(
           children: [
             ClipRRect(
@@ -283,15 +325,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        'MeshDesk Go',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
+                      Flexible(
+                        child: Text(
+                          'MeshDesk Go',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 7),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
                         decoration: BoxDecoration(
@@ -312,7 +358,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    S.t('端到端加密 AI 智能体控制面', 'Zero-Knowledge E2EE Control Plane'),
+                    loggedIn && email.isNotEmpty
+                        ? email
+                        : S.t('登录 MeshDesk 账号 · 加密云同步', 'Sign in for MeshDesk Cloud & E2EE Sync'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: p.textSecondary, fontSize: 11.5),
@@ -320,22 +368,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
-            if (updTag != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: p.brandStart.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  updTag,
-                  style: TextStyle(
-                    color: p.brandStart,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: (loggedIn ? p.onlineGreen : p.brandStart).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                loggedIn ? S.t('已同步', 'Synced') : S.t('登录', 'Sign in'),
+                style: TextStyle(
+                  color: loggedIn ? p.onlineGreen : p.brandStart,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
           ],
         ),
       ),

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>MeshDesk Studio</title>
   <link rel="icon" type="image/svg+xml" href="/local/ui/brand-studio.svg" />
-  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.26e" />
+  <link rel="stylesheet" href="/local/ui/style.css?v=0.12.26f" />
 </head>
 <body>
   <div class="shell">
@@ -774,9 +774,22 @@
       <div id="wbCmdList" class="wb-cmd-list"></div>
     </div>
   </div>
+  <div class="modal-mask" id="agConfirmModal" onclick="if(event.target===this)closeStudioConfirm()">
+    <div class="modal wb-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="agConfirmTitle">
+      <div class="wb-confirm-hd">
+        <h3 id="agConfirmTitle">确认操作</h3>
+        <button class="task-close" type="button" onclick="closeStudioConfirm()" aria-label="关闭">×</button>
+      </div>
+      <p id="agConfirmDesc" class="wb-confirm-desc muted"></p>
+      <div class="wb-confirm-foot">
+        <button class="btn" type="button" onclick="closeStudioConfirm()">取消</button>
+        <button class="btn primary" id="agConfirmOkBtn" type="button" onclick="runStudioConfirmOk()">确认</button>
+      </div>
+    </div>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/local/ui/app.js?v=0.12.26e"></script>
-  <script src="/local/ui/agents_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/agents_ui.js?v=0.12.26f"></script>
   <script src="/local/ui/sessions_ui.js?v=0.12.26e"></script>
   <script src="/local/ui/account_ui.js?v=0.12.26e"></script>
   <script src="/local/ui/workbench_ui.js?v=0.12.26e"></script>
