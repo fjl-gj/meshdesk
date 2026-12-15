@@ -143,8 +143,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) {
         final relayCount = widget.relayRepo?.relays.length ?? 0;
         final updTag = alerts.availableUpdateTag;
-        final bottomPad =
-            MediaQuery.paddingOf(context).bottom + (widget.embedded ? 124.0 : 24.0);
+        final isShortScreen = MediaQuery.sizeOf(context).height < 720;
+        final sectionGap = isShortScreen ? 8.0 : 12.0;
+        final bottomPad = MediaQuery.paddingOf(context).bottom +
+            (widget.embedded ? (isShortScreen ? 138.0 : 124.0) : 24.0);
         return Scaffold(
           appBar: AppBar(
             automaticallyImplyLeading: !widget.embedded,
@@ -155,7 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
             children: [
               _buildBrandCard(context, p, updTag),
-              const SizedBox(height: 12),
+              SizedBox(height: sectionGap),
               _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
               const SizedBox(height: 4),
               ShadCard(
@@ -186,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: sectionGap),
               _sectionLabel(p, S.t('外观与语言', 'APPEARANCE')),
               const SizedBox(height: 4),
               ShadCard(
@@ -222,7 +224,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: sectionGap),
               _sectionLabel(p, S.t('偏好与系统', 'SYSTEM')),
               const SizedBox(height: 4),
               ShadCard(
@@ -275,7 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: sectionGap),
               _buildFooter(p),
             ],
           ),

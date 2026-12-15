@@ -1,37 +1,37 @@
 {
-  "version": "0.12.28",
+  "version": "0.12.29",
   "zh": [
     {
-      "tag": "长闲置不断连修复",
-      "title": "根治 Windows 锁屏久置掉线与手机切后台假断连",
-      "desc": "修复 Windows Keep-Awake 因 goroutine 线程迁移导致保活失效的底层问题（改为专属 LockOSThread 持续保活）；中继隧道新增每 20 秒主动 Ping 半开连接探测与 1 秒级重连；手机端回到前台与网络切换时自动重置僵尸 HTTP 连接池并无感重试。"
+      "tag": "双云真机回归修复",
+      "title": "修复远程终端报错密文回显与中继启动参数优先级",
+      "desc": "MeshDesk Go 远程终端收到非 200 E2EE 拦截响应时自动解密并显示明文错误原因；桌面端显式传入 --relay 参数时不再被历史持久化配置覆盖；Relay 触发 429 限流时自动 20s 退避重连。"
     },
     {
-      "tag": "界面精细打磨",
-      "title": "极简统一侧栏底栏、智能体等高胶囊与 Markdown 表格渲染",
-      "desc": "重构桌面端左下角云端账号与主机状态栏，与侧栏导航完全对齐；智能体形态/状态胶囊与操作按钮统一 28px 等高与 12.5px 字号；自动清理 Codex 内部引用标签并支持标准 Markdown 表格渲染。"
+      "tag": "智能体与会话清洗",
+      "title": "修正 WorkBuddy 桌面历史状态误报并清理 Codex 内部指令",
+      "desc": "扩展 Windows WorkBuddy 桌面端探测路径，仅有桌面历史时准确标示“仅桌面历史”与“安装 CLI”；自动清洗 Codex 会话中的内部 ::browser-complete 指令残留。"
     },
     {
-      "tag": "全端来源标识",
-      "title": "MeshDesk Go 同步展示 Desktop / CLI 会话来源",
-      "desc": "Android 端与 Web PWA 会话顶栏同步显示 Desktop / CLI 来源标签，外出用手机接管电脑官方会话时一目了然。"
+      "tag": "双端视觉打磨",
+      "title": "MeshDesk Go 桌面命名统一、720p 短屏适配与桌面窄列修复",
+      "desc": "Android 桌面启动器文字统一为 MeshDesk Go，优化 720p 短屏设置页底部留白；修复桌面端窄列下拉截断与 Keep-Awake 开关统一样式。"
     }
   ],
   "en": [
     {
-      "tag": "Reliability Fix",
-      "title": "Fixed Long-Idle Disconnections Across Windows Lock & Mobile Resume",
-      "desc": "Pinned Windows Keep-Awake to a dedicated OS thread with periodic renewal, added 20s active yamux Ping probes for half-open relay tunnels, and added automatic HTTP pool reset + silent retry on mobile foreground resume."
+      "tag": "E2EE Regression Fixes",
+      "title": "Decrypted Remote Terminal Errors, Relay CLI Precedence & 429 Backoff",
+      "desc": "MeshDesk Go now decrypts non-200 E2EE error payloads in remote terminal streams instead of printing raw ciphertext; explicit --relay CLI flags now take precedence over persisted relay configs; added 20s backoff on HTTP 429."
     },
     {
-      "tag": "UI & Rendering Polish",
-      "title": "Unified Sidebar Footer, Equal-Height Provider Chips & GFM Tables",
-      "desc": "Redesigned the desktop sidebar footer into a clean borderless layout, aligned provider form/status chips with 28px/12.5px typography, stripped internal Codex citation tags, and added Markdown table rendering."
+      "tag": "Provider & Transcript Cleanup",
+      "title": "Accurate WorkBuddy Desktop-History Status & Codex Directive Filtering",
+      "desc": "Expanded Windows WorkBuddy detection and replaced misleading uninstalled labels when desktop history is present; stripped internal ::browser-complete directives from Codex transcripts."
     },
     {
-      "tag": "Origin Badges on Go",
-      "title": "Desktop / CLI Origin Indicators on Android & Web PWA",
-      "desc": "Session headers in MeshDesk Go now display whether each official session originated from Desktop or CLI."
+      "tag": "UI Polish",
+      "title": "MeshDesk Go Launcher Label, Compact 720p Settings Padding & Table Fixes",
+      "desc": "Unified the Android launcher label to MeshDesk Go, improved short-screen Settings bottom clearance, and fixed narrow-column select truncation and Keep-Awake toggle styling."
     }
   ]
 }
