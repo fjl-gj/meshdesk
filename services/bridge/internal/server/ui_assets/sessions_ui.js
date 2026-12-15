@@ -151,6 +151,14 @@
     window.renderDesktopSessions();
   };
 
+  window.jumpToProviderSessions = function (pid) {
+    activeProviderFilter = pid || 'all';
+    if (pid) provExpandOverrides.set(pid, true);
+    provMenuOpen = false;
+    if (typeof window.switchTab === 'function') window.switchTab('sessions');
+    window.renderDesktopSessions();
+  };
+
   window.toggleDesktopProviderGroup = function (pid) {
     const btn = document.querySelector(`#desktopSessList .sess-prov-hd[data-pid="${CSS.escape(pid)}"]`);
     const currentlyCollapsed = btn ? btn.classList.contains('collapsed') : true;
@@ -461,6 +469,11 @@
         if (s.projectName) pills.push(`<span class="sess-pill" title="${escHtml(s.workdir || s.projectName)}">${miniFolderSvg}${escHtml(s.projectName)}</span>`);
         if (s.worktreeBranch) pills.push(`<span class="sess-pill mono wb-wt-pill" title="Git Worktree 隔离分支">⎇ ${escHtml(s.worktreeBranch)}</span>`);
         if (s.providerId) pills.push(`<span class="sess-pill">${escHtml(nameOf(s.providerId))}</span>`);
+        if (s.originForm === 'desktop' || s.originForm === 'cli') {
+          const olab = s.originForm === 'desktop' ? 'Desktop' : 'CLI';
+          const otip = s.originForm === 'desktop' ? '源自官方桌面端，续聊将自动保持桌面端会话通道' : '源自官方 CLI，续聊将自动保持 CLI 会话通道';
+          pills.push(`<span class="sess-pill mono sess-pill-origin" title="${otip}">${olab}</span>`);
+        }
         if (s.model) pills.push(`<span class="sess-pill mono" title="${escHtml(s.model)}">${escHtml(s.model)}</span>`);
         metaEl.innerHTML = pills.join('');
       }

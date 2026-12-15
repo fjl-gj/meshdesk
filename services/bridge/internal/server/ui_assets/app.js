@@ -191,6 +191,7 @@ async function loadState(notify = false, forceRefresh = false) {
   window.__lastProviders = s.providers || [];
   window.__lastAllowedDirs = s.allowedDirs || [];
   window.__lastSessionCounts = sessCounts;
+  window.__lastProjectCounts = s.projectCounts || {};
   window.__lastAgyCount = agyCnt;
   if (typeof window.renderProvidersList === 'function') window.renderProvidersList();
   if (typeof window.loadAgentEnv === 'function') window.loadAgentEnv(forceRefresh);

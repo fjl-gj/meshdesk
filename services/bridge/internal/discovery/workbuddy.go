@@ -246,6 +246,7 @@ func parseWorkBuddyFile(path string, modTime time.Time, includeMsgs bool) (Sessi
 		Workdir:         cwd,
 		Model:           model,
 		RemoteSessionID: sid,
+		OriginForm:      "desktop",
 		Source:          "workbuddy",
 		UpdatedAt:       updatedAt,
 	}, msgs, false, nil

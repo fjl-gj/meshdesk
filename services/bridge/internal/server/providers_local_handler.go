@@ -137,11 +137,14 @@ func (s *Server) handleLocalDeleteCustomACP(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleLocalProviderPrefs(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID           string   `json:"id"`
-		Disabled     bool     `json:"disabled"`
-		BinaryPath   string   `json:"binaryPath"`
-		CustomModels []string `json:"customModels"`
-		DefaultModel string   `json:"defaultModel"`
+		ID                string   `json:"id"`
+		Disabled          bool     `json:"disabled"`
+		BinaryPath        string   `json:"binaryPath"`
+		PreferredRuntime  string   `json:"preferredRuntime"`
+		DesktopBinaryPath string   `json:"desktopBinaryPath"`
+		CLIBinaryPath     string   `json:"cliBinaryPath"`
+		CustomModels      []string `json:"customModels"`
+		DefaultModel      string   `json:"defaultModel"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -154,16 +157,22 @@ func (s *Server) handleLocalProviderPrefs(w http.ResponseWriter, r *http.Request
 	}
 	prev := provider.GetProviderPref(id)
 	saved, err := provider.SaveProviderPref(id, provider.ProviderPref{
-		Disabled:     body.Disabled,
-		BinaryPath:   body.BinaryPath,
-		CustomModels: body.CustomModels,
-		DefaultModel: body.DefaultModel,
+		Disabled:          body.Disabled,
+		BinaryPath:        body.BinaryPath,
+		PreferredRuntime:  body.PreferredRuntime,
+		DesktopBinaryPath: body.DesktopBinaryPath,
+		CLIBinaryPath:     body.CLIBinaryPath,
+		CustomModels:      body.CustomModels,
+		DefaultModel:      body.DefaultModel,
 	})
 	if err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if prev.BinaryPath != saved.BinaryPath {
+	if prev.BinaryPath != saved.BinaryPath ||
+		prev.DesktopBinaryPath != saved.DesktopBinaryPath ||
+		prev.CLIBinaryPath != saved.CLIBinaryPath ||
+		prev.PreferredRuntime != saved.PreferredRuntime {
 		s.registry.StopProvider(id)
 		provider.ClearBinaryCache()
 	}

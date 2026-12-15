@@ -84,6 +84,7 @@ func (c *ClaudeIndex) List(limit int) []SessionSummary {
 			Model:           hc.model,
 			Running:         time.Since(f.mtime) < 20*time.Second,
 			RemoteSessionID: hc.id,
+			OriginForm:      "cli",
 			Source:          "local",
 			UpdatedAt:       f.mtime,
 		})
@@ -126,6 +127,7 @@ func (c *ClaudeIndex) Load(rawID string) (*SessionDetail, error) {
 			Model:           model,
 			Running:         time.Since(info.ModTime()) < 20*time.Second,
 			RemoteSessionID: rawID,
+			OriginForm:      "cli",
 			Source:          "local",
 			UpdatedAt:       info.ModTime(),
 		},

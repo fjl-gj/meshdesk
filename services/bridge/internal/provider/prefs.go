@@ -17,10 +17,24 @@ import (
 
 // ProviderPref stores user-level overrides for a local AI coding agent.
 type ProviderPref struct {
-	Disabled     bool     `json:"disabled,omitempty"`
-	BinaryPath   string   `json:"binaryPath,omitempty"`
-	CustomModels []string `json:"customModels,omitempty"`
-	DefaultModel string   `json:"defaultModel,omitempty"`
+	Disabled          bool     `json:"disabled,omitempty"`
+	BinaryPath        string   `json:"binaryPath,omitempty"`
+	PreferredRuntime  string   `json:"preferredRuntime,omitempty"` // "" (auto) | "desktop" | "cli"
+	DesktopBinaryPath string   `json:"desktopBinaryPath,omitempty"`
+	CLIBinaryPath     string   `json:"cliBinaryPath,omitempty"`
+	CustomModels      []string `json:"customModels,omitempty"`
+	DefaultModel      string   `json:"defaultModel,omitempty"`
+}
+
+func NormalizePreferredRuntime(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "desktop":
+		return "desktop"
+	case "cli":
+		return "cli"
+	default:
+		return ""
+	}
 }
 
 var (
@@ -84,10 +98,15 @@ func SaveProviderPref(id string, pref ProviderPref) (ProviderPref, error) {
 		return ProviderPref{}, fmt.Errorf("provider id is required")
 	}
 	pref.BinaryPath = strings.TrimSpace(pref.BinaryPath)
-	if pref.BinaryPath != "" {
-		st, err := os.Stat(pref.BinaryPath)
-		if err != nil || st.IsDir() {
-			return ProviderPref{}, fmt.Errorf("未找到可执行文件：%s", pref.BinaryPath)
+	pref.DesktopBinaryPath = strings.TrimSpace(pref.DesktopBinaryPath)
+	pref.CLIBinaryPath = strings.TrimSpace(pref.CLIBinaryPath)
+	pref.PreferredRuntime = NormalizePreferredRuntime(pref.PreferredRuntime)
+	for _, checkPath := range []string{pref.BinaryPath, pref.DesktopBinaryPath, pref.CLIBinaryPath} {
+		if checkPath != "" {
+			st, err := os.Stat(checkPath)
+			if err != nil || st.IsDir() {
+				return ProviderPref{}, fmt.Errorf("未找到可执行文件：%s", checkPath)
+			}
 		}
 	}
 	pref.DefaultModel = strings.TrimSpace(pref.DefaultModel)
@@ -105,7 +124,9 @@ func SaveProviderPref(id string, pref ProviderPref) (ProviderPref, error) {
 	prefsMu.Lock()
 	defer prefsMu.Unlock()
 	ensurePrefsLoadedLocked()
-	if !pref.Disabled && pref.BinaryPath == "" && len(pref.CustomModels) == 0 && pref.DefaultModel == "" {
+	if !pref.Disabled && pref.BinaryPath == "" && pref.PreferredRuntime == "" &&
+		pref.DesktopBinaryPath == "" && pref.CLIBinaryPath == "" &&
+		len(pref.CustomModels) == 0 && pref.DefaultModel == "" {
 		delete(prefsMap, id)
 	} else {
 		prefsMap[id] = pref

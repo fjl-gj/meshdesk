@@ -849,6 +849,33 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 23
 .ag-model-chip.is-def {
   background: var(--primary-bg); color: var(--primary-fg); border-color: var(--primary-bg); font-weight: 600;
 }
+.ag-rt-seg {
+  display: inline-flex; padding: 2px; border-radius: 9px;
+  background: var(--panel); border: 1px solid var(--line); gap: 2px; flex-shrink: 0;
+}
+.ag-rt-opt {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 7px; cursor: pointer;
+  background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 500;
+  transition: background .12s, color .12s;
+}
+.ag-rt-opt:hover { color: var(--fg); }
+.ag-rt-opt.active { background: var(--primary-bg); color: var(--primary-fg); font-weight: 600; }
+.ag-rt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 720px) { .ag-rt-grid { grid-template-columns: 1fr; } }
+.ag-rt-card {
+  padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 7px; min-width: 0;
+}
+.ag-rt-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ag-rt-stat { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ag-rt-stat.ok { color: var(--ok); font-weight: 500; }
+.ag-sub-link {
+  border: 0; background: none; padding: 0; margin: 0; cursor: pointer;
+  font: inherit; color: var(--fg-2); text-decoration: underline; text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.ag-sub-link:hover { color: var(--accent); text-decoration-style: solid; }
+.sess-pill-origin { color: var(--fg); font-weight: 500; background: var(--panel); }
 .dep-row {
   display: grid; grid-template-columns: minmax(220px, 1fr) 118px 100px;
   align-items: center; gap: 14px;

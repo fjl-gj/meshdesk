@@ -402,8 +402,20 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"workbuddy":   0,
 		"claude":      0,
 	}
+	projSets := map[string]map[string]struct{}{}
 	for _, sess := range sessions {
 		counts[sess.ProviderID]++
+		pn := strings.TrimSpace(sess.ProjectName)
+		if pn != "" && pn != "未分组" && pn != "默认工作区" {
+			if projSets[sess.ProviderID] == nil {
+				projSets[sess.ProviderID] = map[string]struct{}{}
+			}
+			projSets[sess.ProviderID][pn] = struct{}{}
+		}
+	}
+	projectCounts := map[string]int{}
+	for pid, set := range projSets {
+		projectCounts[pid] = len(set)
 	}
 	agyCnt := counts["antigravity"]
 	cdxCnt := counts["codex"]
@@ -443,6 +455,7 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"agySessionCount":   agyCnt,
 		"codexSessionCount": cdxCnt,
 		"sessionCounts":     counts,
+		"projectCounts":     projectCounts,
 		"gatewayKey":        s.getGatewayKey(),
 	})
 }

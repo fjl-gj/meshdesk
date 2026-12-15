@@ -29,6 +29,7 @@ type SessionSummary struct {
 	Running            bool      `json:"running,omitempty"`
 	HasPendingApproval bool      `json:"hasPendingApproval,omitempty"`
 	RemoteSessionID    string    `json:"remoteSessionId,omitempty"`
+	OriginForm         string    `json:"originForm,omitempty"` // "" | "desktop" | "cli"
 	Source          string    `json:"source"` // local | bridge
 	ArtifactCount   int       `json:"artifactCount"`
 	UpdatedAt       time.Time `json:"updatedAt"`

@@ -27,6 +27,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		Title      string `json:"title"`
 		Workdir    string `json:"workdir"`
 		Model      string `json:"model"`
+		OriginForm string `json:"originForm"`
 	}
 	if err := readEncryptedJSON(r, &body); err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -42,6 +43,14 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := s.store.Create(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+	origin := provider.NormalizePreferredRuntime(body.OriginForm)
+	if origin == "" {
+		origin = provider.GetProviderPref(body.ProviderID).PreferredRuntime
+	}
+	if origin != "" {
+		_ = s.store.SetOriginForm(sess.ID, origin)
+		sess.OriginForm = origin
+	}
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_created",
@@ -76,7 +85,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
 	if sess.RemoteSessionID != "" {
-		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir)
+		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir, sess.OriginForm)
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
 		"session": sliced,
@@ -172,6 +181,7 @@ func (s *Server) launchDetachedTurn(
 			Prompt:          prompt,
 			Workdir:         workdir,
 			RemoteSessionID: sess.RemoteSessionID,
+			OriginForm:      sess.OriginForm,
 			Model:           model,
 			ReasoningEffort: effort,
 		}, func(evt provider.StreamEvent) {

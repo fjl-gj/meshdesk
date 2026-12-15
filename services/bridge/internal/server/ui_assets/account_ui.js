@@ -30,9 +30,9 @@
       if (name) name.textContent = em.split('@')[0] || em;
       if (sub) sub.textContent = plan + ' · 已登录';
     } else {
-      if (av) { av.textContent = 'M'; av.classList.remove('authed'); }
-      if (name) name.textContent = '登录账号';
-      if (sub) sub.textContent = '同步加密云直连';
+      if (av) { av.textContent = 'C'; av.classList.remove('authed'); }
+      if (name) name.textContent = 'MeshDesk Cloud';
+      if (sub) sub.textContent = '外网 5G 通道 · 可选';
     }
   }
 
@@ -131,17 +131,13 @@
     renderAccountModal();
   }
 
-  async function loadDesktopAccountState(checkFirstLaunch) {
+  async function loadDesktopAccountState(_checkFirstLaunch) {
     try {
       acctState = await api('/state');
     } catch (_) {
       acctState = { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
     }
     syncAllAccountUI();
-    if (checkFirstLaunch && !acctState.loggedIn && localStorage.getItem('meshdesk_auth_skipped') !== '1') {
-      isWelcomePrompt = true;
-      window.openDesktopAccountModal(true);
-    }
   }
 
   window.openDesktopAccountModal = function (welcome) {

@@ -35,6 +35,7 @@ type Session struct {
 	PermissionMode  string    `json:"permissionMode,omitempty"` // supervised | auto_edits | full_access
 	WorktreeBranch  string    `json:"worktreeBranch,omitempty"`
 	RemoteSessionID string    `json:"remoteSessionId,omitempty"`
+	OriginForm      string    `json:"originForm,omitempty"` // "" | "desktop" | "cli"
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 	Messages        []Message `json:"messages"`
@@ -201,6 +202,24 @@ func (s *SessionStore) appendMessageWithTrace(
 		sess.RemoteSessionID = remoteID
 	}
 	sess.UpdatedAt = now
+	return s.persistLocked()
+}
+
+func (s *SessionStore) SetOriginForm(sessionID, originForm string) error {
+	originForm = strings.ToLower(strings.TrimSpace(originForm))
+	if originForm != "desktop" && originForm != "cli" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("session not found")
+	}
+	if sess.OriginForm == originForm {
+		return nil
+	}
+	sess.OriginForm = originForm
 	return s.persistLocked()
 }
 

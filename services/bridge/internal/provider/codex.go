@@ -104,13 +104,14 @@ func (p *CodexProvider) RunTurn(
 	emit func(StreamEvent),
 ) (TurnResult, error) {
 	info := p.Info()
-	if !info.Available {
+	bin := resolveProviderExecBinary(p.ID(), info, req.OriginForm)
+	if bin == "" {
 		return TurnResult{}, fmt.Errorf("未检测到 codex CLI，请先安装并登录 Codex")
 	}
 
 	// Primary path: persistent `codex app-server` JSON-RPC (T3 Code architecture)
 	// Supports native thread/resume, real-time token streaming, effort control, and graceful turn/interrupt.
-	res, err := getCodexAppServerClient(info.BinaryPath).runTurn(ctx, req, emit)
+	res, err := getCodexAppServerClient(bin).runTurn(ctx, req, emit)
 	if err == nil {
 		return res, nil
 	}
@@ -118,7 +119,7 @@ func (p *CodexProvider) RunTurn(
 		return res, err
 	}
 	if strings.TrimSpace(res.AssistantText) == "" && isCodexModelUnsupportedErr(err) {
-		cli := getCodexAppServerClient(info.BinaryPath)
+		cli := getCodexAppServerClient(bin)
 		failedModel := strings.TrimSpace(req.Model)
 		fallbacks := []string{""}
 		for _, m := range fetchCodexModels() {
@@ -164,7 +165,7 @@ func (p *CodexProvider) RunTurn(
 		return res, err
 	}
 
-	return p.runExecFallback(ctx, info.BinaryPath, req, emit)
+	return p.runExecFallback(ctx, bin, req, emit)
 }
 
 func (p *CodexProvider) runExecFallback(
