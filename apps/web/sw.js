@@ -1,4 +1,4 @@
-const CACHE = 'meshdesk-pwa-v14';
+const CACHE = 'meshdesk-pwa-v15';
 const SHELL = [
   '/',
   '/index.html',

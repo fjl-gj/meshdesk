@@ -120,6 +120,9 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 		m.connected = false
 		if err != nil {
 			m.lastErr = err.Error()
+			if strings.Contains(m.lastErr, "HTTP 429") && backoff < 20*time.Second {
+				backoff = 20 * time.Second
+			}
 			log.Printf("[relay] disconnected (%v), reconnecting in %s...", err, backoff)
 		} else {
 			m.lastErr = "tunnel closed"

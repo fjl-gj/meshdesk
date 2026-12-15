@@ -615,7 +615,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 23
 .dmsg-tbl-wrap{overflow-x:auto;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .dmsg-tbl{width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;white-space:normal}
 .dmsg-tbl th,.dmsg-tbl td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line)}
-.dmsg-tbl th{font-weight:600;color:var(--fg);background:var(--bg)}
+.dmsg-tbl th{font-weight:600;color:var(--fg);background:var(--bg);white-space:nowrap}
 .dmsg-tbl tr:last-child td{border-bottom:0}
 .dmsg-hr{border:0;border-top:1px solid var(--line);margin:8px 0}
 .dmsg code{background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;font-size:12px;font-family:var(--font-mono)}
@@ -1410,8 +1410,10 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .wb-compose-card{display:flex!important;flex-direction:column!important;gap:6px!important;padding:10px 12px 9px!important;align-items:stretch!important}
 .wb-chat-input{width:100%;border:none!important;background:transparent!important;box-shadow:none!important;padding:2px 2px 4px!important;font-size:13px}
 .wb-compose-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:7px}
-.wb-compose-left,.wb-compose-right{display:flex;align-items:center;gap:6px}
-.wb-perm-sel{height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--line-hi);background:var(--bg);color:var(--fg-2,var(--fg));font-size:11.5px;cursor:pointer;max-width:210px}
+.wb-compose-left,.wb-compose-right{display:flex;align-items:center;gap:6px;min-width:0}
+.wb-compose-left{flex:1;overflow:hidden}
+.wb-compose-right{flex-shrink:0}
+.wb-perm-sel{height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--line-hi);background:var(--bg);color:var(--fg-2,var(--fg));font-size:11.5px;cursor:pointer;min-width:0;max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wb-mini-tool{height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:11.5px;cursor:pointer;white-space:nowrap}
 .wb-mini-tool:hover{background:var(--hover);color:var(--fg)}
 #wbTermPane .wb-term-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px 6px;border-bottom:1px solid var(--line);font-size:11.5px}

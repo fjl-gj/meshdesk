@@ -461,10 +461,7 @@
                 <div style="font-weight:600;font-size:13.5px">防止系统自动休眠（锁屏保活）</div>
                 <div class="sec-sub" style="margin-top:3px">允许显示器正常息屏锁屏，但阻止系统进入睡眠断网；休眠唤醒时自动毫秒级重连云中继</div>
               </div>
-              <label class="switch" title="开启防系统休眠保活">
-                <input type="checkbox" id="optKeepAwake" checked onchange="wbToggleKeepAwake(this.checked)" />
-                <span class="slider"></span>
-              </label>
+              <input type="checkbox" class="pref-toggle" id="optKeepAwake" title="开启防系统休眠保活" checked onchange="wbToggleKeepAwake(this.checked)" />
             </div>
           </div>
 
