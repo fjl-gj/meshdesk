@@ -88,7 +88,10 @@ function switchTab(tab) {
     setSide.style.display = tab === 'settings' ? 'flex' : 'none';
   }
   localStorage.setItem('meshdesk_ui_tab', tab);
-  if (tab === 'conn') loadState(false);
+  if (tab === 'conn') {
+    loadState(false);
+    if (typeof loadWeixinStatus === 'function') loadWeixinStatus();
+  }
   if (tab === 'relay') loadRelays(true);
   if (tab === 'settings') syncSettingsPane();
   if (tab === 'sessions' && typeof window.onDesktopSessionsTabActive === 'function') {

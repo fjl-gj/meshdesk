@@ -1,0 +1,123 @@
+let _wxPollTimer = null;
+let _wxCountdownTimer = null;
+let _wxQrExpiresMs = 0;
+
+function wxQrImageURL() {
+  const tok = window.__meshdeskLocalToken
+    ? '&token=' + encodeURIComponent(window.__meshdeskLocalToken)
+    : '';
+  return '/local/weixin/qr.png?t=' + Date.now() + tok;
+}
+
+function stopWeixinTimers() {
+  if (_wxPollTimer) { clearInterval(_wxPollTimer); _wxPollTimer = null; }
+  if (_wxCountdownTimer) { clearInterval(_wxCountdownTimer); _wxCountdownTimer = null; }
+}
+
+function updateWeixinCountdown() {
+  const el = document.getElementById('wxQrCountdown');
+  if (!el) return;
+  const rem = Math.max(0, Math.ceil((_wxQrExpiresMs - Date.now()) / 1000));
+  if (rem <= 0) {
+    el.textContent = '二维码已过期，请点击「刷新二维码」';
+    return;
+  }
+  el.textContent = `请在 ${rem} 秒内使用手机微信扫码并点确认`;
+}
+
+function renderWeixinStatus(st) {
+  const badge = document.getElementById('wxStatusBadge');
+  const meta = document.getElementById('wxMetaText');
+  const qrWrap = document.getElementById('wxQrWrap');
+  const btnBind = document.getElementById('btnWxBind');
+  const btnDis = document.getElementById('btnWxDisconnect');
+  if (!badge || !meta) return;
+
+  const state = (st && st.state) || 'idle';
+  if (state === 'connected' && st.connected) {
+    stopWeixinTimers();
+    badge.className = 'wx-pill ok';
+    badge.textContent = '● 已连接';
+    const parts = [];
+    if (st.ownerMasked) parts.push('绑定微信：' + st.ownerMasked);
+    if (st.activeTitle) parts.push('当前锁定：' + (st.activeProvider || '') + ' · ' + st.activeTitle);
+    else parts.push('发「列表」选择本机会话，或直接发「帮助」');
+    meta.textContent = parts.join(' ｜ ');
+    if (qrWrap) qrWrap.style.display = 'none';
+    if (btnBind) { btnBind.textContent = '重新扫码'; btnBind.style.display = ''; }
+    if (btnDis) btnDis.style.display = '';
+    return;
+  }
+
+  if (state === 'qr_waiting' || state === 'qr_scanned') {
+    badge.className = 'wx-pill warn';
+    badge.textContent = state === 'qr_scanned' ? '● 已扫码，请在手机确认' : '● 等待微信扫码';
+    meta.textContent = '手机微信扫描下方二维码确认后，聊天列表将出现专属 AI 对话框';
+    if (qrWrap) qrWrap.style.display = 'flex';
+    if (btnBind) { btnBind.textContent = '刷新二维码'; btnBind.style.display = ''; }
+    if (btnDis) btnDis.style.display = 'none';
+    if (st.qrExpiresAt) {
+      _wxQrExpiresMs = Date.parse(st.qrExpiresAt) || (Date.now() + 120000);
+      updateWeixinCountdown();
+      if (!_wxCountdownTimer) _wxCountdownTimer = setInterval(updateWeixinCountdown, 1000);
+    }
+    if (!_wxPollTimer) _wxPollTimer = setInterval(loadWeixinStatus, 2000);
+    return;
+  }
+
+  stopWeixinTimers();
+  badge.className = 'wx-pill';
+  badge.textContent = st && st.qrStatus === 'expired' ? '● 二维码已过期' : '● 未连接';
+  meta.textContent = (st && st.lastError)
+    ? ('上次异常：' + st.lastError)
+    : '免装 App、免小程序备案，微信扫码即可发指令、查进度、批高危审批';
+  if (qrWrap) qrWrap.style.display = 'none';
+  if (btnBind) { btnBind.textContent = '扫码连接微信'; btnBind.style.display = ''; }
+  if (btnDis) btnDis.style.display = 'none';
+}
+
+async function loadWeixinStatus() {
+  try {
+    const r = await fetch('/local/weixin/status');
+    if (!r.ok) return;
+    renderWeixinStatus(await r.json());
+  } catch (_) {}
+}
+
+async function startWeixinQR() {
+  const btn = document.getElementById('btnWxBind');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch('/local/weixin/qr', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) {
+      showToast('获取微信二维码失败：' + (d.error || r.status), true);
+      return;
+    }
+    const img = document.getElementById('wxQrImg');
+    if (img) img.src = wxQrImageURL();
+    renderWeixinStatus(d);
+  } catch (e) {
+    showToast('请求微信二维码异常：' + e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function disconnectWeixinBot() {
+  const run = async () => {
+    try {
+      const r = await fetch('/local/weixin/disconnect', { method: 'POST' });
+      const d = await r.json();
+      renderWeixinStatus(d);
+      showToast('已断开并清除本机微信直连凭证');
+    } catch (e) {
+      showToast('断开失败：' + e.message, true);
+    }
+  };
+  if (typeof openStudioConfirm === 'function') {
+    openStudioConfirm('断开微信直连', '将停止监听微信消息并清除本机保存的 ClawBot 凭证，后续可随时重新扫码绑定。', run);
+  } else {
+    run();
+  }
+}

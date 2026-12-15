@@ -157,6 +157,8 @@ func main() {
 	srv.SetPortNotice(portNotice)
 	srv.SetCustomACPPath(customACPPath)
 	srv.SetGatewayDataDir(dataDir)
+	srv.InitWeixinBot(dataDir)
+	defer srv.StopWeixinBot()
 	srv.SetRelayConfig(activeURL, activeSec)
 	relayMgr := relayclient.NewManager(srv)
 	srv.SetRelayManager(relayMgr, rStore, activeNode, launchCfgPath)

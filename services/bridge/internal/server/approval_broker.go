@@ -166,6 +166,7 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 		SessionID: item.SessionID,
 		Title:     item.Reason,
 	})
+	s.notifyWeixinApproval(item)
 
 	defer func() {
 		b.mu.Lock()

@@ -271,6 +271,31 @@
             <div id="devList" class="dev-list dev-list-scroll"></div>
           </div>
 
+          <div class="box wx-box" id="wxBotCard">
+            <div class="box-hd">
+              <div class="wx-title-wrap">
+                <span class="wx-dot-icon" aria-hidden="true"></span>
+                <span>微信直连（ClawBot）</span>
+                <span class="wx-pill" id="wxStatusBadge">● 未连接</span>
+              </div>
+              <div class="wx-acts">
+                <button class="btn sm" id="btnWxDisconnect" style="display:none" onclick="disconnectWeixinBot()">断开解绑</button>
+                <button class="btn primary sm" id="btnWxBind" onclick="startWeixinQR()">扫码连接微信</button>
+              </div>
+            </div>
+            <div class="wx-body">
+              <div class="wx-meta" id="wxMetaText">免装 App、免小程序备案，微信扫码即可发指令、查进度、批高危审批</div>
+              <div class="wx-qr-wrap" id="wxQrWrap" style="display:none">
+                <img id="wxQrImg" class="wx-qr-img" alt="微信 ClawBot 扫码二维码" />
+                <div class="wx-qr-info">
+                  <div class="wx-qr-cd" id="wxQrCountdown">请使用手机微信扫码并确认</div>
+                  <div class="muted" style="font-size:12px">1:1 仅响应扫码者本人微信号；连接后发「列表」选会话，发「帮助」看指令。</div>
+                </div>
+              </div>
+              <div class="wx-privacy-note">提示：微信通道为便捷明文通道（由本机直连微信 iLink，不经 MeshDesk 云端）；涉密代码请使用 MeshDesk Go 端到端加密通道。</div>
+            </div>
+          </div>
+
           <div class="box" id="adbBox" style="display:none">
             <div class="box-hd">
               <span>本机 ADB 设备</span>
@@ -788,6 +813,7 @@
   <script src="/local/ui/sessions_ui.js?v=0.12.26e"></script>
   <script src="/local/ui/account_ui.js?v=0.12.26e"></script>
   <script src="/local/ui/workbench_ui.js?v=0.12.26e"></script>
+  <script src="/local/ui/weixin_ui.js?v=0.13.0a"></script>
   <script src="/local/ui/i18n.js?v=0.12.26e"></script>
 </body>
 </html>

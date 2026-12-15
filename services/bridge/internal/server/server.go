@@ -20,6 +20,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/weixinbot"
 )
 
 type ctxKey int
@@ -79,6 +80,7 @@ type Server struct {
 	sessionsCachePath string
 	sessionsFlushedAt time.Time
 	syncStore         *store.SyncStore
+	wxBot             *weixinbot.Manager
 	localToken        string
 	mux               *http.ServeMux
 }
