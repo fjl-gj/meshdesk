@@ -5,7 +5,7 @@ const PROVIDER_ORDER = ['antigravity', 'codex', 'dsh', 'workbuddy', 'opencode', 
 
 function isUngrouped(name) {
   const n = String(name || '').trim().toLowerCase();
-  return !n || n === '未分组' || n === 'ungrouped';
+  return !n || n === '未分组' || n === '默认工作区' || n === 'ungrouped';
 }
 
 export function formatRelTime(iso) {
@@ -144,17 +144,30 @@ function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, pr
     const rel = formatRelTime(items[0].updatedAt || items[0].createdAt);
     const tags = showBadge ? [...new Set(items.map((s) => providerTag(s.providerId)))].join(' / ') : '';
     const subText = `${tags ? `${tags} · ` : ''}${items.length} 条会话${rel ? ` · ${rel}` : ''}`;
-    const icSvg = ungrouped ? INBOX_SVG : (isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG);
+    if (ungrouped) {
+      const topSep = idx > 0 ? '<div class="proj-ungrouped-sep"></div>' : '';
+      const flatTray = isOpen
+        ? `<div class="proj-ungrouped-tray">${items.map((s) => renderSessionTile(s, false)).join('<div class="sess-divider"></div>')}</div>`
+        : '';
+      return `${topSep}<div class="proj-ungrouped-hd" data-action="toggle-proj" data-proj="${escHtml(rowKey)}">
+          <span class="proj-ungrouped-label">未分组</span>
+          <span class="proj-ungrouped-cnt mono">${items.length}</span>
+          ${hasRun && !isOpen ? '<span class="pill live">运行中</span>' : ''}
+          <span class="proj-ungrouped-chev" style="transform:rotate(${isOpen ? 90 : 0}deg)">${CHEV_R_SVG}</span>
+        </div>${flatTray}`;
+    }
+    const icSvg = isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG;
     const workdir = items[0].workdir || '';
     const tray = isOpen ? `<div class="proj-tray">${items.map((s) => renderSessionTile(s, false)).join('<div class="sess-divider"></div>')}</div>` : '';
-    const addBtn = (!ungrouped && workdir)
+    const addBtn = workdir
       ? `<button type="button" class="proj-add-btn" data-action="new-in-proj" data-dir="${escHtml(workdir)}" data-prov="${escHtml(provId || items[0].providerId || '')}" title="在此项目新建会话">${PLUS_SVG}</button>` : '';
-    const div = idx < itemsByProj.length - 1 ? '<div class="proj-divider"></div>' : '';
+    const nextIsUngrouped = idx + 1 < itemsByProj.length && isUngrouped(itemsByProj[idx + 1][0]);
+    const div = (idx < itemsByProj.length - 1 && !nextIsUngrouped) ? '<div class="proj-divider"></div>' : '';
     return `<div class="proj-row-hd" data-action="toggle-proj" data-proj="${escHtml(rowKey)}">
         <div class="proj-ic ${hasRun ? 'run' : ''}">${icSvg}</div>
         <div class="proj-meta">
           <div class="bar-title-row">
-            <span class="proj-name ${ungrouped ? 'muted-name' : ''}">${escHtml(ungrouped ? '未分组 · 非项目会话' : pName)}</span>
+            <span class="proj-name">${escHtml(pName)}</span>
             ${hasRun && !isOpen ? '<span class="pill live">运行中</span>' : ''}
           </div>
           <div class="proj-sub mono">${escHtml(subText)}</div>

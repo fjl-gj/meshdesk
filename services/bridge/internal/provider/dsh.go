@@ -77,7 +77,7 @@ func (d *DshProvider) RunTurn(
 	req TurnRequest,
 	emit func(StreamEvent),
 ) (TurnResult, error) {
-	bin, _ := d.detect()
+	bin := resolveProviderExecBinary(d.ID(), d.Info(), req.OriginForm)
 	if bin == "" {
 		return TurnResult{}, fmt.Errorf("未检测到 DeepSeek Harness (dsh)，请先安装 DeepSeek Harness 桌面端或 dsh CLI")
 	}

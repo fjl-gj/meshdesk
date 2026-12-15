@@ -49,8 +49,8 @@ func (o *OpenCodeProvider) detect() (string, string) {
 	return "", ""
 }
 
-func (o *OpenCodeProvider) ACPClient() (*agyACPClient, error) {
-	bin, _ := o.detect()
+func (o *OpenCodeProvider) acpClientFor(originForm string) (*agyACPClient, error) {
+	bin := resolveProviderExecBinary(o.ID(), o.Info(), originForm)
 	if bin == "" {
 		return nil, fmt.Errorf("未检测到 OpenCode CLI，请先安装 OpenCode Desktop 或 opencode CLI")
 	}
@@ -62,6 +62,10 @@ func (o *OpenCodeProvider) ACPClient() (*agyACPClient, error) {
 		Args:           []string{"acp", "--pure"},
 		EffortConfigID: "reasoning_effort",
 	}), nil
+}
+
+func (o *OpenCodeProvider) ACPClient() (*agyACPClient, error) {
+	return o.acpClientFor("")
 }
 
 func (o *OpenCodeProvider) Info() ProviderInfo {
@@ -85,7 +89,7 @@ func (o *OpenCodeProvider) RunTurn(
 	req TurnRequest,
 	emit func(StreamEvent),
 ) (TurnResult, error) {
-	c, err := o.ACPClient()
+	c, err := o.acpClientFor(req.OriginForm)
 	if err != nil {
 		return TurnResult{}, err
 	}

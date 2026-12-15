@@ -64,11 +64,11 @@
         </nav>
 
         <div class="side-foot">
-          <button type="button" class="side-acct-btn" id="sideAccountBtn" onclick="openDesktopAccountModal()" title="管理 MeshDesk 云端账号与加密云通道">
-            <span class="side-acct-av" id="sideAcctAv">M</span>
+          <button type="button" class="side-acct-btn" id="sideAccountBtn" onclick="openDesktopAccountModal()" title="MeshDesk Cloud 外网 5G 加密通道（可选，本地控制官方助手免登录）">
+            <span class="side-acct-av" id="sideAcctAv">C</span>
             <span class="side-acct-info">
-              <span class="side-acct-name" id="sideAcctName">登录账号</span>
-              <span class="side-acct-sub" id="sideAcctSub">同步加密云直连</span>
+              <span class="side-acct-name" id="sideAcctName">MeshDesk Cloud</span>
+              <span class="side-acct-sub" id="sideAcctSub">外网 5G 通道 · 可选</span>
             </span>
           </button>
           <button class="nav-item" id="nav-settings" onclick="switchTab('settings')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span><i class="nav-dot info" id="dirTabDot" style="display:none"></i></button>
@@ -205,7 +205,7 @@
         <div class="page-hero">
           <div class="page-hero-left">
             <h1 class="page-title">智能体</h1>
-            <p class="page-desc">统一管理本机 AI 编程助手与便携运行时，手机端随时加密调度</p>
+            <p class="page-desc">直接复用本机已登录的官方桌面端与 CLI 服务，实时接管真实项目会话，免重复登录</p>
           </div>
           <div class="ag-toolbar-acts" id="agActs-apps">
             <button class="btn sm" onclick="toggleAddAcpRow()">+ 添加 ACP</button>

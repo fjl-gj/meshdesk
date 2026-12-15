@@ -219,6 +219,7 @@ func parseDshFile(path string, modTime time.Time, includeMsgs bool) (SessionSumm
 		Workdir:         cwd,
 		Model:           model,
 		RemoteSessionID: sid,
+		OriginForm:      "desktop",
 		Source:          "dsh",
 		UpdatedAt:       updatedAt,
 	}

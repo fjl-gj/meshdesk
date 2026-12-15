@@ -35,7 +35,8 @@ func (p *ClaudeProvider) RunTurn(
 	emit func(StreamEvent),
 ) (TurnResult, error) {
 	info := p.Info()
-	if !info.Available {
+	bin := resolveProviderExecBinary(p.ID(), info, req.OriginForm)
+	if bin == "" {
 		return TurnResult{}, fmt.Errorf("未检测到 claude CLI，请在电脑端安装 Claude Code 后重试")
 	}
 
@@ -72,7 +73,7 @@ func (p *ClaudeProvider) RunTurn(
 	)
 	remoteID := req.RemoteSessionID
 
-	err := runStreamLines(ctx, info.BinaryPath, args, req.Workdir, func(line string) {
+	err := runStreamLines(ctx, bin, args, req.Workdir, func(line string) {
 		var evt map[string]any
 		if json.Unmarshal([]byte(line), &evt) != nil {
 			return

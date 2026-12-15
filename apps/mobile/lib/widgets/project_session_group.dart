@@ -8,7 +8,7 @@ import 'session_row_tile.dart';
 
 bool isUngroupedProjectName(String name) {
   final n = name.trim().toLowerCase();
-  return n.isEmpty || n == '未分组' || n == 'ungrouped';
+  return n.isEmpty || n == '未分组' || n == '默认工作区' || n == 'ungrouped';
 }
 
 class ProjectSessionGroup extends StatefulWidget {
@@ -79,6 +79,99 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
       (s) => s.running || widget.streamingIds.contains(s.id),
     );
     final ungrouped = isUngroupedProjectName(widget.projectName);
+    if (ungrouped) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Divider(
+            height: 1,
+            indent: 14,
+            endIndent: 14,
+            color: p.border.withValues(alpha: 0.55),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 9),
+              child: Row(
+                children: [
+                  Text(
+                    S.t('未分组', 'Ungrouped'),
+                    style: TextStyle(
+                      color: p.textSecondary.withValues(alpha: 0.85),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${widget.sessions.length}',
+                    style: TextStyle(
+                      color: p.textSecondary.withValues(alpha: 0.7),
+                      fontSize: 11.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (hasRunning && !_expanded) ...[
+                    const SizedBox(width: 7),
+                    PulsingDot(color: p.onlineGreen, size: 6),
+                  ],
+                  const Spacer(),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.25 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 15,
+                      color: p.textSecondary.withValues(alpha: 0.72),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < widget.sessions.length; i++) ...[
+                          SessionRowTile(
+                            session: widget.sessions[i],
+                            showProject: false,
+                            showProvider: widget.showProviderBadge,
+                            compact: true,
+                            isStreaming: widget.streamingIds.contains(widget.sessions[i].id),
+                            isPinned: widget.pinnedSessionIds.contains(widget.sessions[i].id),
+                            isWatched: widget.watchedSessionIds.contains(widget.sessions[i].id),
+                            onTap: () => widget.onOpenSession(widget.sessions[i]),
+                            onLongPress: widget.onLongPressSession == null
+                                ? null
+                                : () => widget.onLongPressSession!(widget.sessions[i]),
+                          ),
+                          if (i < widget.sessions.length - 1)
+                            Divider(
+                              height: 1,
+                              indent: 12,
+                              endIndent: 12,
+                              color: p.border.withValues(alpha: 0.35),
+                            ),
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      );
+    }
     final iconBg = hasRunning
         ? p.onlineGreen.withValues(alpha: 0.12)
         : (widget.isPinned

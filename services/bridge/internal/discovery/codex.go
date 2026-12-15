@@ -18,13 +18,14 @@ import (
 )
 
 type codexHeaderCache struct {
-	mtime time.Time
-	size  int64
-	id    string
-	cwd   string
-	title string
-	model string
-	skip  bool
+	mtime      time.Time
+	size       int64
+	id         string
+	cwd        string
+	title      string
+	model      string
+	originForm string
+	skip       bool
 }
 
 type CodexIndex struct {
@@ -101,10 +102,10 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 	for _, f := range files[:scanMax] {
 		hc, cached := c.headers[f.path]
 		if !cached || !hc.mtime.Equal(f.mtime) || hc.size != f.size {
-			id, cwd, title, model, skip := peekCodexHeader(f.path)
+			id, cwd, title, model, originForm, skip := peekCodexHeader(f.path)
 			hc = codexHeaderCache{
 				mtime: f.mtime, size: f.size,
-				id: id, cwd: cwd, title: title, model: model, skip: skip,
+				id: id, cwd: cwd, title: title, model: model, originForm: originForm, skip: skip,
 			}
 			c.headers[f.path] = hc
 		}
@@ -134,6 +135,7 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 			Model:           model,
 			Running:         isCodexFileRunning(f.path, f.mtime),
 			RemoteSessionID: id,
+			OriginForm:      hc.originForm,
 			Source:          "local",
 			UpdatedAt:       f.mtime,
 		})
@@ -209,6 +211,7 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 		return nil, err
 	}
 	cwd, title, model, msgs := parseCodexSessionCached(path, info.ModTime(), info.Size())
+	_, _, _, _, originForm, _ := peekCodexHeader(path)
 	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !isInternalCodexTitle(idxName) {
 		title = cleanText(idxName)
 	}
@@ -225,6 +228,7 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 			Model:           model,
 			Running:         isCodexFileRunning(path, info.ModTime()),
 			RemoteSessionID: rawID,
+			OriginForm:      originForm,
 			Source:          "local",
 			UpdatedAt:       info.ModTime(),
 		},
@@ -344,10 +348,24 @@ func isInternalCodexTitle(t string) bool {
 	return false
 }
 
-func peekCodexHeader(path string) (id, cwd, title, model string, skip bool) {
+func classifyCodexOrigin(rawSource, originator string) string {
+	s := strings.ToLower(strings.Trim(strings.TrimSpace(rawSource), `"`))
+	o := strings.ToLower(strings.TrimSpace(originator))
+	switch {
+	case strings.Contains(s, "desktop") || strings.Contains(s, "vscode") || strings.Contains(s, "app") ||
+		strings.Contains(o, "desktop") || strings.Contains(o, "vscode"):
+		return "desktop"
+	case s == "cli" || s == "exec" || strings.Contains(s, "cli") || strings.Contains(o, "cli"):
+		return "cli"
+	default:
+		return ""
+	}
+}
+
+func peekCodexHeader(path string) (id, cwd, title, model, originForm string, skip bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", "", "", true
+		return "", "", "", "", "", true
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -367,17 +385,19 @@ func peekCodexHeader(path string) (id, cwd, title, model string, skip bool) {
 					ID            string          `json:"id"`
 					CWD           string          `json:"cwd"`
 					AgentNickname string          `json:"agent_nickname"`
+					Originator    string          `json:"originator"`
 					Source        json.RawMessage `json:"source"`
 				}
 				if json.Unmarshal(row.Payload, &meta) == nil {
 					if strings.TrimSpace(meta.AgentNickname) != "" {
-						return "", "", "", "", true
+						return "", "", "", "", "", true
 					}
 					srcTrim := strings.TrimSpace(string(meta.Source))
 					if strings.HasPrefix(srcTrim, "{") {
-						return "", "", "", "", true
+						return "", "", "", "", "", true
 					}
 					id, cwd = meta.ID, meta.CWD
+					originForm = classifyCodexOrigin(srcTrim, meta.Originator)
 				}
 			}
 		case "turn_context":
@@ -416,11 +436,11 @@ func peekCodexHeader(path string) (id, cwd, title, model string, skip bool) {
 			break
 		}
 	}
-	return id, cwd, title, model, false
+	return id, cwd, title, model, originForm, false
 }
 
 func parseCodexSession(path string) (cwd, title, model string, msgs []store.Message) {
-	_, hCwd, hTitle, hModel, _ := peekCodexHeader(path)
+	_, hCwd, hTitle, hModel, _, _ := peekCodexHeader(path)
 	cwd, title, model = hCwd, hTitle, hModel
 
 	f, err := os.Open(path)

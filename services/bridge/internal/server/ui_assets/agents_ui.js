@@ -424,9 +424,20 @@ window.startSessionWithProvider = function (id) {
   }
 };
 
+window.rescanOfficialSessions = async function () {
+  try {
+    if (typeof window.loadState === 'function') await window.loadState(true, true);
+    if (typeof window.loadDesktopSessions === 'function') await window.loadDesktopSessions(true);
+    toast('已重扫本机官方项目与会话');
+  } catch (e) {
+    toast('重扫失败：' + (e.message || e));
+  }
+};
+
 window.saveProviderPrefs = async function (id, overridePatch) {
   const cur = (window.__lastProviders || []).find(x => x && x.id === id) || {};
-  const binEl = document.getElementById('agCfgBin-' + id);
+  const deskBinEl = document.getElementById('agCfgDeskBin-' + id);
+  const cliBinEl = document.getElementById('agCfgCliBin-' + id);
   const cmEl = document.getElementById('agCfgModels-' + id);
   const enEl = document.getElementById('agCfgEnabled-' + id);
   const payload = {
@@ -436,7 +447,16 @@ window.saveProviderPrefs = async function (id, overridePatch) {
       : (enEl ? !enEl.checked : Boolean(cur.disabled)),
     binaryPath: overridePatch && typeof overridePatch.binaryPath === 'string'
       ? overridePatch.binaryPath
-      : (binEl ? binEl.value.trim() : (cur.customBinaryPath || '')),
+      : (cur.customBinaryPath || ''),
+    preferredRuntime: overridePatch && typeof overridePatch.preferredRuntime === 'string'
+      ? overridePatch.preferredRuntime
+      : (cur.preferredRuntime || ''),
+    desktopBinaryPath: overridePatch && typeof overridePatch.desktopBinaryPath === 'string'
+      ? overridePatch.desktopBinaryPath
+      : (deskBinEl ? deskBinEl.value.trim() : (cur.desktopBinaryPath || '')),
+    cliBinaryPath: overridePatch && typeof overridePatch.cliBinaryPath === 'string'
+      ? overridePatch.cliBinaryPath
+      : (cliBinEl ? cliBinEl.value.trim() : (cur.cliBinaryPath || '')),
     customModels: overridePatch && Array.isArray(overridePatch.customModels)
       ? overridePatch.customModels
       : (cmEl ? cmEl.value.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean) : (cur.customModels || [])),
@@ -471,7 +491,16 @@ function renderProviderConfigDrawer(p) {
   const id = esc(p.id);
   const models = Array.isArray(p.models) ? p.models : [];
   const customModelsStr = Array.isArray(p.customModels) ? p.customModels.join(', ') : '';
-  const detectedBin = p.binaryPath || '未检测到（可填写绝对路径，如 nvm / mise 安装路径）';
+  const deskRT = p.desktopRuntime || {};
+  const cliRT = p.cliRuntime || {};
+  const prefRT = p.preferredRuntime || '';
+  const managed = p.protocol === 'acp' || p.protocol === 'app-server';
+  const rtOpts = [
+    { v: '', label: '自动（按来源/版本）' },
+    { v: 'desktop', label: '桌面版 Desktop' },
+    { v: 'cli', label: '命令行 CLI' },
+  ].map(o => `<button type="button" class="ag-rt-opt ${prefRT === o.v ? 'active' : ''}" onclick="saveProviderPrefs('${id}',{preferredRuntime:'${o.v}'})">${o.label}</button>`).join('');
+
   const modelChips = models.length
     ? models.map(m => {
         const mid = esc(m.id || m.name || '');
@@ -480,20 +509,52 @@ function renderProviderConfigDrawer(p) {
       }).join('')
     : '<span class="muted" style="font-size:12px">暂无自动发现的模型，可在下方手动添加模型 ID</span>';
 
+  const daemonBtn = managed && p.available && !p.disabled
+    ? (p.running
+        ? `<button class="btn sm" type="button" onclick="stopProviderDaemon('${id}',this)">停止常驻服务</button>`
+        : `<button class="btn sm" type="button" onclick="startProviderDaemon('${id}',this)">预热官方服务</button>`)
+    : '';
+
   return `
     <div class="ag-cfg-drawer">
       <div class="ag-cfg-row">
         <div class="ag-cfg-label">
           <div class="ag-cfg-title">在工作台与手机端启用</div>
-          <div class="ag-cfg-desc">关闭后仅在「智能体」页保留，不出现在会话与 MeshDesk Go 选择器中</div>
+          <div class="ag-cfg-desc">直接接管已登录的官方服务与真实会话；关闭后不在会话与 MeshDesk Go 显示</div>
         </div>
-        <input id="agCfgEnabled-${id}" class="pref-toggle" type="checkbox" ${p.disabled ? '' : 'checked'} onchange="saveProviderPrefs('${id}',{disabled:!this.checked})" />
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          ${daemonBtn}
+          <button class="btn sm" type="button" onclick="rescanOfficialSessions()">重扫官方会话</button>
+          <input id="agCfgEnabled-${id}" class="pref-toggle" type="checkbox" ${p.disabled ? '' : 'checked'} onchange="saveProviderPrefs('${id}',{disabled:!this.checked})" />
+        </div>
       </div>
-      <div class="ag-cfg-field">
-        <label class="ag-cfg-title" for="agCfgBin-${id}">自定义可执行路径 <span class="muted" style="font-weight:400">(Binary Path，留空自动探测)</span></label>
-        <div class="ag-cfg-inrow">
-          <input id="agCfgBin-${id}" class="mono ag-cfg-in" value="${esc(p.customBinaryPath || '')}" placeholder="${esc(detectedBin)}" />
-          ${p.customBinaryPath ? `<button class="btn sm" type="button" onclick="saveProviderPrefs('${id}',{binaryPath:''})">恢复自动</button>` : ''}
+      <div class="ag-cfg-row">
+        <div class="ag-cfg-label">
+          <div class="ag-cfg-title">新建会话默认执行引擎</div>
+          <div class="ag-cfg-desc">已有历史会话续聊时始终自动跟随原来源形态（Desktop / CLI），互不串台</div>
+        </div>
+        <div class="ag-rt-seg" role="group" aria-label="默认执行引擎">${rtOpts}</div>
+      </div>
+      <div class="ag-rt-grid">
+        <div class="ag-rt-card">
+          <div class="ag-rt-card-hd">
+            <span class="ag-cfg-title">Desktop 桌面版</span>
+            <span class="ag-rt-stat ${deskRT.available ? 'ok' : ''}">${deskRT.available ? ('已检测' + (deskRT.version ? ' · v' + esc(deskRT.version) : '')) : '未检测到'}</span>
+          </div>
+          <div class="ag-cfg-inrow">
+            <input id="agCfgDeskBin-${id}" class="mono ag-cfg-in" value="${esc(p.desktopBinaryPath || '')}" placeholder="${esc(deskRT.binaryPath || '自动探测桌面端路径')}" />
+            ${p.desktopBinaryPath ? `<button class="btn sm" type="button" onclick="saveProviderPrefs('${id}',{desktopBinaryPath:''})">自动</button>` : ''}
+          </div>
+        </div>
+        <div class="ag-rt-card">
+          <div class="ag-rt-card-hd">
+            <span class="ag-cfg-title">CLI 命令行版</span>
+            <span class="ag-rt-stat ${cliRT.available ? 'ok' : ''}">${cliRT.available ? ('已检测' + (cliRT.version ? ' · v' + esc(cliRT.version) : '')) : '未检测到'}</span>
+          </div>
+          <div class="ag-cfg-inrow">
+            <input id="agCfgCliBin-${id}" class="mono ag-cfg-in" value="${esc(p.cliBinaryPath || '')}" placeholder="${esc(cliRT.binaryPath || '自动探测 CLI 路径（如 nvm / mise）')}" />
+            ${p.cliBinaryPath ? `<button class="btn sm" type="button" onclick="saveProviderPrefs('${id}',{cliBinaryPath:''})">自动</button>` : ''}
+          </div>
         </div>
       </div>
       <div class="ag-cfg-field">
@@ -567,6 +628,7 @@ window.renderProvidersList = function () {
   if (!listEl) return;
   const provs = window.__lastProviders || [];
   const sessCounts = window.__lastSessionCounts || {};
+  const projCounts = window.__lastProjectCounts || {};
   const agyCnt = window.__lastAgyCount || 0;
   const updates = window.__agentUpdates || {};
 
@@ -590,6 +652,7 @@ window.renderProvidersList = function () {
   const renderRow = (p) => {
     const models = (p.models || []).length;
     const sess = sessCounts[p.id] || 0;
+    const projs = projCounts[p.id] || 0;
     const safeName = esc(p.name || p.id).replace(/'/g, '&#39;');
     const safeLogin = esc(p.loginHint || '').replace(/'/g, '&#39;');
     const safeHome = esc(p.homepage || '').replace(/'/g, '&#39;');
@@ -615,7 +678,11 @@ window.renderProvidersList = function () {
     if (p.cleanVersion) subParts.push('v' + esc(p.cleanVersion));
     else if (p.version) subParts.push(esc(p.version));
     if (models > 0) subParts.push(`${models} 模型`);
-    if (sess > 0) subParts.push(`${sess} 会话`);
+    if (projs > 0) subParts.push(`${projs} 项目`);
+    if (sess > 0) {
+      subParts.push(`<button type="button" class="ag-sub-link" title="前往会话页查看 ${safeName} 的官方会话" onclick="jumpToProviderSessions('${esc(p.id)}')">${sess} 会话 ↗</button>`);
+    }
+    const subPlain = [p.cleanVersion ? ('v' + p.cleanVersion) : (p.version || ''), models > 0 ? `${models} 模型` : '', projs > 0 ? `${projs} 项目` : '', sess > 0 ? `${sess} 会话` : ''].filter(Boolean).join(' · ');
 
     const upd = updates[p.id];
     const hasUpd = Boolean(p.available && upd && upd.hasUpdate && upd.latestVersion);
@@ -688,7 +755,7 @@ window.renderProvidersList = function () {
             ${agentLogoSvg(p.id, 34)}
             <div class="ag-name-wrap">
               <div class="ag-name-line">${nameHtml}${updBadge}${p.defaultModel ? `<span class="ag-def-tag mono" title="默认模型">${esc(p.defaultModel)}</span>` : ''}</div>
-              <div class="ag-sub mono" title="${esc(subParts.join(' · '))}">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
+              <div class="ag-sub mono" title="${esc(subPlain)}">${subParts.join(' · ') || '支持一键安装 CLI 或接入桌面端'}</div>
             </div>
           </div>
           <div class="ag-col-forms">${desktopChip}${cliChip}</div>

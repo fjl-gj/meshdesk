@@ -49,23 +49,26 @@ func (p *AntigravityProvider) RunTurn(
 	emit func(StreamEvent),
 ) (TurnResult, error) {
 	info := p.Info()
-	if !info.Available {
+	bin := resolveProviderExecBinary(p.ID(), info, req.OriginForm)
+	if bin == "" {
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
+	appDataDir := resolveAntigravityAppDataDir(req.OriginForm, GetProviderPref(p.ID()).PreferredRuntime)
 	if strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly") {
-		roClient := getAgyReadonlyACPClient(info.BinaryPath, "antigravity")
+		roClient := getAgyReadonlyACPClient(bin, appDataDir)
 		return roClient.runTurn(ctx, req, emit)
 	}
 
-	// Primary path: native ACP connected directly to Antigravity IDE's app-data-dir (~/.gemini/antigravity).
-	// This natively resumes desktop IDE conversations and syncs new sessions back to the desktop IDE.
-	ideClient := getAgyACPClient(info.BinaryPath, "antigravity")
-	res, err := ideClient.runTurn(ctx, req, emit)
-	if err != nil && strings.TrimSpace(req.RemoteSessionID) != "" && isTrajectoryNotFound(err) {
-		// Fallback only if the conversation was originally created in ~/.gemini/antigravity-cli
-		cliClient := getAgyACPClient(info.BinaryPath, "antigravity-cli")
-		return cliClient.runTurn(ctx, req, emit)
+	primary := getAgyACPClient(bin, appDataDir)
+	res, err := primary.runTurn(ctx, req, emit)
+	// Only fall back across app-data-dir for legacy untagged sessions (OriginForm == "").
+	if err != nil && strings.TrimSpace(req.OriginForm) == "" && strings.TrimSpace(req.RemoteSessionID) != "" && isTrajectoryNotFound(err) {
+		altDir := "antigravity-cli"
+		if appDataDir == "antigravity-cli" {
+			altDir = "antigravity"
+		}
+		return getAgyACPClient(bin, altDir).runTurn(ctx, req, emit)
 	}
 	return res, err
 }

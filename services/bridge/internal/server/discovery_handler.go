@@ -176,6 +176,7 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			WorktreeBranch:  b.WorktreeBranch,
 			Running:         active,
 			RemoteSessionID: b.RemoteSessionID,
+			OriginForm:      b.OriginForm,
 			Source:          "bridge",
 			UpdatedAt:       b.UpdatedAt,
 		})
@@ -265,6 +266,7 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 			Model:           sess.Model,
 			Running:         s.isSessionActive(sess.ID, sess.RemoteSessionID),
 			RemoteSessionID: sess.RemoteSessionID,
+			OriginForm:      sess.OriginForm,
 			Source:          "bridge",
 			UpdatedAt:       sess.UpdatedAt,
 		},

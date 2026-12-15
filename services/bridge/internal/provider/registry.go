@@ -84,8 +84,21 @@ func (r *Registry) ListInfo() []ProviderInfo {
 		pref := GetProviderPref(info.ID)
 		info.Disabled = pref.Disabled
 		info.CustomBinaryPath = pref.BinaryPath
+		info.PreferredRuntime = pref.PreferredRuntime
+		info.DesktopBinaryPath = pref.DesktopBinaryPath
+		info.CLIBinaryPath = pref.CLIBinaryPath
 		info.CustomModels = pref.CustomModels
 		info.DefaultModel = pref.DefaultModel
+		desktopRT, cliRT := detectProviderRuntimes(info.ID, info, pref)
+		info.DesktopRuntime = desktopRT
+		info.CLIRuntime = cliRT
+		if selBin, selVer, _ := selectActiveRuntime(info.ID, "", pref.PreferredRuntime, desktopRT, cliRT); selBin != "" {
+			info.BinaryPath = selBin
+			info.Available = true
+			if selVer != "" {
+				info.Version = selVer
+			}
+		}
 		if pref.BinaryPath != "" {
 			if st, err := os.Stat(pref.BinaryPath); err == nil && !st.IsDir() {
 				info.BinaryPath = pref.BinaryPath
@@ -109,7 +122,11 @@ func (r *Registry) ListInfo() []ProviderInfo {
 			}
 		}
 		info.CleanVersion = NormalizeSemver(info.Version)
-		info.HasCLI, info.HasDesktop = detectProviderForms(info.ID, info.BinaryPath, info.Available)
+		info.HasCLI = cliRT.Available
+		info.HasDesktop = desktopRT.Available
+		if !info.HasCLI && !info.HasDesktop {
+			info.HasCLI, info.HasDesktop = detectProviderForms(info.ID, info.BinaryPath, info.Available)
+		}
 		if spec, ok := LookupInstallSpec(info.ID); ok {
 			info.InstallMethod = spec.InstallMethod
 			info.PackageName = spec.PackageName
@@ -148,11 +165,9 @@ func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, 
 		return ProviderInfo{}, fmt.Errorf("unknown provider: %s", id)
 	}
 	info := p.Info()
-	if pref := GetProviderPref(id); pref.BinaryPath != "" {
-		if st, err := os.Stat(pref.BinaryPath); err == nil && !st.IsDir() {
-			info.BinaryPath = pref.BinaryPath
-			info.Available = true
-		}
+	if resolved := resolveProviderExecBinary(id, info, ""); resolved != "" {
+		info.BinaryPath = resolved
+		info.Available = true
 	}
 	if !info.Available || info.BinaryPath == "" {
 		return info, fmt.Errorf("provider %s is not installed on this computer", id)
@@ -163,7 +178,8 @@ func (r *Registry) StartProvider(ctx context.Context, id string) (ProviderInfo, 
 			return info, err
 		}
 	case "antigravity":
-		c := getAgyACPClient(info.BinaryPath, "antigravity")
+		appDataDir := resolveAntigravityAppDataDir("", GetProviderPref(id).PreferredRuntime)
+		c := getAgyACPClient(info.BinaryPath, appDataDir)
 		if err := c.ensureStarted(ctx); err != nil {
 			return info, err
 		}
@@ -209,7 +225,7 @@ func (r *Registry) StopProvider(id string) bool {
 	return stopACPClientByProvider(id)
 }
 
-func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
+func (r *Registry) WarmSession(providerID, remoteSessionID, workdir, originForm string) {
 	if strings.TrimSpace(remoteSessionID) == "" {
 		return
 	}
@@ -218,16 +234,18 @@ func (r *Registry) WarmSession(providerID, remoteSessionID, workdir string) {
 		return
 	}
 	info := p.Info()
-	if !info.Available || info.BinaryPath == "" {
+	bin := resolveProviderExecBinary(providerID, info, originForm)
+	if bin == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	switch providerID {
 	case "antigravity":
-		getAgyACPClient(info.BinaryPath, "antigravity").warmSession(ctx, remoteSessionID, workdir)
+		appDataDir := resolveAntigravityAppDataDir(originForm, GetProviderPref(providerID).PreferredRuntime)
+		getAgyACPClient(bin, appDataDir).warmSession(ctx, remoteSessionID, workdir)
 	case "dsh":
-		getDshACPClient(info.BinaryPath).warmSession(ctx, remoteSessionID, workdir)
+		getDshACPClient(bin).warmSession(ctx, remoteSessionID, workdir)
 	default:
 		if mp, ok := p.(ACPManagedProvider); ok {
 			if c, err := mp.ACPClient(); err == nil {

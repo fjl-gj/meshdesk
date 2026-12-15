@@ -1,37 +1,37 @@
 {
-  "version": "0.12.26",
+  "version": "0.12.27",
   "zh": [
     {
-      "tag": "MeshDesk Studio 工作台",
-      "title": "三栏代码工作台、Worktree 隔离、快照回滚与智能体行内配置",
-      "desc": "新增可折叠会话列表（未分组下沉项目下方）、右侧全高「代码变更 Diff / 终端 / 轮次快照」三合一抽屉、运行时转向（Steer）与 @ 文件引用；智能体页支持行内展开配置启停开关、自定义 Binary Path、默认模型与自定义模型 ID，并可一键新建会话。"
+      "tag": "双运行时解耦",
+      "title": "内部精准区分 Desktop 桌面版与 CLI 命令行版 · 会话续聊互不串台",
+      "desc": "底层 Provider 与会话扫描器正式解耦 Desktop / CLI 双运行时，自动识别每个官方会话的来源形态（originForm），续聊严格路由回原通道，新建会话支持在智能体配置抽屉自由切换「自动 / 桌面版 / CLI」默认引擎并分别指定路径。"
     },
     {
-      "tag": "锁屏防休眠保活",
-      "title": "电脑锁屏不断连 · 唤醒瞬时重连",
-      "desc": "新增 Keep-Awake 电源防休眠开关（Windows/macOS 原生保活），结合电源恢复事件与时钟跳变看门狗，长时间锁屏后手机端依旧秒连。"
+      "tag": "零登录直入工作台",
+      "title": "打开即接管已登录的官方服务与真实项目会话",
+      "desc": "取消桌面端首次启动登录弹窗，MeshDesk Studio 直接复用你本机已登录的 Antigravity / Codex / DeepSeek / WorkBuddy / OpenCode / Claude Code 官方服务；智能体列表新增已同步项目数与可点击会话计数，MeshDesk Cloud 账号仅在需要外网 5G 通道时按需登录。"
     },
     {
-      "tag": "跨端账号与品牌统一",
-      "title": "MeshDesk Studio / Go / Cloud 全链路打通",
-      "desc": "桌面端与 Android / Web（MeshDesk Go）统一接入云端账号登录、体验码兑换、MeshDesk Cloud 加密云直连一键同步及零知识 E2EE 设备备份，全面启用全新矢量品牌图标与精配无衬线字体。"
+      "tag": "MeshDesk Go 全端统一",
+      "title": "网页端与 Android 端「未分组」对齐 + 全新 Geist Black 原生图标",
+      "desc": "MeshDesk Go 网页版与 Android 端同步采用与桌面端一致的「未分组」扁平层级；Windows 桌面 .ico 与 Android 全套应用图标全面刷新为全新立体折纸 M + 粗白全称设计。"
     }
   ],
   "en": [
     {
-      "tag": "MeshDesk Studio Workbench",
-      "title": "3-Column Code Workbench, Worktree Isolation & Inline Provider Config",
-      "desc": "Added collapsible session list with flat ungrouped section below projects, unified right drawer (Git Diff, Terminal, Turn Checkpoints), mid-run Steer, @ file autocomplete, and T3-inspired inline provider drawers (enable/disable, custom Binary Path, default & custom models, quick New Session)."
+      "tag": "Dual-Runtime Engine",
+      "title": "Independent Desktop & CLI Runtimes with Origin-Aware Session Routing",
+      "desc": "Decoupled Desktop and CLI runtime detection, paths, and versions across all providers. Discovered official sessions track originForm so resume turns always route back to their native channel, while new sessions honor per-provider preferred runtime (Auto / Desktop / CLI)."
     },
     {
-      "tag": "Keep-Awake & Fast Reconnect",
-      "title": "Stay Connected Across Lock Screen & Sleep Resume",
-      "desc": "Added native Windows/macOS Keep-Awake power management plus resume hooks and clock-jump watchdogs so remote mobile sessions stay reachable after long screen locks."
+      "tag": "Zero-Friction Launch",
+      "title": "Take Over Already Signed-In Official Assistants Instantly",
+      "desc": "Removed the first-launch login modal so MeshDesk Studio opens directly into your live official project sessions. Provider rows now show synced project & clickable session counts, with optional MeshDesk Cloud login reserved for 5G remote tunneling."
     },
     {
-      "tag": "Unified Account & Brand Family",
-      "title": "MeshDesk Studio, Go & Cloud Account Sync",
-      "desc": "Integrated account login, redeem codes, one-click MeshDesk Cloud relay sync, and zero-knowledge E2EE Vault backup across Desktop, Android, and Web PWA with refreshed vector family logos."
+      "tag": "MeshDesk Go & Icons",
+      "title": "Unified Flat Ungrouped Layout & Refreshed Native App Icons",
+      "desc": "Aligned Web PWA and Android ungrouped session sections with MeshDesk Studio and regenerated Windows .ico and Android adaptive launcher icons from the new bold vector family marks."
     }
   ]
 }

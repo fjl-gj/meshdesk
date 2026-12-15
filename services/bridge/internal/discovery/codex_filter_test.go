@@ -17,9 +17,9 @@ func TestCodexSkipsRecommendedPluginsAndSystemXML(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	id, cwd, title, model, skip := peekCodexHeader(path)
-	if skip || id != "t123" || cwd != "/tmp/demo" || model != "gpt-5.4" {
-		t.Fatalf("unexpected header: id=%q cwd=%q model=%q skip=%v", id, cwd, model, skip)
+	id, cwd, title, model, originForm, skip := peekCodexHeader(path)
+	if skip || id != "t123" || cwd != "/tmp/demo" || model != "gpt-5.4" || originForm != "cli" {
+		t.Fatalf("unexpected header: id=%q cwd=%q model=%q origin=%q skip=%v", id, cwd, model, originForm, skip)
 	}
 	if title != "帮我修复登录接口报错" {
 		t.Fatalf("expected real prompt title, got %q", title)

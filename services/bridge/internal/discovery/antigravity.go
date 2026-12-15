@@ -59,7 +59,48 @@ func DefaultAntigravityBrainDir() string {
 	return filepath.Join(home, ".gemini", "antigravity", "brain")
 }
 
+func antigravityOriginFromBrainDir(brainDir string) string {
+	low := strings.ToLower(filepath.ToSlash(brainDir))
+	if strings.Contains(low, "antigravity-cli") {
+		return "cli"
+	}
+	return "desktop"
+}
+
+func siblingAntigravityCLIBrainDir(brainDir string) string {
+	parent := filepath.Dir(strings.TrimRight(brainDir, `/\`))
+	if !strings.EqualFold(filepath.Base(parent), "antigravity") {
+		return ""
+	}
+	cand := filepath.Join(filepath.Dir(parent), "antigravity-cli", "brain")
+	if st, err := os.Stat(cand); err == nil && st.IsDir() {
+		return cand
+	}
+	return ""
+}
+
 func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
+	out := listAntigravityFromDir(brainDir, limit)
+	if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
+		seen := make(map[string]bool, len(out))
+		for _, item := range out {
+			seen[item.ID] = true
+		}
+		for _, item := range listAntigravityFromDir(cliDir, limit) {
+			if !seen[item.ID] {
+				out = append(out, item)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+		if limit > 0 && len(out) > limit {
+			out = out[:limit]
+		}
+	}
+	return out
+}
+
+func listAntigravityFromDir(brainDir string, limit int) []SessionSummary {
+	origin := antigravityOriginFromBrainDir(brainDir)
 	if rows := queryAntigravitySummaries(brainDir, limit); len(rows) > 0 {
 		out := make([]SessionSummary, 0, len(rows))
 		for _, r := range rows {
@@ -91,6 +132,7 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 				Model:           model,
 				Running:         running,
 				RemoteSessionID: r.ID,
+				OriginForm:      origin,
 				Source:          "local",
 				ArtifactCount:   artCnt,
 				UpdatedAt:       updatedAt,
@@ -144,6 +186,7 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 			Workdir:         c.dir,
 			Running:         time.Since(c.mtime) < 12*time.Second,
 			RemoteSessionID: c.id,
+			OriginForm:      antigravityOriginFromBrainDir(brainDir),
 			Source:          "local",
 			ArtifactCount:   len(arts),
 			UpdatedAt:       c.mtime,
@@ -246,6 +289,15 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
 	info, err := os.Stat(tr)
 	if err != nil {
+		if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
+			altDir := filepath.Join(cliDir, rawID)
+			altTr := filepath.Join(altDir, ".system_generated", "logs", "transcript.jsonl")
+			if altInfo, altErr := os.Stat(altTr); altErr == nil {
+				brainDir, dir, tr, info, err = cliDir, altDir, altTr, altInfo, nil
+			}
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	msgs, title, model := parseAntigravityTranscriptCached(tr, info.ModTime(), info.Size())
@@ -277,6 +329,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 			Model:           model,
 			Running:         running,
 			RemoteSessionID: rawID,
+			OriginForm:      antigravityOriginFromBrainDir(brainDir),
 			Source:          "local",
 			ArtifactCount:   len(arts),
 			UpdatedAt:       info.ModTime(),
