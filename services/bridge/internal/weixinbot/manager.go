@@ -36,6 +36,7 @@ type Manager struct {
 	shortMap    []SessionRef
 	approvalSeq int
 	aprCodes    map[string]string // realApprovalID -> shortCode (e.g. A1)
+	lastReply   *replyArchive
 }
 
 func NewManager(storePath string, backend Backend) *Manager {

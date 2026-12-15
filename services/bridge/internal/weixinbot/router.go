@@ -101,6 +101,15 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	if cmd == "/new" || cmd == "new" || cmd == "新建" {
 		return m.handleNewSession(fields[1:])
 	}
+	if lower == "全文" || lower == "/full" || lower == "详情" {
+		return m.handleViewFull(true)
+	}
+	if lower == "下一页" || lower == "继续" || lower == "/more" || lower == "/next" {
+		return m.handleViewFull(false)
+	}
+	if cmd == "代码" || cmd == "/code" {
+		return m.handleViewCode(fields[1:])
+	}
 	if out, handled := m.tryHandleApproval(lower, fields); handled {
 		return out
 	}

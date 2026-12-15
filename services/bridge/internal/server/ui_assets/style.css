@@ -1457,7 +1457,9 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 /* WeChat ClawBot direct channel card */
 .wx-box .box-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .wx-title-wrap{display:flex;align-items:center;gap:8px;font-weight:600}
-.wx-dot-icon{width:10px;height:10px;border-radius:50%;background:#07c160;display:inline-block;box-shadow:0 0 0 3px rgba(7,193,96,.16)}
+.wx-dot-icon{width:10px;height:10px;border-radius:50%;background:#9ca3af;display:inline-block;box-shadow:0 0 0 3px rgba(156,163,175,.18);transition:background .2s,box-shadow .2s}
+.wx-dot-icon.warn{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.20)}
+.wx-dot-icon.ok{background:#07c160;box-shadow:0 0 0 3px rgba(7,193,96,.20)}
 .wx-acts{display:flex;align-items:center;gap:8px}
 .wx-pill{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:500;background:var(--bg-subtle,#f3f4f6);color:var(--muted,#6b7280)}
 .wx-pill.ok{background:rgba(16,185,129,.12);color:#047857}

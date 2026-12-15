@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 func (m *Manager) handleNewSession(args []string) string {
@@ -167,7 +168,18 @@ func (m *Manager) executePrompt(ctx context.Context, st PersistedState, from, ct
 		return "服务未就绪"
 	}
 	m.client.SendTyping(ctx, st.BaseURL, st.BotToken, from, ctxTok)
+	doneCh := make(chan struct{})
+	go func() {
+		select {
+		case <-doneCh:
+		case <-ctx.Done():
+		case <-time.After(15 * time.Second):
+			notice := fmt.Sprintf("⏳ [%s · %s] 正在思考与执行中，请稍候（发「停止」可中断）…", m.deviceTag(), ref.ProviderID)
+			_ = m.client.SendMessage(ctx, st.BaseURL, st.BotToken, from, ctxTok, notice)
+		}
+	}()
 	reply, queued, err := m.backend.RunTurn(ctx, ref.ID, prompt)
+	close(doneCh)
 	header := fmt.Sprintf("📍 [%s · %s · %s]\n", m.deviceTag(), ref.ProviderID, truncateRunes(ref.Title, 24))
 	if err != nil {
 		return header + fmt.Sprintf("❌ 执行失败：%v", err)
@@ -175,14 +187,17 @@ func (m *Manager) executePrompt(ctx context.Context, st PersistedState, from, ct
 	if queued {
 		return header + "⏳ 当前会话有任务运行中，已自动加入排队，完成后可在 MeshDesk Go 或发「状态」查看。"
 	}
-	reply = strings.TrimSpace(reply)
-	if reply == "" {
-		reply = "（已完成，无文本输出）"
+	fr := formatForWeChat(reply)
+	m.saveReplyArchive(header, fr)
+	out := header + fr.Summary
+	if fr.Truncated || fr.FoldedCodes > 0 {
+		codeHint := ""
+		if len(fr.CodeBlocks) > 0 {
+			codeHint = fmt.Sprintf("（含 %d 段代码）｜回「代码」提取代码", len(fr.CodeBlocks))
+		}
+		out += fmt.Sprintf("\n\n📄 完整内容共 %d 字%s｜回「全文」分页细看 · 完整 Diff 请看 MeshDesk Go", fr.RawLen, codeHint)
 	}
-	if runes := []rune(reply); len(runes) > 3000 {
-		reply = string(runes[:3000]) + "\n\n…（输出较长已截断，完整内容与代码 Diff 请在 MeshDesk Go 查看）"
-	}
-	return header + reply
+	return out
 }
 
 func truncateRunes(s string, max int) string {

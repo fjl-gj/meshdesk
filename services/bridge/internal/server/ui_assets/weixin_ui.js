@@ -2,6 +2,7 @@ let _wxPollTimer = null;
 let _wxCountdownTimer = null;
 let _wxQrExpiresMs = 0;
 let _wxQrURL = '';
+let _wxPollFails = 0;
 
 function wxQrImageURL() {
   const tok = window.__meshdeskLocalToken
@@ -27,6 +28,7 @@ function updateWeixinCountdown() {
 }
 
 function renderWeixinStatus(st) {
+  const dot = document.getElementById('wxDotIcon');
   const badge = document.getElementById('wxStatusBadge');
   const meta = document.getElementById('wxMetaText');
   const qrWrap = document.getElementById('wxQrWrap');
@@ -37,6 +39,7 @@ function renderWeixinStatus(st) {
   const state = (st && st.state) || 'idle';
   if (state === 'connected' && st.connected) {
     stopWeixinTimers();
+    if (dot) dot.className = 'wx-dot-icon ok';
     badge.className = 'wx-pill ok';
     badge.textContent = '● 已连接';
     const parts = [];
@@ -51,6 +54,7 @@ function renderWeixinStatus(st) {
   }
 
   if (state === 'qr_waiting' || state === 'qr_scanned') {
+    if (dot) dot.className = 'wx-dot-icon warn';
     badge.className = 'wx-pill warn';
     badge.textContent = state === 'qr_scanned' ? '● 已扫码，请在手机确认' : '● 等待微信扫码';
     meta.textContent = '手机微信扫描下方二维码确认后，聊天列表将出现专属 AI 对话框';
@@ -70,6 +74,7 @@ function renderWeixinStatus(st) {
   }
 
   stopWeixinTimers();
+  if (dot) dot.className = 'wx-dot-icon';
   badge.className = 'wx-pill';
   badge.textContent = st && st.qrStatus === 'expired' ? '● 二维码已过期' : '● 未连接';
   meta.textContent = (st && st.lastError)
@@ -96,8 +101,20 @@ async function loadWeixinStatus() {
   try {
     const r = await fetch('/local/weixin/status');
     if (!r.ok) return;
+    _wxPollFails = 0;
     renderWeixinStatus(await r.json());
-  } catch (_) {}
+  } catch (_) {
+    _wxPollFails++;
+    if (_wxPollFails >= 2) {
+      stopWeixinTimers();
+      const dot = document.getElementById('wxDotIcon');
+      const badge = document.getElementById('wxStatusBadge');
+      const meta = document.getElementById('wxMetaText');
+      if (dot) dot.className = 'wx-dot-icon';
+      if (badge) { badge.className = 'wx-pill'; badge.textContent = '● 本地服务已断开'; }
+      if (meta) meta.textContent = '请重新启动 MeshDesk Studio 后刷新页面再扫码连接';
+    }
+  }
 }
 
 async function startWeixinQR() {
