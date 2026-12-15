@@ -240,42 +240,18 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 	if !isValidSHA256Hex(expected) {
 		return "", fmt.Errorf("版本清单缺少 %s 的有效 SHA-256 校验值，已拒绝覆盖（安全保护）", asset)
 	}
-	dlURL := fmt.Sprintf("%shttps://github.com/%s/releases/download/%s/%s",
-		cleanProxy, repoSlug, info.Latest, asset)
-
-	client := &http.Client{Timeout: 90 * time.Second}
-	dlResp, err := client.Get(dlURL)
-	if err != nil {
-		return "", err
-	}
-	defer dlResp.Body.Close()
-	if dlResp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载失败 (HTTP %d): %s", dlResp.StatusCode, dlURL)
-	}
+	rawAssetURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s",
+		repoSlug, info.Latest, asset)
+	candidates := buildDownloadCandidates(cleanProxy, rawAssetURL)
 
 	exePath, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
 	tmpPath := exePath + ".new"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
+	if err := downloadAndVerifyAsset(candidates, tmpPath, expected); err != nil {
+		_ = os.Remove(tmpPath)
 		return "", err
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(out, h), dlResp.Body)
-	out.Close()
-	if copyErr != nil || n < 1024*1024 {
-		_ = os.Remove(tmpPath)
-		if copyErr != nil {
-			return "", copyErr
-		}
-		return "", fmt.Errorf("下载文件异常过小 (%d bytes)", n)
-	}
-	got := hex.EncodeToString(h.Sum(nil))
-	if got != expected {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("SHA-256 校验失败，已取消覆盖")
 	}
 
 	backup := exePath + ".old"
@@ -289,6 +265,79 @@ func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
 		return "", err
 	}
 	return info.BridgeLatest, nil
+}
+
+func buildDownloadCandidates(cleanProxy, rawAssetURL string) []string {
+	prefixes := []string{}
+	add := func(p string) {
+		for _, ex := range prefixes {
+			if ex == p {
+				return
+			}
+		}
+		prefixes = append(prefixes, p)
+	}
+	if cleanProxy != "" {
+		add(cleanProxy)
+	}
+	add("https://gh-proxy.org/")
+	add("https://ghfast.top/")
+	add("") // direct GitHub fallback
+	out := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		out = append(out, p+rawAssetURL)
+	}
+	return out
+}
+
+func downloadAndVerifyAsset(candidates []string, tmpPath, expectedSHA256 string) error {
+	client := &http.Client{
+		Timeout: 10 * time.Minute,
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 25 * time.Second,
+		},
+	}
+	var lastErr error
+	for _, dlURL := range candidates {
+		dlResp, err := client.Get(dlURL)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if dlResp.StatusCode != http.StatusOK {
+			dlResp.Body.Close()
+			lastErr = fmt.Errorf("下载失败 (HTTP %d): %s", dlResp.StatusCode, dlURL)
+			continue
+		}
+		out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err != nil {
+			dlResp.Body.Close()
+			return err
+		}
+		h := sha256.New()
+		n, copyErr := io.Copy(io.MultiWriter(out, h), dlResp.Body)
+		dlResp.Body.Close()
+		out.Close()
+		if copyErr != nil {
+			lastErr = copyErr
+			continue
+		}
+		if n < 1024*1024 {
+			lastErr = fmt.Errorf("下载文件异常过小 (%d bytes)", n)
+			continue
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); got != expectedSHA256 {
+			lastErr = fmt.Errorf("SHA-256 校验失败，已取消覆盖")
+			continue
+		}
+		return nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("无可用下载源")
+	}
+	return lastErr
 }
 
 // SpawnReplacement launches the newly replaced binary with the same arguments.

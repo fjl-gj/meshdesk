@@ -117,7 +117,7 @@ func (s *Server) handleLocalUpdateRelay(w http.ResponseWriter, r *http.Request) 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Relay-Secret", rSec)
 
-	c := &http.Client{Timeout: 90 * time.Second}
+	c := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := c.Do(req)
 	if err != nil {
 		writePlainJSON(w, http.StatusBadGateway, map[string]string{"error": "连接中继失败: " + err.Error()})

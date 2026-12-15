@@ -33,3 +33,20 @@ func TestValidateGhProxy(t *testing.T) {
 		}
 	}
 }
+
+
+func TestBuildDownloadCandidatesOrderAndDedup(t *testing.T) {
+	raw := "https://github.com/fjl-gj/meshdesk/releases/download/v0.12.29/meshdesk-desktop-windows-amd64.exe"
+	c1 := buildDownloadCandidates("", raw)
+	if len(c1) != 3 || c1[0] != "https://gh-proxy.org/"+raw || c1[1] != "https://ghfast.top/"+raw || c1[2] != raw {
+		t.Fatalf("unexpected default candidates: %+v", c1)
+	}
+	c2 := buildDownloadCandidates("https://gh-proxy.org/", raw)
+	if len(c2) != 3 || c2[0] != "https://gh-proxy.org/"+raw {
+		t.Fatalf("expected deduped proxy candidates, got: %+v", c2)
+	}
+	c3 := buildDownloadCandidates("https://mirror.example.com/", raw)
+	if len(c3) != 4 || c3[0] != "https://mirror.example.com/"+raw || c3[3] != raw {
+		t.Fatalf("expected custom mirror first and direct fallback last, got: %+v", c3)
+	}
+}
