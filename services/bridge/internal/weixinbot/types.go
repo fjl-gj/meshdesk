@@ -82,6 +82,7 @@ type StatusSnapshot struct {
 	ActiveProvider string `json:"activeProvider,omitempty"`
 	ActiveTitle    string `json:"activeTitle,omitempty"`
 	QRStatus       string `json:"qrStatus,omitempty"`
+	QRURL          string `json:"qrUrl,omitempty"`
 	QRExpiresAt    string `json:"qrExpiresAt,omitempty"`
 	ConnectedAt    string `json:"connectedAt,omitempty"`
 	LastMessageAt  string `json:"lastMessageAt,omitempty"`

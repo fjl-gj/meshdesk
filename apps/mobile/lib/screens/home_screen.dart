@@ -15,6 +15,7 @@ import '../widgets/edit_device_dialog.dart';
 import '../widgets/empty_device_view.dart';
 import '../widgets/home_header_widgets.dart';
 import '../widgets/official_remote_panel.dart';
+import '../widgets/remote_qr_relay_sheet.dart';
 import 'direct_workspace_screen.dart';
 import 'relay_manage_screen.dart';
 import 'scanner_screen.dart';
@@ -285,6 +286,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                       widget.repo.togglePin(device.id),
                                   onEdit: () => _editDevice(device),
                                   onCopyLink: () => _copyLink(device),
+                                  onQrRelay: () =>
+                                      showRemoteQrRelaySheet(context, device),
                                   onDelete: () => widget.repo.remove(device.id),
                                 ),
                             ],

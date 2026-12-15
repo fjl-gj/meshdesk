@@ -290,6 +290,9 @@
                 <div class="wx-qr-info">
                   <div class="wx-qr-cd" id="wxQrCountdown">请使用手机微信扫码并确认</div>
                   <div class="muted" style="font-size:12px">1:1 仅响应扫码者本人微信号；连接后发「列表」选会话，发「帮助」看指令。</div>
+                  <div class="wx-qr-acts" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+                    <button class="btn sm" id="btnWxCopyUrl" style="display:none" onclick="copyWeixinQRUrl()">复制授权链接（微信内点开）</button>
+                  </div>
                 </div>
               </div>
               <div class="wx-privacy-note">提示：微信通道为便捷明文通道（由本机直连微信 iLink，不经 MeshDesk 云端）；涉密代码请使用 MeshDesk Go 端到端加密通道。</div>

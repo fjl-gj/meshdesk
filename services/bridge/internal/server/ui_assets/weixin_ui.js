@@ -1,6 +1,7 @@
 let _wxPollTimer = null;
 let _wxCountdownTimer = null;
 let _wxQrExpiresMs = 0;
+let _wxQrURL = '';
 
 function wxQrImageURL() {
   const tok = window.__meshdeskLocalToken
@@ -56,6 +57,9 @@ function renderWeixinStatus(st) {
     if (qrWrap) qrWrap.style.display = 'flex';
     if (btnBind) { btnBind.textContent = '刷新二维码'; btnBind.style.display = ''; }
     if (btnDis) btnDis.style.display = 'none';
+    _wxQrURL = (st && st.qrUrl) || '';
+    const btnCopy = document.getElementById('btnWxCopyUrl');
+    if (btnCopy) btnCopy.style.display = _wxQrURL ? '' : 'none';
     if (st.qrExpiresAt) {
       _wxQrExpiresMs = Date.parse(st.qrExpiresAt) || (Date.now() + 120000);
       updateWeixinCountdown();
@@ -74,6 +78,18 @@ function renderWeixinStatus(st) {
   if (qrWrap) qrWrap.style.display = 'none';
   if (btnBind) { btnBind.textContent = '扫码连接微信'; btnBind.style.display = ''; }
   if (btnDis) btnDis.style.display = 'none';
+  _wxQrURL = '';
+  const btnCopy = document.getElementById('btnWxCopyUrl');
+  if (btnCopy) btnCopy.style.display = 'none';
+}
+
+function copyWeixinQRUrl() {
+  if (!_wxQrURL) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(_wxQrURL).then(() => {
+      showToast('已复制微信授权链接，可直接发给微信文件传输助手点开');
+    }).catch(() => showToast('复制失败，请手动重试', true));
+  }
 }
 
 async function loadWeixinStatus() {

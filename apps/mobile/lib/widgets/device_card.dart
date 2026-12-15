@@ -13,6 +13,7 @@ class DeviceCard extends StatelessWidget {
     required this.onEdit,
     required this.onCopyLink,
     required this.onDelete,
+    this.onQrRelay,
     this.online,
     this.latencyMs,
   });
@@ -23,6 +24,7 @@ class DeviceCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onCopyLink;
   final VoidCallback onDelete;
+  final VoidCallback? onQrRelay;
   final bool? online;
   final int? latencyMs;
 
@@ -135,12 +137,18 @@ class DeviceCard extends StatelessWidget {
                   PopupMenuButton<String>(
                     icon: Icon(LucideIcons.ellipsis, size: 18, color: p.textSecondary),
                     onSelected: (v) {
+                      if (v == 'qr_relay') onQrRelay?.call();
                       if (v == 'pin') onTogglePin();
                       if (v == 'edit') onEdit();
                       if (v == 'copy') onCopyLink();
                       if (v == 'delete') onDelete();
                     },
                     itemBuilder: (_) => [
+                      if (!isOfficial && onQrRelay != null)
+                        PopupMenuItem(
+                          value: 'qr_relay',
+                          child: Text(S.t('远程扫码接力 / 微信直连', 'QR Auth Relay / WeChat')),
+                        ),
                       PopupMenuItem(
                         value: 'pin',
                         child: Text(device.pinned
@@ -188,6 +196,14 @@ class DeviceCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  if (!isOfficial && onQrRelay != null) ...[
+                    ShadButton.outline(
+                      size: ShadButtonSize.sm,
+                      onPressed: onQrRelay,
+                      child: Icon(LucideIcons.qrCode, size: 15, color: p.textPrimary),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   ShadButton(
                     size: ShadButtonSize.sm,
                     onPressed: onConnect,

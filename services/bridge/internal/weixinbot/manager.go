@@ -83,6 +83,10 @@ func (m *Manager) Status() StatusSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	connected := m.state == "connected" && st.BotToken != ""
+	qrURL := ""
+	if (m.state == "qr_waiting" || m.state == "qr_scanned") && time.Now().Before(m.qrExpiresAt) {
+		qrURL = m.qrURL
+	}
 	return StatusSnapshot{
 		State:          m.state,
 		Connected:      connected,
@@ -92,6 +96,7 @@ func (m *Manager) Status() StatusSnapshot {
 		ActiveProvider: st.ActiveProvider,
 		ActiveTitle:    st.ActiveTitle,
 		QRStatus:       m.qrStatus,
+		QRURL:          qrURL,
 		QRExpiresAt:    formatTimeISO(m.qrExpiresAt),
 		ConnectedAt:    formatTimeISO(st.ConnectedAt),
 		LastMessageAt:  formatTimeISO(m.lastMsgAt),

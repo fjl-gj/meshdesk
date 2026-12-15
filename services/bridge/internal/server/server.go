@@ -18,6 +18,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/relayclient"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/screenqr"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/weixinbot"
@@ -81,6 +82,7 @@ type Server struct {
 	sessionsFlushedAt time.Time
 	syncStore         *store.SyncStore
 	wxBot             *weixinbot.Manager
+	screenQRScanner   func() (*screenqr.ScanResult, error)
 	localToken        string
 	mux               *http.ServeMux
 }
@@ -266,6 +268,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/v1/sync", s.handlePutSyncE2EE)
 	s.mux.HandleFunc("POST /api/v1/cache/flush", s.handleFlushCacheE2EE)
 	s.mux.HandleFunc("POST /api/v1/preview/http", s.handlePreviewHTTP)
+	s.mux.HandleFunc("POST /api/v1/screen/qr-scan", s.handleScreenQRScanE2EE)
+	s.mux.HandleFunc("GET /api/v1/weixin/status", s.handleWeixinStatusE2EE)
+	s.mux.HandleFunc("POST /api/v1/weixin/qr", s.handleWeixinStartQRE2EE)
+	s.mux.HandleFunc("POST /api/v1/weixin/disconnect", s.handleWeixinDisconnectE2EE)
 }
 
 func (s *Server) handleReportDeviceMeta(w http.ResponseWriter, r *http.Request) {

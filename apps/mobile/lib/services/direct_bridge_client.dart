@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
+import '../models/remote_qr_models.dart';
 import 'device_info_service.dart';
 import 'e2ee_http.dart';
 import 'e2ee_service.dart';
@@ -1075,6 +1076,74 @@ class DirectBridgeClient {
       headers: rawHeaders.map((k, v) => MapEntry(k, v?.toString() ?? '')),
       bodyBytes: base64Decode((data['bodyBase64'] as String?) ?? ''),
     );
+  }
+
+  Future<ScreenQRScanResult> scanScreenQRs() async {
+    const path = '/api/v1/screen/qr-scan';
+    final ctx = await _sign('POST', path);
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 20));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? 'HTTP ${resp.statusCode}');
+    }
+    return ScreenQRScanResult.fromJson(data);
+  }
+
+  Future<WeixinRemoteStatus> getWeixinStatus() async {
+    const path = '/api/v1/weixin/status';
+    final ctx = await _sign('GET', path);
+    final resp = await _http
+        .get(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 12));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? 'HTTP ${resp.statusCode}');
+    }
+    return WeixinRemoteStatus.fromJson(data);
+  }
+
+  Future<WeixinRemoteStatus> startWeixinQR() async {
+    const path = '/api/v1/weixin/qr';
+    final ctx = await _sign('POST', path);
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 20));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? 'HTTP ${resp.statusCode}');
+    }
+    return WeixinRemoteStatus.fromJson(data);
+  }
+
+  Future<WeixinRemoteStatus> disconnectWeixin() async {
+    const path = '/api/v1/weixin/disconnect';
+    final ctx = await _sign('POST', path);
+    final resp = await _http
+        .post(Uri.parse('$_base$path'), headers: ctx.headers)
+        .timeout(const Duration(seconds: 12));
+    final data = await E2eeHttp.decodeResponse(
+      resp: resp,
+      sharedKey: device.sharedKey!,
+      aad: ctx.aad,
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? 'HTTP ${resp.statusCode}');
+    }
+    return WeixinRemoteStatus.fromJson(data);
   }
 }
 
