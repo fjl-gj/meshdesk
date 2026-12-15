@@ -45,9 +45,13 @@ func main() {
 	flag.Parse()
 
 	explicitPort := false
+	explicitRelay := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "port" {
 			explicitPort = true
+		}
+		if f.Name == "relay" {
+			explicitRelay = true
 		}
 	})
 
@@ -127,12 +131,16 @@ func main() {
 		effectiveNodeID = deriveDefaultNodeID(hostname, auth.PublicKeyB64())
 	}
 	rStore := store.NewRelayStore(filepath.Join(dataDir, "relays.json"))
-	rStore.SeedDefault(*relayURL, *relaySecret, effectiveNodeID)
+	if !explicitRelay {
+		rStore.SeedDefault(*relayURL, *relaySecret, effectiveNodeID)
+	}
 	activeURL, activeSec, activeNode := strings.TrimSpace(*relayURL), strings.TrimSpace(*relaySecret), effectiveNodeID
-	if prof, ok := rStore.Active(); ok {
-		activeURL, activeSec = prof.URL, prof.Secret
-		if prof.NodeID != "" {
-			activeNode = prof.NodeID
+	if !explicitRelay {
+		if prof, ok := rStore.Active(); ok {
+			activeURL, activeSec = prof.URL, prof.Secret
+			if prof.NodeID != "" {
+				activeNode = prof.NodeID
+			}
 		}
 	}
 

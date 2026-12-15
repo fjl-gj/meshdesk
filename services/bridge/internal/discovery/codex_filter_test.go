@@ -14,7 +14,7 @@ func TestCodexSkipsRecommendedPluginsAndSystemXML(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"<recommended_plugins>\nfoo\n</recommended_plugins>"},{"text":"<external_codex_apps_open_page>\nbar\n</external_codex_apps_open_page>"}]}}` + "\n" +
 		`{"type":"event_msg","payload":{"type":"user_message","message":"帮我修复登录接口报错"}}` + "\n" +
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"帮我修复登录接口报错"}]}}` + "\n" +
-		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"已定位并修复。\n\n<oai-mem-citation>\n<citation_entries>MEMORY.md:1</citation_entries>\n</oai-mem-citation>"}]}}` + "\n"
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"已定位并修复。\n\n::browser-complete{title=\"Verified\"}\n<oai-mem-citation>\n<citation_entries>MEMORY.md:1</citation_entries>\n</oai-mem-citation>"}]}}` + "\n"
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}

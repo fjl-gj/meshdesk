@@ -713,8 +713,14 @@ window.renderProvidersList = function () {
         primaryBtn = `<button class="btn sm ag-act-btn" type="button" title="前往工作台使用 ${safeName} 新建会话" onclick="startSessionWithProvider('${esc(p.id)}')">新建会话</button>`;
       }
     } else if (canCliInstall) {
-      primaryBtn = `<button class="btn primary sm ag-act-btn" type="button" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">一键安装</button>`;
+      if (p.hasDesktop || sess > 0) {
+        dot = 'warn'; stText = '仅桌面历史'; stCls = 'ag-st-warn';
+      }
+      primaryBtn = `<button class="btn primary sm ag-act-btn" type="button" onclick="installAgentTarget('${esc(p.id)}','${safeName}','install','${safeLogin}')">${(p.hasDesktop || sess > 0) ? '安装 CLI' : '一键安装'}</button>`;
     } else if (safeHome) {
+      if (p.hasDesktop || sess > 0) {
+        dot = 'warn'; stText = '仅桌面历史'; stCls = 'ag-st-warn';
+      }
       primaryBtn = `<button class="btn sm ag-act-btn" type="button" onclick="openAgentHomepage('${safeHome}')">官网下载</button>`;
     }
 

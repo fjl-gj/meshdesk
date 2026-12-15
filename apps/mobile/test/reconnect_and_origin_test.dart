@@ -96,4 +96,45 @@ void main() {
     expect(health.e2eeVerified, isTrue);
     expect(health.remoteDeviceName, 'TestPC');
   });
+
+  test('execTerminalStream decrypts E2EE 403 error message instead of raw ciphertext', () async {
+    SharedPreferences.setMockInitialValues({});
+    final sharedKey = base64Encode(List<int>.generate(32, (i) => i + 7));
+    final srv = await HttpServer.bind(InternetAddress.loopbackIPv6, 0);
+    addTearDown(() => srv.close(force: true));
+
+    srv.listen((req) async {
+      await utf8.decoder.bind(req).join();
+      final devId = req.headers.value('x-meshdesk-device') ?? '';
+      final ts = req.headers.value('x-meshdesk-ts') ?? '';
+      final aad = '$devId|$ts|POST|/api/v1/terminal/exec';
+      final env = await E2eeService.encryptJson(
+        sharedKeyB64: sharedKey,
+        payload: {'error': 'workdir outside allowed directories'},
+        aad: aad,
+      );
+      req.response.statusCode = HttpStatus.forbidden;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(env));
+      await req.response.close();
+    });
+
+    final dev = RemoteDevice(
+      id: 'dev_term_403',
+      name: 'TestPC',
+      mode: ConnectionMode.directBridge,
+      endpoint: 'http://[::1]:${srv.port}',
+      clientDeviceId: 'mob_test_term',
+      sharedKey: sharedKey,
+      createdAt: DateTime.now(),
+    );
+
+    final events = await DirectBridgeClient(dev)
+        .execTerminalStream(runId: 'r1', command: 'pwd', cwd: '/forbidden')
+        .toList();
+    expect(events, hasLength(1));
+    expect(events.first.type, 'error');
+    expect(events.first.text, contains('workdir outside allowed directories'));
+    expect(events.first.text, isNot(contains('"c":')));
+  });
 }

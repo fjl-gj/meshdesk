@@ -58,9 +58,14 @@ func (w *WorkBuddyProvider) detectCommand() (string, []string, string) {
 			rel := filepath.Join("resources", "app.asar.unpacked", "cli", "dist", "codebuddy-lite-wb.mjs")
 			mjsCands := []string{
 				filepath.Join(`D:\app_install\Tencent\WorkBuddyAI`, rel),
+				filepath.Join(`D:\Program Files\Tencent\WorkBuddyAI`, rel),
 				filepath.Join(`C:\Program Files\Tencent\WorkBuddyAI`, rel),
+				filepath.Join(`C:\Program Files\Tencent\WorkBuddy`, rel),
+				filepath.Join(`C:\Program Files\WorkBuddy`, rel),
 				filepath.Join(localApp, "Programs", "WorkBuddyAI", rel),
+				filepath.Join(localApp, "Programs", "WorkBuddy", rel),
 				filepath.Join(localApp, "Programs", "Tencent", "WorkBuddyAI", rel),
+				filepath.Join(localApp, "WorkBuddy", rel),
 			}
 			for _, mjs := range mjsCands {
 				if _, err := os.Stat(mjs); err == nil {

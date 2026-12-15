@@ -902,12 +902,28 @@ class DirectBridgeClient {
       final streamed = opened.response;
       final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
-        final raw = await streamed.stream.bytesToString();
+        final bytes = await streamed.stream.toBytes();
+        String detail = '';
+        if (streamed.statusCode != 404) {
+          try {
+            final decoded = await E2eeHttp.decodeResponse(
+              resp: http.Response.bytes(bytes, streamed.statusCode),
+              sharedKey: device.sharedKey!,
+              aad: ctx.aad,
+            );
+            detail = (decoded['error'] as String? ?? '').trim();
+          } catch (_) {
+            detail = utf8.decode(bytes, allowMalformed: true).trim();
+          }
+        }
         yield TerminalStreamEvent(
           type: 'error',
           text: streamed.statusCode == 404
               ? S.t('电脑端 Bridge 版本过旧，请升级至 v0.10.35+ 后使用穿透终端', 'Desktop Bridge is too old; update to v0.10.35+ to use E2EE terminal')
-              : S.t('终端请求失败 (HTTP ${streamed.statusCode}): $raw', 'Terminal request failed (HTTP ${streamed.statusCode}): $raw'),
+              : S.t(
+                  '终端请求失败 (HTTP ${streamed.statusCode})${detail.isNotEmpty ? '：$detail' : ''}',
+                  'Terminal request failed (HTTP ${streamed.statusCode})${detail.isNotEmpty ? ': $detail' : ''}',
+                ),
         );
         return;
       }

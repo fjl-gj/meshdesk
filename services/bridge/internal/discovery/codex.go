@@ -310,6 +310,7 @@ func loadCodexIndexNames(codexHome string) map[string]string {
 var (
 	codexXMLTagStartRe = regexp.MustCompile(`^<([a-zA-Z][a-zA-Z0-9_:-]{1,64})(?:\s[^>]*)?>`)
 	codexMemCitationRe = regexp.MustCompile(`(?s)<oai-mem-citation>.*?</oai-mem-citation>`)
+	codexDirectiveRe   = regexp.MustCompile(`(?m)^\s*::[a-zA-Z0-9_-]+\{[^\n]*\}\s*$`)
 )
 
 func isCodexSystemBlock(t string) bool {
@@ -602,7 +603,8 @@ func extractCodexMsg(raw json.RawMessage) (string, string) {
 	}
 	var sb strings.Builder
 	for _, c := range item.Content {
-		t := strings.TrimSpace(codexMemCitationRe.ReplaceAllString(c.Text, ""))
+		t := codexMemCitationRe.ReplaceAllString(c.Text, "")
+		t = strings.TrimSpace(codexDirectiveRe.ReplaceAllString(t, ""))
 		if t == "" || isCodexSystemBlock(t) {
 			continue
 		}
