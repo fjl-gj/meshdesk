@@ -315,7 +315,8 @@ async function openChat(sessionId) {
     state.activeSession = res.session;
     $('chatTitle').textContent = res.session.title || '会话';
     const provName = state.providerMap[res.session.providerId]?.name || res.session.providerId;
-    $('chatSub').textContent = `${provName} · ${res.session.workdir || ''}`;
+    const originTag = res.session.originForm === 'desktop' ? 'Desktop' : (res.session.originForm === 'cli' ? 'CLI' : '');
+    $('chatSub').textContent = [provName, originTag, res.session.workdir || ''].filter(Boolean).join(' · ');
     syncChatModelControls(res.session);
     $('chatView').classList.add('open');
     renderChatMessages($('chatMessages'), res.session.messages || [], null);

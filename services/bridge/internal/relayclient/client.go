@@ -104,7 +104,7 @@ func (m *Manager) watchClockJump(ctx context.Context) {
 }
 
 func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) {
-	backoff := 2 * time.Second
+	backoff := 1 * time.Second
 	for {
 		if ctx.Err() != nil {
 			return
@@ -114,7 +114,7 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 			return
 		}
 		if connectedOnce {
-			backoff = 2 * time.Second
+			backoff = 1 * time.Second
 		}
 		m.mu.Lock()
 		m.connected = false
@@ -130,7 +130,7 @@ func (m *Manager) runLoop(ctx context.Context, relayURL, secret, nodeID string) 
 		case <-ctx.Done():
 			return
 		case <-m.wakeCh:
-			backoff = 2 * time.Second
+			backoff = 1 * time.Second
 		case <-time.After(backoff):
 		}
 		if backoff < 15*time.Second {
@@ -153,7 +153,7 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}
 	var conn net.Conn
 	if u.Scheme == "https" {
 		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: u.Hostname()}}
@@ -207,6 +207,41 @@ func (m *Manager) connectAndServe(ctx context.Context, relayURL, secret, nodeID 
 			_ = sess.Close()
 			_ = conn.Close()
 		case <-done:
+		}
+	}()
+	// Active half-open tunnel probe: detect silent NAT/ISP drops quickly and force reconnect.
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pingErr := make(chan error, 1)
+				go func() {
+					_, e := sess.Ping()
+					pingErr <- e
+				}()
+				select {
+				case e := <-pingErr:
+					if e != nil {
+						log.Printf("[relay] active ping failed (%v), resetting tunnel", e)
+						_ = sess.Close()
+						_ = conn.Close()
+						return
+					}
+				case <-time.After(8 * time.Second):
+					log.Printf("[relay] active ping timed out, resetting half-open tunnel")
+					_ = sess.Close()
+					_ = conn.Close()
+					return
+				case <-done:
+					return
+				}
+			}
 		}
 	}()
 	defer close(done)

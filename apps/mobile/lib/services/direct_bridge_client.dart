@@ -46,8 +46,18 @@ class DirectBridgeClient {
   DirectBridgeClient(this.device);
   final RemoteDevice device;
 
-  static final http.Client _http = http.Client();
+  static http.Client _http = http.Client();
   static final Set<String> _reportedEndpoints = {};
+
+  /// Closes the shared HTTP client and allocates a fresh pool to discard
+  /// half-open / NAT-expired sockets after background sleep or Wi-Fi <-> 5G switches.
+  static void resetConnectionPool() {
+    final prev = _http;
+    _http = http.Client();
+    try {
+      prev.close();
+    } catch (_) {}
+  }
 
   String get _base => EndpointRouter.instance.activeBaseFor(device);
 
@@ -154,82 +164,112 @@ class DirectBridgeClient {
     return relayResults.isNotEmpty ? relayResults.first : lanResults.first;
   }
 
-  Future<BridgeHealthResult> _probeEndpoint(String base, Duration timeout) async {
+  Future<BridgeHealthResult> _probeEndpoint(
+    String base,
+    Duration timeout, {
+    bool retryOnStale = true,
+  }) async {
     final sw = Stopwatch()..start();
     final routeKind = EndpointRouter.isLanEndpoint(base) ? 'lan' : 'relay';
-    try {
-      final ctx = await _sign('GET', '/health');
-      final resp = await _http
-          .get(Uri.parse('$base/health'), headers: ctx.headers)
-          .timeout(timeout);
-      sw.stop();
-      if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        final data = await E2eeHttp.decodeResponse(
-          resp: resp,
-          sharedKey: device.sharedKey!,
-          aad: ctx.aad,
-        );
-        final rawProvs = (data['providers'] as List<dynamic>?) ?? const [];
-        final lans = (data['lanEndpoints'] as List<dynamic>?)
-                ?.whereType<String>()
-                .toList() ??
-            const <String>[];
-        final relayEp = (data['relayEndpoint'] as String?) ?? '';
-        final relayEps = (data['relayEndpoints'] as List<dynamic>?)
-                ?.whereType<String>()
-                .toList() ??
-            const <String>[];
-        unawaited(EndpointRouter.instance.recordDiscoveredRoutes(
-          device.id,
-          lanEndpoints: lans,
-          relayEndpoint: relayEp,
-          relayEndpoints: relayEps,
-        ));
-        if (_reportedEndpoints.add(base)) {
-          unawaited(reportDeviceMeta());
+    final maxAttempts = (retryOnStale && routeKind != 'lan') ? 2 : 1;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        final ctx = await _sign('GET', '/health');
+        final resp = await _http
+            .get(Uri.parse('$base/health'), headers: ctx.headers)
+            .timeout(timeout);
+        if ((resp.statusCode == 502 ||
+                resp.statusCode == 503 ||
+                resp.statusCode == 504) &&
+            attempt + 1 < maxAttempts) {
+          resetConnectionPool();
+          await Future.delayed(const Duration(milliseconds: 450));
+          continue;
         }
+        sw.stop();
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final data = await E2eeHttp.decodeResponse(
+            resp: resp,
+            sharedKey: device.sharedKey!,
+            aad: ctx.aad,
+          );
+          final rawProvs = (data['providers'] as List<dynamic>?) ?? const [];
+          final lans = (data['lanEndpoints'] as List<dynamic>?)
+                  ?.whereType<String>()
+                  .toList() ??
+              const <String>[];
+          final relayEp = (data['relayEndpoint'] as String?) ?? '';
+          final relayEps = (data['relayEndpoints'] as List<dynamic>?)
+                  ?.whereType<String>()
+                  .toList() ??
+              const <String>[];
+          unawaited(EndpointRouter.instance.recordDiscoveredRoutes(
+            device.id,
+            lanEndpoints: lans,
+            relayEndpoint: relayEp,
+            relayEndpoints: relayEps,
+          ));
+          if (_reportedEndpoints.add(base)) {
+            unawaited(reportDeviceMeta());
+          }
+          return BridgeHealthResult(
+            reachable: true,
+            e2eeVerified: (data['e2ee'] as bool?) ?? true,
+            message: S.t('E2EE 加密通道已验证', 'E2EE tunnel verified'),
+            latencyMs: sw.elapsedMilliseconds,
+            remoteDeviceName: data['deviceName'] as String?,
+            defaultWorkdir: data['defaultWorkdir'] as String?,
+            version: data['version'] as String?,
+            providers: rawProvs
+                .whereType<Map<String, dynamic>>()
+                .map(AgentProviderInfo.fromJson)
+                .toList(),
+            routeKind: routeKind,
+            activeEndpoint: base,
+          );
+        }
+        final errMsg = resp.statusCode == 502
+            ? S.t('电脑端当前离线或正在重启重连 (HTTP 502)', 'Host offline or reconnecting (HTTP 502)')
+            : (resp.statusCode == 503 || resp.statusCode == 504)
+                ? S.t('云端中继响应超时，请稍后重试 (HTTP ${resp.statusCode})', 'Relay timeout, retry shortly (HTTP ${resp.statusCode})')
+                : (resp.statusCode == 401 || resp.statusCode == 403)
+                    ? S.t('鉴权失败或设备已吊销，请重新扫码配对 (HTTP ${resp.statusCode})', 'Auth failed or device revoked; re-pair via QR (HTTP ${resp.statusCode})')
+                    : S.t('连接异常 (HTTP ${resp.statusCode})', 'Connection error (HTTP ${resp.statusCode})');
         return BridgeHealthResult(
-          reachable: true,
-          e2eeVerified: (data['e2ee'] as bool?) ?? true,
-          message: S.t('E2EE 加密通道已验证', 'E2EE tunnel verified'),
+          reachable: false,
+          message: errMsg,
           latencyMs: sw.elapsedMilliseconds,
-          remoteDeviceName: data['deviceName'] as String?,
-          defaultWorkdir: data['defaultWorkdir'] as String?,
-          version: data['version'] as String?,
-          providers: rawProvs
-              .whereType<Map<String, dynamic>>()
-              .map(AgentProviderInfo.fromJson)
-              .toList(),
+          routeKind: routeKind,
+          activeEndpoint: base,
+        );
+      } catch (_) {
+        if (attempt + 1 < maxAttempts) {
+          resetConnectionPool();
+          await Future.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        sw.stop();
+        return BridgeHealthResult(
+          reachable: false,
+          message: S.t(
+            '无法连接 E2EE Bridge，请确认服务和网络通道在线',
+            'Cannot reach Bridge. Check desktop service & LAN/Relay connection.',
+          ),
           routeKind: routeKind,
           activeEndpoint: base,
         );
       }
-      final errMsg = resp.statusCode == 502
-          ? S.t('电脑端当前离线或正在重启重连 (HTTP 502)', 'Host offline or reconnecting (HTTP 502)')
-          : (resp.statusCode == 503 || resp.statusCode == 504)
-              ? S.t('云端中继响应超时，请稍后重试 (HTTP ${resp.statusCode})', 'Relay timeout, retry shortly (HTTP ${resp.statusCode})')
-              : (resp.statusCode == 401 || resp.statusCode == 403)
-                  ? S.t('鉴权失败或设备已吊销，请重新扫码配对 (HTTP ${resp.statusCode})', 'Auth failed or device revoked; re-pair via QR (HTTP ${resp.statusCode})')
-                  : S.t('连接异常 (HTTP ${resp.statusCode})', 'Connection error (HTTP ${resp.statusCode})');
-      return BridgeHealthResult(
-        reachable: false,
-        message: errMsg,
-        latencyMs: sw.elapsedMilliseconds,
-        routeKind: routeKind,
-        activeEndpoint: base,
-      );
-    } catch (_) {
-      sw.stop();
-      return BridgeHealthResult(
-        reachable: false,
-        message: S.t(
-          '无法连接 E2EE Bridge，请确认服务和网络通道在线',
-          'Cannot reach Bridge. Check desktop service & LAN/Relay connection.',
-        ),
-        routeKind: routeKind,
-        activeEndpoint: base,
-      );
     }
+    sw.stop();
+    return BridgeHealthResult(
+      reachable: false,
+      message: S.t(
+        '无法连接 E2EE Bridge，请确认服务和网络通道在线',
+        'Cannot reach Bridge. Check desktop service & LAN/Relay connection.',
+      ),
+      routeKind: routeKind,
+      activeEndpoint: base,
+    );
   }
 
   Future<({http.Response resp, SignedContext ctx})> _signedGetWithCtxRetry(
@@ -261,6 +301,7 @@ class DirectBridgeClient {
       } catch (e) {
         lastErr = e;
         if (attempt < retries) {
+          resetConnectionPool();
           EndpointRouter.instance.markFailed(device, _base);
           await Future.delayed(const Duration(milliseconds: 350));
           continue;

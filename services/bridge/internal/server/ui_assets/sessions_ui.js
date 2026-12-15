@@ -18,19 +18,51 @@
     return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  function renderInlineMd(text) {
+    return String(text || '')
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  }
+
   function renderLiteMarkdown(raw) {
     const blocks = [];
     let s = escHtml(raw || '');
     s = s.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
       blocks.push('<pre><code>' + code + '</code></pre>');
-      return '@@CODEBLOCK_' + (blocks.length - 1) + '@@';
+      return '@@BLOCK_' + (blocks.length - 1) + '@@';
     });
-    s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    // Render GFM pipe tables cleanly
+    const lines = s.split('\n');
+    const out = [];
+    const isSep = (ln) => /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(ln);
+    const splitCells = (ln) => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => renderInlineMd(c.trim()));
+    for (let i = 0; i < lines.length; i++) {
+      if (i + 1 < lines.length && lines[i].includes('|') && isSep(lines[i + 1])) {
+        const heads = splitCells(lines[i]);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+          bodyRows.push(splitCells(lines[i]));
+          i++;
+        }
+        i--;
+        const thead = '<thead><tr>' + heads.map(h => `<th>${h}</th>`).join('') + '</tr></thead>';
+        const tbody = bodyRows.length
+          ? '<tbody>' + bodyRows.map(r => '<tr>' + heads.map((_, idx) => `<td>${r[idx] || ''}</td>`).join('') + '</tr>').join('') + '</tbody>'
+          : '';
+        blocks.push(`<div class="dmsg-tbl-wrap"><table class="dmsg-tbl">${thead}${tbody}</table></div>`);
+        out.push('@@BLOCK_' + (blocks.length - 1) + '@@');
+        continue;
+      }
+      out.push(lines[i]);
+    }
+    s = out.join('\n');
+    s = renderInlineMd(s);
     s = s.replace(/^###\s+(.+)$/gm, '<h3>$1</h3>');
     s = s.replace(/^##\s+(.+)$/gm, '<h2>$1</h2>');
     s = s.replace(/^#\s+(.+)$/gm, '<h1>$1</h1>');
-    s = s.replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => blocks[Number(idx)] || '');
+    s = s.replace(/^\s*---+\s*$/gm, '<hr class="dmsg-hr" />');
+    s = s.replace(/@@BLOCK_(\d+)@@/g, (_, idx) => blocks[Number(idx)] || '');
     return s;
   }
 

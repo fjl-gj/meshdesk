@@ -64,15 +64,13 @@
         </nav>
 
         <div class="side-foot">
-          <button type="button" class="side-acct-btn" id="sideAccountBtn" onclick="openDesktopAccountModal()" title="MeshDesk Cloud 外网 5G 加密通道（可选，本地控制官方助手免登录）">
-            <span class="side-acct-av" id="sideAcctAv">C</span>
-            <span class="side-acct-info">
-              <span class="side-acct-name" id="sideAcctName">MeshDesk Cloud</span>
-              <span class="side-acct-sub" id="sideAcctSub">外网 5G 通道 · 可选</span>
-            </span>
+          <button type="button" class="nav-item side-acct-row" id="sideAccountBtn" onclick="openDesktopAccountModal()" title="MeshDesk Cloud 外网 5G 加密通道（可选，本机接管官方助手免登录）">
+            <span class="side-acct-ic" id="sideAcctAv" aria-hidden="true"><svg class="nav-ic" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+            <span class="side-acct-name" id="sideAcctName">云端账号</span>
+            <span class="side-acct-tag" id="sideAcctSub">登录</span>
           </button>
           <button class="nav-item" id="nav-settings" onclick="switchTab('settings')"><svg class="nav-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>设置</span><i class="nav-dot info" id="dirTabDot" style="display:none"></i></button>
-          <div class="side-meta mono" id="metaHost"></div>
+          <div class="side-meta" id="metaHost"></div>
         </div>
         </div>
 

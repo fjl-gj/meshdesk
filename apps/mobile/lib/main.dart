@@ -7,6 +7,7 @@ import 'screens/main_shell_screen.dart';
 import 'services/app_preferences.dart';
 import 'services/app_updater.dart';
 import 'services/device_repository.dart';
+import 'services/direct_bridge_client.dart';
 import 'services/relay_repository.dart';
 import 'services/voice_service.dart';
 import 'services/workspace_prefs.dart';
@@ -77,6 +78,13 @@ class _MeshDeskAppState extends State<MeshDeskApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      DirectBridgeClient.resetConnectionPool();
+    }
   }
 
   @override

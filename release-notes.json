@@ -1,37 +1,37 @@
 {
-  "version": "0.12.27",
+  "version": "0.12.28",
   "zh": [
     {
-      "tag": "双运行时解耦",
-      "title": "内部精准区分 Desktop 桌面版与 CLI 命令行版 · 会话续聊互不串台",
-      "desc": "底层 Provider 与会话扫描器正式解耦 Desktop / CLI 双运行时，自动识别每个官方会话的来源形态（originForm），续聊严格路由回原通道，新建会话支持在智能体配置抽屉自由切换「自动 / 桌面版 / CLI」默认引擎并分别指定路径。"
+      "tag": "长闲置不断连修复",
+      "title": "根治 Windows 锁屏久置掉线与手机切后台假断连",
+      "desc": "修复 Windows Keep-Awake 因 goroutine 线程迁移导致保活失效的底层问题（改为专属 LockOSThread 持续保活）；中继隧道新增每 20 秒主动 Ping 半开连接探测与 1 秒级重连；手机端回到前台与网络切换时自动重置僵尸 HTTP 连接池并无感重试。"
     },
     {
-      "tag": "零登录直入工作台",
-      "title": "打开即接管已登录的官方服务与真实项目会话",
-      "desc": "取消桌面端首次启动登录弹窗，MeshDesk Studio 直接复用你本机已登录的 Antigravity / Codex / DeepSeek / WorkBuddy / OpenCode / Claude Code 官方服务；智能体列表新增已同步项目数与可点击会话计数，MeshDesk Cloud 账号仅在需要外网 5G 通道时按需登录。"
+      "tag": "界面精细打磨",
+      "title": "极简统一侧栏底栏、智能体等高胶囊与 Markdown 表格渲染",
+      "desc": "重构桌面端左下角云端账号与主机状态栏，与侧栏导航完全对齐；智能体形态/状态胶囊与操作按钮统一 28px 等高与 12.5px 字号；自动清理 Codex 内部引用标签并支持标准 Markdown 表格渲染。"
     },
     {
-      "tag": "MeshDesk Go 全端统一",
-      "title": "网页端与 Android 端「未分组」对齐 + 全新 Geist Black 原生图标",
-      "desc": "MeshDesk Go 网页版与 Android 端同步采用与桌面端一致的「未分组」扁平层级；Windows 桌面 .ico 与 Android 全套应用图标全面刷新为全新立体折纸 M + 粗白全称设计。"
+      "tag": "全端来源标识",
+      "title": "MeshDesk Go 同步展示 Desktop / CLI 会话来源",
+      "desc": "Android 端与 Web PWA 会话顶栏同步显示 Desktop / CLI 来源标签，外出用手机接管电脑官方会话时一目了然。"
     }
   ],
   "en": [
     {
-      "tag": "Dual-Runtime Engine",
-      "title": "Independent Desktop & CLI Runtimes with Origin-Aware Session Routing",
-      "desc": "Decoupled Desktop and CLI runtime detection, paths, and versions across all providers. Discovered official sessions track originForm so resume turns always route back to their native channel, while new sessions honor per-provider preferred runtime (Auto / Desktop / CLI)."
+      "tag": "Reliability Fix",
+      "title": "Fixed Long-Idle Disconnections Across Windows Lock & Mobile Resume",
+      "desc": "Pinned Windows Keep-Awake to a dedicated OS thread with periodic renewal, added 20s active yamux Ping probes for half-open relay tunnels, and added automatic HTTP pool reset + silent retry on mobile foreground resume."
     },
     {
-      "tag": "Zero-Friction Launch",
-      "title": "Take Over Already Signed-In Official Assistants Instantly",
-      "desc": "Removed the first-launch login modal so MeshDesk Studio opens directly into your live official project sessions. Provider rows now show synced project & clickable session counts, with optional MeshDesk Cloud login reserved for 5G remote tunneling."
+      "tag": "UI & Rendering Polish",
+      "title": "Unified Sidebar Footer, Equal-Height Provider Chips & GFM Tables",
+      "desc": "Redesigned the desktop sidebar footer into a clean borderless layout, aligned provider form/status chips with 28px/12.5px typography, stripped internal Codex citation tags, and added Markdown table rendering."
     },
     {
-      "tag": "MeshDesk Go & Icons",
-      "title": "Unified Flat Ungrouped Layout & Refreshed Native App Icons",
-      "desc": "Aligned Web PWA and Android ungrouped session sections with MeshDesk Studio and regenerated Windows .ico and Android adaptive launcher icons from the new bold vector family marks."
+      "tag": "Origin Badges on Go",
+      "title": "Desktop / CLI Origin Indicators on Android & Web PWA",
+      "desc": "Session headers in MeshDesk Go now display whether each official session originated from Desktop or CLI."
     }
   ]
 }

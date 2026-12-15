@@ -773,7 +773,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 Text(
-                  '${_session.displayProjectName}${_selectedModel.isNotEmpty ? ' · $_selectedModel' : ''}',
+                  [
+                    _session.displayProjectName,
+                    if (_session.displayOriginLabel.isNotEmpty) _session.displayOriginLabel,
+                    if (_selectedModel.isNotEmpty) _selectedModel,
+                  ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.textSecondary, fontSize: 11),

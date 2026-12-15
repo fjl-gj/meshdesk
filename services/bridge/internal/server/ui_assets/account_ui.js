@@ -17,6 +17,8 @@
     return data;
   }
 
+  const USER_IC_SVG = '<svg class="nav-ic" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+
   function renderSidebarAccount() {
     const av = document.getElementById('sideAcctAv');
     const name = document.getElementById('sideAcctName');
@@ -28,11 +30,13 @@
       const plan = String(acctState.user.plan || 'free').toUpperCase();
       if (av) { av.textContent = (em[0] || 'U').toUpperCase(); av.classList.add('authed'); }
       if (name) name.textContent = em.split('@')[0] || em;
-      if (sub) sub.textContent = plan + ' · 已登录';
+      if (sub) { sub.textContent = plan; sub.classList.add('authed'); }
+      btn.title = em + ' · ' + plan + '（点击管理 MeshDesk Cloud 账号）';
     } else {
-      if (av) { av.textContent = 'C'; av.classList.remove('authed'); }
-      if (name) name.textContent = 'MeshDesk Cloud';
-      if (sub) sub.textContent = '外网 5G 通道 · 可选';
+      if (av) { av.innerHTML = USER_IC_SVG; av.classList.remove('authed'); }
+      if (name) name.textContent = '云端账号';
+      if (sub) { sub.textContent = '登录'; sub.classList.remove('authed'); }
+      btn.title = 'MeshDesk Cloud 外网 5G 加密通道（可选，本机接管官方助手免登录）';
     }
   }
 

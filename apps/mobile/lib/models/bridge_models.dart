@@ -170,6 +170,7 @@ class AgentSession {
     this.model = '',
     this.running = false,
     this.source = 'local',
+    this.originForm = '',
     this.artifactCount = 0,
     this.remoteSessionId,
     this.messages = const [],
@@ -189,6 +190,7 @@ class AgentSession {
   final bool running;
   final DateTime updatedAt;
   final String source;
+  final String originForm;
   final int artifactCount;
   final String? remoteSessionId;
   final List<ChatMessage> messages;
@@ -216,6 +218,17 @@ class AgentSession {
       return S.t('未分组', 'Ungrouped');
     }
     return p;
+  }
+
+  String get displayOriginLabel {
+    switch (originForm.trim().toLowerCase()) {
+      case 'desktop':
+        return 'Desktop';
+      case 'cli':
+        return 'CLI';
+      default:
+        return '';
+    }
   }
 
   factory AgentSession.fromJson(
@@ -246,6 +259,7 @@ class AgentSession {
       model: j['model'] as String? ?? '',
       running: (j['running'] as bool?) ?? false,
       source: j['source'] as String? ?? 'local',
+      originForm: j['originForm'] as String? ?? '',
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
       updatedAt: (DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
               DateTime.now())
