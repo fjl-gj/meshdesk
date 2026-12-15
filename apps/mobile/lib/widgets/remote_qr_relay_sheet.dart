@@ -311,7 +311,7 @@ class _RemoteQrRelaySheetState extends State<RemoteQrRelaySheet> {
           const SizedBox(height: 10),
         ],
         Wrap(
-          spacing: 8, runSpacing: 8,
+          spacing: 8, runSpacing: 8, alignment: WrapAlignment.center,
           children: [
             ShadButton(
               size: ShadButtonSize.sm,
