@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"os"
 	"testing"
 
 	qrenc "github.com/skip2/go-qrcode"
@@ -46,4 +47,18 @@ func TestScanImageDetectsMultipleQRCodes(t *testing.T) {
 	if !seenKind["wechat_liteapp"] || !seenKind["oauth_url"] {
 		t.Fatalf("unexpected kinds: %+v", seenKind)
 	}
+}
+
+func TestLiveDesktopCaptureSmoke(t *testing.T) {
+	if os.Getenv("MESHDESK_LIVE_SCREEN_TEST") != "1" {
+		t.Skip("set MESHDESK_LIVE_SCREEN_TEST=1 to run live OS screen capture smoke test")
+	}
+	res, err := CaptureAndScan()
+	if err != nil {
+		t.Fatalf("CaptureAndScan failed: %v", err)
+	}
+	if res.ScreenWidth <= 0 || res.ScreenHeight <= 0 {
+		t.Fatalf("invalid screen size: %dx%d", res.ScreenWidth, res.ScreenHeight)
+	}
+	t.Logf("LIVE_CAPTURE_OK size=%dx%d codes=%d", res.ScreenWidth, res.ScreenHeight, len(res.Codes))
 }
