@@ -150,6 +150,57 @@ func (c *codexAppServerClient) resetLocked() {
 	c.loadedMu.Unlock()
 }
 
+func (c *codexAppServerClient) callIfRunning(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	c.mu.Lock()
+	running := c.cmd != nil && c.cmd.Process != nil
+	c.mu.Unlock()
+	if !running {
+		return nil, nil
+	}
+	return c.callLocked(ctx, method, params)
+}
+
+func (c *codexAppServerClient) releaseIfIdle() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd == nil {
+		return
+	}
+	c.loadedMu.Lock()
+	idle := len(c.activeTurns) == 0 && len(c.loaded) == 0
+	c.loadedMu.Unlock()
+	if idle {
+		c.resetLocked()
+	}
+}
+
+// releaseThreadAfterTurn unsubscribes threadID immediately when its turn finishes and
+// stops the idle app-server process once no active turns remain, so Codex Desktop never
+// hits "already has an active writer / 已在另一个应用中打开".
+func (c *codexAppServerClient) releaseThreadAfterTurn(threadID string) {
+	c.loadedMu.Lock()
+	if c.activeTurns[threadID] <= 1 {
+		delete(c.activeTurns, threadID)
+	} else {
+		c.activeTurns[threadID]--
+	}
+	stillBusy := c.activeTurns[threadID] > 0
+	if !stillBusy {
+		delete(c.loaded, threadID)
+	}
+	c.loadedMu.Unlock()
+
+	if stillBusy {
+		return
+	}
+	if threadID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = c.callIfRunning(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+		cancel()
+	}
+	c.releaseIfIdle()
+}
+
 func (c *codexAppServerClient) reapIdleThreads(maxIdle time.Duration) {
 	now := time.Now()
 	c.loadedMu.Lock()
@@ -162,10 +213,11 @@ func (c *codexAppServerClient) reapIdleThreads(maxIdle time.Duration) {
 	}
 	c.loadedMu.Unlock()
 	for _, tid := range stale {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_, _ = c.call(ctx, "thread/unsubscribe", map[string]any{"threadId": tid})
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = c.callIfRunning(ctx, "thread/unsubscribe", map[string]any{"threadId": tid})
 		cancel()
 	}
+	c.releaseIfIdle()
 }
 
 func shutdownCodexAppServer() {
@@ -510,24 +562,7 @@ func (c *codexAppServerClient) runTurn(
 	c.loadedMu.Lock()
 	c.activeTurns[threadID]++
 	c.loadedMu.Unlock()
-	defer func() {
-		c.loadedMu.Lock()
-		if c.activeTurns[threadID] <= 1 {
-			delete(c.activeTurns, threadID)
-		} else {
-			c.activeTurns[threadID]--
-		}
-		if st := c.loaded[threadID]; st != nil {
-			st.lastUsed = time.Now()
-			fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, st.filePath)
-			if fp != "" {
-				st.filePath = fp
-				st.diskMtime = mtime
-				st.diskSize = sz
-			}
-		}
-		c.loadedMu.Unlock()
-	}()
+	defer c.releaseThreadAfterTurn(threadID)
 
 	var (
 		turnMu    sync.Mutex

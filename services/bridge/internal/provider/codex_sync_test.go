@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,5 +44,31 @@ func TestCodexThreadDiskStaleDetection(t *testing.T) {
 
 	if !isCodexThreadStale(root, tid, st) {
 		t.Fatalf("expected stale thread after desktop external write")
+	}
+}
+
+
+func TestCodexReleaseThreadAfterTurnRespectsConcurrentTurns(t *testing.T) {
+	c := &codexAppServerClient{
+		loaded: map[string]*codexLoadedThread{
+			"t1": {lastUsed: time.Now()},
+			"t2": {lastUsed: time.Now()},
+		},
+		activeTurns: map[string]int{"t1": 1, "t2": 1},
+		pending:     make(map[int64]chan codexRPCMsg),
+		subs:        make(map[string]func(string, json.RawMessage)),
+	}
+	// Finishing t1 while t2 is still active must evict t1 only and preserve t2.
+	c.releaseThreadAfterTurn("t1")
+	if _, ok := c.loaded["t1"]; ok {
+		t.Fatalf("expected t1 to be evicted immediately after turn end")
+	}
+	if _, ok := c.loaded["t2"]; !ok || c.activeTurns["t2"] != 1 {
+		t.Fatalf("expected concurrent t2 to remain active")
+	}
+	// Finishing t2 clears both activeTurns and loaded cleanly.
+	c.releaseThreadAfterTurn("t2")
+	if len(c.loaded) != 0 || len(c.activeTurns) != 0 {
+		t.Fatalf("expected empty loaded/activeTurns after all turns finish, got loaded=%d active=%d", len(c.loaded), len(c.activeTurns))
 	}
 }

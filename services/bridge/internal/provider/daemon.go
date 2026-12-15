@@ -99,7 +99,7 @@ func StartDaemons(reg *Registry) {
 				c := codexServerClient
 				codexServerMu.Unlock()
 				if c != nil {
-					c.reapIdleThreads(5 * time.Minute)
+					c.reapIdleThreads(15 * time.Second)
 				}
 			}
 		}
