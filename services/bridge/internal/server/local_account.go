@@ -164,8 +164,69 @@ func (s *Server) handleLocalAccountState(w http.ResponseWriter) {
 		if ru, ok := tBody["relayUrl"].(string); ok && ru != "" {
 			res["relayUrl"] = ru
 		}
+		ruStr, _ := res["relayUrl"].(string)
+		if s.syncExistingOfficialRelay(ruStr, res["tokens"]) {
+			res["relayAutoSynced"] = true
+		}
 	}
 	writePlainJSON(w, http.StatusOK, res)
+}
+
+// syncExistingOfficialRelay silently upgrades an already-configured local mdk1.* official relay
+// entry in-place when the cloud account has a newer merged/renewed active token, without ever
+// touching or switching away from a user's private self-hosted relay.
+func (s *Server) syncExistingOfficialRelay(relayURL string, rawTokens any) bool {
+	relayURL = strings.TrimRight(strings.TrimSpace(relayURL), "/")
+	if relayURL == "" {
+		relayURL = "https://relay.meshdeskai.com"
+	}
+	tok := firstActiveManagedToken(rawTokens)
+	if tok == "" {
+		return false
+	}
+	s.mu.RLock()
+	rs := s.relayStore
+	s.mu.RUnlock()
+	if rs == nil {
+		return false
+	}
+	activeID, existing := rs.List()
+	for _, it := range existing {
+		isOfficial := strings.EqualFold(strings.TrimRight(it.URL, "/"), relayURL) || strings.HasPrefix(it.Secret, "mdk1.")
+		if !isOfficial {
+			continue
+		}
+		if strings.TrimRight(it.URL, "/") == relayURL && it.Secret == tok {
+			return false
+		}
+		updated := it
+		updated.URL = relayURL
+		updated.Secret = tok
+		if saved, err := rs.Upsert(updated); err == nil {
+			if activeID == saved.ID {
+				s.applyRelayTarget(relayURL, tok, saved.NodeID)
+			}
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func firstActiveManagedToken(rawTokens any) string {
+	list, ok := rawTokens.([]any)
+	if !ok {
+		return ""
+	}
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		st, _ := m["status"].(string)
+		cand, _ := m["token"].(string)
+		if st == "active" && strings.HasPrefix(cand, "mdk1.") {
+			return cand
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleLocalAccountRequestCode(w http.ResponseWriter, r *http.Request) {

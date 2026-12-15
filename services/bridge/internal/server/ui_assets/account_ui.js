@@ -142,6 +142,9 @@
       acctState = { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
     }
     syncAllAccountUI();
+    if (acctState && acctState.relayAutoSynced && typeof loadState === 'function') {
+      loadState();
+    }
   }
 
   window.openDesktopAccountModal = function (welcome) {
@@ -171,7 +174,14 @@
       await api('/login', 'POST', { email, password });
       localStorage.setItem('meshdesk_auth_skipped', '1');
       await loadDesktopAccountState(false);
-      toast('登录成功');
+      const activeTok = (Array.isArray(acctState.tokens) ? acctState.tokens : []).find(t => t.status === 'active');
+      if (activeTok) {
+        await api('/apply-relay', 'POST', { relayUrl: acctState.relayUrl }).catch(() => {});
+        if (typeof loadState === 'function') loadState();
+        toast('登录成功，已自动同步 MeshDesk Cloud 凭证');
+      } else {
+        toast('登录成功');
+      }
     } catch (e) {
       toast(e.message || '登录失败');
     } finally {
