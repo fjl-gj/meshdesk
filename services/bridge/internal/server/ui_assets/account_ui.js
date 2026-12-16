@@ -4,6 +4,8 @@
   let isWelcomePrompt = false;
   let otpCooldown = 0;
   let otpTimer = null;
+  let acctLoading = null;
+  let lastAcctSyncAt = 0;
 
   async function api(path, method, body) {
     const opts = { method: method || 'GET', headers: { Accept: 'application/json' } };
@@ -102,7 +104,10 @@
         </div>
         <div class="wb-acct-foot">
           <button class="link-btn" type="button" onclick="openAgentHomepage('https://account.meshdeskai.com')">打开网页用户中心 ↗</button>
-          <button class="btn danger sm" type="button" onclick="desktopAccountLogout()">退出登录</button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn sm" type="button" onclick="refreshDesktopAccountNow()">刷新状态</button>
+            <button class="btn danger sm" type="button" onclick="desktopAccountLogout()">退出登录</button>
+          </div>
         </div>`;
       return;
     }
@@ -141,19 +146,45 @@
   }
 
   async function loadDesktopAccountState(_checkFirstLaunch) {
-    try {
-      acctState = await api('/state');
-    } catch (_) {
-      acctState = { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
-    }
-    syncAllAccountUI();
-    if (acctState.relayAutoSynced) refreshRelayUI();
+    if (acctLoading) return acctLoading;
+    acctLoading = (async () => {
+      try {
+        const next = await api('/state');
+        if (next && !next.error) {
+          acctState = next;
+          lastAcctSyncAt = Date.now();
+        } else if (!acctState.loggedIn) {
+          acctState = next || { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
+        }
+      } catch (_) {
+        if (!acctState.loggedIn) {
+          acctState = { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
+        }
+      } finally {
+        acctLoading = null;
+      }
+      syncAllAccountUI();
+      if (acctState.relayAutoSynced) refreshRelayUI();
+    })();
+    return acctLoading;
   }
+
+  function refreshAccountIfStale(minAgeMs) {
+    if (document.hidden || !acctState.loggedIn) return;
+    if (Date.now() - lastAcctSyncAt < minAgeMs) return;
+    loadDesktopAccountState(false);
+  }
+
+  window.refreshDesktopAccountNow = async function () {
+    await loadDesktopAccountState(false);
+    toast('已同步最新账号与套餐状态');
+  };
 
   window.openDesktopAccountModal = function (welcome) {
     isWelcomePrompt = Boolean(welcome);
     renderAccountModal();
     document.getElementById('accountModal')?.classList.add('show');
+    if (acctState.loggedIn) loadDesktopAccountState(false);
     setTimeout(() => document.getElementById('deskAcctEmail')?.focus(), 30);
   };
 
@@ -230,6 +261,12 @@
   };
 
   window.loadDesktopAccountState = loadDesktopAccountState;
+  window.addEventListener('focus', () => refreshAccountIfStale(10000));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAccountIfStale(10000); });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-view="relay"]')) refreshAccountIfStale(5000);
+  });
+  setInterval(() => refreshAccountIfStale(55000), 60000);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => loadDesktopAccountState(true));
   else loadDesktopAccountState(true);
 })();
