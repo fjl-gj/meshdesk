@@ -15,7 +15,11 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
-const defaultAccountAPIBase = "https://account.meshdeskai.com"
+const (
+	defaultAccountAPIBase = "https://account.meshdeskai.com"
+	defaultCloudRelayURL  = "https://relay.meshdeskai.com"
+	legacyCloudRelayURL   = "http://111.229.25.24:9443"
+)
 
 type localAccountSession struct {
 	APIBase      string `json:"apiBase"`
@@ -132,7 +136,7 @@ func (s *Server) handleLocalAccountRoute(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleLocalAccountState(w http.ResponseWriter) {
 	sess := s.loadAccountSession()
-	res := map[string]any{"loggedIn": false, "apiBase": sess.APIBase, "relayUrl": "https://relay.meshdeskai.com", "tokens": []any{}}
+	res := map[string]any{"loggedIn": false, "apiBase": sess.APIBase, "relayUrl": defaultCloudRelayURL, "tokens": []any{}}
 	if stCode, stBody, err := callAccountAPI(sess.APIBase, "/status", http.MethodGet, "", nil); err == nil && stCode == http.StatusOK {
 		if ru, ok := stBody["relayUrl"].(string); ok && ru != "" {
 			res["relayUrl"] = ru
@@ -172,14 +176,39 @@ func (s *Server) handleLocalAccountState(w http.ResponseWriter) {
 	writePlainJSON(w, http.StatusOK, res)
 }
 
-// syncExistingOfficialRelay silently upgrades an already-configured local mdk1.* official relay
-// entry in-place when the cloud account has a newer merged/renewed active token, without ever
-// touching or switching away from a user's private self-hosted relay.
-func (s *Server) syncExistingOfficialRelay(relayURL string, rawTokens any) bool {
-	relayURL = strings.TrimRight(strings.TrimSpace(relayURL), "/")
-	if relayURL == "" {
-		relayURL = "https://relay.meshdeskai.com"
+func accountRelayURL(raw string) string {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u == "" || strings.EqualFold(u, defaultCloudRelayURL) {
+		return defaultCloudRelayURL
 	}
+	return u
+}
+
+// Self-hosted relays can also issue mdk1 tokens. Only migrate the known
+// legacy endpoint to the default Cloud endpoint, never to a custom URL.
+func findAccountRelay(items []store.RelayProfile, activeID, target string) (store.RelayProfile, bool) {
+	var match store.RelayProfile
+	for _, it := range items {
+		if !strings.HasPrefix(it.Secret, "mdk1.") || strings.TrimSpace(it.URL) == "" {
+			continue
+		}
+		u := accountRelayURL(it.URL)
+		legacy := target == defaultCloudRelayURL && strings.EqualFold(u, legacyCloudRelayURL)
+		if u != target && !legacy {
+			continue
+		}
+		if it.ID == activeID {
+			return it, true
+		}
+		if match.ID == "" || (!legacy && accountRelayURL(match.URL) != target) {
+			match = it
+		}
+	}
+	return match, match.ID != ""
+}
+
+func (s *Server) syncExistingOfficialRelay(relayURL string, rawTokens any) bool {
+	relayURL = accountRelayURL(relayURL)
 	tok := firstActiveManagedToken(rawTokens)
 	if tok == "" {
 		return false
@@ -191,26 +220,23 @@ func (s *Server) syncExistingOfficialRelay(relayURL string, rawTokens any) bool 
 		return false
 	}
 	activeID, existing := rs.List()
-	for _, it := range existing {
-		isOfficial := strings.EqualFold(strings.TrimRight(it.URL, "/"), relayURL) || strings.HasPrefix(it.Secret, "mdk1.")
-		if !isOfficial {
-			continue
-		}
-		if strings.TrimRight(it.URL, "/") == relayURL && it.Secret == tok {
-			return false
-		}
-		updated := it
-		updated.URL = relayURL
-		updated.Secret = tok
-		if saved, err := rs.Upsert(updated); err == nil {
-			if activeID == saved.ID {
-				s.applyRelayTarget(relayURL, tok, saved.NodeID)
-			}
-			return true
-		}
+	prof, ok := findAccountRelay(existing, activeID, relayURL)
+	if !ok || (prof.URL == relayURL && prof.Secret == tok) {
 		return false
 	}
-	return false
+	oldURL, oldSecret := prof.URL, prof.Secret
+	prof.URL, prof.Secret = relayURL, tok
+	if _, err := rs.Upsert(prof); err != nil {
+		return false
+	}
+	// A command-line relay override can differ from the stored active profile.
+	s.mu.RLock()
+	usingProfile := s.relayURL == oldURL && s.relaySecret == oldSecret
+	s.mu.RUnlock()
+	if activeID == prof.ID && usingProfile {
+		s.applyRelayTarget(relayURL, tok, prof.NodeID)
+	}
+	return true
 }
 
 func firstActiveManagedToken(rawTokens any) string {
@@ -297,11 +323,16 @@ func (s *Server) handleLocalAccountRedeem(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleLocalAccountApplyRelay(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		RelayURL string `json:"relayUrl"`
-		Token    string `json:"token"`
+		RelayURL  string `json:"relayUrl"`
+		Token     string `json:"token"`
+		NodeID    string `json:"nodeId"`
+		Automatic bool   `json:"automatic"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	relayURL := strings.TrimRight(strings.TrimSpace(body.RelayURL), "/")
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式无效"})
+		return
+	}
+	relayURL := strings.TrimSpace(body.RelayURL)
 	tok := strings.TrimSpace(body.Token)
 	if tok == "" {
 		sess := s.loadAccountSession()
@@ -317,50 +348,49 @@ func (s *Server) handleLocalAccountApplyRelay(w http.ResponseWriter, r *http.Req
 		if relayURL == "" {
 			relayURL, _ = tBody["relayUrl"].(string)
 		}
-		if list, ok := tBody["tokens"].([]any); ok {
-			for _, item := range list {
-				m, _ := item.(map[string]any)
-				st, _ := m["status"].(string)
-				cand, _ := m["token"].(string)
-				if st == "active" && strings.HasPrefix(cand, "mdk1.") {
-					tok = cand
-					break
-				}
-			}
-		}
+		tok = firstActiveManagedToken(tBody["tokens"])
 	}
-	if relayURL == "" {
-		relayURL = "https://relay.meshdeskai.com"
-	}
+	relayURL = accountRelayURL(relayURL)
 	if !strings.HasPrefix(tok, "mdk1.") {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "当前账号暂无有效官方中继凭证，请先兑换体验码或升级订阅"})
 		return
 	}
 	s.mu.RLock()
-	rs, nodeID := s.relayStore, s.nodeID
+	rs, nodeID, currentURL := s.relayStore, s.nodeID, s.relayURL
 	s.mu.RUnlock()
-	if rs != nil {
-		prof := store.RelayProfile{Name: "MeshDesk Cloud 官方节点", URL: relayURL, Secret: tok, NodeID: nodeID}
-		_, existing := rs.List()
-		for _, it := range existing {
-			if strings.EqualFold(strings.TrimRight(it.URL, "/"), relayURL) || strings.HasPrefix(it.Secret, "mdk1.") {
-				prof.ID = it.ID
-				if it.Name != "" {
-					prof.Name = it.Name
-				}
-				if it.NodeID != "" {
-					prof.NodeID = it.NodeID
-				}
-				break
-			}
-		}
-		if saved, err := rs.Upsert(prof); err == nil {
-			_, _, _ = rs.SetActive(saved.ID)
-			nodeID = saved.NodeID
-		}
+	if rs == nil {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "中继存储不可用"})
+		return
 	}
-	s.applyRelayTarget(relayURL, tok, nodeID)
-	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "relayUrl": relayURL})
+	activeID, existing := rs.List()
+	// Login and redemption follow /state, which already renewed existing profiles.
+	// Only a first-time setup or an explicit activation should change the selection.
+	if body.Automatic && (currentURL != "" || len(existing) != 0) {
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "applied": false})
+		return
+	}
+	prof, found := findAccountRelay(existing, activeID, relayURL)
+	if !found {
+		prof.Name = "MeshDesk Cloud 官方节点"
+	}
+	if prof.NodeID == "" {
+		if requested := strings.TrimSpace(body.NodeID); requested != "" {
+			nodeID = requested
+		}
+		prof.NodeID = nodeID
+	}
+	prof.URL, prof.Secret = relayURL, tok
+	saved, err := rs.Upsert(prof)
+	if err != nil {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存官方中继失败"})
+		return
+	}
+	if _, ok, err := rs.SetActive(saved.ID); err != nil || !ok {
+		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "启用官方中继失败"})
+		return
+	}
+	s.applyRelayTarget(relayURL, tok, saved.NodeID)
+	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "applied": true, "relayUrl": relayURL})
 }
 
 func (s *Server) handleLocalAccountLogout(w http.ResponseWriter) {

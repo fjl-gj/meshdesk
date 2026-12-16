@@ -475,28 +475,16 @@ async function activateCloudRelayToken() {
     }
     return toast(probe.diagnosis || '官方凭证校验失败');
   }
-  const existing = relayItems.find(x => (x.url || '').replace(/\/+$/, '') === url.replace(/\/+$/, ''));
   const nodeId = (document.getElementById('metaHost')?.dataset?.device || 'meshdesk').toLowerCase().replace(/[^a-z0-9_-]/g, '');
-  const saveResp = await fetch('/local/relays', {
+  const saveResp = await fetch('/local/account/apply-relay', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: existing ? existing.id : '',
-      name: 'MeshDesk Cloud',
-      url,
-      secret: token,
-      nodeId: (existing && existing.nodeId) || nodeId || 'host',
-    }),
+    body: JSON.stringify({ relayUrl: url, token, nodeId: nodeId || 'host' }),
   });
   const saved = await saveResp.json();
-  if (!saveResp.ok || !saved.id) {
-    return toast(saved.error || '保存官方中继失败');
+  if (!saveResp.ok || !saved.applied) {
+    return toast(saved.error || '启用官方中继失败');
   }
-  await fetch('/local/relays/activate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: saved.id }),
-  });
   if (diag) {
     diag.className = 'mono diag-ok';
     diag.textContent = probe.diagnosis || '官方云中继已启用';

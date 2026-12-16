@@ -135,6 +135,11 @@
     renderAccountModal();
   }
 
+  function refreshRelayUI() {
+    if (typeof loadState === 'function') loadState();
+    if (typeof loadRelays === 'function') loadRelays(false);
+  }
+
   async function loadDesktopAccountState(_checkFirstLaunch) {
     try {
       acctState = await api('/state');
@@ -142,9 +147,7 @@
       acctState = { loggedIn: false, tokens: [], relayUrl: 'https://relay.meshdeskai.com' };
     }
     syncAllAccountUI();
-    if (acctState && acctState.relayAutoSynced && typeof loadState === 'function') {
-      loadState();
-    }
+    if (acctState.relayAutoSynced) refreshRelayUI();
   }
 
   window.openDesktopAccountModal = function (welcome) {
@@ -164,6 +167,23 @@
     window.closeDesktopAccountModal();
   };
 
+  async function syncAccountRelay(message, redeemedToken) {
+    await loadDesktopAccountState(false);
+    if (!acctState.loggedIn) return toast(message + '，暂时无法刷新云端账号');
+    if (acctState.relayAutoSynced) return toast(message + '，已更新 MeshDesk Cloud 凭证');
+    const tokens = Array.isArray(acctState.tokens) ? acctState.tokens : [];
+    const token = tokens.find(t => t.status === 'active' && t.token?.startsWith('mdk1.'))?.token || redeemedToken;
+    if (!token) return toast(message);
+    try {
+      const result = await api('/apply-relay', 'POST', { relayUrl: acctState.relayUrl, token, automatic: true });
+      if (!result.applied) return toast(message + '，已保留当前连接设置');
+      refreshRelayUI();
+      toast(message + '，已启用 MeshDesk Cloud');
+    } catch (e) {
+      toast(message + '，云中继启用失败，' + e.message);
+    }
+  }
+
   window.desktopAccountSubmit = async function () {
     const email = (document.getElementById('deskAcctEmail')?.value || '').trim();
     const password = document.getElementById('deskAcctPass')?.value || '';
@@ -173,15 +193,7 @@
     try {
       await api('/login', 'POST', { email, password });
       localStorage.setItem('meshdesk_auth_skipped', '1');
-      await loadDesktopAccountState(false);
-      const activeTok = (Array.isArray(acctState.tokens) ? acctState.tokens : []).find(t => t.status === 'active');
-      if (activeTok) {
-        await api('/apply-relay', 'POST', { relayUrl: acctState.relayUrl }).catch(() => {});
-        if (typeof loadState === 'function') loadState();
-        toast('登录成功，已自动同步 MeshDesk Cloud 凭证');
-      } else {
-        toast('登录成功');
-      }
+      await syncAccountRelay('登录成功');
     } catch (e) {
       toast(e.message || '登录失败');
     } finally {
@@ -194,15 +206,7 @@
     if (!code) { toast('请输入体验码'); return; }
     try {
       const res = await api('/redeem', 'POST', { code });
-      await loadDesktopAccountState(false);
-      const tok = res?.token?.token;
-      if (tok) {
-        await api('/apply-relay', 'POST', { relayUrl: acctState.relayUrl, token: tok });
-        if (typeof loadState === 'function') loadState();
-        toast('体验码兑换成功，已自动启用 MeshDesk Cloud');
-      } else {
-        toast('体验码兑换成功');
-      }
+      await syncAccountRelay('体验码兑换成功', res?.token?.token);
     } catch (e) {
       toast(e.message || '兑换失败');
     }
@@ -211,7 +215,7 @@
   window.desktopApplyAccountRelay = async function () {
     try {
       await api('/apply-relay', 'POST', { relayUrl: acctState.relayUrl });
-      if (typeof loadState === 'function') loadState();
+      refreshRelayUI();
       window.closeDesktopAccountModal();
       toast('已同步账号凭证并启用 MeshDesk Cloud');
     } catch (e) {
