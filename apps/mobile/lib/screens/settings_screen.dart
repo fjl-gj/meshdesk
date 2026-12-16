@@ -11,6 +11,7 @@ import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
 import '../widgets/cloud_account_card.dart';
+import '../widgets/gradient_button.dart';
 import '../widgets/prompt_template_sheet.dart';
 import '../widgets/update_check_card.dart';
 import 'relay_manage_screen.dart';
@@ -311,15 +312,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onTap: () => _openAccountSheet(context),
         child: Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: Image.asset(
-                'assets/images/meshdesk_logo.png',
-                width: 36,
-                height: 36,
-                fit: BoxFit.cover,
-              ),
-            ),
+            const BrandLogoMark(size: 36),
             const SizedBox(width: 10),
             Expanded(
               child: Column(

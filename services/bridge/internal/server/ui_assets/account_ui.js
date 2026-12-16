@@ -87,7 +87,7 @@
         : '当前账号暂无有效官方加密云直连凭证';
       body.innerHTML = `
         <div class="wb-acct-hd">
-          <img src="/local/ui/brand-studio.svg" alt="" width="44" height="44" style="border-radius:11px;flex-shrink:0" />
+          <img src="/local/ui/brand-studio.svg?v=md" alt="" width="44" height="44" style="border-radius:11px;flex-shrink:0" />
           <div style="min-width:0;flex:1">
             <div style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis">${esc(u.email)}</div>
             <div class="muted" style="font-size:12px;margin-top:2px">MeshDesk Studio · <span class="badge">${esc(plan)}</span></div>
@@ -110,7 +110,7 @@
     body.innerHTML = `
       <div class="wb-acct-hero">
         <button class="task-close wb-acct-x" onclick="skipDesktopAccountModal()" aria-label="关闭">×</button>
-        <img src="/local/ui/brand-studio.svg" alt="MeshDesk Studio" width="52" height="52" style="border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.18)" />
+        <img src="/local/ui/brand-studio.svg?v=md" alt="MeshDesk Studio" width="52" height="52" style="border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.18)" />
         <h3>${title}</h3>
         <p class="muted">登录后同步 MeshDesk Cloud 加密云直连与多端设备</p>
       </div>

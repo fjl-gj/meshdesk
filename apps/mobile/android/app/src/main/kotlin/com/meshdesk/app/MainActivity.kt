@@ -373,7 +373,7 @@ class MainActivity : FlutterActivity() {
         } else null
         val channelId = if (important) "meshdesk_important" else "meshdesk_tasks"
         val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_meshdesk)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

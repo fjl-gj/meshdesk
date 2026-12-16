@@ -42,7 +42,7 @@ export function renderHosts(root, hosts, activeId, statuses) {
     root.innerHTML = `<div class="stack">
       <div class="hero-card">
         <div class="hero-hd">
-          <img src="/icon.png" alt="MeshDesk AI" class="hero-logo" />
+          <img src="/assets/brand-go.svg?v=md" alt="MeshDesk AI" class="hero-logo" />
           <div class="bar-title-wrap">
             <div class="hero-title">远程掌控你的 Agent</div>
             <div class="hero-sub">扫码安全配对自建 Bridge，支持局域网与云端中继</div>

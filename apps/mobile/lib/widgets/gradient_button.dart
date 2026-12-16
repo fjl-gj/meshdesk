@@ -79,26 +79,11 @@ class BrandLogoMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    return Container(
+    return Image.asset(
+      'assets/images/meshdesk_logo.png',
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        gradient: p.brandGradient,
-        borderRadius: BorderRadius.circular(size * 0.3),
-        boxShadow: [
-          BoxShadow(
-            color: p.brandStart.withValues(alpha: 0.32),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Icon(
-        Icons.rocket_launch_rounded,
-        color: Colors.white,
-        size: size * 0.54,
-      ),
+      filterQuality: FilterQuality.medium,
     );
   }
 }

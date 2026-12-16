@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -149,7 +150,17 @@ func runBridgeHost(addr string, ln net.Listener, srv *server.Server, headless bo
 		http.NotFound(w, r)
 	})
 
+	var linuxOptions *linux.Options
+	if runtime.GOOS == "linux" {
+		icon, err := fs.ReadFile(uiSub, "favicon.png")
+		if err != nil {
+			log.Printf("load desktop icon: %v", err)
+		}
+		linuxOptions = &linux.Options{Icon: icon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever}
+	}
+
 	err = wails.Run(&options.App{
+		Linux:     linuxOptions,
 		Title:     "MeshDesk",
 		Width:     1080,
 		Height:    720,
