@@ -1,37 +1,47 @@
 {
-  "version": "0.12.29",
+  "version": "0.12.30",
   "zh": [
     {
-      "tag": "双云真机回归修复",
-      "title": "修复远程终端报错密文回显与中继启动参数优先级",
-      "desc": "MeshDesk Go 远程终端收到非 200 E2EE 拦截响应时自动解密并显示明文错误原因；桌面端显式传入 --relay 参数时不再被历史持久化配置覆盖；Relay 触发 429 限流时自动 20s 退避重连。"
+      "tag": "界面",
+      "title": "Studio 与 Go 换用统一的 MD 标志",
+      "desc": "更新桌面应用、系统托盘、Android 启动器、通知和移动网页版的图标。"
     },
     {
-      "tag": "智能体与会话清洗",
-      "title": "修正 WorkBuddy 桌面历史状态误报并清理 Codex 内部指令",
-      "desc": "扩展 Windows WorkBuddy 桌面端探测路径，仅有桌面历史时准确标示“仅桌面历史”与“安装 CLI”；自动清洗 Codex 会话中的内部 ::browser-complete 指令残留。"
+      "tag": "中继",
+      "title": "续期后同步官方通道，保留自建配置",
+      "desc": "自动同步只匹配对应的官方通道，保留自建通道和命令行指定的连接。手动启用时复用已有配置。"
     },
     {
-      "tag": "双端视觉打磨",
-      "title": "MeshDesk Go 桌面命名统一、720p 短屏适配与桌面窄列修复",
-      "desc": "Android 桌面启动器文字统一为 MeshDesk Go，优化 720p 短屏设置页底部留白；修复桌面端窄列下拉截断与 Keep-Awake 开关统一样式。"
+      "tag": "跨端",
+      "title": "新增微信 ClawBot 接入与远程扫码",
+      "desc": "可在 Studio 连接微信，通过微信查看分段回复，在手机上处理电脑端的扫码授权。"
+    },
+    {
+      "tag": "稳定性",
+      "title": "改进更新下载和 Codex 会话切换",
+      "desc": "更新下载支持多镜像重试。Codex 完成一轮任务后立即释放写入锁，便于切回桌面继续会话。"
     }
   ],
   "en": [
     {
-      "tag": "E2EE Regression Fixes",
-      "title": "Decrypted Remote Terminal Errors, Relay CLI Precedence & 429 Backoff",
-      "desc": "MeshDesk Go now decrypts non-200 E2EE error payloads in remote terminal streams instead of printing raw ciphertext; explicit --relay CLI flags now take precedence over persisted relay configs; added 20s backoff on HTTP 429."
+      "tag": "Design",
+      "title": "New MD identity for Studio and Go",
+      "desc": "Updated the desktop app, system tray, Android launcher, notification and mobile web icons."
     },
     {
-      "tag": "Provider & Transcript Cleanup",
-      "title": "Accurate WorkBuddy Desktop-History Status & Codex Directive Filtering",
-      "desc": "Expanded Windows WorkBuddy detection and replaced misleading uninstalled labels when desktop history is present; stripped internal ::browser-complete directives from Codex transcripts."
+      "tag": "Relay",
+      "title": "Refresh official relay credentials without switching private connections",
+      "desc": "Renewals update the matching official profile while preserving self-hosted profiles and command-line overrides. Manual activation can reuse an existing profile."
     },
     {
-      "tag": "UI Polish",
-      "title": "MeshDesk Go Launcher Label, Compact 720p Settings Padding & Table Fixes",
-      "desc": "Unified the Android launcher label to MeshDesk Go, improved short-screen Settings bottom clearance, and fixed narrow-column select truncation and Keep-Awake toggle styling."
+      "tag": "Remote access",
+      "title": "WeChat ClawBot and remote QR scanning",
+      "desc": "Connect WeChat in Studio, page through replies and handle desktop QR sign-in requests from your phone."
+    },
+    {
+      "tag": "Reliability",
+      "title": "Smoother downloads and Codex handoff",
+      "desc": "Updates retry across mirrors. Codex releases the writer lock after each turn so work can continue in the desktop app."
     }
   ]
 }
