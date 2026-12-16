@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/cloud_account_service.dart';
 import '../services/device_repository.dart';
+import 'cloud_auth_sheet.dart';
 
 class CloudAccountCard extends StatefulWidget {
   const CloudAccountCard({super.key, required this.repo});
@@ -19,7 +20,9 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
   @override
   void initState() {
     super.initState();
-    _acct.ensureLoaded();
+    _acct.ensureLoaded().then((_) {
+      if (_acct.isLoggedIn) _acct.refresh();
+    });
   }
 
   void _snack(String msg) {
@@ -30,171 +33,10 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
   }
 
   Future<void> _openAuthSheet() async {
-    final emailCtrl = TextEditingController();
-    final otpCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    var mode = 'login';
-    var busy = false;
-    final p = context.palette;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: p.bg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) {
-          final needOtp = mode != 'login';
-          return SafeArea(
-            top: false,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                14,
-                16,
-                MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        mode == 'register'
-                            ? S.t('创建 MeshDesk 账号', 'Create Account')
-                            : mode == 'reset'
-                                ? S.t('重置账号密码', 'Reset Password')
-                                : S.t('登录 MeshDesk 账号', 'Sign In'),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          for (final m in [
-                            ('login', S.t('登录', 'Sign In')),
-                            ('register', S.t('注册', 'Sign Up')),
-                            ('reset', S.t('忘记密码', 'Reset')),
-                          ])
-                            ChoiceChip(
-                              label: Text(m.$2, style: const TextStyle(fontSize: 12)),
-                              selected: mode == m.$1,
-                              onSelected: (_) => setS(() => mode = m.$1),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: InputDecoration(
-                      labelText: S.t('邮箱地址', 'Email'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  if (needOtp) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: otpCtrl,
-                            keyboardType: TextInputType.number,
-                            maxLength: 6,
-                            decoration: InputDecoration(
-                              counterText: '',
-                              labelText: S.t('6 位验证码', '6-digit code'),
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: busy
-                              ? null
-                              : () async {
-                                  final em = emailCtrl.text.trim();
-                                  if (em.isEmpty) {
-                                    _snack(S.t('请输入邮箱', 'Enter email'));
-                                    return;
-                                  }
-                                  setS(() => busy = true);
-                                  try {
-                                    await _acct.requestCode(
-                                      em,
-                                      purpose: mode == 'reset' ? 'reset' : 'register',
-                                    );
-                                    _snack(S.t('验证码已发送，请查收邮箱', 'Verification code sent'));
-                                  } catch (e) {
-                                    _snack(e.toString().replaceFirst('Exception: ', ''));
-                                  } finally {
-                                    if (ctx.mounted) setS(() => busy = false);
-                                  }
-                                },
-                          child: Text(S.t('获取验证码', 'Send Code')),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: passCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: needOtp
-                          ? S.t('设置密码（至少 8 位）', 'New Password (8+ chars)')
-                          : S.t('密码', 'Password'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            setS(() => busy = true);
-                            try {
-                              if (mode == 'register') {
-                                await _acct.register(emailCtrl.text, otpCtrl.text, passCtrl.text);
-                              } else if (mode == 'reset') {
-                                await _acct.resetPassword(emailCtrl.text, otpCtrl.text, passCtrl.text);
-                              } else {
-                                await _acct.login(emailCtrl.text, passCtrl.text);
-                              }
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                              _snack(S.t('账号登录成功', 'Signed in'));
-                            } catch (e) {
-                              _snack(e.toString().replaceFirst('Exception: ', ''));
-                            } finally {
-                              if (ctx.mounted) setS(() => busy = false);
-                            }
-                          },
-                    child: Text(
-                      busy
-                          ? S.t('处理中...', 'Working...')
-                          : mode == 'register'
-                              ? S.t('创建账号并登录', 'Create Account')
-                              : mode == 'reset'
-                                  ? S.t('重置并登录', 'Reset & Sign In')
-                                  : S.t('登录', 'Sign In'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
+    final ok = await showCloudAuthSheet(context);
+    if (ok && mounted) {
+      _snack(S.t('账号登录成功', 'Signed in'));
+    }
   }
 
   Future<void> _openVaultDialog({required bool upload}) async {
@@ -348,9 +190,22 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                FilledButton(
+                ElevatedButton(
                   onPressed: _openAuthSheet,
-                  child: Text(S.t('登录 / 注册', 'Sign In')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFFFAFAFA)
+                        : const Color(0xFF14191F),
+                    foregroundColor: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF09090B)
+                        : Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
+                  child: Text(S.t('登录', 'Sign In')),
                 ),
               ],
             ),

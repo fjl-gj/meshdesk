@@ -11,6 +11,7 @@ import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
 import '../widgets/cloud_account_card.dart';
+import '../widgets/cloud_auth_sheet.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/prompt_template_sheet.dart';
 import '../widgets/update_check_card.dart';
@@ -81,9 +82,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _openAccountSheet(BuildContext context) {
+  Future<void> _openAccountSheet(BuildContext context) async {
+    final cloud = CloudAccountService.instance;
+    if (!cloud.isLoggedIn) {
+      final ok = await showCloudAuthSheet(context);
+      if (ok && context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(S.t('账号登录成功', 'Signed in'))));
+      }
+      return;
+    }
+    cloud.refresh();
     final p = context.palette;
-    showModalBottomSheet<void>(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: p.bg,
@@ -364,16 +376,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: (loggedIn ? p.onlineGreen : p.brandStart).withValues(alpha: 0.14),
+                color: loggedIn
+                    ? p.onlineGreen.withValues(alpha: 0.14)
+                    : p.textPrimary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 loggedIn ? S.t('已同步', 'Synced') : S.t('登录', 'Sign in'),
                 style: TextStyle(
-                  color: loggedIn ? p.onlineGreen : p.brandStart,
-                  fontSize: 11,
+                  color: loggedIn ? p.onlineGreen : p.textPrimary,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
