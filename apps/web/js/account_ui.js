@@ -32,10 +32,10 @@ export function createAccountController({ $, state, toast, openModal, closeModal
     if ($('acctForgotRow')) $('acctForgotRow').style.display = acctMode === 'login' ? '' : 'none';
     if ($('acctModalTitle')) $('acctModalTitle').textContent = acctMode === 'register' ? '创建 MeshDesk 账号' : acctMode === 'reset' ? '重置密码' : '登录 MeshDesk';
     if ($('acctModeHint')) $('acctModeHint').textContent = acctMode === 'register'
-      ? '输入邮箱并验证 6 位验证码即可创建，与用户中心账号互通'
+      ? '验证 6 位邮箱验证码后设置登录密码'
       : acctMode === 'reset'
-        ? '通过邮箱 6 位验证码重置登录密码，完成后自动登录'
-        : '与 account.meshdeskai.com 账号互通，同步云中继凭证与主机配置';
+        ? '通过邮箱验证码重置密码并自动登录'
+        : '与 account.meshdeskai.com 账号互通';
     if ($('acctPassIn')) {
       $('acctPassIn').autocomplete = needOtp ? 'new-password' : 'current-password';
       $('acctPassIn').placeholder = acctMode === 'reset' ? '设置新密码（至少 8 位）' : acctMode === 'register' ? '设置登录密码（至少 8 位）' : '登录密码';
