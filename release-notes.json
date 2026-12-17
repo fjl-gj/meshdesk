@@ -1,47 +1,37 @@
 {
-  "version": "0.12.30",
+  "version": "0.12.31",
   "zh": [
     {
-      "tag": "界面",
-      "title": "Studio 与 Go 换用统一的 MD 标志",
-      "desc": "更新桌面应用、系统托盘、Android 启动器、通知和移动网页版的图标。"
+      "tag": "移动端",
+      "title": "重构 MeshDesk Go 经典黑白极简登录弹窗",
+      "desc": "采用居中 MD 标识、密码显隐切换、内嵌校验提示与 60 秒验证码倒计时，设置页未登录时一步直达登录，移除旧版两层弹窗与溢出标签。"
     },
     {
-      "tag": "中继",
-      "title": "续期后同步官方通道，保留自建配置",
-      "desc": "自动同步只匹配对应的官方通道，保留自建通道和命令行指定的连接。手动启用时复用已有配置。"
+      "tag": "桌面端",
+      "title": "账号套餐徽标与官方云中继凭证自动刷新",
+      "desc": "切回窗口聚焦、打开账号弹窗、切换云端中继页及后台每 60 秒自动同步最新套餐与凭证，续期或升级后无需重启客户端。"
     },
     {
-      "tag": "跨端",
-      "title": "新增微信 ClawBot 接入与远程扫码",
-      "desc": "可在 Studio 连接微信，通过微信查看分段回复，在手机上处理电脑端的扫码授权。"
-    },
-    {
-      "tag": "稳定性",
-      "title": "改进更新下载和 Codex 会话切换",
-      "desc": "更新下载支持多镜像重试。Codex 完成一轮任务后立即释放写入锁，便于切回桌面继续会话。"
+      "tag": "云端同步",
+      "title": "移动端打开账号卡片实时校准最新权益",
+      "desc": "已登录状态下点开账号卡片会自动从云端拉取最新套餐与有效凭证列表，与用户中心和管理后台保持一致。"
     }
   ],
   "en": [
     {
-      "tag": "Design",
-      "title": "New MD identity for Studio and Go",
-      "desc": "Updated the desktop app, system tray, Android launcher, notification and mobile web icons."
+      "tag": "Mobile",
+      "title": "Redesigned classic monochrome login sheet for MeshDesk Go",
+      "desc": "Centered MD mark, password visibility toggle, inline validation banner and 60s verification countdown; tapping Sign in in Settings opens the login form directly in one step."
     },
     {
-      "tag": "Relay",
-      "title": "Refresh official relay credentials without switching private connections",
-      "desc": "Renewals update the matching official profile while preserving self-hosted profiles and command-line overrides. Manual activation can reuse an existing profile."
+      "tag": "Desktop",
+      "title": "Auto-refresh account plan badge and official relay credentials",
+      "desc": "MeshDesk Studio now refreshes account tier and official relay tokens automatically on window focus, modal open, Cloud Relay tab switch and 60s polling without restarting."
     },
     {
-      "tag": "Remote access",
-      "title": "WeChat ClawBot and remote QR scanning",
-      "desc": "Connect WeChat in Studio, page through replies and handle desktop QR sign-in requests from your phone."
-    },
-    {
-      "tag": "Reliability",
-      "title": "Smoother downloads and Codex handoff",
-      "desc": "Updates retry across mirrors. Codex releases the writer lock after each turn so work can continue in the desktop app."
+      "tag": "Cloud Sync",
+      "title": "Live entitlement refresh on mobile account open",
+      "desc": "Opening the account sheet while signed in refreshes active tokens and subscription tier directly from the account server."
     }
   ]
 }
