@@ -2,17 +2,39 @@
   const meta = document.querySelector('meta[name="meshdesk-local-token"]');
   const tok = meta ? (meta.getAttribute('content') || '').trim() : '';
   window.__meshdeskLocalToken = tok;
-  if (!tok || typeof window.fetch !== 'function') return;
+  window.__meshdeskStreamBase = '';
+  const isStreamPath = (p) =>
+    p === '/local/terminal/exec' ||
+    p === '/local/providers/install' ||
+    /^\/local\/sessions\/[^/?#]+\/(messages|steer)$/.test(p);
+
+  window.meshdeskStreamURL = function (path) {
+    const base = window.__meshdeskStreamBase || '';
+    const t = window.__meshdeskLocalToken || '';
+    if (!t) return base + path;
+    const sep = path.includes('?') ? '&' : '?';
+    return base + path + sep + 'token=' + encodeURIComponent(t);
+  };
+
+  if (typeof window.fetch !== 'function') return;
   const origFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-    const isLocalApi = urlStr.startsWith('/local/') || urlStr.startsWith(window.location.origin + '/local/');
-    if (!isLocalApi) return origFetch(input, init);
-    const nextInit = Object.assign({}, init || {});
+    const isLocalRel = urlStr.startsWith('/local/');
+    const isLocalAbs = urlStr.startsWith(window.location.origin + '/local/') ||
+      (window.__meshdeskStreamBase && urlStr.startsWith(window.__meshdeskStreamBase + '/local/'));
+    if (!isLocalRel && !isLocalAbs) return origFetch(input, init);
+    const nextInit = Object.assign({ cache: 'no-store' }, init || {});
+    if (!nextInit.cache) nextInit.cache = 'no-store';
     const hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
-    if (!hdrs.has('X-MeshDesk-Local-Token')) hdrs.set('X-MeshDesk-Local-Token', tok);
+    const curTok = window.__meshdeskLocalToken || '';
+    if (curTok && !hdrs.has('X-MeshDesk-Local-Token')) hdrs.set('X-MeshDesk-Local-Token', curTok);
     nextInit.headers = hdrs;
-    return origFetch(input, nextInit);
+    let target = input;
+    if (typeof input === 'string' && isLocalRel && window.__meshdeskStreamBase && curTok && isStreamPath(input.split('?')[0])) {
+      target = window.__meshdeskStreamBase + input;
+    }
+    return origFetch(target, nextInit);
   };
 })();
 
@@ -89,6 +111,7 @@ function switchTab(tab) {
   }
   localStorage.setItem('meshdesk_ui_tab', tab);
   if (tab === 'conn') {
+    loadDevicesFast();
     loadState(false);
     if (typeof loadWeixinStatus === 'function') loadWeixinStatus();
   }
@@ -113,18 +136,40 @@ function switchSettingsSubTab(tab) {
   });
 }
 
+let _pairPollTimer = null;
+let _pairBaseIds = null;
+function stopPairPoll() {
+  if (_pairPollTimer) { clearInterval(_pairPollTimer); _pairPollTimer = null; }
+  _pairBaseIds = null;
+}
 function openPairModal() {
   const m = document.getElementById('pairModal');
   if (m) m.classList.add('show');
   if (!curUri || Date.now() >= expireMs - 5000) {
     refreshPair();
   }
+  stopPairPoll();
+  _pairBaseIds = new Set((window.__lastDevices || []).map(d => d.id));
+  _pairPollTimer = setInterval(async () => {
+    const pm = document.getElementById('pairModal');
+    if (!pm || !pm.classList.contains('show')) { stopPairPoll(); return; }
+    const devs = await loadDevicesFast();
+    if (!devs || !_pairBaseIds) return;
+    const added = devs.find(d => d && d.id && !_pairBaseIds.has(d.id));
+    if (added) {
+      closePairModal();
+      toast('已绑定新设备' + (added.name ? '：' + added.name : ''));
+      loadState(false);
+    }
+  }, 2000);
 }
 function closePairModal() {
+  stopPairPoll();
   const m = document.getElementById('pairModal');
   if (m) m.classList.remove('show');
 }
 window.loadState = loadState;
+window.loadDevicesFast = loadDevicesFast;
 window.closePairModal = closePairModal;
 
 function syncModeButtons(hasRelay) {
@@ -208,45 +253,69 @@ async function loadState(notify = false, forceRefresh = false) {
       <button class="btn danger sm" data-dir="${esc(d)}" onclick="removeDir(this.dataset.dir)">移除</button>
     </div>`).join('');
 
-  const devs = s.devices || [];
-  window.__lastDevices = devs;
-  const phoneSvg = '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
-  const usbSvg = '<svg viewBox="0 0 24 24"><circle cx="10" cy="7" r="1.5"/><circle cx="4" cy="20" r="1.5"/><path d="M4.7 19.3 19 5m2-2-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>';
-  renderBoundDevices();
-
-  const adbs = s.adbDevices || [];
-  const adbBox = document.getElementById('adbBox');
-  if (adbBox) {
-    adbBox.style.display = adbs.length ? 'block' : 'none';
-    document.getElementById('kpiAdb').textContent = adbs.length;
-    document.getElementById('adbList').innerHTML = adbs.map(a => {
-      const kv = [];
-      if (a.model) kv.push(['型号', a.model]);
-      if (a.device) kv.push(['代号', a.device]);
-      if (a.product) kv.push(['产品', a.product]);
-      const ok = a.state === 'device';
-      return `
-        <div class="dev-row">
-          <div class="dev-avatar">
-            ${usbSvg}
-            ${ok ? '<span class="dev-online"></span>' : ''}
-          </div>
-          <div class="dev-body">
-            <div class="dev-head">
-              <span class="dev-name mono">${esc(a.serial)}</span>
-            </div>
-            <div class="dev-sub mono">
-              ${kv.length ? kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('') : `<span class="dev-kv">${esc(a.state)}</span>`}
-            </div>
-          </div>
-          <div class="dev-actions">
-            <span class="dev-badge mono ${ok ? 'ok' : ''}">${esc(a.state)}</span>
-          </div>
-        </div>`;
-    }).join('');
-  }
+  applyDevicesState(s.devices || [], s.adbDevices || []);
 
   if (notify) toast('已刷新');
+}
+
+function applyDevicesState(devs, adbs) {
+  const list = Array.isArray(devs) ? devs : [];
+  const adbList = Array.isArray(adbs) ? adbs : [];
+  const kpiDev = document.getElementById('kpiDev');
+  if (kpiDev) kpiDev.textContent = list.length;
+  const railDev = document.getElementById('railDevCount');
+  if (railDev) railDev.textContent = `${list.length} 台`;
+  window.__lastDevices = list;
+  renderBoundDevices();
+
+  const usbSvg = '<svg viewBox="0 0 24 24"><circle cx="10" cy="7" r="1.5"/><circle cx="4" cy="20" r="1.5"/><path d="M4.7 19.3 19 5m2-2-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>';
+  const adbBox = document.getElementById('adbBox');
+  if (adbBox) {
+    adbBox.style.display = adbList.length ? 'block' : 'none';
+    const kpiAdb = document.getElementById('kpiAdb');
+    if (kpiAdb) kpiAdb.textContent = adbList.length;
+    const adbEl = document.getElementById('adbList');
+    if (adbEl) {
+      adbEl.innerHTML = adbList.map(a => {
+        const kv = [];
+        if (a.model) kv.push(['型号', a.model]);
+        if (a.device) kv.push(['代号', a.device]);
+        if (a.product) kv.push(['产品', a.product]);
+        const ok = a.state === 'device';
+        return `
+          <div class="dev-row">
+            <div class="dev-avatar">
+              ${usbSvg}
+              ${ok ? '<span class="dev-online"></span>' : ''}
+            </div>
+            <div class="dev-body">
+              <div class="dev-head">
+                <span class="dev-name mono">${esc(a.serial)}</span>
+              </div>
+              <div class="dev-sub mono">
+                ${kv.length ? kv.map(([k, v]) => `<span class="dev-kv">${esc(k)} <b>${esc(v)}</b></span>`).join('') : `<span class="dev-kv">${esc(a.state)}</span>`}
+              </div>
+            </div>
+            <div class="dev-actions">
+              <span class="dev-badge mono ${ok ? 'ok' : ''}">${esc(a.state)}</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+}
+
+async function loadDevicesFast() {
+  try {
+    const res = await fetch('/local/devices', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const devs = data.devices || [];
+    applyDevicesState(devs, data.adbDevices || []);
+    return devs;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function setPairMode(mode) {
@@ -1131,6 +1200,7 @@ function toggleSidebar() {
   localStorage.setItem('meshdesk_side_collapsed', collapsed ? '1' : '0');
 }
 
+let _desktopStreamInited = false;
 function detectDesktopEnv() {
   const a = desktopApi();
   if (!a) return;
@@ -1140,9 +1210,24 @@ function detectDesktopEnv() {
       if (os && os !== 'windows') document.body.classList.add('native-titlebar');
     }).catch(() => {});
   }
+  if (!_desktopStreamInited && typeof a.GetLocalStreamInfo === 'function') {
+    _desktopStreamInited = true;
+    a.GetLocalStreamInfo().then((info) => {
+      if (!info) return;
+      if (info.baseUrl) window.__meshdeskStreamBase = String(info.baseUrl).replace(/\/+$/, '');
+      if (info.token && !window.__meshdeskLocalToken) window.__meshdeskLocalToken = String(info.token);
+      if (typeof window.reconnectHubEvents === 'function') window.reconnectHubEvents();
+    }).catch(() => { _desktopStreamInited = false; });
+  }
 }
 detectDesktopEnv();
 setTimeout(detectDesktopEnv, 250);
+window.addEventListener('focus', () => {
+  if (document.getElementById('panel-conn')?.classList.contains('active')) loadDevicesFast();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && document.getElementById('panel-conn')?.classList.contains('active')) loadDevicesFast();
+});
 
 const savedProxy = localStorage.getItem('meshdesk_gh_proxy');
 if (savedProxy !== null) syncProxyInput(savedProxy);
@@ -1153,6 +1238,7 @@ if (localStorage.getItem('meshdesk_side_collapsed') === '1') {
 applyAllAppearance();
 renderNotifs();
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
+loadDevicesFast();
 loadState();
 fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).then(r => r.json()).then(r => {
   if (!r || r.error) return;

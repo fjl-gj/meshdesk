@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -23,6 +24,7 @@ import (
 
 type DesktopApp struct {
 	ctx      context.Context
+	srv      *server.Server
 	quitting atomic.Bool
 }
 
@@ -52,6 +54,16 @@ func (a *DesktopApp) PickDirectory() (string, error) {
 
 func (a *DesktopApp) GetPlatform() string {
 	return runtime.GOOS
+}
+
+func (a *DesktopApp) GetLocalStreamInfo() map[string]any {
+	if a.srv == nil {
+		return map[string]any{"baseUrl": "", "token": ""}
+	}
+	return map[string]any{
+		"baseUrl": fmt.Sprintf("http://127.0.0.1:%d", a.srv.ListenPort()),
+		"token":   a.srv.LocalToken(),
+	}
 }
 
 func (a *DesktopApp) GetAutoStart() bool {
@@ -108,7 +120,7 @@ func runBridgeHost(addr string, ln net.Listener, srv *server.Server, headless bo
 		return
 	}
 	srv.SetUpdatePrefix("MeshDesk")
-	app := &DesktopApp{}
+	app := &DesktopApp{srv: srv}
 	httpSrv := &http.Server{Addr: addr, Handler: srv}
 	srv.SetShowWindowHandler(func() {
 		if app.ctx != nil {

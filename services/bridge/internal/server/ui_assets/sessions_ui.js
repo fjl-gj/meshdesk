@@ -459,8 +459,10 @@
     closeLiveES();
     const assistantMsg = { role: 'assistant', content: '', tools: [] };
     let started = false;
-    const esTok = window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : '';
-    liveES = new EventSource('/local/sessions/' + encodeURIComponent(id) + '/stream' + esTok);
+    const esUrl = typeof window.meshdeskStreamURL === 'function'
+      ? window.meshdeskStreamURL('/local/sessions/' + encodeURIComponent(id) + '/stream')
+      : ('/local/sessions/' + encodeURIComponent(id) + '/stream' + (window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : ''));
+    liveES = new EventSource(esUrl);
     liveES.onmessage = (e) => {
       try {
         const evt = JSON.parse(e.data);
@@ -653,11 +655,22 @@
     } catch (_) {}
   };
 
-  function ensureHubEvents() {
+  function ensureHubEvents(forceReconnect = false) {
+    if (forceReconnect && hubES) {
+      try { hubES.close(); } catch (_) {}
+      hubES = null;
+      hubConnected = false;
+    }
     if (hubES) return;
+    // In Wails desktop mode, wait briefly for GetLocalStreamInfo() so EventSource hits Go's real HTTP server with http.Flusher.
+    if (window.go && window.go.main && window.go.main.DesktopApp && !window.__meshdeskStreamBase && !forceReconnect) {
+      return;
+    }
     try {
-      const esTok = window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : '';
-      hubES = new EventSource('/local/events' + esTok);
+      const esUrl = typeof window.meshdeskStreamURL === 'function'
+        ? window.meshdeskStreamURL('/local/events')
+        : ('/local/events' + (window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : ''));
+      hubES = new EventSource(esUrl);
       hubES.onmessage = (e) => {
         try {
           const evt = JSON.parse(e.data || '{}');
@@ -667,6 +680,7 @@
           }
           hubConnected = true;
           if (evt.type === 'device_paired') {
+            if (typeof window.loadDevicesFast === 'function') window.loadDevicesFast();
             if (typeof window.loadState === 'function') window.loadState(false);
             const pm = document.getElementById('pairModal');
             if (pm && pm.classList.contains('show') && typeof window.closePairModal === 'function') window.closePairModal();
@@ -837,5 +851,6 @@
       window.openDesktopSession(activeSessId, true);
     }
   };
-  setTimeout(ensureHubEvents, 300);
+  window.reconnectHubEvents = function () { ensureHubEvents(true); };
+  setTimeout(() => ensureHubEvents(false), 300);
 })();

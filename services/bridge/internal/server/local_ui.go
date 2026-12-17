@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -36,6 +38,19 @@ func isLoopbackHostHeader(rawHost string) bool {
 	return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "wails.localhost"
 }
 
+func isWailsOrigin(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" && scheme != "wails" {
+		return false
+	}
+	h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	return h == "wails.localhost" || (scheme == "wails" && h == "wails")
+}
+
 func isLoopbackLocal(r *http.Request) bool {
 	if r.Host == "bridge.local" || r.Header.Get("X-Forwarded-For") != "" {
 		return false
@@ -43,7 +58,7 @@ func isLoopbackLocal(r *http.Request) bool {
 	if !isLoopbackHostHeader(r.Host) {
 		return false
 	}
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isAllowedLocalOrigin(origin) {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isAllowedLocalOrigin(origin) && !isWailsOrigin(origin) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -123,6 +138,16 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		return true
 	}
 	isGateway := strings.HasPrefix(p, "/local/v1/")
+	wailsOrigin := ""
+	if !isGateway {
+		if orig := strings.TrimSpace(r.Header.Get("Origin")); isWailsOrigin(orig) {
+			wailsOrigin = orig
+			w.Header().Set("Access-Control-Allow-Origin", orig)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-MeshDesk-Local-Token")
+			w.Header().Set("Vary", "Origin")
+		}
+	}
 	if r.Method == http.MethodOptions {
 		if isGateway {
 			writeGatewayCORS(w, r)
@@ -130,7 +155,7 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		w.WriteHeader(http.StatusNoContent)
 		return true
 	}
-	if !isGateway && strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+	if !isGateway && wailsOrigin == "" && strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request blocked"})
 		return true
 	}
@@ -250,6 +275,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 			provider.ClearBinaryCache()
 		}
 		s.handleLocalState(w)
+	case p == "/local/devices" && r.Method == http.MethodGet:
+		s.handleLocalDevices(w)
 	case p == "/local/sync" && r.Method == http.MethodGet:
 		s.handleLocalGetSync(w)
 	case p == "/local/sync" && r.Method == http.MethodPut:
@@ -368,7 +395,7 @@ func serveEmbedded(w http.ResponseWriter, r *http.Request, path, mime, cacheCont
 
 func (s *Server) cachedADBDevices() []discovery.ADBDevice {
 	s.mu.RLock()
-	if time.Since(s.adbCachedAt) < 5*time.Second {
+	if time.Since(s.adbCachedAt) < 15*time.Second {
 		out := append([]discovery.ADBDevice(nil), s.adbCache...)
 		s.mu.RUnlock()
 		return out
@@ -381,6 +408,49 @@ func (s *Server) cachedADBDevices() []discovery.ADBDevice {
 	s.adbCachedAt = time.Now()
 	s.mu.Unlock()
 	return fresh
+}
+
+func (s *Server) cachedADBDevicesFast() []discovery.ADBDevice {
+	s.mu.Lock()
+	out := append([]discovery.ADBDevice(nil), s.adbCache...)
+	stale := s.adbCachedAt.IsZero() || time.Since(s.adbCachedAt) >= 15*time.Second
+	if stale && !s.adbRefreshing {
+		s.adbRefreshing = true
+		go func() {
+			fresh := discovery.ListADBDevices()
+			s.mu.Lock()
+			s.adbCache = fresh
+			s.adbCachedAt = time.Now()
+			s.adbRefreshing = false
+			s.mu.Unlock()
+		}()
+	}
+	s.mu.Unlock()
+	return out
+}
+
+func attachADBSerials(devs []*security.PairedDevice, adbList []discovery.ADBDevice) []*security.PairedDevice {
+	for _, d := range devs {
+		if d.Meta.ADBSerial == "" && (d.Meta.Model != "" || d.Meta.Device != "") {
+			for _, a := range adbList {
+				if (d.Meta.Model != "" && strings.EqualFold(a.Model, d.Meta.Model)) ||
+					(d.Meta.Device != "" && strings.EqualFold(a.Device, d.Meta.Device)) {
+					d.Meta.ADBSerial = a.Serial
+					break
+				}
+			}
+		}
+	}
+	return devs
+}
+
+func (s *Server) handleLocalDevices(w http.ResponseWriter) {
+	adbList := s.cachedADBDevicesFast()
+	devs := attachADBSerials(s.auth.ListDevices(), adbList)
+	writePlainJSON(w, http.StatusOK, map[string]any{
+		"devices":    devs,
+		"adbDevices": adbList,
+	})
 }
 
 func (s *Server) handleLocalState(w http.ResponseWriter) {
@@ -424,18 +494,7 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	}
 	agyCnt := counts["antigravity"]
 	cdxCnt := counts["codex"]
-	devs := s.auth.ListDevices()
-	for _, d := range devs {
-		if d.Meta.ADBSerial == "" && (d.Meta.Model != "" || d.Meta.Device != "") {
-			for _, a := range adbList {
-				if (d.Meta.Model != "" && strings.EqualFold(a.Model, d.Meta.Model)) ||
-					(d.Meta.Device != "" && strings.EqualFold(a.Device, d.Meta.Device)) {
-					d.Meta.ADBSerial = a.Serial
-					break
-				}
-			}
-		}
-	}
+	devs := attachADBSerials(s.auth.ListDevices(), adbList)
 	s.mu.RLock()
 	pm, rURL, nodeID, exp := s.pairMode, s.relayURL, s.nodeID, s.pairExp
 	lPort, pNotice := s.listenPort, s.portNotice

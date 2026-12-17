@@ -75,6 +75,7 @@ type Server struct {
 	onBeforeRestart func()
 	adbCache        []discovery.ADBDevice
 	adbCachedAt     time.Time
+	adbRefreshing   bool
 	sessionsFetchMu   sync.Mutex
 	sessionsCache     []discovery.SessionSummary
 	sessionsAt        time.Time
@@ -133,6 +134,17 @@ func generateLocalToken() string {
 // LocalToken returns the per-process loopback control token required for /local/* API calls.
 func (s *Server) LocalToken() string {
 	return s.localToken
+}
+
+// ListenPort returns the active loopback HTTP listen port (default 7890).
+func (s *Server) ListenPort() int {
+	s.mu.RLock()
+	p := s.listenPort
+	s.mu.RUnlock()
+	if p <= 0 {
+		return 7890
+	}
+	return p
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -467,6 +479,7 @@ func clientIP(r *http.Request) string {
 
 func writePlainJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }

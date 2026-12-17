@@ -117,4 +117,27 @@ func TestLocalControlSecuritySEC01(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"idle"`) {
 		t.Fatalf("expected 200 SSE idle for stream with query token, got %d: %s", rec.Code, rec.Body.String())
 	}
+
+	// 8. GET /local/devices returns no-store JSON and allows Wails origin cross-site loopback while blocking external origins
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/devices", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("Origin", "http://wails.localhost")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("X-MeshDesk-Local-Token", srv.LocalToken())
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Access-Control-Allow-Origin") != "http://wails.localhost" {
+		t.Fatalf("expected 200 no-store with Wails CORS, got %d cc=%q acao=%q body=%s", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("Access-Control-Allow-Origin"), rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7890/local/devices", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("X-MeshDesk-Local-Token", srv.LocalToken())
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for external origin, got %d", rec.Code)
+	}
 }

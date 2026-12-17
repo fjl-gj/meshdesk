@@ -48,7 +48,10 @@ func isValidSHA256Hex(s string) bool {
 	return err == nil
 }
 
-const repoSlug = "fjl-gj/meshdesk"
+const (
+	repoSlug       = "fjl-gj/meshdesk"
+	officialMirror = "https://dl.meshdeskai.com/"
+)
 
 type ReleaseInfo struct {
 	Current      string            `json:"current"`
@@ -141,9 +144,16 @@ func CheckLatest(currentVersion, ghProxy string) (ReleaseInfo, error) {
 		return ReleaseInfo{}, err
 	}
 	client := &http.Client{Timeout: 12 * time.Second}
+	latestManifestURL := fmt.Sprintf("https://github.com/%s/releases/latest/download/release-manifest.json", repoSlug)
+	manifestProxies := []string{}
 	if cleanProxy != "" {
-		latestManifestURL := fmt.Sprintf("https://github.com/%s/releases/latest/download/release-manifest.json", repoSlug)
-		if info, ok := infoFromManifest(currentVersion, fetchManifest(client, latestManifestURL, cleanProxy)); ok {
+		manifestProxies = append(manifestProxies, cleanProxy)
+	}
+	if cleanProxy != officialMirror {
+		manifestProxies = append(manifestProxies, officialMirror)
+	}
+	for _, px := range manifestProxies {
+		if info, ok := infoFromManifest(currentVersion, fetchManifest(client, latestManifestURL, px)); ok {
 			return info, nil
 		}
 	}
@@ -223,6 +233,9 @@ func isNewerSemver(latest, current string) bool {
 }
 
 func SelfUpdate(prefix, currentVersion, ghProxy string) (string, error) {
+	if runtime.GOOS == "darwin" && strings.EqualFold(strings.TrimSpace(prefix), "MeshDesk") {
+		return "", fmt.Errorf("macOS 桌面版为 .app.zip 应用包，请前往 https://meshdeskai.com/studio 下载最新 MeshDesk-macos-%s.zip 覆盖安装", runtime.GOARCH)
+	}
 	cleanProxy, err := validateGhProxy(ghProxy)
 	if err != nil {
 		return "", err
@@ -280,6 +293,7 @@ func buildDownloadCandidates(cleanProxy, rawAssetURL string) []string {
 	if cleanProxy != "" {
 		add(cleanProxy)
 	}
+	add(officialMirror)
 	add("https://gh-proxy.org/")
 	add("https://ghfast.top/")
 	add("") // direct GitHub fallback
