@@ -1,37 +1,37 @@
 {
-  "version": "0.12.31",
+  "version": "0.12.32",
   "zh": [
     {
-      "tag": "移动端",
-      "title": "重构 MeshDesk Go 经典黑白极简登录弹窗",
-      "desc": "采用居中 MD 标识、密码显隐切换、内嵌校验提示与 60 秒验证码倒计时，设置页未登录时一步直达登录，移除旧版两层弹窗与溢出标签。"
-    },
-    {
       "tag": "桌面端",
-      "title": "账号套餐徽标与官方云中继凭证自动刷新",
-      "desc": "切回窗口聚焦、打开账号弹窗、切换云端中继页及后台每 60 秒自动同步最新套餐与凭证，续期或升级后无需重启客户端。"
+      "title": "修复已绑定设备显示为 0 及界面状态刷新延迟",
+      "desc": "新增极速 /local/devices 接口（耗时由 4 秒降至毫秒级）并禁止本地接口缓存；扫码绑定弹窗增加 2 秒自动轮询兜底，绑定完成后立即关窗刷新设备列表。"
     },
     {
-      "tag": "云端同步",
-      "title": "移动端打开账号卡片实时校准最新权益",
-      "desc": "已登录状态下点开账号卡片会自动从云端拉取最新套餐与有效凭证列表，与用户中心和管理后台保持一致。"
+      "tag": "实时流",
+      "title": "修复 Wails 桌面端全局事件总线与实时流式输出",
+      "desc": "桌面端 SSE 事件流与流式接口改为直连本机 Go 原生 HTTP 服务（严格限制 wails.localhost 白名单），恢复设备绑定通知、审批推送与桌面对话逐字流式渲染。"
+    },
+    {
+      "tag": "自动更新",
+      "title": "默认优先走官方加速镜像并完善 macOS 提示",
+      "desc": "版本检查与更新下载优先走 dl.meshdeskai.com 官方白名单镜像，再降级第三方镜像与 GitHub 直连；macOS 桌面端给出 .app.zip 覆盖更新引导。"
     }
   ],
   "en": [
     {
-      "tag": "Mobile",
-      "title": "Redesigned classic monochrome login sheet for MeshDesk Go",
-      "desc": "Centered MD mark, password visibility toggle, inline validation banner and 60s verification countdown; tapping Sign in in Settings opens the login form directly in one step."
-    },
-    {
       "tag": "Desktop",
-      "title": "Auto-refresh account plan badge and official relay credentials",
-      "desc": "MeshDesk Studio now refreshes account tier and official relay tokens automatically on window focus, modal open, Cloud Relay tab switch and 60s polling without restarting."
+      "title": "Fix paired devices showing 0 and slow state refresh",
+      "desc": "Added a fast non-blocking /local/devices endpoint with no-store caching and 2s fallback polling while the QR pairing modal is open so newly paired phones appear immediately."
     },
     {
-      "tag": "Cloud Sync",
-      "title": "Live entitlement refresh on mobile account open",
-      "desc": "Opening the account sheet while signed in refreshes active tokens and subscription tier directly from the account server."
+      "tag": "Streaming",
+      "title": "Restore SSE hub events and live streaming in Wails desktop",
+      "desc": "Routed desktop EventSource and streaming endpoints directly to the local Go HTTP server with strict wails.localhost CORS allowlisting for instant pairing, approval and chat streaming."
+    },
+    {
+      "tag": "Updater",
+      "title": "Prioritize dl.meshdeskai.com mirror and macOS guidance",
+      "desc": "Version checks and binary downloads now prefer dl.meshdeskai.com before fallback mirrors; macOS desktop shows clear .app.zip upgrade guidance."
     }
   ]
 }
