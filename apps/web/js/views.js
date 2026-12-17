@@ -402,7 +402,7 @@ export function renderAccountCard(root, acct, hostCount) {
           <div class="acct-meta">局域网与自建中继永久免登录；登录邮箱可跨设备加密同步已配对主机与 mdk1.* 凭证。</div>
         </div>
       </div>
-      <button type="button" class="btn btn-grad full" data-action="open-account-login">登录 / 注册</button>`;
+      <button type="button" class="btn btn-mono-cta full" data-action="open-account-login">登录 / 注册</button>`;
     return;
   }
   const tokens = Array.isArray(acct.tokens) ? acct.tokens : [];
@@ -426,7 +426,10 @@ export function renderAccountCard(root, acct, hostCount) {
         </div>
         <div class="acct-meta">云端钥匙串：${hasVault ? `已加密存储 (v${acct.vaultVersion})` : '尚未上传备份'} · 本机 ${hostCount} 台主机</div>
       </div>
-      <button type="button" class="btn ghost sm" data-action="account-logout">退出</button>
+      <div class="acct-hd-acts">
+        <button type="button" class="btn ghost sm" data-action="account-refresh">刷新</button>
+        <button type="button" class="btn ghost sm" data-action="account-logout">退出</button>
+      </div>
     </div>
     ${tokenHtml}
     <div class="code-row">

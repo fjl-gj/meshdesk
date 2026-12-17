@@ -5,46 +5,68 @@ import {
 } from './account.js?v=11';
 import { decryptVault, encryptVault } from './crypto.js?v=7';
 import { getLang, getTheme, loadHosts, saveHosts, setActiveHostId, setLang } from './store.js?v=7';
-import { renderAccountCard } from './views.js?v=7';
+import { renderAccountCard } from './views.js?v=10';
+
+const EYE_OPEN = '<svg class="ic" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg class="ic" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
 export function createAccountController({ $, state, toast, openModal, closeModal, onHostsRestored }) {
   let otpWait = 0, otpTimer = null, vaultMode = 'unlock', acctMode = 'login';
+  let lastRefreshAt = 0, refreshInFlight = null, autoRefreshTimer = null;
   const renderCard = () => renderAccountCard($('accountCard'), state.account, state.hosts.length);
+
+  function setBanner(msg = '', kind = 'err') {
+    const el = $('acctBanner');
+    if (!el) return;
+    if (!msg) { el.style.display = 'none'; el.textContent = ''; el.className = 'auth-banner'; return; }
+    el.textContent = msg;
+    el.className = 'auth-banner ' + (kind === 'ok' ? 'ok' : 'err');
+    el.style.display = '';
+  }
 
   function setAcctMode(mode) {
     acctMode = mode === 'register' || mode === 'reset' ? mode : 'login';
-    document.querySelectorAll('#acctModeSeg [data-acct-mode]').forEach((b) => b.classList.toggle('active', b.dataset.acctMode === acctMode));
+    setBanner('');
     const needOtp = acctMode !== 'login';
     if ($('acctOtpWrap')) $('acctOtpWrap').style.display = needOtp ? '' : 'none';
-    if ($('acctModalTitle')) $('acctModalTitle').textContent = acctMode === 'register' ? '创建 MeshDesk 账号' : acctMode === 'reset' ? '重置账号密码' : '登录 MeshDesk 账号';
+    if ($('acctForgotRow')) $('acctForgotRow').style.display = acctMode === 'login' ? '' : 'none';
+    if ($('acctModalTitle')) $('acctModalTitle').textContent = acctMode === 'register' ? '创建 MeshDesk 账号' : acctMode === 'reset' ? '重置密码' : '登录 MeshDesk';
     if ($('acctModeHint')) $('acctModeHint').textContent = acctMode === 'register'
-      ? '输入邮箱并校验 6 位验证码后设置密码，与 account.meshdeskai.com 互通。'
+      ? '输入邮箱并验证 6 位验证码即可创建，与用户中心账号互通'
       : acctMode === 'reset'
-        ? '通过邮箱验证码重置密码，重置成功后自动登录当前设备。'
-        : '与 account.meshdeskai.com 账号互通；局域网与开源自建可继续免登录使用。';
-    if ($('acctPassLbl')) $('acctPassLbl').textContent = acctMode === 'reset' ? '新密码（至少 8 位）' : acctMode === 'register' ? '设置密码（至少 8 位）' : '密码';
+        ? '通过邮箱 6 位验证码重置登录密码，完成后自动登录'
+        : '与 account.meshdeskai.com 账号互通，同步云中继凭证与主机配置';
     if ($('acctPassIn')) {
       $('acctPassIn').autocomplete = needOtp ? 'new-password' : 'current-password';
-      $('acctPassIn').placeholder = needOtp ? '设置至少 8 位密码' : '输入账号密码';
+      $('acctPassIn').placeholder = acctMode === 'reset' ? '设置新密码（至少 8 位）' : acctMode === 'register' ? '设置登录密码（至少 8 位）' : '登录密码';
     }
     if ($('btnAcctSubmit')) $('btnAcctSubmit').textContent = acctMode === 'register' ? '创建账号并登录' : acctMode === 'reset' ? '重置密码并登录' : '登录';
+    if ($('acctFootLead')) $('acctFootLead').textContent = acctMode === 'login' ? '还没有账号？' : '已有账号？';
+    if ($('btnAcctFootSwitch')) $('btnAcctFootSwitch').textContent = acctMode === 'login' ? '立即注册' : '返回登录';
   }
 
-  async function refresh() {
-    try {
-      const [st, me] = await Promise.all([accountStatus().catch(() => ({})), accountMe().catch(() => ({ authenticated: false }))]);
-      state.account.smtpConfigured = Boolean(st?.smtpConfigured);
-      state.account.relayUrl = st?.relayUrl || '';
-      if (me?.authenticated && me.user) {
-        state.account.user = me.user;
-        state.account.vaultVersion = me.vaultVersion || 0;
-        const tokRes = await fetchAccountTokens().catch(() => ({ tokens: [] }));
-        state.account.tokens = tokRes.tokens || [];
-      } else {
-        state.account.user = null; state.account.vaultVersion = 0; state.account.tokens = []; state.account.unlockedPassphrase = '';
-      }
-    } catch {}
-    renderCard();
+  async function refresh(force = false) {
+    const now = Date.now();
+    if (!force && lastRefreshAt && now - lastRefreshAt < 10000) return;
+    if (refreshInFlight) return refreshInFlight;
+    refreshInFlight = (async () => {
+      try {
+        const [st, me] = await Promise.all([accountStatus().catch(() => ({})), accountMe().catch(() => ({ authenticated: false }))]);
+        state.account.smtpConfigured = Boolean(st?.smtpConfigured);
+        state.account.relayUrl = st?.relayUrl || '';
+        if (me?.authenticated && me.user) {
+          state.account.user = me.user;
+          state.account.vaultVersion = me.vaultVersion || 0;
+          const tokRes = await fetchAccountTokens().catch(() => ({ tokens: [] }));
+          state.account.tokens = tokRes.tokens || [];
+        } else {
+          state.account.user = null; state.account.vaultVersion = 0; state.account.tokens = []; state.account.unlockedPassphrase = '';
+        }
+        lastRefreshAt = Date.now();
+      } catch {}
+      renderCard();
+    })();
+    try { await refreshInFlight; } finally { refreshInFlight = null; }
   }
 
   function startOtpTimer(sec = 60) {
@@ -60,27 +82,29 @@ export function createAccountController({ $, state, toast, openModal, closeModal
   }
 
   async function onSendOtp() {
+    setBanner('');
     const email = $('acctEmailIn').value.trim();
-    if (!email) { toast('请输入邮箱地址'); return; }
+    if (!email) { setBanner('请输入邮箱地址'); return; }
     $('btnSendOtp').disabled = true;
     try {
       const purpose = acctMode === 'reset' ? 'reset' : 'register';
       const res = await requestEmailCode(email, purpose);
-      toast('验证码已发送，请查收邮箱');
+      setBanner('验证码已发送，请查收邮箱（10 分钟内有效）', 'ok');
       startOtpTimer(res.cooldownSec || 60);
-    } catch (e) { $('btnSendOtp').disabled = false; toast(e.message || '发送失败'); }
+    } catch (e) { $('btnSendOtp').disabled = false; setBanner(e.message || '发送失败'); }
   }
 
   async function onAcctSubmit() {
+    setBanner('');
     const email = $('acctEmailIn').value.trim();
     const pass = $('acctPassIn').value;
     const code = $('acctOtpIn').value.trim();
-    if (!email) { toast('请输入邮箱地址'); return; }
+    if (!email) { setBanner('请输入邮箱地址'); return; }
     if (acctMode === 'login') {
-      if (!pass) { toast('请输入密码'); return; }
+      if (!pass) { setBanner('请输入登录密码'); return; }
     } else {
-      if (code.length !== 6) { toast('请输入 6 位邮箱验证码'); return; }
-      if (pass.length < 8) { toast('密码长度至少需要 8 位'); return; }
+      if (code.length !== 6) { setBanner('请输入 6 位邮箱验证码'); return; }
+      if (pass.length < 8) { setBanner('密码长度至少需要 8 位'); return; }
     }
     $('btnAcctSubmit').disabled = true;
     try {
@@ -90,10 +114,10 @@ export function createAccountController({ $, state, toast, openModal, closeModal
       $('acctOtpIn').value = '';
       $('acctPassIn').value = '';
       closeModal('accountLoginModal');
-      await refresh();
+      await refresh(true);
       toast(acctMode === 'register' ? '账号创建成功' : acctMode === 'reset' ? '密码已重置并登录' : '登录成功');
       if (state.account.vaultVersion > 0 && !state.hosts.length) openVault('unlock');
-    } catch (e) { toast(e.message || '操作失败'); } finally { $('btnAcctSubmit').disabled = false; }
+    } catch (e) { setBanner(e.message || '操作失败'); } finally { $('btnAcctSubmit').disabled = false; }
   }
 
   function openVault(mode) {
@@ -143,24 +167,49 @@ export function createAccountController({ $, state, toast, openModal, closeModal
     } finally { $('btnVaultSubmit').disabled = false; }
   }
 
+  function openLogin(mode = 'login') {
+    const pwdEl = $('acctPassIn');
+    const eyeBtn = $('btnToggleAcctPwd');
+    if (pwdEl) pwdEl.type = 'password';
+    if (eyeBtn) { eyeBtn.setAttribute('aria-pressed', 'false'); eyeBtn.innerHTML = EYE_OPEN; }
+    setAcctMode(mode);
+    openModal('accountLoginModal');
+  }
+
   return {
     bind() {
-      $('acctModeSeg')?.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-acct-mode]');
-        if (b) setAcctMode(b.dataset.acctMode);
+      $('btnForgotPwd')?.addEventListener('click', () => setAcctMode('reset'));
+      $('btnAcctFootSwitch')?.addEventListener('click', () => setAcctMode(acctMode === 'login' ? 'register' : 'login'));
+      $('btnToggleAcctPwd')?.addEventListener('click', () => {
+        const pwdEl = $('acctPassIn');
+        const btn = $('btnToggleAcctPwd');
+        if (!pwdEl || !btn) return;
+        const show = pwdEl.type === 'password';
+        pwdEl.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+        btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        btn.innerHTML = show ? EYE_OFF : EYE_OPEN;
+      });
+      ['acctEmailIn', 'acctOtpIn', 'acctPassIn'].forEach((id) => {
+        $(id)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onAcctSubmit(); } });
       });
       $('btnSendOtp')?.addEventListener('click', onSendOtp);
       $('btnAcctSubmit')?.addEventListener('click', onAcctSubmit);
       $('btnVaultSubmit')?.addEventListener('click', onVaultSubmit);
+      window.addEventListener('focus', () => { if (state.account.user) refresh(false); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && state.account.user) refresh(false); });
+      if (!autoRefreshTimer) {
+        autoRefreshTimer = setInterval(() => { if (!document.hidden && state.account.user) refresh(false); }, 60000);
+      }
       setAcctMode('login');
     },
-    refresh, renderCard, openVault,
+    refresh, renderCard, openVault, openLogin,
     async redeem() {
       const code = $('redeemCodeIn')?.value.trim();
       if (!code) { toast('请输入体验码'); return; }
-      try { await redeemEarlyCode(code); await refresh(); toast('兑换成功，已签发 mdk1.* 凭证'); }
+      try { await redeemEarlyCode(code); await refresh(true); toast('兑换成功，已签发 mdk1.* 凭证'); }
       catch (e) { toast(e.message || '兑换失败'); }
     },
-    async logout() { await accountLogout(false).catch(() => {}); await refresh(); toast('已退出云端账号'); },
+    async logout() { await accountLogout(false).catch(() => {}); await refresh(true); toast('已退出云端账号'); },
   };
 }

@@ -1,4 +1,4 @@
-import { createAccountController } from './account_ui.js?v=11';
+import { createAccountController } from './account_ui.js?v=12';
 import { BridgeApi, pairHost } from './api.js?v=7';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
@@ -9,7 +9,7 @@ import {
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=9';
+} from './views.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -610,6 +610,7 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-pane').forEach((el) => el.classList.toggle('active', el.id === `tab-${tab}`));
   document.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $('dockSlider').style.transform = `translateX(${idx * 100}%)`;
+  if (tab === 'settings') acct.refresh(false);
 }
 
 function applyThemeUI(t) {
@@ -748,7 +749,8 @@ async function onDelegatedClick(e) {
   const h = activeHost();
   if (act === 'open-scan') openScanFlow();
   else if (act === 'open-pair') openModal('pairModal');
-  else if (act === 'open-account-login') openModal('accountLoginModal');
+  else if (act === 'open-account-login') acct.openLogin('login');
+  else if (act === 'account-refresh') { await acct.refresh(true); toast('已刷新账号与权益状态'); }
   else if (act === 'account-logout') await acct.logout();
   else if (act === 'redeem-code') await acct.redeem();
   else if (act === 'open-vault') acct.openVault(el.dataset.mode || 'unlock');

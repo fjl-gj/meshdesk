@@ -11,7 +11,7 @@ Future<RelayServer?> showRelayEditDialog(
   final urlCtrl = TextEditingController(text: initial?.url ?? '');
   final secCtrl = TextEditingController(text: initial?.secret ?? '');
   final proxyCtrl = TextEditingController(
-    text: initial?.ghProxy ?? 'https://gh-proxy.org/',
+    text: initial?.ghProxy ?? 'https://dl.meshdeskai.com/',
   );
   var isCloudMode = (initial?.secret.trim().startsWith('mdk1.') ?? false) ||
       (initial?.url.contains('meshdeskai.com') ?? false);

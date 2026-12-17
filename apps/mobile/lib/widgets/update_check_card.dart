@@ -344,8 +344,8 @@ class _UpdateCheckCardState extends State<UpdateCheckCard>
                   AppUpdater.saveGhProxy(v);
                 },
                 placeholder: Text(S.t(
-                  '加速/代理地址 (https://gh-proxy.org/)',
-                  'Mirror URL (e.g. https://gh-proxy.org/)',
+                  '加速/代理地址 (https://dl.meshdeskai.com/)',
+                  'Mirror URL (e.g. https://dl.meshdeskai.com/)',
                 )),
                 style: TextStyle(
                   color: p.textPrimary,

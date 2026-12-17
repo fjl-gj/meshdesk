@@ -4,7 +4,7 @@ class RelayServer {
     required this.name,
     required this.url,
     this.secret = '',
-    this.ghProxy = 'https://gh-proxy.org/',
+    this.ghProxy = 'https://dl.meshdeskai.com/',
   });
 
   final String id;
@@ -44,7 +44,7 @@ class RelayServer {
         name: j['name'] as String? ?? '云端中继',
         url: j['url'] as String? ?? '',
         secret: j['secret'] as String? ?? '',
-        ghProxy: j['ghProxy'] as String? ?? 'https://gh-proxy.org/',
+        ghProxy: j['ghProxy'] as String? ?? 'https://dl.meshdeskai.com/',
       );
 }
 

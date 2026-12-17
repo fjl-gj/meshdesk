@@ -78,7 +78,7 @@ class AppUpdater {
   static String get currentVersion => _resolvedVersion;
 
   static const repoSlug = 'fjl-gj/meshdesk';
-  static const defaultGhProxy = 'https://gh-proxy.org/';
+  static const defaultGhProxy = 'https://dl.meshdeskai.com/';
   static const fallbackMirrors = <String>[
     'https://dl.meshdeskai.com/',
     'https://gh-proxy.org/',

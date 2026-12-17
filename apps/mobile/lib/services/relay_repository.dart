@@ -66,7 +66,7 @@ class RelayRepository extends ChangeNotifier {
           name: name.isNotEmpty ? name : norm,
           url: norm,
           secret: secret,
-          ghProxy: proxy.isNotEmpty ? proxy : 'https://gh-proxy.org/',
+          ghProxy: proxy.isNotEmpty ? proxy : 'https://dl.meshdeskai.com/',
         ));
       }
       addedOrUpdated++;

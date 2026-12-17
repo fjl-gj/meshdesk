@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json?v=md" />
   <link rel="icon" type="image/png" href="/icon.png?v=md" />
   <link rel="apple-touch-icon" href="/icon.png?v=md" />
-  <link rel="stylesheet" href="/css/app.css?v=11" />
+  <link rel="stylesheet" href="/css/app.css?v=12" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
@@ -305,26 +305,44 @@
 
   <!-- Account Login Modal -->
   <div id="accountLoginModal" class="modal" style="display:none">
-    <div class="sheet">
+    <div class="sheet auth-sheet">
       <div class="sheet-handle"></div>
-      <div class="sheet-hd">
-        <h3 id="acctModalTitle">登录 MeshDesk 账号</h3>
-        <button class="ic-sq sm" data-close="accountLoginModal"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      </div>
-      <div class="sheet-body stack">
-        <div class="seg-ctrl sm" id="acctModeSeg">
-          <button type="button" class="seg-btn active" data-acct-mode="login">登录</button>
-          <button type="button" class="seg-btn" data-acct-mode="register">创建账号</button>
-          <button type="button" class="seg-btn" data-acct-mode="reset">忘记密码</button>
+      <button type="button" class="ic-sq sm auth-close" data-close="accountLoginModal" aria-label="关闭"><svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <div class="sheet-body auth-body">
+        <div class="auth-head">
+          <div class="auth-mark"><img src="/assets/brand-go.svg?v=md" alt="MeshDesk" /></div>
+          <h3 id="acctModalTitle" class="auth-title">登录 MeshDesk</h3>
+          <p id="acctModeHint" class="auth-sub">与 account.meshdeskai.com 账号互通，同步云中继凭证与主机配置</p>
         </div>
-        <div id="acctModeHint" class="callout">与 account.meshdeskai.com 账号互通；局域网与开源自建可继续免登录使用。</div>
-        <label class="fld"><span>邮箱地址</span><input id="acctEmailIn" type="email" autocomplete="email" class="inp" placeholder="you@example.com" /></label>
-        <div id="acctOtpWrap" class="code-row" style="display:none">
-          <input id="acctOtpIn" inputmode="numeric" maxlength="6" class="inp mono" placeholder="6 位邮箱验证码" />
-          <button type="button" class="btn outline sm" id="btnSendOtp">获取验证码</button>
+        <div class="auth-fields">
+          <div class="inp-icon-wrap">
+            <svg class="inp-ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
+            <input id="acctEmailIn" type="email" autocomplete="email" class="inp has-ic" placeholder="邮箱地址" />
+          </div>
+          <div id="acctOtpWrap" class="code-row" style="display:none">
+            <div class="inp-icon-wrap" style="flex:1">
+              <svg class="inp-ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <input id="acctOtpIn" inputmode="numeric" maxlength="6" class="inp has-ic mono" placeholder="6 位邮箱验证码" />
+            </div>
+            <button type="button" class="btn outline sm auth-otp-btn" id="btnSendOtp">获取验证码</button>
+          </div>
+          <div class="inp-icon-wrap">
+            <svg class="inp-ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <input id="acctPassIn" type="password" autocomplete="current-password" class="inp has-ic has-trail" placeholder="登录密码" />
+            <button type="button" class="inp-trail-btn" id="btnToggleAcctPwd" aria-label="显示密码" aria-pressed="false">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div id="acctForgotRow" class="auth-forgot-row">
+            <button type="button" class="auth-link muted-link" id="btnForgotPwd">忘记密码？</button>
+          </div>
         </div>
-        <label class="fld"><span id="acctPassLbl">密码</span><input id="acctPassIn" type="password" autocomplete="current-password" class="inp" placeholder="输入账号密码（至少 8 位）" /></label>
-        <button type="button" class="btn btn-grad full" id="btnAcctSubmit">登录</button>
+        <div id="acctBanner" class="auth-banner" style="display:none" role="alert"></div>
+        <button type="button" class="btn btn-mono-cta full" id="btnAcctSubmit">登录</button>
+        <div class="auth-foot">
+          <span id="acctFootLead">还没有账号？</span>
+          <button type="button" class="auth-link" id="btnAcctFootSwitch">立即注册</button>
+        </div>
       </div>
     </div>
   </div>
@@ -346,6 +364,6 @@
   </div>
 
   <script src="/js/jsqr.min.js?v=7"></script>
-  <script type="module" src="/js/app.js?v=14"></script>
+  <script type="module" src="/js/app.js?v=15"></script>
 </body>
 </html>
