@@ -42,30 +42,49 @@
     }
   }
 
+  function getCloudRelayState() {
+    const cs = window.__relayCloudState || {};
+    return { active: Boolean(cs.active), connected: Boolean(cs.active && cs.connected) };
+  }
+
   function renderRelayAccountStrip() {
     const box = document.getElementById('cloudAccountBox');
+    const manualBox = document.getElementById('cloudManualTokenBox');
     if (!box) return;
     if (acctState.loggedIn && acctState.user) {
       const u = acctState.user;
       const tokens = Array.isArray(acctState.tokens) ? acctState.tokens : [];
       const activeTok = tokens.find(t => t.status === 'active');
       const plan = String(u.plan || 'free').toUpperCase();
+      const cs = getCloudRelayState();
+      if (manualBox) manualBox.style.display = (activeTok && cs.active) ? 'none' : '';
       const desc = activeTok
         ? `有效凭证 ···${esc(activeTok.tokenTail || '')} · 到期 ${esc(String(activeTok.expiresAt || '').slice(0, 10))}`
         : '暂无有效加密云通道凭证，可在账号弹窗中兑换体验码';
+      let cloudActionHtml = '';
+      if (activeTok) {
+        if (cs.connected) {
+          cloudActionHtml = `<span class="tag-cur" style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;font-size:12px">● Cloud 已启用</span>`;
+        } else if (cs.active) {
+          cloudActionHtml = `<button class="btn sm" type="button" onclick="desktopApplyAccountRelay()">重新同步 Cloud</button>`;
+        } else {
+          cloudActionHtml = `<button class="btn primary sm" type="button" onclick="desktopApplyAccountRelay()">一键启用 Cloud</button>`;
+        }
+      }
       box.innerHTML = `
         <div class="wb-acct-strip">
           <div style="min-width:0;flex:1">
             <div style="font-size:13px;font-weight:600">已登录 <span class="mono">${esc(u.email)}</span> <span class="badge" style="margin-left:4px">${esc(plan)}</span></div>
             <div class="muted mono" style="font-size:11.5px;margin-top:2px">${desc}</div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0">
-            ${activeTok ? `<button class="btn primary sm" type="button" onclick="desktopApplyAccountRelay()">一键启用 Cloud</button>` : ''}
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+            ${cloudActionHtml}
             <button class="btn sm" type="button" onclick="openDesktopAccountModal()">管理账号</button>
           </div>
         </div>`;
       return;
     }
+    if (manualBox) manualBox.style.display = '';
     box.innerHTML = `
       <div class="wb-acct-strip">
         <div style="min-width:0;flex:1">
@@ -87,6 +106,12 @@
       const tokText = activeTok
         ? `有效凭证 ···${esc(activeTok.tokenTail || '')} · 到期 ${esc(String(activeTok.expiresAt || '').slice(0, 10))}`
         : '当前账号暂无有效官方加密云直连凭证';
+      const cs = getCloudRelayState();
+      const modalCloudBtn = activeTok
+        ? (cs.connected
+            ? `<button class="btn" style="width:100%;margin-bottom:10px" type="button" onclick="desktopApplyAccountRelay()">● MeshDesk Cloud 已启用（点击重新同步凭证）</button>`
+            : `<button class="btn primary" style="width:100%;margin-bottom:10px" type="button" onclick="desktopApplyAccountRelay()">一键同步并启用 MeshDesk Cloud</button>`)
+        : '';
       body.innerHTML = `
         <div class="wb-acct-hd">
           <img src="/local/ui/brand-studio.svg?v=md" alt="" width="44" height="44" style="border-radius:11px;flex-shrink:0" />
@@ -97,7 +122,7 @@
           <button class="task-close" onclick="closeDesktopAccountModal()" aria-label="关闭">×</button>
         </div>
         <div class="wb-acct-card mono">${tokText}</div>
-        ${activeTok ? `<button class="btn primary" style="width:100%;margin-bottom:10px" type="button" onclick="desktopApplyAccountRelay()">一键同步并启用 MeshDesk Cloud</button>` : ''}
+        ${modalCloudBtn}
         <div class="wb-acct-redeem">
           <input id="deskRedeemIn" class="mono wb-acct-redeem-in" placeholder="输入体验码 / 卡密（MDK-XXXX-XXXX）" />
           <button class="btn wb-acct-redeem-btn" type="button" onclick="desktopAccountRedeem()">兑换</button>
@@ -260,6 +285,7 @@
     toast('已退出云端账号');
   };
 
+  window.syncDesktopAccountUI = syncAllAccountUI;
   window.loadDesktopAccountState = loadDesktopAccountState;
   window.addEventListener('focus', () => refreshAccountIfStale(10000));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAccountIfStale(10000); });

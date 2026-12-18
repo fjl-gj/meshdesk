@@ -343,11 +343,25 @@ let relayItems = [];
 let activeRelayId = '';
 const relayProbes = {};
 
+function isOfficialCloudRelay(it) {
+  if (!it) return false;
+  const u = String(it.url || '').toLowerCase();
+  const n = String(it.name || '').trim().toLowerCase();
+  return u.includes('relay.meshdeskai.com') || n === 'meshdesk cloud';
+}
+
 async function loadRelays(autoProbe = false) {
   const r = await (await fetch('/local/relays')).json();
   activeRelayId = r.activeId || '';
   relayItems = r.items || [];
   const tun = r.tunnel || {};
+  const activeItem = relayItems.find(it => it.id === activeRelayId);
+  window.__relayCloudState = {
+    active: Boolean(activeItem && isOfficialCloudRelay(activeItem)),
+    connected: Boolean(tun.connected),
+    lastError: tun.lastError || '',
+    relayUrl: activeItem?.url || '',
+  };
   const tEl = document.getElementById('relayTunnelText');
   if (tEl) {
     if (!activeRelayId) tEl.textContent = '纯局域网模式';
@@ -355,6 +369,7 @@ async function loadRelays(autoProbe = false) {
     else tEl.textContent = tun.lastError ? `隧道异常: ${tun.lastError}` : '隧道连接中...';
   }
   renderRelays();
+  if (typeof window.syncDesktopAccountUI === 'function') window.syncDesktopAccountUI();
   if (autoProbe && relayItems.length) probeAllRelays(false);
 }
 
@@ -378,16 +393,20 @@ function renderRelays() {
       const ndStr = nds ? ` · 节点: ${esc(nds)}` : '';
       diagHtml = `<span class="${cls}">${ms}${ver}${esc(pr.diagnosis || '')}${ndStr}</span>`;
     }
+    const official = isOfficialCloudRelay(it);
     const hasVer = pr && pr.version;
     const updDisabled = pr && pr.remoteUpdateEnabled === false;
     const rCmp = hasVer && relayLatestVer ? cmpVer(relayLatestVer, pr.version) : 0;
-    const updBtn = updDisabled
-      ? '<button class="btn sm" disabled title="服务端已启用 RELAY_DISABLE_UPDATE=1">禁升级</button>'
-      : (rCmp > 0
-          ? `<button class="btn primary sm" onclick="updateRelay('${esc(it.id)}')">升级 ${esc(relayLatestVer)}</button>`
-          : (rCmp < 0
-              ? `<button class="btn sm" onclick="updateRelay('${esc(it.id)}')">回退 ${esc(relayLatestVer)}</button>`
-              : '<button class="btn sm" disabled>已是最新</button>'));
+    const updBtn = official
+      ? ''
+      : (updDisabled
+          ? '<button class="btn sm" disabled title="服务端已启用 RELAY_DISABLE_UPDATE=1">禁升级</button>'
+          : (rCmp > 0
+              ? `<button class="btn primary sm" onclick="updateRelay('${esc(it.id)}')">升级 ${esc(relayLatestVer)}</button>`
+              : (rCmp < 0
+                  ? `<button class="btn sm" onclick="updateRelay('${esc(it.id)}')">回退 ${esc(relayLatestVer)}</button>`
+                  : '<button class="btn sm" disabled>已是最新</button>')));
+    const sshBtn = official ? '' : `<button class="btn sm" onclick="openRelaySshPanel('${esc(it.id)}')">SSH 运维</button>`;
     return `
       <div class="row relay-row">
         <div class="relay-top">
@@ -401,7 +420,7 @@ function renderRelays() {
               ? '<button class="btn sm" onclick="activateRelay(\'\')">断开</button>'
               : `<button class="btn primary sm" onclick="activateRelay('${esc(it.id)}')">启用</button>`}
             ${updBtn}
-            <button class="btn sm" onclick="openRelaySshPanel('${esc(it.id)}')">SSH 运维</button>
+            ${sshBtn}
             <button class="btn sm" onclick="probeRelay('${esc(it.id)}', true)">测速</button>
             <button class="btn sm" onclick="openRelayForm('${esc(it.id)}')">编辑</button>
             <button class="btn danger sm" onclick="deleteRelay('${esc(it.id)}')">删除</button>
@@ -1239,6 +1258,7 @@ applyAllAppearance();
 renderNotifs();
 switchTab(localStorage.getItem('meshdesk_ui_tab') || 'agents');
 loadDevicesFast();
+loadRelays(false);
 loadState();
 fetch(`/local/update/check?ghProxy=${encodeURIComponent(currentGhProxy())}`).then(r => r.json()).then(r => {
   if (!r || r.error) return;

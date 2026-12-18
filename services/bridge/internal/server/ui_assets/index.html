@@ -528,7 +528,7 @@
                   <div class="pref-name">GitHub 下载加速 / 代理地址</div>
                   <div class="pref-sub">留空则直连 GitHub Releases，国内推荐保持默认</div>
                 </div>
-                <input id="settingsProxyInput" class="mono" style="width:260px;flex:0 0 auto" value="https://gh-proxy.org/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
+                <input id="settingsProxyInput" class="mono" style="width:260px;flex:0 0 auto" value="https://dl.meshdeskai.com/" placeholder="留空则直连 GitHub" oninput="syncProxyInput(this.value)" />
               </div>
             </div>
           </div>
@@ -572,7 +572,7 @@
 
         <div class="box" id="cloudAccountBox" style="margin-bottom:16px"></div>
 
-        <div class="box" style="margin-bottom:16px">
+        <div class="box" id="cloudManualTokenBox" style="margin-bottom:16px">
           <div class="box-hd">
             <span>MeshDesk Cloud 官方加密云直连（免买服务器 · 零知识 E2EE）</span>
             <span class="muted mono" id="cloudTokenDiag">支持 mdk1.* 凭证 30 秒直连</span>
