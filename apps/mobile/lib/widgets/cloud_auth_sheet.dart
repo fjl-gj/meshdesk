@@ -4,6 +4,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/cloud_account_service.dart';
+import '../services/official_connector.dart';
 import 'gradient_button.dart';
 
 /// Opens the classic MeshDesk monochrome auth bottom sheet.
@@ -153,21 +154,34 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
     }
   }
 
+  static const _signupUrl = 'https://account.meshdeskai.com/?mode=signup';
+  static const _resetUrl = 'https://account.meshdeskai.com/?mode=reset';
+
+  Future<void> _openWebPortal(String url) async {
+    try {
+      await OfficialConnector.open(context, url);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _errorMsg = S.t('请用浏览器打开 $url', 'Open $url in your browser'));
+    }
+  }
+
   InputDecoration _inputDec(
     AppPalette p, {
     required String hint,
     required IconData icon,
     Widget? suffix,
   }) {
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(11);
     return InputDecoration(
       hintText: hint,
-      hintStyle: TextStyle(color: p.textSecondary, fontSize: 14),
-      prefixIcon: Icon(icon, size: 18, color: p.textSecondary),
+      hintStyle: TextStyle(color: p.textSecondary, fontSize: 13.5),
+      prefixIcon: Icon(icon, size: 17, color: p.textSecondary),
       suffixIcon: suffix,
+      isDense: true,
       filled: true,
       fillColor: p.surfaceElevated,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       enabledBorder: OutlineInputBorder(
         borderRadius: radius,
         borderSide: BorderSide(color: p.border, width: 1),
@@ -215,24 +229,23 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
             ),
           ],
         ),
-        const SizedBox(height: 2),
-        const BrandLogoMark(size: 48),
-        const SizedBox(height: 12),
+        const BrandLogoMark(size: 40),
+        const SizedBox(height: 10),
         Text(
           title,
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 19,
+            fontSize: 18,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.3,
             color: p.textPrimary,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         Text(
           sub,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: p.textSecondary),
+          style: TextStyle(fontSize: 12.5, color: p.textSecondary),
         ),
       ],
     );
@@ -285,16 +298,16 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           20,
-          10,
+          6,
           20,
-          MediaQuery.of(context).viewInsets.bottom + 24,
+          MediaQuery.of(context).viewInsets.bottom + 18,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _buildHeader(p),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             TextField(
               controller: _emailCtrl,
               keyboardType: TextInputType.emailAddress,
@@ -383,16 +396,16 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton(
-                  onPressed: _busy ? null : () => _switchMode('reset'),
+                  onPressed: _busy ? null : () => _openWebPortal(_resetUrl),
                   style: TextButton.styleFrom(
                     foregroundColor: p.textSecondary,
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   child: Text(
-                    S.t('忘记密码？', 'Forgot password?'),
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                    S.t('忘记密码 ↗', 'Forgot password ↗'),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                   ),
                 ),
               )
@@ -400,9 +413,9 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
               const SizedBox(height: 6),
             if (_errorMsg != null) _buildBanner(p, _errorMsg!, isError: true),
             if (_infoMsg != null) _buildBanner(p, _infoMsg!, isError: false),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             SizedBox(
-              height: 48,
+              height: 44,
               child: ElevatedButton(
                 onPressed: _busy ? null : _submit,
                 style: ElevatedButton.styleFrom(
@@ -411,7 +424,7 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
                   disabledBackgroundColor: primaryBg.withValues(alpha: 0.5),
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(11),
                   ),
                 ),
                 child: _busy
@@ -426,13 +439,13 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
                     : Text(
                         btnLabel,
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -440,12 +453,14 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
                   needOtp
                       ? S.t('已有账号？', 'Already have an account?')
                       : S.t('还没有账号？', "Don't have an account?"),
-                  style: TextStyle(fontSize: 13, color: p.textSecondary),
+                  style: TextStyle(fontSize: 12.5, color: p.textSecondary),
                 ),
                 TextButton(
                   onPressed: _busy
                       ? null
-                      : () => _switchMode(needOtp ? 'login' : 'register'),
+                      : () => needOtp
+                          ? _switchMode('login')
+                          : _openWebPortal(_signupUrl),
                   style: TextButton.styleFrom(
                     foregroundColor: p.textPrimary,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -455,8 +470,8 @@ class _CloudAuthSheetBodyState extends State<_CloudAuthSheetBody> {
                   child: Text(
                     needOtp
                         ? S.t('返回登录', 'Sign In')
-                        : S.t('立即注册', 'Sign Up'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                        : S.t('网页注册 ↗', 'Sign Up ↗'),
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                   ),
                 ),
               ],

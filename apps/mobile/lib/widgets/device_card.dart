@@ -14,6 +14,7 @@ class DeviceCard extends StatelessWidget {
     required this.onCopyLink,
     required this.onDelete,
     this.onQrRelay,
+    this.onRetry,
     this.online,
     this.latencyMs,
   });
@@ -25,6 +26,7 @@ class DeviceCard extends StatelessWidget {
   final VoidCallback onCopyLink;
   final VoidCallback onDelete;
   final VoidCallback? onQrRelay;
+  final VoidCallback? onRetry;
   final bool? online;
   final int? latencyMs;
 
@@ -196,36 +198,45 @@ class DeviceCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (!isOfficial && onQrRelay != null) ...[
+                  if (!isOfficial && online == false)
                     ShadButton.outline(
                       size: ShadButtonSize.sm,
-                      onPressed: onQrRelay,
-                      child: Icon(LucideIcons.qrCode, size: 15, color: p.textPrimary),
+                      onPressed: onRetry ?? onConnect,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.refreshCw, size: 13.5, color: p.textPrimary),
+                          const SizedBox(width: 5),
+                          Text(
+                            S.t('重连', 'Retry'),
+                            style: TextStyle(fontSize: 12.5, color: p.textPrimary),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    ShadButton(
+                      size: ShadButtonSize.sm,
+                      onPressed: onConnect,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            isOfficial
+                                ? S.t('打开', 'Open')
+                                : S.t('进入', 'Enter'),
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            isOfficial
+                                ? LucideIcons.externalLink
+                                : LucideIcons.arrowRight,
+                            size: 14,
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                  ShadButton(
-                    size: ShadButtonSize.sm,
-                    onPressed: onConnect,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          isOfficial
-                              ? S.t('打开', 'Open')
-                              : S.t('进入', 'Enter'),
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          isOfficial
-                              ? LucideIcons.externalLink
-                              : LucideIcons.arrowRight,
-                          size: 14,
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ],

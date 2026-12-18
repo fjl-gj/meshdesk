@@ -14,7 +14,6 @@ import '../widgets/device_card.dart';
 import '../widgets/edit_device_dialog.dart';
 import '../widgets/empty_device_view.dart';
 import '../widgets/home_header_widgets.dart';
-import '../widgets/official_remote_panel.dart';
 import '../widgets/remote_qr_relay_sheet.dart';
 import 'direct_workspace_screen.dart';
 import 'relay_manage_screen.dart';
@@ -38,39 +37,28 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  int _sectionIndex = 0;
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Map<String, BridgeHealthResult> _healthMap = {};
 
   @override
   void initState() {
     super.initState();
-    _sectionIndex = widget.sectionNotifier?.value ?? 0;
-    widget.sectionNotifier?.addListener(_onExternalSectionChanged);
+    WidgetsBinding.instance.addObserver(this);
     widget.repo.addListener(_probeAllDevices);
     _probeAllDevices();
   }
 
   @override
   void dispose() {
-    widget.sectionNotifier?.removeListener(_onExternalSectionChanged);
+    WidgetsBinding.instance.removeObserver(this);
     widget.repo.removeListener(_probeAllDevices);
     super.dispose();
   }
 
-  void _onExternalSectionChanged() {
-    final next = widget.sectionNotifier?.value ?? 0;
-    if (mounted && next != _sectionIndex) {
-      setState(() => _sectionIndex = next);
-    }
-  }
-
-  void _setSection(int next) {
-    if (widget.sectionNotifier != null) {
-      widget.sectionNotifier!.value = next;
-    }
-    if (_sectionIndex != next) {
-      setState(() => _sectionIndex = next);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _probeAllDevices();
     }
   }
 
@@ -97,6 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => DirectWorkspaceScreen(device: device)),
       );
+      if (mounted) _probeAllDevices();
     }
   }
 
@@ -137,9 +126,6 @@ class _HomeScreenState extends State<HomeScreen> {
       clientDeviceId: res.clientDeviceId,
       sharedKey: res.sharedKey,
     );
-    if (mounted) {
-      _setSection(device.mode == ConnectionMode.officialTunnel ? 1 : 0);
-    }
     if (autoConnect && mounted) await _connect(device);
   }
 
@@ -246,67 +232,37 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDeviceBody(List<RemoteDevice> all) {
-    final direct =
-        all.where((d) => d.mode == ConnectionMode.directBridge).toList();
-    final official =
-        all.where((d) => d.mode == ConnectionMode.officialTunnel).toList();
-
     return Stack(
       children: [
-        Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: HostSectionTabs(
-                index: _sectionIndex,
-                bridgeCount: direct.length,
-                officialCount: official.length,
-                onChanged: _setSection,
-              ),
+        if (all.isEmpty)
+          EmptyDeviceView(
+            onScan: _openScanner,
+            onManualAdd: () => _openAddSheet(),
+          )
+        else
+          RefreshIndicator(
+            onRefresh: _probeAllDevices,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
+              children: [
+                for (final device in all)
+                  DeviceCard(
+                    device: device,
+                    online: _healthMap[device.id]?.reachable,
+                    latencyMs: _healthMap[device.id]?.latencyMs,
+                    onConnect: () => _connect(device),
+                    onRetry: _probeAllDevices,
+                    onTogglePin: () => widget.repo.togglePin(device.id),
+                    onEdit: () => _editDevice(device),
+                    onCopyLink: () => _copyLink(device),
+                    onQrRelay: device.mode == ConnectionMode.directBridge
+                        ? () => showRemoteQrRelaySheet(context, device)
+                        : null,
+                    onDelete: () => widget.repo.remove(device.id),
+                  ),
+              ],
             ),
-            Expanded(
-              child: _sectionIndex == 0
-                  ? (direct.isEmpty
-                      ? EmptyDeviceView(
-                          onScan: _openScanner,
-                          onManualAdd: () => _openAddSheet(),
-                        )
-                      : RefreshIndicator(
-                          onRefresh: _probeAllDevices,
-                          child: ListView(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
-                            children: [
-                              for (final device in direct)
-                                DeviceCard(
-                                  device: device,
-                                  online: _healthMap[device.id]?.reachable,
-                                  latencyMs: _healthMap[device.id]?.latencyMs,
-                                  onConnect: () => _connect(device),
-                                  onTogglePin: () =>
-                                      widget.repo.togglePin(device.id),
-                                  onEdit: () => _editDevice(device),
-                                  onCopyLink: () => _copyLink(device),
-                                  onQrRelay: () =>
-                                      showRemoteQrRelaySheet(context, device),
-                                  onDelete: () => widget.repo.remove(device.id),
-                                ),
-                            ],
-                          ),
-                        ))
-                  : OfficialRemotePanel(
-                      devices: official,
-                      onOpenUrl: _openOfficial,
-                      onScan: _openScanner,
-                      onManualAdd: () => _openAddSheet(),
-                      onConnectDevice: _connect,
-                      onTogglePin: (d) => widget.repo.togglePin(d.id),
-                      onEdit: _editDevice,
-                      onCopyLink: _copyLink,
-                      onDelete: (d) => widget.repo.remove(d.id),
-                    ),
-            ),
-          ],
-        ),
+          ),
         if (!widget.embedded)
           Positioned(
             left: 0,

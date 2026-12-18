@@ -157,7 +157,7 @@ class CloudAccountService extends ChangeNotifier {
       body: {
         'email': email.trim(),
         'code': code.trim(),
-        'password': password,
+        'newPassword': password,
         'clientType': 'mobile',
         'deviceLabel': 'MeshDesk Android',
       },

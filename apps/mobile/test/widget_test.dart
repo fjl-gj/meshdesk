@@ -97,25 +97,19 @@ void main() {
     expect(find.text('Sessions'), findsOneWidget);
     expect(find.text('Hosts'), findsOneWidget);
     expect(find.text('Terminal'), findsOneWidget);
-    expect(find.text('Self-Hosted'), findsOneWidget);
-    expect(find.text('Official'), findsOneWidget);
+    expect(find.text('Hosts'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Scan'), findsOneWidget);
-
-    await tester.tap(find.text('Official'));
-    await tester.pumpAndSettle();
-    expect(find.text('Codex Official Remote'), findsOneWidget);
-    expect(find.text('Antigravity Account Remote'), findsOneWidget);
+    expect(find.text('Self-Hosted'), findsNothing);
+    expect(find.text('Official'), findsNothing);
 
     // Switching to Chinese updates UI immediately.
     await AppStrings.instance.setLanguage(AppLanguage.zh);
     await tester.pumpAndSettle();
     expect(find.text('主机'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
-    expect(find.text('自建主机'), findsOneWidget);
-    expect(find.text('官方远控'), findsOneWidget);
-    expect(find.text('Codex 官方 Remote'), findsOneWidget);
-    expect(find.text('Antigravity 官方账号远控'), findsOneWidget);
+    expect(find.text('自建主机'), findsNothing);
+    expect(find.text('官方远控'), findsNothing);
 
     await AppStrings.instance.setLanguage(AppLanguage.system);
   });

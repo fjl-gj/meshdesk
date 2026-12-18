@@ -80,12 +80,12 @@ class OfficialRemotePanel extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(LucideIcons.link2, size: 13.5, color: p.brandStart),
+                  Icon(LucideIcons.link2, size: 13.5, color: p.textPrimary),
                   const SizedBox(width: 4),
                   Text(
                     S.t('粘贴链接', 'Paste Link'),
                     style: TextStyle(
-                      color: p.brandStart,
+                      color: p.textPrimary,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),

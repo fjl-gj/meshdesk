@@ -31,28 +31,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('登录 MeshDesk 账号'), findsOneWidget);
-    expect(find.text('忘记密码？'), findsOneWidget);
-    expect(find.text('立即注册'), findsOneWidget);
+    expect(find.text('忘记密码 ↗'), findsOneWidget);
+    expect(find.text('网页注册 ↗'), findsOneWidget);
     expect(find.byType(ChoiceChip), findsNothing);
 
     // Inline error on empty submit.
     await tester.tap(find.widgetWithText(ElevatedButton, '登录'));
     await tester.pumpAndSettle();
     expect(find.text('请输入有效的邮箱地址'), findsOneWidget);
-
-    // Switch to register mode.
-    await tester.tap(find.text('立即注册'));
-    await tester.pumpAndSettle();
-    expect(find.text('创建 MeshDesk 账号'), findsOneWidget);
-    expect(find.text('获取验证码'), findsOneWidget);
-    expect(find.text('返回登录'), findsOneWidget);
-
-    // Switch back to login, then to reset mode.
-    await tester.tap(find.text('返回登录'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('忘记密码？'));
-    await tester.pumpAndSettle();
-    expect(find.text('重置账号密码'), findsOneWidget);
-    expect(find.text('重置并登录'), findsOneWidget);
   });
 }
