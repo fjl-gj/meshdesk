@@ -54,6 +54,7 @@ type Server struct {
 	gwLocks         map[string]*sync.Mutex
 	activeRuns      map[string]int
 	runs            map[string]*detachedRun
+	recentRuns      []turnResult
 	queues          map[string][]QueuedTurn
 	events          *eventBus
 	approvalHub     *approvalBroker

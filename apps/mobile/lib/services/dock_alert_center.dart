@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'task_outcome.dart';
+
 /// Semantic event-driven notification state for the bottom floating dock.
 /// Keeps the dock clean at rest and only highlights meaningful live events.
 class DockAlertCenter extends ChangeNotifier {
@@ -16,7 +18,7 @@ class DockAlertCenter extends ChangeNotifier {
   String? _ackedUpdateTag;
 
   int _runningCount = 0;
-  final Set<(String?, String)> _unreadDoneSessionIds = {};
+  final Map<(String?, String), TaskOutcome> _unreadDoneSessionIds = {};
 
   bool get hasHostWarning =>
       _offlineHostIds.any((id) => !_ackedHostIds.contains(id));
@@ -32,11 +34,14 @@ class DockAlertCenter extends ChangeNotifier {
   int get runningSessionCount => _runningCount;
   int get unreadDoneCount => _unreadDoneSessionIds.length;
   bool isSessionUnread(String sessionId, {String? deviceId}) =>
-      _unreadDoneSessionIds.contains((deviceId, sessionId));
+      _unreadDoneSessionIds.containsKey((deviceId, sessionId));
+
+  TaskOutcome? unreadOutcome(String? deviceId, String id) =>
+      _unreadDoneSessionIds[(deviceId, id)];
 
   void forgetHost(String id) {
     final before = unreadDoneCount;
-    _unreadDoneSessionIds.removeWhere((key) => key.$1 == id);
+    _unreadDoneSessionIds.removeWhere((key, _) => key.$1 == id);
     if (before != unreadDoneCount) notifyListeners();
   }
 
@@ -71,15 +76,23 @@ class DockAlertCenter extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markSessionCompletedUnread(String sessionId, {String? deviceId}) {
+  void markSessionCompletedUnread(String sessionId, {
+    String? deviceId, TaskOutcome outcome = TaskOutcome.succeeded,
+  }) {
     if (sessionId.isEmpty) return;
-    if (_unreadDoneSessionIds.add((deviceId, sessionId))) {
+    final key = (deviceId, sessionId);
+    if (!outcome.notify) {
+      markSessionRead(sessionId, deviceId: deviceId);
+      return;
+    }
+    if (_unreadDoneSessionIds[key] != outcome) {
+      _unreadDoneSessionIds[key] = outcome;
       notifyListeners();
     }
   }
 
   void markSessionRead(String sessionId, {String? deviceId}) {
-    if (_unreadDoneSessionIds.remove((deviceId, sessionId))) {
+    if (_unreadDoneSessionIds.remove((deviceId, sessionId)) != null) {
       notifyListeners();
     }
   }

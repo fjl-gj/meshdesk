@@ -12,7 +12,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 /**
- * Lightweight foreground service active ONLY while important watched sessions
+ * Lightweight foreground service active only while selected tasks
  * are still running in the background, preventing OEM background kill / socket freeze.
  */
 class TaskWatchService : Service() {
@@ -52,6 +52,15 @@ class TaskWatchService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+    }
+
     override fun onDestroy() {
         stopForegroundCompat()
         super.onDestroy()
@@ -75,7 +84,7 @@ class TaskWatchService : Service() {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 setShowBadge(false)
-                description = "仅在您标记为重要关注的会话运行且切至后台时常驻，任务结束自动关闭"
+                description = "仅在后台监听运行中的任务时常驻，任务结束自动关闭"
             }
             nm?.createNotificationChannel(ch)
         }

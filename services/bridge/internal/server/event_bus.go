@@ -17,6 +17,8 @@ type HubEvent struct {
 	Seq        int64  `json:"seq"`
 	Type       string `json:"type"`
 	SessionID  string `json:"sessionId,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
 	Running    bool   `json:"running,omitempty"`
 	QueueCount int    `json:"queueCount,omitempty"`
 	Source     string `json:"source,omitempty"`

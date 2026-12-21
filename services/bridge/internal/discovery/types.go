@@ -27,6 +27,8 @@ type SessionSummary struct {
 	Model              string    `json:"model,omitempty"`
 	PermissionMode     string    `json:"permissionMode,omitempty"`
 	WorktreeBranch     string    `json:"worktreeBranch,omitempty"`
+	RunID string `json:"runId,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 	Running            bool      `json:"running,omitempty"`
 	HasPendingApproval bool      `json:"hasPendingApproval,omitempty"`
 	RemoteSessionID    string    `json:"remoteSessionId,omitempty"`

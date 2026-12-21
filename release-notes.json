@@ -1,47 +1,37 @@
 {
-  "version": "0.12.34",
+  "version": "0.12.35",
   "zh": [
     {
-      "tag": "多台电脑",
-      "title": "一个账号管理多台 PC",
-      "desc": "可在桌面端绑定电脑，在 Android 的全部主机中按电脑或项目查看会话。不同电脑上的同名会话独立保留，离线时仍可查看缓存列表。"
+      "tag": "Android",
+      "title": "后台监听多台电脑的运行中任务",
+      "desc": "手机切到后台后，普通任务也能收到完成提醒。所有任务结束后自动停止监听。关闭新开关后，后台只监听开启了重点提醒的任务。"
     },
     {
-      "tag": "移动端",
-      "title": "恢复登录状态，按主机处理审批和通知",
-      "desc": "优化重启与弱网下的登录恢复、任务监听和断线重连。批准或拒绝后自动清除对应的待审批提醒，点击完成通知直达原电脑上的会话。"
+      "tag": "桌面端与 Android",
+      "title": "区分任务结果，减少重复提醒",
+      "desc": "执行成功和失败分别提醒，拒绝审批或取消任务不再显示为完成。断线重连时按执行编号核对状态。建议桌面端与 Android 一起更新。"
     },
     {
-      "tag": "桌面端",
-      "title": "补全 Codex 会话列表",
-      "desc": "改进历史项目和压缩记录的读取，减少手机端遗漏会话的情况。"
-    },
-    {
-      "tag": "移动网页版",
-      "title": "查看账号主机和处理审批",
-      "desc": "设置页可查看账号主机和客户端下载入口，修复审批读取、提交和密码重置问题。"
+      "tag": "设备管理",
+      "title": "配对后自动刷新账号主机",
+      "desc": "Android 和移动网页版在配对后更新账号主机列表。Android 停留在主机页时，也能自动发现新绑定的电脑。"
     }
   ],
   "en": [
     {
-      "tag": "Multiple PCs",
-      "title": "Manage several computers with one account",
-      "desc": "Link computers in Studio and browse Android sessions by PC or project. Matching session IDs stay separate, and cached lists remain visible offline."
-    },
-    {
       "tag": "Android",
-      "title": "Restore sign-in and route alerts to the right PC",
-      "desc": "Improved session recovery, reconnection and task monitoring. Completed decisions clear the corresponding approval notification. Completion alerts open the originating chat."
+      "title": "Follow running tasks across PCs in the background",
+      "desc": "Receive completion alerts for ordinary tasks while the app is in the background. Monitoring stops when all tasks end. Turn off the new setting to monitor only starred tasks in the background."
     },
     {
-      "tag": "Desktop",
-      "title": "Find more Codex sessions",
-      "desc": "Improved discovery of older projects and compressed session history."
+      "tag": "Desktop and Android",
+      "title": "Get accurate task results",
+      "desc": "Success and failure have distinct alerts. Rejected approvals and cancelled tasks no longer trigger completion alerts. Run IDs help reconcile status after reconnecting. Update both desktop and Android for full support."
     },
     {
-      "tag": "Web",
-      "title": "View account PCs and review approvals",
-      "desc": "Settings now lists account PCs and client downloads. Fixed approval requests, decisions and password reset."
+      "tag": "Device management",
+      "title": "Refresh account PCs after pairing",
+      "desc": "Android and the mobile web app refresh the account PC list after pairing. The Android Hosts tab also checks for newly linked PCs while you keep it open."
     }
   ]
 }

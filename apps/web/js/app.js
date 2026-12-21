@@ -1,5 +1,5 @@
 import { createAccountController } from './account_ui.js?v=14';
-import { BridgeApi, pairHost } from './api.js?v=8';
+import { BridgeApi, pairHost } from './api.js?v=9';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
@@ -700,6 +700,7 @@ async function onDoPair() {
   try {
     const host = await pairHost($('pairUri').value, $('pairName').value);
     state.hosts = upsertHost(host);
+    if (state.account.user) void acct.refresh(true);
     switchActiveHost(host.id);
     $('pairUri').value = '';
     $('pairName').value = '';

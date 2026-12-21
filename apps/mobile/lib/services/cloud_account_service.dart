@@ -66,19 +66,47 @@ class CloudAccountService extends ChangeNotifier {
   List<({String id, String name})> hosts = const [];
   int _directoryRevision = 0;
 
-  Future<void> refreshHosts() async {
-    if (!isLoggedIn) return;
+  Future<void>? _directoryFetch;
+  bool _directoryPending = false;
+
+  Future<void> refreshHosts({bool afterPairing = false}) {
+    if (!isLoggedIn) return Future.value();
+    final active = _directoryFetch;
+    if (active != null) {
+      // A response already in flight can predate the new binding.
+      if (afterPairing) {
+        _directoryPending = true;
+        _directoryRevision++;
+      }
+      return active;
+    }
+    final generation = _generation;
+    return _directoryFetch = _refreshDirectory(generation).whenComplete(() {
+      if (generation == _generation) _directoryFetch = null;
+    });
+  }
+
+  Future<void> _refreshDirectory(int generation) async {
+    do {
+      _directoryPending = false;
+      await _fetchHosts();
+    } while (generation == _generation && _directoryPending && isLoggedIn);
+  }
+
+  Future<void> _fetchHosts() async {
     final gen = _generation;
     final revision = ++_directoryRevision;
     try {
       final data = await _req('/hosts', token: _sessionToken);
       if (gen != _generation || revision != _directoryRevision) return;
       final rows = (data['hosts'] as List).whereType<Map<String, dynamic>>();
-      hosts = [
+      final next = [
         for (final row in rows)
           if (row['id'] is String && row['name'] is String && (row['id'] as String).isNotEmpty)
             (id: row['id'] as String, name: row['name'] as String),
       ];
+      if (listEquals(hosts, next)) return;
+      hosts = next;
       notifyListeners();
     } catch (_) {
       // A directory outage or older account server does not invalidate a login.
@@ -180,6 +208,8 @@ class CloudAccountService extends ChangeNotifier {
     _generation++;
     _initializing = null;
     _refreshing = null;
+    _directoryFetch = null;
+    _directoryPending = false;
     _loaded = true;
     loading = retryPending = false;
     _sessionToken = null;

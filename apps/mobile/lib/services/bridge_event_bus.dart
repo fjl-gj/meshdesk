@@ -33,6 +33,7 @@ class BridgeEventBus {
   Timer? _bannerDelayTimer;
   int _generation = 0;
   int _backoffSec = 1;
+  int _cursor = 0;
 
   void connect(RemoteDevice? device) {
     if (_ctrl.isClosed) return;
@@ -45,6 +46,7 @@ class BridgeEventBus {
     final same = _device?.id == device.id &&
         _device?.endpoint == device.endpoint &&
         _device?.sharedKey == device.sharedKey;
+    if (!same) _cursor = 0;
     _device = device;
     if (same && (_sub != null || _reconnectTimer != null)) return;
     _backoffSec = 1;
@@ -102,15 +104,19 @@ class BridgeEventBus {
     _sub?.cancel();
 
     final client = DirectBridgeClient(target);
-    _sub = client.streamEvents().listen(
+    _sub = client.streamEvents(since: _cursor).listen(
       (evt) {
         if (gen != _generation) return;
         if (evt.type == 'connected') {
+          // A restarted Bridge has a new, lower event sequence.
+          if (_cursor == 0 || evt.seq < _cursor) _cursor = evt.seq;
           _backoffSec = 1;
           _setConnected(true);
         } else if (evt.type == 'heartbeat') {
           _setConnected(true);
         } else if (evt.type.isNotEmpty) {
+          if (evt.seq > 0 && evt.seq <= _cursor) return;
+          if (evt.seq > 0) _cursor = evt.seq;
           _setConnected(true);
           _ctrl.add(evt);
         }

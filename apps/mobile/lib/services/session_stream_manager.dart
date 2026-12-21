@@ -5,6 +5,7 @@ import '../models/bridge_models.dart';
 import 'app_preferences.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
+import 'task_outcome.dart';
 import 'native_bridge.dart';
 import 'voice_service.dart';
 import 'workspace_prefs.dart';
@@ -558,6 +559,7 @@ class SessionStreamManager extends ChangeNotifier {
 
     final startedAt = DateTime.now();
     final buf = StringBuffer();
+    var outcome = TaskOutcome.succeeded;
     var hadError = false;
     var wasQueued = false;
     var transportLost = false;
@@ -611,6 +613,7 @@ class SessionStreamManager extends ChangeNotifier {
             _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
           case 'error':
             hadError = true;
+            outcome = evt.outcome.isEmpty ? TaskOutcome.failed : TaskOutcome.parse(evt.outcome);
             st.statusHint = null;
             _replaceLast(st, assistantId, 'error', evt.text ?? S.t('执行失败', 'Execution failed'), now);
           case 'done':
@@ -656,18 +659,18 @@ class SessionStreamManager extends ChangeNotifier {
             ? notViewing
             : (notViewing || elapsed >= 6);
         if (activeVisibleSessionId != session.id) {
-          DockAlertCenter.instance.markSessionCompletedUnread(session.id, deviceId: client.device.id);
+          DockAlertCenter.instance.markSessionCompletedUnread(session.id, deviceId: client.device.id, outcome: outcome);
         }
-        if (shouldNotify && (isImportant || AppPreferences.instance.taskNotificationsEnabled)) {
+        if (outcome.notify && shouldNotify && (isImportant || AppPreferences.instance.taskNotificationsEnabled)) {
           final summary = hadError
-              ? S.t('任务执行遇到错误，点击查看详情', 'Task failed — tap to inspect')
+              ? outcome.message(session.title)
               : (buf.toString().trim().isEmpty
                   ? S.t('任务已执行完成', 'Task completed')
                   : buf.toString().trim().replaceAll('\n', ' '));
           if (isImportant) AppPreferences.instance.hapticMedium();
           NativeBridge.notifyTask(
             isImportant
-                ? S.t('⭐ ${client.device.name} · 重要会话已完成 · ${session.projectName}', '⭐ ${client.device.name} · Important Session Done · ${session.projectName}')
+                ? '⭐ ${client.device.name} · ${outcome.badge} · ${session.projectName}'
                 : '${client.device.name} · ${session.projectName} · ${session.title}',
             summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
             important: isImportant,

@@ -417,6 +417,53 @@ void main() {
     },
   );
 
+  test('unstarred background turns finish once and only actionable outcomes alert', () async {
+    const results = {'one': 'rejected', 'two': 'cancelled', 'three': 'failed', 'four': 'succeeded'};
+    final active = results.keys.toSet();
+    await http.runWithClient(
+      () async {
+        watch.watchDevices(results.keys.map(host));
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 4);
+        calls.clear();
+        watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls.where((c) => c.method == 'startWatchService'), hasLength(1));
+        for (final id in results.keys) {
+          active.remove(id);
+          await watch.pollNow();
+          expect(alerts.runningSessionCount, active.length);
+        }
+        watch.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await watch.pollNow();
+        await Future<void>.delayed(Duration.zero);
+        final notifications = calls.where((c) => c.method == 'showNotification');
+        expect(notifications.map((c) => SessionLink.parse(c.arguments['sessionId'])?.deviceId),
+            ['three', 'four']);
+        expect(calls.where((c) => c.method == 'stopWatchService'), hasLength(1));
+        expect(alerts.isSessionUnread('same', deviceId: 'one'), isFalse);
+        expect(alerts.isSessionUnread('same', deviceId: 'two'), isFalse);
+        expect(alerts.unreadOutcome('three', 'same')?.name, 'failed');
+        expect(alerts.unreadOutcome('four', 'same')?.name, 'succeeded');
+      },
+      () => MockClient((r) async {
+        final id = r.url.host.split('.').first;
+        if (r.url.path == '/api/v1/sessions') {
+          return http.Response(jsonEncode({
+            'sessions': [
+              {
+                ...task(id, running: active.contains(id)).toSummaryJson(),
+                'runId': 'run-$id',
+                if (!active.contains(id)) 'outcome': results[id],
+              }
+            ],
+          }), 200);
+        }
+        return http.Response('{"items":[]}', 200);
+      }),
+    );
+  });
+
   test('background watch follows both PCs and stops after the last important turn', () async {
     final devices = [host('first'), host('second')];
     final active = {'first', 'second'};

@@ -20,6 +20,8 @@ void main() {
   late List<String> calls;
   bool offline = false;
   bool invalid = false;
+  Completer<void>? hostHold;
+  int hostRevision = 0;
   Completer<void>? hold;
   Completer<void>? started;
   http.Response ok(Map data) => http.Response(jsonEncode(data), 200);
@@ -34,7 +36,10 @@ void main() {
         return ok({'ok': true});
       case '/hosts':
         if (r.method == 'DELETE') return ok({'ok': true});
+        final revision = hostRevision;
+        if (hostHold != null) await hostHold!.future;
         return ok({'hosts': [
+          if (revision > 0) {'id': 'extra', 'name': 'newly bound'},
           {'id': isA ? 'pc-A' : 'pc-B', 'name': 'desktop'},
         ]});
       case '/auth/me':
@@ -61,6 +66,8 @@ void main() {
   });
 
   setUp(() async {
+    hostHold = null;
+    hostRevision = 0;
     hold = started = null;
     offline = invalid = false;
     calls = [];
@@ -68,6 +75,23 @@ void main() {
     prefs = await SharedPreferences.getInstance();
     cloud = CloudAccountService.forTest();
   });
+
+  test('pairing during directory fetch requests one fresh snapshot', () =>
+      http.runWithClient(() async {
+        await cloud.ensureLoaded();
+        await cloud.refreshHosts();
+        calls.clear();
+        hostHold = Completer<void>();
+        final previous = cloud.refreshHosts();
+        await Future<void>.delayed(Duration.zero);
+        hostRevision++;
+        final refresh = cloud.refreshHosts(afterPairing: true);
+        final another = cloud.refreshHosts(afterPairing: true);
+        hostHold!.complete();
+        await Future.wait([previous, refresh, another]);
+        expect(calls.where((s) => s == '/hosts'), hasLength(2));
+        expect(cloud.hosts.map((h) => h.id), contains('extra'));
+      }, client));
 
   testWidgets(
     'cold boot restores the account before the settings gate',

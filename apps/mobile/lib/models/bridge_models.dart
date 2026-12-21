@@ -170,6 +170,8 @@ class AgentSession {
     this.projectKey = '',
     this.model = '',
     this.running = false,
+    this.runId = '',
+    this.outcome = '',
     this.source = 'local',
     this.originForm = '',
     this.artifactCount = 0,
@@ -182,6 +184,8 @@ class AgentSession {
     this.hasMore = false,
   });
 
+  final String runId;
+  final String outcome;
   final String id;
   final String providerId;
   final String projectName;
@@ -261,6 +265,8 @@ class AgentSession {
       workdir: workdir,
       model: j['model'] as String? ?? '',
       running: (j['running'] as bool?) ?? false,
+      runId: j['runId'] as String? ?? '',
+      outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
@@ -319,10 +325,14 @@ class BridgeStreamEvent {
   const BridgeStreamEvent({
     required this.type,
     this.text,
+    this.runId = '',
+    this.outcome = '',
     this.toolName,
     this.remoteSessionId,
   });
 
+  final String runId;
+  final String outcome;
   final String type;
   final String? text;
   final String? toolName;
@@ -332,6 +342,8 @@ class BridgeStreamEvent {
       BridgeStreamEvent(
         type: j['type'] as String? ?? 'delta',
         text: j['text'] as String?,
+        runId: j['runId'] as String? ?? '',
+        outcome: j['outcome'] as String? ?? '',
         toolName: j['toolName'] as String?,
         remoteSessionId: j['remoteSessionId'] as String?,
       );
@@ -394,12 +406,16 @@ class BridgeHubEvent {
     this.seq = 0,
     this.sessionId = '',
     this.running = false,
+    this.runId = '',
+    this.outcome = '',
     this.queueCount = 0,
     this.source = '',
     this.title = '',
     this.timestamp = 0,
   });
 
+  final String runId;
+  final String outcome;
   final String type;
   final int seq;
   final String sessionId;
@@ -414,6 +430,8 @@ class BridgeHubEvent {
         seq: (j['seq'] as num?)?.toInt() ?? 0,
         sessionId: j['sessionId'] as String? ?? '',
         running: j['running'] == true,
+        runId: j['runId'] as String? ?? '',
+        outcome: j['outcome'] as String? ?? '',
         queueCount: (j['queueCount'] as num?)?.toInt() ?? 0,
         source: j['source'] as String? ?? '',
         title: j['title'] as String? ?? '',

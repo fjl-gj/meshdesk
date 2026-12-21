@@ -102,6 +102,23 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                       ),
                     ],
                   ),
+                  Divider(height: 10, color: p.border),
+                  Row(
+                    children: [
+                      Icon(LucideIcons.activity, size: 17, color: p.textPrimary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          S.t('后台监听所有运行中任务', 'Watch All Running Tasks in Background'),
+                          style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      ShadSwitch(
+                        value: prefs.backgroundTasks,
+                        onChanged: (v) => prefs.update(backgroundTasks: v),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),

@@ -6,10 +6,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
+// Retain terminal metadata only, to reconcile a missed event after reconnect.
+type turnResult struct {
+	id, remoteID, runID, outcome string
+}
+
 type detachedRun struct {
+	runID    string
+	outcome  string
 	id       string
 	remoteID string
 	prompt   string
@@ -23,6 +32,7 @@ type detachedRun struct {
 
 func newDetachedRun(id, remoteID, prompt string, cancel context.CancelFunc) *detachedRun {
 	r := &detachedRun{
+		runID:    uuid.NewString(),
 		id:       id,
 		remoteID: remoteID,
 		prompt:   prompt,
@@ -70,6 +80,14 @@ func (r *detachedRun) finish(finalEvt provider.StreamEvent) {
 		r.mu.Unlock()
 		return
 	}
+	if finalEvt.Outcome == "" {
+		finalEvt.Outcome = "failed"
+		if finalEvt.Type == "done" {
+			finalEvt.Outcome = "succeeded"
+		}
+	}
+	finalEvt.RunID = r.runID
+	r.outcome = finalEvt.Outcome
 	r.events = append(r.events, finalEvt)
 	r.finished = true
 	for ch := range r.subs {
@@ -118,13 +136,24 @@ func (s *Server) registerRun(run *detachedRun) {
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})
 }
 
 func (s *Server) unregisterRun(run *detachedRun) {
+	run.mu.Lock()
+	outcome := run.outcome
+	run.mu.Unlock()
 	s.mu.Lock()
+	if outcome != "" {
+		if len(s.recentRuns) >= eventHistoryLimit {
+			s.recentRuns = s.recentRuns[1:]
+		}
+		s.recentRuns = append(s.recentRuns, turnResult{run.id, run.remoteID, run.runID, outcome})
+	}
+	s.sessionsAt = time.Time{}
 	if s.runs[run.id] == run {
 		delete(s.runs, run.id)
 	}
@@ -134,6 +163,8 @@ func (s *Server) unregisterRun(run *detachedRun) {
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_finished",
+		RunID:     run.runID,
+		Outcome:   outcome,
 		SessionID: run.id,
 		Running:   false,
 	})
@@ -199,6 +230,7 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (r
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})
@@ -247,6 +279,7 @@ func (s *Server) tryPopQueueAndRegisterRun(
 	})
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})

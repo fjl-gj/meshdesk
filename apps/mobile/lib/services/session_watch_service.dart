@@ -18,6 +18,7 @@ import 'native_bridge.dart';
 import 'session_stream_manager.dart';
 import 'session_summary_cache.dart';
 import 'workspace_prefs.dart';
+import 'task_outcome.dart';
 
 /// Each paired PC owns its event stream, fallback timer and running set.
 /// Selecting a different tab never changes which PCs are watched.
@@ -34,7 +35,8 @@ class _HostWatch {
   late final VoidCallback connectionChanged;
   BridgeHealthResult? health;
   List<AgentSession>? sessions;
-  Set<String> running = {};
+  final turns = TaskRuns();
+  Set<String> get running => turns.running;
   final localTurns = <String>{};
   int failed = 0;
   int revision = 0;
@@ -45,8 +47,10 @@ class _HostWatch {
 
   String get id => device.id;
   Set<String> get active => {...running, ...streams.streamingSessionIds};
-  Set<String> get important =>
-      active.intersection(WorkspacePrefs.instance.forDevice(id).watchedSessions);
+  Set<String> get background => backgroundTasksFor(
+    active, WorkspacePrefs.instance.forDevice(id).watchedSessions,
+    all: AppPreferences.instance.backgroundTasks,
+  );
   bool same(RemoteDevice d) =>
       d.id == id &&
       d.endpoint == device.endpoint &&
@@ -57,7 +61,7 @@ class _HostWatch {
 class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   SessionWatchService._() {
     WidgetsBinding.instance.addObserver(this);
-    AppPreferences.instance.addListener(_reschedule);
+    AppPreferences.instance.addListener(_onPrefsChanged);
     WorkspacePrefs.instance.addListener(_onPrefsChanged);
     NativeBridge.networkTransportNotifier.addListener(_networkChanged);
   }
@@ -78,7 +82,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       : _hosts[deviceId]?.running.contains(sessionId) == true;
 
   bool _current(_HostWatch h) => identical(_hosts[h.id], h);
-  bool _enabled(_HostWatch h) => _current(h) && (_foreground || h.important.isNotEmpty);
+  bool _enabled(_HostWatch h) => _current(h) && (_foreground || h.background.isNotEmpty);
 
   void watchDevices(Iterable<RemoteDevice> devices) {
     final next = {
@@ -159,7 +163,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onPrefsChanged() {
     _syncStatus();
-    if (!_foreground) _reschedule();
+    _reschedule();
   }
 
   void _syncStatus() {
@@ -172,7 +176,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     final watched = [
       if (!_foreground)
         for (final h in _hosts.values)
-          for (final id in h.important) (h, id),
+          for (final id in h.background) (h, id),
     ];
     if (watched.isEmpty) {
       if (_serviceKey != null) unawaited(NativeBridge.stopWatchService());
@@ -180,22 +184,18 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final (host, id) = watched.first;
-    final key = '${host.id}/$id/${watched.length}';
+    final starred = WorkspacePrefs.instance.forDevice(host.id).isSessionWatched(id);
+    final key = '${host.id}/$id/${watched.length}/$starred';
     if (key == _serviceKey) return;
     _serviceKey = key;
     final name = host.sessions?.where((s) => s.id == id).firstOrNull?.title ?? host.device.name;
     unawaited(
       NativeBridge.startWatchService(
         title: watched.length == 1
-            ? S.t('⭐ 正在守候：$name', '⭐ Watching: $name')
-            : S.t(
-                '⭐ 正在守候 ${watched.length} 个重要会话',
-                '⭐ Watching ${watched.length} important sessions',
-              ),
-        body: S.t(
-          '完成后将弹窗震动提醒 · 点击查看进度',
-          'Will alert with sound & vibration when done · Tap to view',
-        ),
+            ? (starred ? S.t('⭐ 正在守候：$name', '⭐ Watching: $name')
+                : S.t('正在监听：$name', 'Watching: $name'))
+            : S.t('正在监听 ${watched.length} 个任务', 'Watching ${watched.length} tasks'),
+        body: S.t('任务结束后自动停止监听 · 点击查看进度', 'Stops when tasks end · Tap to view'),
         sessionId: id,
         deviceId: host.id,
       ),
@@ -223,12 +223,16 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     final id = session?.id ?? evt.sessionId;
     if (id.isNotEmpty) {
       if (evt.type == 'session_started') {
-        h.running.add(id);
+        if (!h.turns.start(id, evt.runId)) return;
+        DockAlertCenter.instance.markSessionRead(id, deviceId: h.id);
         if (!h.streams.isStreaming(id)) h.localTurns.remove(id);
       } else if (evt.type == 'session_finished') {
-        if (h.running.remove(id)) _complete(h, id, session, evt.title);
+        if (h.turns.finish(id, evt.runId)) {
+          _complete(h, id, session, TaskOutcome.parse(evt.outcome), evt.title);
+        }
       } else if (evt.type == 'session_deleted') {
-        h.running.remove(id);
+        h.turns.remove(id);
+        h.localTurns.remove(id);
       }
     }
     _syncStatus();
@@ -237,19 +241,23 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_poll(h, followUp: true));
   }
 
-  void _complete(_HostWatch h, String id, AgentSession? s, [String title = '']) {
+  void _complete(_HostWatch h, String id, AgentSession? s, TaskOutcome outcome, [String title = '']) {
     // A locally streamed turn already issues its own completion notification.
     if (h.localTurns.remove(id)) return;
+    if (!outcome.notify) {
+      DockAlertCenter.instance.markSessionRead(id, deviceId: h.id);
+      return;
+    }
     if (_foreground && h.streams.activeVisibleSessionId == id) return;
     final important = WorkspacePrefs.instance.forDevice(h.id).isSessionWatched(id);
-    DockAlertCenter.instance.markSessionCompletedUnread(id, deviceId: h.id);
+    DockAlertCenter.instance.markSessionCompletedUnread(id, deviceId: h.id, outcome: outcome);
     if (!important && !AppPreferences.instance.taskNotificationsEnabled) return;
     if (important) AppPreferences.instance.hapticMedium();
     final label = s?.title ?? title;
     unawaited(
       NativeBridge.notifyTask(
         '${important ? "⭐ " : ""}${h.device.name} · ${s?.projectName ?? label}',
-        S.t('$label 已执行结束，点击查看结果', '$label has finished — tap to review'),
+        outcome.message(label.isEmpty ? h.device.name : label),
         important: important,
         deviceId: h.id,
         sessionId: id,
@@ -366,15 +374,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         if (!h.syncLoaded) unawaited(_syncPrefs(h, client));
         final list = await client.listSessions();
         if (!_current(h) || revision != h.revision) return;
-        final next = {
-          for (final s in list)
-            if (s.running) s.id,
-        };
         for (final s in list) {
-          if (!s.running && h.running.contains(s.id)) _complete(h, s.id, s);
+          if (s.running) {
+            if (h.turns.start(s.id, s.runId)) {
+              DockAlertCenter.instance.markSessionRead(s.id, deviceId: h.id);
+            }
+          } else if (h.turns.finish(s.id, s.runId)) {
+            _complete(h, s.id, s, TaskOutcome.parse(s.outcome));
+          }
         }
+        h.turns.retain(list.map((s) => s.id));
         h.sessions = list;
-        h.running = next;
         h.localTurns.retainAll(h.active);
         unawaited(SessionSummaryCache.save(h.id, list));
       }

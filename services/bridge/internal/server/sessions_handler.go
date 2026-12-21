@@ -142,9 +142,8 @@ func (s *Server) launchDetachedTurn(
 	go func() {
 		defer func() {
 			cancel()
-			s.unregisterRun(run)
 			s.markRunEnd(id, sess.RemoteSessionID)
-			s.invalidateSessionsCache()
+			s.unregisterRun(run)
 		}()
 		if matched, level, reason := provider.EvaluateHighRisk(prompt); matched {
 			run.publish(provider.StreamEvent{
@@ -164,7 +163,14 @@ func (s *Server) launchDetachedTurn(
 				if aprErr != nil {
 					msg = "高风险操作审批未通过：" + aprErr.Error()
 				}
-				run.finish(provider.StreamEvent{Type: "error", Text: msg})
+				outcome := "rejected"
+				if aprErr != nil {
+					outcome = "failed"
+				}
+				if runCtx.Err() == context.Canceled {
+					outcome = "cancelled"
+				}
+				run.finish(provider.StreamEvent{Type: "error", Text: msg, Outcome: outcome})
 				return
 			}
 			run.publish(provider.StreamEvent{
@@ -213,13 +219,20 @@ func (s *Server) launchDetachedTurn(
 		if sess.Source == "bridge" && res.RemoteSessionID != "" {
 			_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
 		}
+		if err == nil {
+			err = runCtx.Err()
+		}
 		if err != nil {
 			recordDiagLog(diagLogEntry{
 				Action: "send_message", SessionID: id, Provider: sess.ProviderID,
 				Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
 				OK: false, Error: err.Error(),
 			})
-			run.finish(provider.StreamEvent{Type: "error", Text: err.Error()})
+			outcome := "failed"
+			if runCtx.Err() == context.Canceled {
+				outcome = "cancelled"
+			}
+			run.finish(provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: outcome})
 			return
 		}
 		recordDiagLog(diagLogEntry{

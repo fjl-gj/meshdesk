@@ -828,12 +828,13 @@ class DirectBridgeClient {
   }
 
   /// Opens a persistent E2EE SSE connection to Bridge's global event bus.
-  Stream<BridgeHubEvent> streamEvents() async* {
+  Stream<BridgeHubEvent> streamEvents({int since = 0}) async* {
     final client = http.Client();
     try {
       const path = '/api/v1/events';
       final ctx = await _sign('GET', path, sse: true);
       final req = http.Request('GET', Uri.parse('$_base$path'));
+      if (since > 0) req.headers['Last-Event-ID'] = '$since';
       req.headers.addAll(ctx.headers);
       final streamed = await client.send(req).timeout(const Duration(seconds: 15));
       if (streamed.statusCode != 200) return;

@@ -40,12 +40,27 @@ class MainShellScreen extends StatefulWidget {
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
 
-class _MainShellScreenState extends State<MainShellScreen> {
+class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingObserver {
   int _tab = 0;
   final Set<int> _mountedTabs = {0};
   final ValueNotifier<int> _hostSection = ValueNotifier<int>(0);
   bool _initialTabResolved = false;
   Timer? _updateProbeTimer;
+  Timer? _directoryTimer;
+  Set<(String, String?, String?)> _paired = {};
+
+  void _syncDirectoryTimer() {
+    _directoryTimer?.cancel();
+    if (_tab != 1 || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _directoryTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      unawaited(CloudAccountService.instance.refreshHosts());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncDirectoryTimer();
+  }
 
   void _selectTab(int i) {
     if (i == 1) unawaited(CloudAccountService.instance.refreshHosts());
@@ -54,12 +69,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
       _tab = i;
       _mountedTabs.add(i);
     });
+    _syncDirectoryTimer();
     DockAlertCenter.instance.markTabVisited(i);
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final pref = AppPreferences.instance.startTab;
     if (pref == StartTabPref.hosts) {
       _tab = 1;
@@ -75,12 +92,15 @@ class _MainShellScreenState extends State<MainShellScreen> {
     NativeBridge.pendingSessionIdNotifier.addListener(_onPendingSessionLink);
     unawaited(NativeBridge.initDeepLinkListener());
     _onDevicesChanged();
+    _syncDirectoryTimer();
     _scheduleSilentUpdateProbe();
   }
 
   @override
   void dispose() {
     _updateProbeTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _directoryTimer?.cancel();
     _hostSection.dispose();
     NativeBridge.pendingSessionIdNotifier.removeListener(_onPendingSessionLink);
     widget.deviceRepo.removeListener(_onDevicesChanged);
@@ -198,6 +218,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
       unawaited(WorkspacePrefs.instance.migrateSingleHost(paired.single.id));
     }
     SessionWatchService.instance.watchDevices(paired);
+    // Includes manual add, QR pairing, re-pairing and restoring a backup.
+    final bindings = {for (final d in paired) (d.id, d.clientDeviceId, d.instanceId)};
+    if (bindings.length != _paired.length || !_paired.containsAll(bindings)) {
+      _paired = bindings;
+      unawaited(CloudAccountService.instance.refreshHosts(afterPairing: true));
+    }
     if (NativeBridge.pendingSessionIdNotifier.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _onPendingSessionLink());
     }
@@ -209,6 +235,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           _tab = target;
           _mountedTabs.add(target);
         });
+        _syncDirectoryTimer();
       }
     }
   }

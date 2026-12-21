@@ -53,7 +53,41 @@ func (s *Server) invalidateSessionsCache() {
 	s.mu.Unlock()
 }
 
+// Resolve volatile turn state after the disk cache. A slow scan must not
+// replace an already delivered finish event with a stale running snapshot.
 func (s *Server) listMergedSessions() []discovery.SessionSummary {
+	rows := s.listSessionCatalog()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	last := make(map[string]turnResult, len(s.recentRuns))
+	for _, result := range s.recentRuns {
+		last[result.id] = result
+		if result.remoteID != "" {
+			last[result.remoteID] = result
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
+		run := s.runs[row.ID]
+		if run == nil && row.RemoteSessionID != "" {
+			run = s.runs[row.RemoteSessionID]
+		}
+		if run != nil {
+			row.Running, row.RunID, row.Outcome = true, run.runID, ""
+			continue
+		}
+		result, ok := last[row.ID]
+		if !ok && row.RemoteSessionID != "" {
+			result, ok = last[row.RemoteSessionID]
+		}
+		if ok && !row.Running {
+			row.RunID, row.Outcome = result.runID, result.outcome
+		}
+	}
+	return rows
+}
+
+func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	s.mu.RLock()
 	if time.Since(s.sessionsAt) < 3*time.Second && s.sessionsCache != nil {
 		cached := append([]discovery.SessionSummary(nil), s.sessionsCache...)
@@ -139,9 +173,6 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
-		if s.isSessionActive(local[i].ID, local[i].RemoteSessionID) {
-			local[i].Running = true
-		}
 		if local[i].RemoteSessionID != "" {
 			localByRemote[local[i].ProviderID+":"+local[i].RemoteSessionID] = i
 		}
@@ -150,12 +181,8 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 	all := make([]discovery.SessionSummary, 0, len(local)+16)
 	all = append(all, local...)
 	for _, b := range s.store.List() {
-		active := s.isSessionActive(b.ID, b.RemoteSessionID)
 		if b.RemoteSessionID != "" {
 			if idx, ok := localByRemote[b.ProviderID+":"+b.RemoteSessionID]; ok {
-				if active {
-					all[idx].Running = true
-				}
 				if b.UpdatedAt.After(all[idx].UpdatedAt) {
 					all[idx].UpdatedAt = b.UpdatedAt
 				}
@@ -175,7 +202,6 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			Model:           b.Model,
 			PermissionMode:  s.GetSessionPermissionMode(b.ID),
 			WorktreeBranch:  b.WorktreeBranch,
-			Running:         active,
 			RemoteSessionID: b.RemoteSessionID,
 			OriginForm:      b.OriginForm,
 			Source:          "bridge",

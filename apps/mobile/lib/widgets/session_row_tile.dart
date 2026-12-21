@@ -212,7 +212,7 @@ class SessionRowTile extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            S.t('刚完成', 'Done'),
+                            DockAlertCenter.instance.unreadOutcome(deviceId, session.id)?.badge ?? S.t('刚完成', 'Done'),
                             style: TextStyle(
                               color: p.brandStart,
                               fontSize: 11,

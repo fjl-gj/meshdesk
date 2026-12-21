@@ -12,6 +12,7 @@ class AppPreferences extends ChangeNotifier {
   static const _kDefaultProjects = 'meshdesk_pref_default_projects_v1';
   static const _kSyncInterval = 'meshdesk_pref_sync_interval_v1';
   static const _kMsgLimit = 'meshdesk_pref_msg_limit_v1';
+  static const _kBackgroundTasks = 'meshdesk_pref_background_tasks_v1';
   static const _kTaskNotif = 'meshdesk_pref_task_notif_v1';
   static const _kHaptic = 'meshdesk_pref_haptic_v1';
 
@@ -19,6 +20,8 @@ class AppPreferences extends ChangeNotifier {
   bool _defaultProjectsView = true;
   int _syncIntervalSeconds = 10;
   int _initialMessageLimit = 5;
+  bool _backgroundTasks = true;
+  bool get backgroundTasks => _backgroundTasks;
   bool _taskNotificationsEnabled = true;
   bool _hapticEnabled = true;
 
@@ -53,6 +56,7 @@ class AppPreferences extends ChangeNotifier {
     _syncIntervalSeconds = (iv == 5 || iv == 10 || iv == 30) ? iv : 10;
     final lim = prefs.getInt(_kMsgLimit) ?? 5;
     _initialMessageLimit = (lim == 5 || lim == 15 || lim == 30) ? lim : 5;
+    _backgroundTasks = prefs.getBool(_kBackgroundTasks) ?? true;
     _taskNotificationsEnabled = prefs.getBool(_kTaskNotif) ?? true;
     _hapticEnabled = prefs.getBool(_kHaptic) ?? true;
     notifyListeners();
@@ -63,6 +67,7 @@ class AppPreferences extends ChangeNotifier {
     bool? defaultProjectsView,
     int? syncIntervalSeconds,
     int? initialMessageLimit,
+    bool? backgroundTasks,
     bool? taskNotificationsEnabled,
     bool? hapticEnabled,
   }) async {
@@ -70,6 +75,7 @@ class AppPreferences extends ChangeNotifier {
     if (defaultProjectsView != null) _defaultProjectsView = defaultProjectsView;
     if (syncIntervalSeconds != null) _syncIntervalSeconds = syncIntervalSeconds;
     if (initialMessageLimit != null) _initialMessageLimit = initialMessageLimit;
+    if (backgroundTasks != null) _backgroundTasks = backgroundTasks;
     if (taskNotificationsEnabled != null) {
       _taskNotificationsEnabled = taskNotificationsEnabled;
     }
@@ -81,6 +87,7 @@ class AppPreferences extends ChangeNotifier {
     await prefs.setBool(_kDefaultProjects, _defaultProjectsView);
     await prefs.setInt(_kSyncInterval, _syncIntervalSeconds);
     await prefs.setInt(_kMsgLimit, _initialMessageLimit);
+    await prefs.setBool(_kBackgroundTasks, _backgroundTasks);
     await prefs.setBool(_kTaskNotif, _taskNotificationsEnabled);
     await prefs.setBool(_kHaptic, _hapticEnabled);
   }
