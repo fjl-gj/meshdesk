@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +16,12 @@ import (
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/klauspost/compress/zstd"
 )
 
 type codexHeaderCache struct {
 	mtime      time.Time
+	updatedAt  time.Time
 	size       int64
 	id         string
 	cwd        string
@@ -50,7 +53,7 @@ func NewCodexIndex(rootDir string) *CodexIndex {
 // walkJSONLFiles recursively collects *.jsonl files using os.ReadDir so
 // Windows directory junctions (e.g. ~/.codex/sessions -> D:\...) are followed
 // reliably (filepath.WalkDir stops at junction roots because Lstat !IsDir).
-func walkJSONLFiles(root string, maxDepth int, visit func(path string, info os.FileInfo)) {
+func walkJSONLFiles(root string, maxDepth int, includeZstd bool, visit func(path string, info os.FileInfo)) {
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
 		if depth > maxDepth {
@@ -68,7 +71,7 @@ func walkJSONLFiles(root string, maxDepth int, visit func(path string, info os.F
 					continue
 				}
 			}
-			if !strings.HasSuffix(e.Name(), ".jsonl") {
+			if !strings.HasSuffix(e.Name(), ".jsonl") && !(includeZstd && strings.HasSuffix(e.Name(), ".jsonl.zst")) {
 				continue
 			}
 			if info, err := e.Info(); err == nil {
@@ -86,26 +89,51 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 		size  int64
 	}
 	var files []fitem
-	walkJSONLFiles(c.rootDir, 6, func(path string, info os.FileInfo) {
+	livePaths := make(map[string]bool)
+	walkJSONLFiles(c.rootDir, 6, true, func(path string, info os.FileInfo) {
+		if info.Size() == 0 {
+			return
+		}
+		if strings.HasSuffix(path, ".jsonl") {
+			livePaths[path] = true
+		}
 		files = append(files, fitem{path: path, mtime: info.ModTime(), size: info.Size()})
 	})
-	sort.Slice(files, func(i, j int) bool { return files[i].mtime.After(files[j].mtime) })
-	scanMax := len(files)
-	if limit > 0 && scanMax > limit*8 {
-		scanMax = limit * 8
-	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].mtime.After(files[j].mtime) })
 	indexNames := loadCodexIndexNames(filepath.Dir(c.rootDir))
 
-	out := make([]SessionSummary, 0, min(limit, scanMax))
+	var out []SessionSummary
+	hints := sync.OnceValue(func() map[string]codexRolloutHint {
+		return codexRolloutHints(filepath.Dir(c.rootDir))
+	})
 	seenIDs := make(map[string]bool)
 	c.mu.Lock()
-	for _, f := range files[:scanMax] {
+	clear(c.byID)
+	// An arbitrary number of newer internal rollouts can precede a user thread.
+	// Apply the requested limit only after filtering and deduplicating.
+	for _, f := range files {
+		if live, ok := strings.CutSuffix(f.path, ".zst"); ok && livePaths[live] {
+			continue
+		}
 		hc, cached := c.headers[f.path]
 		if !cached || !hc.mtime.Equal(f.mtime) || hc.size != f.size {
-			id, cwd, title, model, originForm, skip := peekCodexHeader(f.path)
-			hc = codexHeaderCache{
-				mtime: f.mtime, size: f.size,
-				id: id, cwd: cwd, title: title, model: model, originForm: originForm, skip: skip,
+			hc = codexHeaderCache{mtime: f.mtime, size: f.size, updatedAt: f.mtime}
+			var hint codexRolloutHint
+			if strings.HasSuffix(f.path, ".zst") {
+				hint = hints()[filepath.Base(f.path)]
+			}
+			// Avoid decompressing thousands of internal reviews and subagents.
+			hc.skip = hint.skip
+			if !hc.skip {
+				hc.id, hc.cwd, hc.title, hc.model, hc.originForm, hc.skip = peekCodexHeader(f.path)
+				if hint.id != "" && hint.id == hc.id {
+					if hc.title == "" {
+						hc.title = hint.title
+					}
+					if !hint.updatedAt.IsZero() {
+						hc.updatedAt = hint.updatedAt
+					}
+				}
 			}
 			c.headers[f.path] = hc
 		}
@@ -137,13 +165,14 @@ func (c *CodexIndex) List(limit int) []SessionSummary {
 			RemoteSessionID: id,
 			OriginForm:      hc.originForm,
 			Source:          "local",
-			UpdatedAt:       f.mtime,
+			UpdatedAt:       hc.updatedAt,
 		})
-		if limit > 0 && len(out) >= limit {
-			break
-		}
 	}
 	c.mu.Unlock()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out
 }
 
@@ -196,22 +225,35 @@ func parseCodexSessionCached(path string, mtime time.Time, size int64) (cwd, tit
 func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 	c.mu.RLock()
 	path := c.byID[rawID]
+	header := c.headers[path]
 	c.mu.RUnlock()
-	if path == "" {
-		c.List(80)
+	var info os.FileInfo
+	var err error
+	if path != "" {
+		info, err = os.Stat(path)
+	}
+	if path == "" || os.IsNotExist(err) {
+		c.List(0)
 		c.mu.RLock()
 		path = c.byID[rawID]
+		header = c.headers[path]
 		c.mu.RUnlock()
+		if path == "" {
+			return nil, errors.New("codex session not found")
+		}
+		info, err = os.Stat(path)
 	}
-	if path == "" {
-		return nil, errors.New("codex session not found")
-	}
-	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	cwd, title, model, msgs := parseCodexSessionCached(path, info.ModTime(), info.Size())
-	_, _, _, _, originForm, _ := peekCodexHeader(path)
+	updatedAt := info.ModTime()
+	if header.mtime.Equal(updatedAt) && header.size == info.Size() {
+		updatedAt = header.updatedAt
+	}
+	if title == "" {
+		title = header.title
+	}
 	if idxName := loadCodexIndexNames(filepath.Dir(c.rootDir))[rawID]; idxName != "" && !isInternalCodexTitle(idxName) {
 		title = cleanText(idxName)
 	}
@@ -228,16 +270,16 @@ func (c *CodexIndex) Load(rawID string) (*SessionDetail, error) {
 			Model:           model,
 			Running:         isCodexFileRunning(path, info.ModTime()),
 			RemoteSessionID: rawID,
-			OriginForm:      originForm,
+			OriginForm:      header.originForm,
 			Source:          "local",
-			UpdatedAt:       info.ModTime(),
+			UpdatedAt:       updatedAt,
 		},
 		Messages: msgs,
 	}, nil
 }
 
 func isCodexFileRunning(path string, mtime time.Time) bool {
-	if time.Since(mtime) > 25*time.Second {
+	if strings.HasSuffix(path, ".zst") || time.Since(mtime) > 25*time.Second {
 		return false
 	}
 	f, err := os.Open(path)
@@ -270,7 +312,9 @@ func isCodexFileRunning(path string, mtime time.Time) bool {
 			continue
 		}
 		if row.Type == "event_msg" {
-			var ev struct{ Type string `json:"type"` }
+			var ev struct {
+				Type string `json:"type"`
+			}
 			if json.Unmarshal(row.Payload, &ev) == nil {
 				switch ev.Type {
 				case "task_complete", "turn_aborted", "turn_complete", "agent_turn_complete":
@@ -366,13 +410,28 @@ func classifyCodexOrigin(rawSource, originator string) string {
 	}
 }
 
+// Use the same JSONL parser for live and compressed rollouts. Decode on demand
+// so listing sessions only needs the first few records, even for large files.
+func codexDecoder(f *os.File) (*zstd.Decoder, error) {
+	return zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
+}
+
 func peekCodexHeader(path string) (id, cwd, title, model, originForm string, skip bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", "", "", "", "", true
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	var r io.Reader = f
+	if strings.HasSuffix(path, ".zst") {
+		zr, err := codexDecoder(f)
+		if err != nil {
+			return "", "", "", "", "", true
+		}
+		defer zr.Close()
+		r = zr
+	}
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for i := 0; i < 200 && sc.Scan(); i++ {
 		var row struct {
@@ -443,6 +502,29 @@ func peekCodexHeader(path string) (id, cwd, title, model, originForm string, ski
 	return id, cwd, title, model, originForm, false
 }
 
+const codexTailBytes = 4 << 20
+
+// Compressed streams cannot seek. Keep the same bounded tail as plain JSONL,
+// overwriting the oldest bytes in place instead of expanding the file on disk.
+func compressedCodexTail(r io.Reader) (io.Reader, bool, error) {
+	buf := make([]byte, codexTailBytes)
+	blocks := 0
+	for {
+		n, err := io.ReadFull(r, buf)
+		switch err {
+		case nil:
+			blocks++
+		case io.EOF, io.ErrUnexpectedEOF:
+			if blocks == 0 {
+				return bytes.NewReader(buf[:n]), false, nil
+			}
+			return io.MultiReader(bytes.NewReader(buf[n:]), bytes.NewReader(buf[:n])), blocks > 1 || n > 0, nil
+		default:
+			return nil, false, err
+		}
+	}
+}
+
 func parseCodexSession(path string) (cwd, title, model string, msgs []store.Message) {
 	_, hCwd, hTitle, hModel, _, _ := peekCodexHeader(path)
 	cwd, title, model = hCwd, hTitle, hModel
@@ -453,20 +535,30 @@ func parseCodexSession(path string) (cwd, title, model string, msgs []store.Mess
 	}
 	defer f.Close()
 
-	const maxTailBytes int64 = 4 * 1024 * 1024
-	if st, err := f.Stat(); err == nil && st.Size() > maxTailBytes {
-		_, _ = f.Seek(st.Size()-maxTailBytes, io.SeekStart)
-		// Discard partial first line after seek
-		br := bufio.NewReader(f)
-		_, _ = br.ReadBytes('\n')
-		sc := bufio.NewScanner(br)
-		sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-		msgs = scanCodexMessages(sc, &cwd, &title, &model)
-	} else {
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-		msgs = scanCodexMessages(sc, &cwd, &title, &model)
+	var r io.Reader = f
+	var partial bool
+	if strings.HasSuffix(path, ".zst") {
+		zr, err := codexDecoder(f)
+		if err != nil {
+			return cwd, title, model, nil
+		}
+		r, partial, err = compressedCodexTail(zr)
+		zr.Close()
+		if err != nil {
+			return cwd, title, model, nil
+		}
+	} else if st, err := f.Stat(); err == nil && st.Size() > codexTailBytes {
+		_, _ = f.Seek(-codexTailBytes, io.SeekEnd)
+		partial = true
 	}
+	if partial {
+		br := bufio.NewReader(r)
+		_, _ = br.ReadBytes('\n')
+		r = br
+	}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	msgs = scanCodexMessages(sc, &cwd, &title, &model)
 	if len(msgs) > 120 {
 		msgs = msgs[len(msgs)-120:]
 	}
@@ -490,12 +582,16 @@ func scanCodexMessages(sc *bufio.Scanner, cwd, title, model *string) []store.Mes
 			continue
 		}
 		if row.Type == "session_meta" && *cwd == "" {
-			var meta struct{ CWD string `json:"cwd"` }
+			var meta struct {
+				CWD string `json:"cwd"`
+			}
 			if json.Unmarshal(row.Payload, &meta) == nil {
 				*cwd = meta.CWD
 			}
 		} else if row.Type == "turn_context" {
-			var tc struct{ Model string `json:"model"` }
+			var tc struct {
+				Model string `json:"model"`
+			}
 			if json.Unmarshal(row.Payload, &tc) == nil && tc.Model != "" {
 				*model = tc.Model
 			}

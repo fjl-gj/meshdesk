@@ -1,15 +1,15 @@
-import { createAccountController } from './account_ui.js?v=13';
-import { BridgeApi, pairHost } from './api.js?v=7';
+import { createAccountController } from './account_ui.js?v=14';
+import { BridgeApi, pairHost } from './api.js?v=8';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
   extractPairUri, getActiveHostId, getTheme, loadHosts, removeHost,
   setActiveHostId, setTheme, upsertHost,
-} from './store.js?v=7';
+} from './store.js?v=8';
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=10';
+} from './views.js?v=11';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -149,14 +149,16 @@ async function pingHost(h) {
   renderTerminalHub($('termHubRoot'), state.hosts, state.statuses);
 }
 
+let approvalRequest = 0;
 async function refreshApprovals(signal = undefined) {
+  const request = ++approvalRequest;
   const h = activeHost();
   const epoch = state.hostEpoch;
   if (!h) { renderApprovals($('approvalBanner'), []); return; }
   try {
     const res = await BridgeApi.approvals(h, signal);
-    if (epoch !== state.hostEpoch) return;
-    renderApprovals($('approvalBanner'), res.approvals || []);
+    if (epoch !== state.hostEpoch || request !== approvalRequest) return;
+    renderApprovals($('approvalBanner'), res.items || []);
   } catch {}
 }
 
@@ -173,7 +175,7 @@ function startEventsLoop() {
         await BridgeApi.eventsStream(h, (evt) => {
           if (epoch !== state.hostEpoch || !evt || !evt.type) return;
           if (evt.type.startsWith('approval_')) refreshApprovals();
-          if (evt.type === 'session_created' || evt.type === 'session_deleted' || evt.type === 'session_updated') {
+          if (['session_created', 'session_deleted', 'session_updated', 'session_started', 'session_finished'].includes(evt.type)) {
             refreshSessions(true);
             if (state.activeSession && evt.sessionId === state.activeSession.id && !state.streaming) {
               reloadActiveSession();
@@ -806,7 +808,22 @@ async function onDelegatedClick(e) {
     await refreshAll();
     acct.renderCard();
   } else if ((act === 'approve-yes' || act === 'approve-no') && h) {
-    await BridgeApi.decideApproval(h, id, act === 'approve-yes').catch(() => {}); await refreshApprovals();
+    const epoch = state.hostEpoch;
+    const banner = $('approvalBanner');
+    const buttons = banner.querySelectorAll('button');
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const result = await BridgeApi.decideApproval(h, id, act === 'approve-yes');
+      if (result.ok && epoch === state.hostEpoch) {
+        ++approvalRequest;
+        if (banner.contains(el)) renderApprovals(banner, []);
+      }
+    } catch (err) {
+      if (epoch === state.hostEpoch) toast(err.message || '审批提交失败，请刷新重试');
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      if (epoch === state.hostEpoch) await refreshApprovals();
+    }
   } else if (act === 'open-diff-file' && h && state.activeSession) {
     const area = $('diffCodeArea'); area.innerHTML = '<div class="muted">加载差异中...</div>';
     try {

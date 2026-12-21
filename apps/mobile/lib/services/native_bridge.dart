@@ -37,6 +37,28 @@ class TtsSpeakResult {
   final String error;
 }
 
+// Android passes this string unchanged through both notification intent paths.
+// A legacy notification carries only the session ID.
+class SessionLink {
+  const SessionLink(this.sessionId, [this.deviceId]);
+  final String sessionId;
+  final String? deviceId;
+
+  String encode() => deviceId == null ? sessionId : 'md1:${Uri.encodeComponent(deviceId!)}:$sessionId';
+
+  static SessionLink? parse(String raw) {
+    if (raw.isEmpty) return null;
+    if (!raw.startsWith('md1:')) return SessionLink(raw);
+    final split = raw.indexOf(':', 4);
+    if (split <= 4) return null;
+    try {
+      return SessionLink(raw.substring(split + 1), Uri.decodeComponent(raw.substring(4, split)));
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class NativeBridge {
   static const _ch = MethodChannel('com.meshdesk.app/device_info');
   static final ValueNotifier<String?> pendingSessionIdNotifier =
@@ -110,13 +132,32 @@ class NativeBridge {
     String body, {
     bool important = false,
     String? sessionId,
+    String? deviceId,
+    String? approvalId,
+    DateTime? expiresAt,
   }) async {
     try {
       await _ch.invokeMethod('showNotification', {
         'title': title,
         'body': body,
         'important': important,
-        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (approvalId != null && deviceId != null) ...{
+          'approvalId': approvalId,
+          'deviceId': deviceId,
+          if (expiresAt != null) 'expiresAt': expiresAt.millisecondsSinceEpoch,
+        },
+        if (sessionId?.isNotEmpty == true || deviceId?.isNotEmpty == true)
+          'sessionId': SessionLink(sessionId ?? '', deviceId).encode(),
+      });
+    } catch (_) {}
+  }
+
+  /// Only pass an authoritative snapshot. A failed poll leaves alerts intact.
+  static Future<void> syncApprovalNotifications(String deviceId, Iterable<String> pending) async {
+    try {
+      await _ch.invokeMethod('syncApprovalNotifications', {
+        'deviceId': deviceId,
+        'pending': pending.toList(),
       });
     } catch (_) {}
   }
@@ -125,12 +166,13 @@ class NativeBridge {
     required String title,
     required String body,
     String? sessionId,
+    String? deviceId,
   }) async {
     try {
       await _ch.invokeMethod('startWatchService', {
         'title': title,
         'body': body,
-        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': SessionLink(sessionId, deviceId).encode(),
       });
     } catch (_) {}
   }

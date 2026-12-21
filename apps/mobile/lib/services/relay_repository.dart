@@ -13,12 +13,26 @@ class RelayRepository extends ChangeNotifier {
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
-    if (raw != null && raw.isNotEmpty) {
-      final list = jsonDecode(raw) as List<dynamic>;
-      _relays
-        ..clear()
-        ..addAll(list.whereType<Map<String, dynamic>>().map(RelayServer.fromJson));
+    final raw = prefs.get(_storageKey);
+    if (raw is String && raw.isNotEmpty) {
+      var damaged = false;
+      _relays.clear();
+      try {
+        for (final row in jsonDecode(raw) as List) {
+          try {
+            final relay = RelayServer.fromJson(row as Map<String, dynamic>);
+            if (relay.id.isEmpty || relay.normalizedUrl.isEmpty) throw const FormatException();
+            _relays.add(relay);
+          } catch (_) {
+            damaged = true;
+          }
+        }
+      } catch (_) {
+        damaged = true;
+      }
+      if (damaged && !prefs.containsKey('${_storageKey}_recovery')) {
+        await prefs.setString('${_storageKey}_recovery', raw);
+      }
     }
     notifyListeners();
   }

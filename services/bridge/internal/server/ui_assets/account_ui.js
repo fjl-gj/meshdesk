@@ -123,6 +123,7 @@
         </div>
         <div class="wb-acct-card mono">${tokText}</div>
         ${modalCloudBtn}
+        ${typeof acctState.hostBound === 'boolean' ? `<button class="btn sm" type="button" onclick="desktopHostBinding(this)">${acctState.hostBound ? '从账号解绑此电脑' : '绑定此电脑到账号'}</button>` : ''}
         <div class="wb-acct-redeem">
           <input id="deskRedeemIn" class="mono wb-acct-redeem-in" placeholder="输入体验码 / 卡密（MDK-XXXX-XXXX）" />
           <button class="btn wb-acct-redeem-btn" type="button" onclick="desktopAccountRedeem()">兑换</button>
@@ -199,6 +200,19 @@
     if (Date.now() - lastAcctSyncAt < minAgeMs) return;
     loadDesktopAccountState(false);
   }
+
+  window.desktopHostBinding = async function (button) {
+    const bind = !acctState.hostBound;
+    if (!bind && !confirm('解绑后此电脑将从账号目录移除。已配对设备仍有访问权限，需在设备列表中单独撤销。')) return;
+    button.disabled = true;
+    try {
+      const next = await api(bind ? '/bind-host' : '/unbind-host', 'POST', {});
+      acctState.hostBound = next.hostBound;
+      syncAllAccountUI();
+      toast(bind ? '已绑定，可在手机主机页扫码授权' : '已从账号解绑');
+    } catch (err) { toast(err.message); }
+    finally { button.disabled = false; }
+  };
 
   window.refreshDesktopAccountNow = async function () {
     await loadDesktopAccountState(false);

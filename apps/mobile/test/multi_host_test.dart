@@ -1,0 +1,557 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:meshdesk_mobile/app_theme.dart';
+import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/screens/all_hosts_workspace.dart';
+import 'package:meshdesk_mobile/screens/sessions_hub_screen.dart';
+import 'package:meshdesk_mobile/services/approval_center.dart';
+import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
+import 'package:meshdesk_mobile/services/device_repository.dart';
+import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
+import 'package:meshdesk_mobile/services/dock_alert_center.dart';
+import 'package:meshdesk_mobile/services/e2ee_service.dart';
+import 'package:meshdesk_mobile/services/link_parser.dart';
+import 'package:meshdesk_mobile/services/native_bridge.dart';
+import 'package:meshdesk_mobile/services/session_stream_manager.dart';
+import 'package:meshdesk_mobile/services/session_summary_cache.dart';
+import 'package:meshdesk_mobile/services/session_watch_service.dart';
+import 'package:meshdesk_mobile/services/workspace_prefs.dart';
+import 'package:meshdesk_mobile/widgets/session_row_tile.dart';
+
+RemoteDevice host(String id) => RemoteDevice(
+  id: id,
+  name: 'PC $id',
+  mode: ConnectionMode.directBridge,
+  endpoint: 'https://$id.example.invalid',
+  clientDeviceId: 'phone-$id',
+  sharedKey: base64Url.encode(List.filled(32, id.codeUnitAt(0))),
+  createdAt: DateTime.utc(2026),
+);
+AgentSession task(String pc, {bool running = false, String key = ''}) => AgentSession(
+  id: 'same',
+  providerId: 'codex',
+  title: 'task-$pc',
+  projectName: 'work',
+  projectKey: key,
+  workdir: '/repo/work',
+  running: running,
+  updatedAt: DateTime.utc(2026),
+);
+
+class _StreamClient extends DirectBridgeClient {
+  _StreamClient(super.device);
+  final stream = StreamController<BridgeStreamEvent>();
+
+  @override
+  Stream<BridgeStreamEvent> attachSessionStream(String sessionId) => stream.stream;
+
+  @override
+  Stream<BridgeStreamEvent> streamPrompt(
+    String sessionId,
+    String prompt, {
+    String? model,
+    String? reasoningEffort,
+  }) => stream.stream;
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final watch = SessionWatchService.instance;
+  final alerts = DockAlertCenter.instance;
+  const channel = MethodChannel('com.meshdesk.app/device_info');
+  final calls = <MethodCall>[];
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await WorkspacePrefs.instance.ensureLoaded();
+    calls.clear();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+  });
+  tearDown(() {
+    watch.watchDevices(const []);
+    watch.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    DirectBridgeClient.resetConnectionPool();
+  });
+
+  test('stable Bridge identity handles a changed address and reused private IP', () async {
+    final repo = DeviceRepository();
+    await repo.load();
+    Future<RemoteDevice> pair(String pub, String ip) => repo.addOrUpdateFromParsed(
+      LinkParser.parse('meshdesk-pair://$ip:7890?code=test&pub=$pub&tls=0')!,
+      sharedKey: 'shared-$pub',
+      clientDeviceId: 'client-$pub',
+    );
+    final one = await pair('one', '192.168.1.2');
+    final two = await pair('two', '192.168.1.2');
+    expect(repo.displayDevices.map((d) => d.name).toSet(), hasLength(2));
+    expect(repo.devices.map((d) => d.name).toSet(), {'192.168.1.2'});
+    expect(repo.exportVaultHosts().map((d) => d['name']).toSet(), {'192.168.1.2'});
+    expect(one.id, isNot(two.id));
+    final again = await pair('one', '192.168.1.3');
+    expect(one.id, again.id);
+    expect(repo.devices, hasLength(2));
+    expect(repo.devices.firstWhere((e) => e.id == two.id).sharedKey, 'shared-two');
+  });
+
+  test('an approval without a session still targets its own PC', () async {
+    await NativeBridge.notifyTask('review', 'test', deviceId: 'office', sessionId: '');
+    final call = calls.singleWhere((c) => c.method == 'showNotification');
+    final link = SessionLink.parse(call.arguments['sessionId'])!;
+    expect(link.deviceId, 'office');
+    expect(link.sessionId, isEmpty);
+  });
+
+  test('only encrypted health identifies old pairs and each decision uses its PC key', () async {
+    final devices = [host('a'), host('b')];
+    final decided = <String>[];
+    var plaintext = true;
+    await http.runWithClient(
+      () async {
+        for (final d in devices) {
+          final client = DirectBridgeClient(d);
+          plaintext = true;
+          expect((await client.checkHealth()).hostId, isNull);
+          plaintext = false;
+          expect((await client.checkHealth()).hostId, 'public-${d.id}');
+          expect(await client.decideApproval('duplicate', approve: d.id == 'a'), isTrue);
+        }
+        expect(decided, ['a:approve', 'b:reject']);
+      },
+      () => MockClient((r) async {
+        final pc = devices.singleWhere((d) => r.url.host == Uri.parse(d.endpoint).host);
+        final path = r.url.path;
+        if (path != '/health' && path != '/api/v1/approvals/duplicate/decide') {
+          return http.Response('{}', 200);
+        }
+        final aad = '${pc.clientDeviceId}|${r.headers['X-MeshDesk-Ts']}|${r.method}|$path';
+        final payload = <String, dynamic>{'ok': true, 'e2ee': true, 'hostId': 'public-${pc.id}'};
+        if (plaintext) return http.Response(jsonEncode(payload), 200);
+        if (r.method == 'POST') {
+          final body = await E2eeService.decryptJson(
+            sharedKeyB64: pc.sharedKey!,
+            envelope: jsonDecode(r.body),
+            aad: aad,
+          );
+          decided.add('${pc.id}:${body['decision']}');
+        }
+        final response = await E2eeService.encryptJson(
+          sharedKeyB64: pc.sharedKey!,
+          payload: payload,
+          aad: aad,
+        );
+        return http.Response(jsonEncode(response), 200);
+      }),
+    );
+  });
+
+  test('only a matching git origin joins projects on two PCs', () {
+    expect(
+      HostedSession(host('a'), task('a')).project,
+      isNot(HostedSession(host('b'), task('b')).project),
+    );
+    expect(
+      HostedSession(host('a'), task('a', key: 'origin')).project,
+      HostedSession(host('b'), task('b', key: 'origin')).project,
+    );
+  });
+
+  test('pins, watch sync and hide are host scoped even with identical session IDs', () async {
+    final a = WorkspacePrefs.instance.forDevice('alpha');
+    final b = WorkspacePrefs.instance.forDevice('beta');
+    await a.togglePinSession('same');
+    await a.mergeWatchedFromSync(['same']);
+    expect(a.watchedSessions, {'same'});
+    expect(b.watchedSessions, isEmpty);
+    expect(b.pinnedSessions, isEmpty);
+    await b.hideSession('same');
+    expect(a.isSessionHidden('same'), isFalse);
+    expect(b.isSessionHidden('same'), isTrue);
+    await b.restoreAllHidden();
+    expect(b.hiddenSessions, isEmpty);
+  });
+
+  test('approval notifications follow confirmed decisions, refresh and host removal', () async {
+    final center = ApprovalCenter.forDevice('notify');
+    addTearDown(() => ApprovalCenter.release('notify'));
+    final expires = DateTime.now().toUtc().add(const Duration(minutes: 3));
+    var pending = ['one', 'two'];
+    var success = false;
+    final snapshots = calls.where((c) => c.method == 'syncApprovalNotifications');
+    await http.runWithClient(() async {
+      center.attachDevice(host('notify'));
+      for (var i = 0; i < 100 && center.items.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final posted = calls.where((c) => c.method == 'showNotification');
+      expect(posted.map((c) => c.arguments['approvalId']), ['one', 'two']);
+      expect(posted.first.arguments['expiresAt'], expires.millisecondsSinceEpoch);
+      expect(snapshots.single.arguments['pending'], pending);
+      calls.clear();
+      expect(await center.decide('one', approve: true), isFalse);
+      await center.refresh();
+      expect(snapshots, isEmpty, reason: 'failed decisions and polls must keep existing alerts');
+      success = true;
+      expect(await center.decide('one', approve: true), isTrue);
+      expect(snapshots.single.arguments['deviceId'], 'notify');
+      expect(snapshots.single.arguments['pending'], ['two']);
+      pending = [];
+      await center.refresh();
+      expect(snapshots.last.arguments['pending'], isEmpty);
+      expect(posted, isEmpty);
+      calls.clear();
+      center.attachDevice(null);
+      expect(snapshots.single.arguments['pending'], isEmpty);
+    }, () => MockClient((r) async {
+      if (r.method == 'POST') return http.Response(jsonEncode({'ok': success}), 200);
+      if (!success && center.items.isNotEmpty) return http.Response('{}', 503);
+      return http.Response(jsonEncode({
+        'items': [
+          for (final id in pending)
+            {'id': id, 'sessionId': 'same', 'expiresAt': expires.toIso8601String()},
+        ],
+      }), 200);
+    }));
+  });
+
+  test('two active PCs, independent decisions, notifications and offline state', () async {
+    final machines = [host('a'), host('b')];
+    final running = {'a': true, 'b': true};
+    final approvals = {'a', 'b'};
+    final decisions = <String>[];
+    bool offline = false;
+    final notifications = <SessionLink>[];
+    http.Client mock() => MockClient((r) async {
+      final id = r.url.host.split('.').first;
+      final path = r.url.path;
+      http.Response ok(Object data) => http.Response(jsonEncode(data), 200);
+      if (path == '/health') {
+        return id == 'a' && offline
+            ? http.Response('{}', 401)
+            : ok({'e2ee': true, 'deviceName': id});
+      }
+      if (path == '/api/v1/events') return http.Response('', 404);
+      if (path == '/api/v1/sessions') {
+        return ok({
+          'sessions': [task(id, running: running[id]!).toSummaryJson()],
+        });
+      }
+      if (path == '/api/v1/approvals') {
+        return ok({
+          'items': [
+            if (approvals.contains(id))
+              {'id': 'same-approval', 'sessionId': 'same', 'title': 'Review $id', 'reason': 'test'},
+          ],
+        });
+      }
+      if (path == '/api/v1/approvals/same-approval/decide') {
+        decisions.add(id);
+        approvals.remove(id);
+        return ok({'ok': true});
+      }
+      return ok({});
+    });
+    await http.runWithClient(() async {
+      watch.watchDevices(machines);
+      await watch.pollNow();
+      expect(alerts.runningSessionCount, 2);
+      for (final id in ['a', 'b']) {
+        expect(watch.sessionsOf(id)!.single.title, 'task-$id');
+        expect(ApprovalCenter.forDevice(id).items.single.id, 'same-approval');
+      }
+      expect(calls.where((c) => c.method == 'showNotification').map((c) => c.arguments['deviceId']),
+          unorderedEquals(['a', 'b']));
+      calls.clear();
+      expect(await ApprovalCenter.forDevice('b').decide('same-approval', approve: false), isTrue);
+      final updated = calls.where((c) => c.method == 'syncApprovalNotifications');
+      expect(updated.last.arguments['deviceId'], 'b');
+      expect(updated.last.arguments['pending'], isEmpty);
+      expect(decisions, ['b']);
+      expect(ApprovalCenter.forDevice('a').items, hasLength(1));
+      expect(ApprovalCenter.forDevice('b').items, isEmpty);
+      calls.clear();
+      running['b'] = false;
+      await watch.pollNow();
+      expect(alerts.runningSessionCount, 1);
+      expect(alerts.isSessionUnread('same', deviceId: 'b'), isTrue);
+      expect(alerts.isSessionUnread('same', deviceId: 'a'), isFalse);
+      running['a'] = false;
+      await watch.pollNow();
+      await watch.pollNow();
+      expect(alerts.unreadDoneCount, 2);
+      alerts.markSessionRead('same', deviceId: 'a');
+      expect(alerts.unreadDoneCount, 1);
+      await Future<void>.delayed(Duration.zero);
+      for (final call in calls.where((e) => e.method == 'showNotification')) {
+        notifications.add(SessionLink.parse(call.arguments['sessionId'] as String)!);
+      }
+      expect(notifications.map((n) => n.deviceId), ['b', 'a']);
+      expect(notifications.every((n) => n.sessionId == 'same'), isTrue);
+      offline = true;
+      await watch.pollNow();
+      await watch.pollNow();
+      expect(alerts.hasHostWarning, isTrue);
+      expect(watch.healthOf('b')!.reachable, isTrue);
+      expect(watch.sessionsOf('a')!.single.title, 'task-a');
+      final previousNetwork = NativeBridge.networkTransportNotifier.value;
+      NativeBridge.networkTransportNotifier.value = 'none';
+      offline = false;
+      running['a'] = true;
+      NativeBridge.networkTransportNotifier.value = 'wifi';
+      await watch.pollNow();
+      expect(watch.healthOf('a')!.reachable, isTrue);
+      expect(alerts.hasHostWarning, isFalse);
+      expect(watch.sessionsOf('a')!.single.running, isTrue);
+      expect(watch.sessionsOf('b')!.single.running, isFalse);
+      expect(alerts.runningSessionCount, 1);
+      watch.watchDevices([machines.last]);
+      expect(watch.sessionsOf('a'), isNull);
+      expect(alerts.runningSessionCount, 0);
+      expect(alerts.hasHostWarning, isFalse);
+      watch.watchDevices([]);
+      NativeBridge.networkTransportNotifier.value = previousNetwork;
+    }, mock);
+  });
+
+  test('host events update only their source, and a removed PC ignores late replies', () async {
+    final started = Completer<void>();
+    final late = Completer<http.Response>();
+    var hold = false;
+    await http.runWithClient(
+      () async {
+        final a = host('old'), b = host('stay');
+        watch.watchDevices([a, b]);
+        await watch.pollNow();
+        hold = true;
+        BridgeEventBus.forDevice(a.id)
+            .emitForTest(const BridgeHubEvent(type: 'session_started', sessionId: 'same'));
+        await started.future.timeout(const Duration(seconds: 3));
+        expect(watch.isRemoteRunning('same', deviceId: a.id), isTrue);
+        expect(watch.isRemoteRunning('same', deviceId: b.id), isFalse);
+        watch.watchDevices([b]);
+        late.complete(http.Response('{"sessions":[]}', 200));
+        await Future<void>.delayed(Duration.zero);
+        expect(watch.sessionsOf(a.id), isNull);
+        expect(alerts.runningSessionCount, 0);
+      },
+      () => MockClient((r) async {
+        if (r.url.path == '/api/v1/sessions') {
+          if (hold && r.url.host.startsWith('old.')) {
+            if (!started.isCompleted) started.complete();
+            return late.future;
+          }
+          return http.Response(
+            jsonEncode({
+              'sessions': [task('x').toSummaryJson()],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+  });
+
+  test(
+    'attached and local turns notify once each, removing a PC detaches only its stream',
+    () async {
+      final pc = _StreamClient(host('desktop'));
+      final phone = _StreamClient(host('mobile'));
+      var active = true;
+      await http.runWithClient(
+        () async {
+          watch.watchDevices([pc.device, phone.device]);
+          await watch.pollNow();
+          final desktopStream = SessionStreamManager.forDevice(pc.device.id);
+          final phoneStream = SessionStreamManager.forDevice(phone.device.id);
+          desktopStream.attachLiveStream(client: pc, session: task('desktop'));
+          pc.stream.add(const BridgeStreamEvent(type: 'delta', text: 'reading desktop result'));
+          await phoneStream.sendPrompt(client: phone, session: task('mobile'), rawText: 'hello');
+          await Future<void>.delayed(Duration.zero);
+          expect(pc.stream.hasListener && phone.stream.hasListener, isTrue);
+          expect(alerts.runningSessionCount, 2);
+          calls.clear();
+          active = false;
+          await watch.pollNow();
+          await Future<void>.delayed(Duration.zero);
+          expect(calls.where((c) => c.method == 'showNotification'), hasLength(1));
+          watch.watchDevices([phone.device]);
+          expect(pc.stream.hasListener, isFalse);
+          expect(phone.stream.hasListener, isTrue);
+          expect(desktopStream.streamingSessionIds, isEmpty);
+          phone.stream.add(const BridgeStreamEvent(type: 'done'));
+          await phone.stream.close();
+          await pc.stream.close();
+          await watch.pollNow();
+          await Future<void>.delayed(Duration.zero);
+          final notifications = calls.where((c) => c.method == 'showNotification');
+          expect(notifications.map((c) => SessionLink.parse(c.arguments['sessionId'])?.deviceId), [
+            'desktop',
+            'mobile',
+          ]);
+          expect(alerts.runningSessionCount, 0);
+        },
+        () => MockClient((r) async {
+          if (r.url.path == '/api/v1/sessions') {
+            return http.Response(
+              jsonEncode({
+                'sessions': [task(r.url.host, running: active).toSummaryJson()],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+    },
+  );
+
+  test('background watch follows both PCs and stops after the last important turn', () async {
+    final devices = [host('first'), host('second')];
+    final active = {'first', 'second'};
+    for (final d in devices) {
+      await WorkspacePrefs.instance.forDevice(d.id).mergeWatchedFromSync(['same']);
+    }
+    await http.runWithClient(
+      () async {
+        watch.watchDevices(devices);
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 2);
+        watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+        await Future<void>.delayed(Duration.zero);
+        String target() => SessionLink.parse(
+          calls.lastWhere((c) => c.method == 'startWatchService').arguments['sessionId'],
+        )!.deviceId!;
+        expect(target(), 'first');
+        active.remove('first');
+        await watch.pollNow();
+        expect(target(), 'second');
+        expect(alerts.runningSessionCount, 1);
+        expect(calls.where((c) => c.method == 'stopWatchService'), isEmpty);
+        active.clear();
+        await watch.pollNow();
+        await Future<void>.delayed(Duration.zero);
+        expect(alerts.runningSessionCount, 0);
+        expect(calls.where((c) => c.method == 'stopWatchService'), hasLength(1));
+        expect(
+          calls.where((c) => c.method == 'showNotification' && c.arguments['important'] == true),
+          hasLength(2),
+        );
+      },
+      () => MockClient((r) async {
+        final id = r.url.host.split('.').first;
+        if (r.url.path == '/api/v1/sessions') {
+          return http.Response(
+            jsonEncode({
+              'sessions': [task(id, running: active.contains(id)).toSummaryJson()],
+            }),
+            200,
+          );
+        }
+        return http.Response('{"items":[]}', 200);
+      }),
+    );
+  });
+
+  test(
+    'catalog fan-out stays bounded and a malformed refresh preserves the last good snapshot',
+    () async {
+      final pcs = List.generate(9, (i) => host('host$i'));
+      int concurrent = 0, peak = 0;
+      bool broken = false;
+      await http.runWithClient(
+        () async {
+          watch.watchDevices(pcs);
+          await watch.pollNow();
+          expect(peak, inInclusiveRange(2, 4));
+          expect(pcs.every((pc) => watch.sessionsOf(pc.id)?.length == 1), isTrue);
+          broken = true;
+          await watch.pollNow();
+          expect(pcs.every((pc) => watch.sessionsOf(pc.id)?.length == 1), isTrue);
+          watch.watchDevices([pcs.last]);
+          expect(watch.sessionsOf(pcs.first.id), isNull);
+          expect(watch.singleHost, pcs.last.id);
+        },
+        () => MockClient((r) async {
+          if (r.url.path == '/api/v1/sessions') {
+            concurrent++;
+            if (concurrent > peak) peak = concurrent;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            concurrent--;
+            if (broken) return http.Response('bad body', 200);
+            return http.Response(
+              jsonEncode({
+                'sessions': [task('demo').toSummaryJson()],
+              }),
+              200,
+            );
+          }
+          return http.Response('{"items":[]}', 200);
+        }),
+      );
+    },
+  );
+
+  testWidgets('all hosts shows both copies of a session, filters by PC and retains routing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo = DeviceRepository();
+    await repo.load();
+    for (final id in ['office', 'home']) {
+      final d = await repo.addOrUpdateFromParsed(
+        LinkParser.parse('meshdesk-pair://$id.example.invalid?code=c&pub=$id')!,
+        sharedKey: host(id).sharedKey,
+        clientDeviceId: id,
+      );
+      await SessionSummaryCache.save(d.id, [task(id)]);
+    }
+    expect(repo.devices.map((d) => d.id).toSet(), hasLength(2));
+    await http.runWithClient(() async {
+      watch.watchDevices(repo.devices);
+      await tester.pumpWidget(
+        ShadApp.custom(
+          themeMode: ThemeMode.dark,
+          darkTheme: AppTheme.shadDark(),
+          appBuilder: (_) => MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: SessionsHubScreen(repo: repo, onScanTap: () {}, onHostSelected: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AllHostsWorkspace), findsOneWidget);
+      expect(find.byType(SessionRowTile), findsNWidgets(2));
+      expect(
+        tester.widgetList<SessionRowTile>(find.byType(SessionRowTile)).map((t) => t.session.title),
+        unorderedEquals(['task-home', 'task-office']),
+      );
+      await tester.enterText(find.byType(EditableText).first, 'office');
+      await tester.pumpAndSettle();
+      expect(find.text('task-office'), findsOneWidget);
+      expect(find.text('task-home'), findsNothing);
+      final tile = tester.widget<SessionRowTile>(find.byType(SessionRowTile));
+      expect(tile.deviceId, repo.devices.firstWhere((d) => d.instanceId == 'office').id);
+      await tester.pumpWidget(const SizedBox());
+      watch.watchDevices(const []);
+      await tester.pump(const Duration(seconds: 1));
+    }, () => MockClient((r) async => http.Response('{}', 401)));
+  });
+}

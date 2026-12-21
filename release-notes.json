@@ -1,37 +1,47 @@
 {
-  "version": "0.12.33",
+  "version": "0.12.34",
   "zh": [
     {
+      "tag": "多台电脑",
+      "title": "一个账号管理多台 PC",
+      "desc": "可在桌面端绑定电脑，在 Android 的全部主机中按电脑或项目查看会话。不同电脑上的同名会话独立保留，离线时仍可查看缓存列表。"
+    },
+    {
       "tag": "移动端",
-      "title": "重构主机页为单列表并修复切回前台假离线与重置密码 Bug",
-      "desc": "移除令人误解的「自建主机 / 官方远控」双 Tab 拆分，新增前后台恢复自动测活，离线主机展示「重连」按钮；修复重置密码接口字段名错误，注册与忘记密码统一跳转网页用户中心，默认镜像切换为 dl.meshdeskai.com。"
+      "title": "恢复登录状态，按主机处理审批和通知",
+      "desc": "优化重启与弱网下的登录恢复、任务监听和断线重连。批准或拒绝后自动清除对应的待审批提醒，点击完成通知直达原电脑上的会话。"
     },
     {
       "tag": "桌面端",
-      "title": "云端中继账号条与连接状态实时联动",
-      "desc": "官方 MeshDesk Cloud 已启用并连接时展示绿色「Cloud 已启用」状态并自动收起重复的手动粘贴凭证卡片，移除托管节点上不适用的「禁升级 / SSH 运维」按钮。"
+      "title": "补全 Codex 会话列表",
+      "desc": "改进历史项目和压缩记录的读取，减少手机端遗漏会话的情况。"
     },
     {
-      "tag": "网页端",
-      "title": "MeshDesk Go Web PWA 极简登录弹窗与权益自动刷新",
-      "desc": "统一 42px 控件高度与紧凑黑白极简登录弹窗，新增窗口聚焦、切页与后台 60 秒自动校准套餐与凭证状态。"
+      "tag": "移动网页版",
+      "title": "查看账号主机和处理审批",
+      "desc": "设置页可查看账号主机和客户端下载入口，修复审批读取、提交和密码重置问题。"
     }
   ],
   "en": [
     {
-      "tag": "Mobile",
-      "title": "Unified hosts list, resume health probe and password reset fix",
-      "desc": "Removed the confusing Self-Hosted/Official split tabs, added automatic host health probing on app resume, fixed the reset-password payload field, aligned Sign Up / Reset to web portal, and switched default mirror to dl.meshdeskai.com."
+      "tag": "Multiple PCs",
+      "title": "Manage several computers with one account",
+      "desc": "Link computers in Studio and browse Android sessions by PC or project. Matching session IDs stay separate, and cached lists remain visible offline."
+    },
+    {
+      "tag": "Android",
+      "title": "Restore sign-in and route alerts to the right PC",
+      "desc": "Improved session recovery, reconnection and task monitoring. Completed decisions clear the corresponding approval notification. Completion alerts open the originating chat."
     },
     {
       "tag": "Desktop",
-      "title": "Live MeshDesk Cloud state on account strip",
-      "desc": "Displays an active Cloud status badge when connected, hides redundant manual token entry while managed Cloud is active, and hides self-host-only SSH/update actions on managed nodes."
+      "title": "Find more Codex sessions",
+      "desc": "Improved discovery of older projects and compressed session history."
     },
     {
-      "tag": "Web PWA",
-      "title": "Compact monochrome login sheet and automatic entitlement sync",
-      "desc": "Aligned 42px form control heights with a clean monochrome login modal and added automatic focus/visibility/60s account refresh."
+      "tag": "Web",
+      "title": "View account PCs and review approvals",
+      "desc": "Settings now lists account PCs and client downloads. Fixed approval requests, decisions and password reset."
     }
   ]
 }

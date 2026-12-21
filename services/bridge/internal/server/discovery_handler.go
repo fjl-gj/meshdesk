@@ -103,7 +103,8 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cdxList = s.codexIdx.List(60)
+			// Clients group and search the full Codex catalog by project.
+			cdxList = s.codexIdx.List(0)
 		}()
 	}
 	if s.claudeIdx != nil {
@@ -182,7 +183,9 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 		})
 	}
 	pendingSet := s.PendingApprovalSessionSet()
+	projects := make(map[string]string)
 	for i := range all {
+		all[i].ProjectKey = projectKey(all[i].Workdir, projects)
 		all[i].HasPendingApproval = pendingSet[all[i].ID] || (all[i].RemoteSessionID != "" && pendingSet[all[i].RemoteSessionID])
 		if all[i].PermissionMode == "" {
 			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)

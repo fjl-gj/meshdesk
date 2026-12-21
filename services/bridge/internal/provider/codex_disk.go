@@ -28,6 +28,7 @@ func findCodexSessionFile(root, threadID string) string {
 		return ""
 	}
 	var found string
+	var compressed string
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
 		if found != "" || depth > 4 {
@@ -49,6 +50,9 @@ func findCodexSessionFile(root, threadID string) string {
 				}
 			}
 			name := e.Name()
+			if strings.HasSuffix(name, ".jsonl.zst") && strings.Contains(name, tid) {
+				compressed = full
+			}
 			if strings.HasSuffix(name, ".jsonl") && strings.Contains(name, tid) {
 				found = full
 				return
@@ -56,11 +60,19 @@ func findCodexSessionFile(root, threadID string) string {
 		}
 	}
 	walk(root, 0)
+	if found == "" {
+		return compressed
+	}
 	return found
 }
 
 func probeCodexSessionDisk(root, threadID, knownPath string) (string, time.Time, int64) {
 	p := strings.TrimSpace(knownPath)
+	if live, ok := strings.CutSuffix(p, ".zst"); ok {
+		if fi, err := os.Stat(live); err == nil && fi.Size() > 0 {
+			return live, fi.ModTime(), fi.Size()
+		}
+	}
 	if p != "" {
 		if fi, err := os.Stat(p); err == nil {
 			return p, fi.ModTime(), fi.Size()
@@ -84,9 +96,9 @@ func isCodexThreadStale(root, threadID string, st *codexLoadedThread) bool {
 	if time.Since(st.lastUsed) < 4*time.Second {
 		return false
 	}
-	_, mtime, size := probeCodexSessionDisk(root, threadID, st.filePath)
+	path, mtime, size := probeCodexSessionDisk(root, threadID, st.filePath)
 	if mtime.IsZero() {
 		return false
 	}
-	return mtime.After(st.diskMtime) || size != st.diskSize
+	return path != st.filePath || mtime.After(st.diskMtime) || size != st.diskSize
 }

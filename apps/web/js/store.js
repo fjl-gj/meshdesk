@@ -1,4 +1,4 @@
-import { randomHex } from './crypto.js';
+import { randomHex } from './crypto.js?v=7';
 
 const HOSTS_KEY = 'meshdesk_web_hosts_v1';
 const ACTIVE_KEY = 'meshdesk_web_active_host_v1';

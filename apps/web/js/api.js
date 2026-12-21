@@ -1,5 +1,5 @@
 import { decryptJson, encryptJson, preparePairing, randomHex, signRequest } from './crypto.js?v=7';
-import { getWebDeviceId, parsePairUri } from './store.js?v=7';
+import { getWebDeviceId, parsePairUri } from './store.js?v=8';
 
 function detectClientLabel() {
   const ua = navigator.userAgent || '';
@@ -30,7 +30,7 @@ export async function pairHost(rawUri, customName = '') {
       clientPub: mat.clientPubB64,
       pairCode: parsed.code,
       proof: mat.proofB64,
-      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: 'v6' },
+      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: '0.12.34' },
     }),
   });
   const data = await resp.json().catch(() => ({}));
@@ -184,7 +184,7 @@ export const BridgeApi = {
     openEncryptedSSE(host, 'GET', '/api/v1/events', null, onEvent, signal),
   approvals: (host, signal) => signedJson(host, 'GET', '/api/v1/approvals', null, signal),
   decideApproval: (host, id, approved) =>
-    signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { approved }),
+    signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { decision: approved ? 'approve' : 'reject' }),
   gitStatus: (host, id) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/git/status`),
   gitDiff: (host, id, path = '', untracked = false) =>
     signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked }),

@@ -40,6 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     PromptTemplateStore.instance.ensureLoaded();
+    CloudAccountService.instance.ensureLoaded();
   }
 
   void _openUpdateSheet(BuildContext context) {
@@ -82,8 +83,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  bool _accountOpen = false;
+
   Future<void> _openAccountSheet(BuildContext context) async {
+    if (_accountOpen) return;
+    _accountOpen = true;
+    try {
+      await _showAccount(context);
+    } finally {
+      _accountOpen = false;
+    }
+  }
+
+  Future<void> _showAccount(BuildContext context) async {
     final cloud = CloudAccountService.instance;
+    final recovering = cloud.restoring || cloud.retryPending;
+    await cloud.ensureLoaded();
+    if (!context.mounted) return;
+    if (!cloud.isLoggedIn && cloud.retryPending) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(S.t('暂时无法验证账号，联网后将重试', 'Cannot verify account. Will retry when online.')),
+      ));
+      return;
+    }
     if (!cloud.isLoggedIn) {
       final ok = await showCloudAuthSheet(context);
       if (ok && context.mounted) {
@@ -91,9 +113,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(S.t('账号登录成功', 'Signed in'))));
       }
-      return;
+      if (!ok || !context.mounted || !cloud.isLoggedIn ||
+          cloud.vaultVersion == 0 || widget.repo.exportVaultHosts().isNotEmpty) {
+        return;
+      }
+    } else if (!recovering) {
+      cloud.refresh();
     }
-    cloud.refresh();
     final p = context.palette;
     await showModalBottomSheet<void>(
       context: context,
@@ -124,7 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                CloudAccountCard(repo: widget.repo),
+                CloudAccountCard(repo: widget.repo, relayRepo: widget.relayRepo),
               ],
             ),
           ),
@@ -315,6 +341,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildBrandCard(BuildContext context, AppPalette p, String? updTag) {
     final cloud = CloudAccountService.instance;
     final loggedIn = cloud.isLoggedIn;
+    final hosts = widget.repo.exportVaultHosts();
+    final synced = cloud.matchesBackup(hosts);
     final email = (cloud.user?['email'] as String?) ?? '';
     return ShadCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -384,7 +412,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                loggedIn ? S.t('已同步', 'Synced') : S.t('登录', 'Sign in'),
+                cloud.retryPending
+                    ? S.t('待重试', 'Retry')
+                    : cloud.restoring
+                        ? S.t('验证中', 'Checking')
+                        : !loggedIn
+                            ? S.t('登录', 'Sign in')
+                            : cloud.vaultVersion == 0
+                                ? S.t('未备份', 'No backup')
+                                : hosts.isEmpty
+                                    ? S.t('待恢复', 'Restore')
+                                    : synced == true
+                                        ? S.t('已同步', 'Synced')
+                                        : synced == false
+                                            ? S.t('待同步', 'Pending')
+                                            : S.t('已登录', 'Signed in'),
                 style: TextStyle(
                   color: loggedIn ? p.onlineGreen : p.textPrimary,
                   fontSize: 11.5,

@@ -9,21 +9,26 @@ import '../services/approval_center.dart';
 class ApprovalBanner extends StatelessWidget {
   const ApprovalBanner({
     super.key,
+    this.deviceId,
+    this.showHost = false,
     this.sessionId,
     this.remoteSessionId,
   });
 
   /// Optional session ID (and remoteSessionId) to filter; when null shows all pending items.
+  final String? deviceId;
+  final bool showHost;
   final String? sessionId;
   final String? remoteSessionId;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final center = ApprovalCenter.forDevice(deviceId);
     return ListenableBuilder(
-      listenable: ApprovalCenter.instance,
+      listenable: center,
       builder: (context, _) {
-        final all = ApprovalCenter.instance.items;
+        final all = center.items;
         final rid = remoteSessionId ?? '';
         final visible = sessionId == null
             ? all
@@ -38,7 +43,8 @@ class ApprovalBanner extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Column(
             children: [
-              for (final item in visible.take(2)) _ApprovalCard(item: item, p: p),
+              for (final item in showHost ? visible : visible.take(2))
+                _ApprovalCard(key: ValueKey((deviceId, item.id)), item: item, p: p, center: center, showHost: showHost),
             ],
           ),
         );
@@ -48,14 +54,27 @@ class ApprovalBanner extends StatelessWidget {
 }
 
 class _ApprovalCard extends StatelessWidget {
-  const _ApprovalCard({required this.item, required this.p});
+  const _ApprovalCard({super.key, required this.item, required this.p, required this.center, required this.showHost});
+  final ApprovalCenter center;
+  final bool showHost;
 
   final PendingApproval item;
   final AppPalette p;
 
+  Future<void> _decide(BuildContext context, bool approve) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await center.decide(item.id, approve: approve);
+    if (!ok && messenger.mounted) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(S.t('审批结果未确认，请刷新后核对', 'Decision unconfirmed. Refresh to check.')),
+        action: SnackBarAction(label: S.t('刷新', 'Refresh'), onPressed: center.refresh),
+      ));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final busy = ApprovalCenter.instance.isBusy(item.id);
+    final busy = center.isBusy(item.id);
     final accent = item.isCritical ? p.danger : const Color(0xFFD97706);
 
     return Container(
@@ -69,6 +88,8 @@ class _ApprovalCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (showHost)
+            Text('${center.hostName} · ${item.title}', style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
           Row(
             children: [
               Icon(LucideIcons.shieldAlert, size: 16, color: accent),
@@ -134,7 +155,7 @@ class _ApprovalCard extends StatelessWidget {
                       ? null
                       : () {
                           AppPreferences.instance.hapticLight();
-                          ApprovalCenter.instance.decide(item.id, approve: false);
+                          _decide(context, false);
                         },
                   child: Text(S.t('拒绝', 'Reject')),
                 ),
@@ -147,7 +168,7 @@ class _ApprovalCard extends StatelessWidget {
                       ? null
                       : () {
                           AppPreferences.instance.hapticMedium();
-                          ApprovalCenter.instance.decide(item.id, approve: true);
+                          _decide(context, true);
                         },
                   child: Text(busy ? S.t('处理中...', 'Working...') : S.t('允许执行', 'Approve')),
                 ),

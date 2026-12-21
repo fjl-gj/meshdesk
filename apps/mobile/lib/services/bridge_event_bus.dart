@@ -11,6 +11,14 @@ class BridgeEventBus {
   BridgeEventBus._();
 
   static final BridgeEventBus instance = BridgeEventBus._();
+  static final _hosts = <String, BridgeEventBus>{};
+  static BridgeEventBus forDevice(String id) => _hosts.putIfAbsent(id, BridgeEventBus._);
+
+  static void release(String id) {
+    final bus = _hosts.remove(id);
+    bus?.disconnect();
+    bus?._ctrl.close();
+  }
 
   final _ctrl = StreamController<BridgeHubEvent>.broadcast();
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
@@ -27,6 +35,7 @@ class BridgeEventBus {
   int _backoffSec = 1;
 
   void connect(RemoteDevice? device) {
+    if (_ctrl.isClosed) return;
     if (device == null ||
         device.mode != ConnectionMode.directBridge ||
         !device.hasE2ee) {

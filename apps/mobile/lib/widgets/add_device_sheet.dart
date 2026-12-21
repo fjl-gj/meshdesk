@@ -24,7 +24,8 @@ class AddDeviceResult {
 }
 
 class AddDeviceSheet extends StatefulWidget {
-  const AddDeviceSheet({super.key, this.initialRaw});
+  const AddDeviceSheet({super.key, this.initialRaw, this.expectedHostId});
+  final String? expectedHostId;
   final String? initialRaw;
 
   @override
@@ -83,6 +84,11 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
   Future<void> _submit() async {
     final parsed = _parsed;
     if (parsed == null || _pairing) return;
+    if (widget.expectedHostId != null &&
+        (!parsed.needsE2eePairing || parsed.bridgePub != widget.expectedHostId)) {
+      setState(() => _error = S.t('二维码与所选电脑不匹配，请重新扫码', 'The code belongs to another PC. Scan again.'));
+      return;
+    }
     final name = _nameCtrl.text.trim().isEmpty
         ? parsed.suggestedName
         : _nameCtrl.text.trim();

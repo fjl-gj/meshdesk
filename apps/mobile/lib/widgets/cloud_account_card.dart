@@ -1,13 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/cloud_account_service.dart';
 import '../services/device_repository.dart';
+import '../services/relay_repository.dart';
+import '../services/vault_preferences.dart';
 import 'cloud_auth_sheet.dart';
 
 class CloudAccountCard extends StatefulWidget {
-  const CloudAccountCard({super.key, required this.repo});
+  const CloudAccountCard({super.key, required this.repo, this.relayRepo});
+  final RelayRepository? relayRepo;
   final DeviceRepository repo;
 
   @override
@@ -20,8 +24,14 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
   @override
   void initState() {
     super.initState();
-    _acct.ensureLoaded().then((_) {
-      if (_acct.isLoggedIn) _acct.refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _acct.isLoggedIn &&
+          _acct.vaultVersion > 0 &&
+          widget.repo.isLoaded &&
+          widget.repo.exportVaultHosts().isEmpty) {
+        _openVaultDialog(upload: false);
+      }
     });
   }
 
@@ -39,16 +49,44 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
     }
   }
 
+  Future<bool> _confirm(String message, String label) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            content: Text(message),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('取消', 'Cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(label)),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _openVaultDialog({required bool upload}) async {
+    if (upload && (!widget.repo.isLoaded || widget.repo.exportVaultHosts().isEmpty)) {
+      _snack(S.t('本机没有可备份的主机，请先配对或恢复', 'Pair or restore a host before backing up.'));
+      return;
+    }
+    final generation = _acct.generation;
+    final archives = upload ? <Map<String, dynamic>>[] : await _acct.history();
+    if (!mounted || generation != _acct.generation) return;
+    var selection = 0;
+    var includePreferences = false;
+    String? problem;
     final ctrl = TextEditingController();
     var busy = false;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: Text(upload
-              ? S.t('加密上传主机列表', 'Upload Encrypted Vault')
-              : S.t('解密恢复主机列表', 'Restore Encrypted Vault')),
+          scrollable: true,
+          title: Text(
+            upload
+                ? S.t('加密上传主机列表', 'Upload Encrypted Vault')
+                : S.t('解密恢复主机列表', 'Restore Encrypted Vault'),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -60,11 +98,37 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                 ),
                 style: const TextStyle(fontSize: 12),
               ),
+              if (archives.isNotEmpty)
+                DropdownButton<int>(
+                  isExpanded: true,
+                  value: selection,
+                  items: [
+                    DropdownMenuItem(value: 0, child: Text(S.t('云端最新备份', 'Latest cloud backup'))),
+                    for (int i = 0; i < archives.length; i++)
+                      DropdownMenuItem(
+                        value: i + 1,
+                        child: Text('${S.t("本机历史备份", "Local backup")} v${archives[i]["version"]}'),
+                      ),
+                  ],
+                  onChanged: busy ? null : (v) => setS(() => selection = v ?? 0),
+                ),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: includePreferences,
+                title: Text(
+                  S.t('包含置顶、提醒、模板与偏好设置', 'Include pins, alerts, templates and preferences'),
+                ),
+                onChanged: busy ? null : (v) => setS(() => includePreferences = v ?? false),
+              ),
               const SizedBox(height: 10),
               TextField(
+                enabled: !busy,
                 controller: ctrl,
                 obscureText: true,
                 decoration: InputDecoration(
+                  errorText: problem,
+                  errorMaxLines: 3,
                   labelText: S.t('同步口令（至少 8 位）', 'Sync Passphrase (8+ chars)'),
                   border: const OutlineInputBorder(),
                 ),
@@ -82,28 +146,70 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                   : () async {
                       setS(() => busy = true);
                       try {
+                        _acct.checkSession(generation);
+                        final pass = ctrl.text;
                         if (upload) {
                           final hosts = widget.repo.exportVaultHosts();
-                          final v = await _acct.uploadVault(ctrl.text, hosts);
+                          final settings = includePreferences
+                              ? await VaultPreferences.export()
+                              : null;
+                          _acct.checkSession(generation);
+                          final v = await _acct.uploadVault(
+                            pass,
+                            hosts,
+                            preferences: settings,
+                            confirm: (diff) async {
+                              if (!ctx.mounted) return false;
+                              return _confirm(
+                                S.t(
+                                  '将替换 ${_acct.user?["email"]} 的云端主机列表。新增 ${diff.added} 台，更新 ${diff.updated} 台，移除 ${diff.removed} 台。原备份在本机保留最近 3 版。',
+                                  'Replace the cloud host list for ${_acct.user?["email"]}? Add ${diff.added}, update ${diff.updated}, remove ${diff.removed}. Up to 3 prior versions are kept locally.',
+                                ),
+                                S.t('确认上传', 'Upload'),
+                              );
+                            },
+                          );
+                          if (v == 0) return;
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           _snack(S.t('加密备份成功 (v$v)', 'Backed up (v$v)'));
                         } else {
-                          final hosts = await _acct.restoreVault(ctrl.text);
-                          final n = await widget.repo.mergeVaultHosts(hosts);
+                          final data = await _acct.readVault(
+                            pass,
+                            archive: selection == 0 ? null : archives[selection - 1],
+                          );
+                          if (!ctx.mounted) return;
+                          _acct.checkSession(generation);
+                          final n = await widget.repo.mergeVaultHosts(data.hosts);
+                          _acct.checkSession(generation);
+                          if (includePreferences) {
+                            await VaultPreferences.restore(data.extra['mobilePrefs']);
+                          }
                           if (ctx.mounted) Navigator.of(ctx).pop();
-                          _snack(S.t('已恢复 $n 台主机配置', 'Restored $n hosts'));
+                          final skipped = data.hosts.length - n;
+                          _snack(
+                            skipped == 0
+                                ? S.t('已恢复 $n 台主机配置', 'Restored $n hosts')
+                                : S.t(
+                                    '已恢复 $n 台，跳过 $skipped 台冲突或无效的主机',
+                                    'Restored $n, skipped $skipped conflicting or invalid hosts',
+                                  ),
+                          );
                         }
                       } catch (e) {
-                        _snack(e.toString().replaceFirst('Exception: ', ''));
+                        problem = e is Exception && e.toString().startsWith('Exception: ')
+                            ? e.toString().substring(11)
+                            : S.t('请检查网络、同步口令和备份内容', 'Check connection, passphrase and backup.');
                       } finally {
                         if (ctx.mounted) setS(() => busy = false);
                       }
                     },
-              child: Text(busy
-                  ? S.t('处理中...', 'Working...')
-                  : upload
-                      ? S.t('加密上传', 'Upload')
-                      : S.t('解密恢复', 'Restore')),
+              child: Text(
+                busy
+                    ? S.t('处理中...', 'Working...')
+                    : upload
+                    ? S.t('加密上传', 'Upload')
+                    : S.t('解密恢复', 'Restore'),
+              ),
             ),
           ],
         ),
@@ -137,9 +243,31 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                   : () async {
                       setS(() => busy = true);
                       try {
-                        await _acct.redeemCode(ctrl.text);
+                        final generation = _acct.generation;
+                        final result = await _acct.redeemCode(ctrl.text);
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         _snack(S.t('兑换成功，已签发官方凭证', 'Redeemed successfully'));
+                        final record = result['token'];
+                        final secret = record is Map ? record['token'] : null;
+                        final repo = widget.relayRepo;
+                        final url = _acct.relayUrl;
+                        if (repo != null &&
+                            secret is String &&
+                            secret.startsWith('mdk1.') &&
+                            Uri.tryParse(url)?.scheme == 'https' &&
+                            await _confirm(
+                              S.t(
+                                '将新凭证应用到 $url？这会替换本机该通道的旧凭证。',
+                                'Apply the new credential to $url and replace its local credential?',
+                              ),
+                              S.t('应用', 'Apply'),
+                            )) {
+                          _acct.checkSession(generation);
+                          await repo.mergeFromBridge([
+                            {'url': url, 'secret': secret},
+                          ]);
+                          _snack(S.t('已应用官方凭证', 'Credential applied'));
+                        }
                       } catch (e) {
                         _snack(e.toString().replaceFirst('Exception: ', ''));
                       } finally {
@@ -200,9 +328,7 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                         ? const Color(0xFF09090B)
                         : Colors.white,
                     elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   ),
                   child: Text(S.t('登录', 'Sign In')),
@@ -213,8 +339,7 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
         }
         final email = (_acct.user?['email'] as String?) ?? '';
         final plan = ((_acct.user?['plan'] as String?) ?? 'free').toUpperCase();
-        final activeCount =
-            _acct.tokens.where((t) => t['status'] == 'active').length;
+        final activeCount = _acct.tokens.where((t) => t['status'] == 'active').length;
         return ShadCard(
           padding: const EdgeInsets.all(14),
           radius: BorderRadius.circular(14),
@@ -246,13 +371,14 @@ class _CloudAccountCardState extends State<CloudAccountCard> {
                   ),
                   TextButton(
                     onPressed: () async {
-                      await _acct.logout();
-                      _snack(S.t('已退出云端账号', 'Signed out'));
+                      try {
+                        await _acct.logout();
+                        if (context.mounted) Navigator.of(context).pop();
+                      } catch (_) {
+                        _snack(S.t('本地退出失败，请重试', 'Failed to sign out locally. Try again.'));
+                      }
                     },
-                    child: Text(
-                      S.t('退出', 'Sign Out'),
-                      style: TextStyle(color: p.danger),
-                    ),
+                    child: Text(S.t('退出', 'Sign Out'), style: TextStyle(color: p.danger)),
                   ),
                 ],
               ),

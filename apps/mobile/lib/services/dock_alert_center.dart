@@ -16,7 +16,7 @@ class DockAlertCenter extends ChangeNotifier {
   String? _ackedUpdateTag;
 
   int _runningCount = 0;
-  final Set<String> _unreadDoneSessionIds = {};
+  final Set<(String?, String)> _unreadDoneSessionIds = {};
 
   bool get hasHostWarning =>
       _offlineHostIds.any((id) => !_ackedHostIds.contains(id));
@@ -31,8 +31,14 @@ class DockAlertCenter extends ChangeNotifier {
 
   int get runningSessionCount => _runningCount;
   int get unreadDoneCount => _unreadDoneSessionIds.length;
-  bool isSessionUnread(String sessionId) =>
-      _unreadDoneSessionIds.contains(sessionId);
+  bool isSessionUnread(String sessionId, {String? deviceId}) =>
+      _unreadDoneSessionIds.contains((deviceId, sessionId));
+
+  void forgetHost(String id) {
+    final before = unreadDoneCount;
+    _unreadDoneSessionIds.removeWhere((key) => key.$1 == id);
+    if (before != unreadDoneCount) notifyListeners();
+  }
 
   void reportHostOffline(Set<String> offlineIds) {
     final next = Set<String>.from(offlineIds);
@@ -65,15 +71,15 @@ class DockAlertCenter extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markSessionCompletedUnread(String sessionId) {
+  void markSessionCompletedUnread(String sessionId, {String? deviceId}) {
     if (sessionId.isEmpty) return;
-    if (_unreadDoneSessionIds.add(sessionId)) {
+    if (_unreadDoneSessionIds.add((deviceId, sessionId))) {
       notifyListeners();
     }
   }
 
-  void markSessionRead(String sessionId) {
-    if (_unreadDoneSessionIds.remove(sessionId)) {
+  void markSessionRead(String sessionId, {String? deviceId}) {
+    if (_unreadDoneSessionIds.remove((deviceId, sessionId))) {
       notifyListeners();
     }
   }

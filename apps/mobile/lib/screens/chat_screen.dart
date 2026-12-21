@@ -16,6 +16,7 @@ import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
 import '../services/session_snapshot_cache.dart';
 import '../services/session_stream_manager.dart';
+import '../services/session_watch_service.dart';
 import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
@@ -94,9 +95,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _liveFollowInFlight = false;
   late bool _remoteRunning = widget.session.running;
 
-  SessionStreamManager get _mgr => SessionStreamManager.instance;
+  late final _bus = BridgeEventBus.forDevice(widget.client.device.id);
+  late final _mgr = SessionStreamManager.forDevice(widget.client.device.id);
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
-  String get _draftKey => 'meshdesk_draft_${_session.id}';
+  String _storageId(String sessionId) =>
+      SessionLink(sessionId, widget.client.device.id).encode();
+  String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
 
   List<ModelOption> get _currentModels {
     for (final p in widget.providers) {
@@ -162,12 +166,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
-    DockAlertCenter.instance.markSessionRead(_session.id);
+    DockAlertCenter.instance.markSessionRead(_session.id, deviceId: widget.client.device.id);
     _bindSessionListener(_session.id);
     unawaited(PromptTemplateStore.instance.ensureLoaded());
-    BridgeEventBus.instance.connect(widget.client.device);
-    BridgeEventBus.instance.connectedNotifier.addListener(_syncLiveFollow);
-    _hubSub = BridgeEventBus.instance.events.listen(_onHubEvent);
+    _bus.connect(widget.client.device);
+    _bus.connectedNotifier.addListener(_syncLiveFollow);
+    _hubSub = _bus.events.listen(_onHubEvent);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
     _restoreDraft();
@@ -201,7 +205,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
     if (!_st.streaming && !_mgr.appInBackground) {
-      final interval = BridgeEventBus.instance.connected
+      final interval = _bus.connected
           ? const Duration(seconds: 30)
           : (_remoteRunning
               ? const Duration(seconds: 3)
@@ -254,7 +258,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _hubSub?.cancel();
-    BridgeEventBus.instance.connectedNotifier.removeListener(_syncLiveFollow);
+    _bus.connectedNotifier.removeListener(_syncLiveFollow);
     _flushDraftNow(_draftKey, _inputCtrl.text);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
@@ -273,17 +277,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
+    if (_mgr.appInBackground) _flushDraftNow(_draftKey, _inputCtrl.text);
     if (_mgr.appInBackground && _st.messages.isNotEmpty) {
       unawaited(SessionSnapshotCache.instance.save(
-        _session.id,
+        _storageId(_session.id),
         _st.messages,
         startIndex: _st.startIndex,
         totalMessages: _st.totalMessages,
         hasMore: _st.hasMore,
       ));
     } else if (!_mgr.appInBackground) {
-      BridgeEventBus.instance.connect(widget.client.device);
-      unawaited(ApprovalCenter.instance.refresh());
+      _bus.connect(widget.client.device);
+      unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
       if (!_st.streaming) {
         unawaited(_pollLiveFollow());
       }
@@ -358,7 +363,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer = null;
     _flushDraftNow(_draftKey, _inputCtrl.text);
     AppPreferences.instance.hapticSelection();
-    DockAlertCenter.instance.markSessionRead(next.id);
+    DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
@@ -412,10 +417,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _restoreDraft() async {
     _restoringDraft = true;
+    final key = _draftKey;
+    final before = _inputCtrl.text;
+    final legacy = 'meshdesk_draft_${_session.id}';
     try {
       final prefs = await SharedPreferences.getInstance();
-      final d = prefs.getString(_draftKey) ?? '';
-      if (mounted) {
+      if (!prefs.containsKey(key) && prefs.containsKey(legacy) &&
+          SessionWatchService.instance.singleHost == widget.client.device.id) {
+        final text = prefs.getString(legacy);
+        if (text != null && await prefs.setString(key, text)) await prefs.remove(legacy);
+      }
+      final d = prefs.getString(key) ?? '';
+      if (mounted && key == _draftKey && _inputCtrl.text == before) {
         _inputCtrl.text = d;
         _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
       }
@@ -458,9 +471,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _stopStreaming() {
+  Future<void> _stopStreaming() async {
+    if (_st.cancelling) return;
     AppPreferences.instance.hapticSelection();
-    _mgr.stop(_session.id, client: widget.client);
+    final id = _session.id;
+    final ok = await _mgr.stop(id, client: widget.client);
+    if (!ok && mounted && _session.id == id) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(S.t('停止结果未确认，请核对任务状态', 'Stop unconfirmed. Check the task status.')),
+      ));
+      unawaited(_pollLiveFollow());
+    }
   }
 
   String _tailSig(List<ChatMessage> msgs) {
@@ -473,7 +494,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final targetId = _session.id;
     var snapSig = '';
     if (!_st.loadedOnce) {
-      final snap = await SessionSnapshotCache.instance.load(targetId);
+      final snap = await SessionSnapshotCache.instance.load(_storageId(targetId));
       if (snap != null && mounted && _session.id == targetId && !_st.loadedOnce) {
         snapSig = _tailSig(snap.messages);
         _mgr.seedHistory(
@@ -508,7 +529,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       _mgr.syncServerQueue(targetId, full.serverQueue);
       unawaited(SessionSnapshotCache.instance.save(
-        targetId,
+        _storageId(targetId),
         full.messages,
         startIndex: full.startIndex,
         totalMessages: full.totalMessages,
@@ -593,16 +614,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
     final sendModel = (!hasRemote || _userPickedModel) ? _selectedModel : '';
     final sendEffort = (!hasRemote || _userPickedEffort) ? _selectedEffort : '';
-    final queued = await _mgr.enqueueOrSend(
-      client: widget.client,
-      session: _session,
-      rawText: rawText,
-      image: img,
-      model: sendModel,
-      reasoningEffort: sendEffort,
-    );
-    if (queued) {
-      AppPreferences.instance.hapticLight();
+    final id = _session.id;
+    try {
+      final queued = await _mgr.enqueueOrSend(
+        client: widget.client,
+        session: _session,
+        rawText: rawText,
+        image: img,
+        model: sendModel,
+        reasoningEffort: sendEffort,
+      );
+      if (queued) AppPreferences.instance.hapticLight();
+    } catch (e) {
+      if (!mounted || _session.id != id) return;
+      if (_inputCtrl.text.isEmpty) _inputCtrl.text = rawText;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+      ));
     }
   }
 
@@ -722,6 +750,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Scaffold(
       key: _scaffoldKey,
       drawer: SessionSwitcherDrawer(
+        deviceId: widget.client.device.id,
         currentSession: _session,
         allSessions: _allSessions,
         onSelect: _switchSession,
@@ -863,13 +892,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
             onSelected: (action) async {
               if (action == 'watch') {
-                await WorkspacePrefs.instance.toggleWatchSession(_session.id);
+                await WorkspacePrefs.instance.forDevice(widget.client.device.id).toggleWatchSession(_session.id);
                 unawaited(widget.client.putWorkspaceSync({
-                  'watchedSessions': WorkspacePrefs.instance.watchedSessions.toList(),
+                  'watchedSessions': WorkspacePrefs.instance.forDevice(widget.client.device.id).watchedSessions.toList(),
                 }));
                 AppPreferences.instance.hapticLight();
                 if (!context.mounted) return;
-                final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
+                final nowOn = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
                 ScaffoldMessenger.of(context)
                   ..hideCurrentSnackBar()
                   ..showSnackBar(
@@ -899,7 +928,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               }
             },
             itemBuilder: (_) {
-              final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
+              final watched = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
               return [
                 PopupMenuItem(
                   value: 'watch',
@@ -974,11 +1003,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     }),
                   ),
                 ApprovalBanner(
+                  deviceId: widget.client.device.id,
                   sessionId: _session.id,
                   remoteSessionId: _session.remoteSessionId,
                 ),
                 ValueListenableBuilder<bool>(
-                  valueListenable: BridgeEventBus.instance.disconnectedBannerNotifier,
+                  valueListenable: _bus.disconnectedBannerNotifier,
                   builder: (_, showDisconnected, _) {
                     if (!showDisconnected || _loading) return const SizedBox.shrink();
                     return Material(
@@ -986,7 +1016,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       child: InkWell(
                         onTap: () {
                           AppPreferences.instance.hapticLight();
-                          BridgeEventBus.instance.reconnectNow();
+                          _bus.reconnectNow();
                           unawaited(_pollLiveFollow());
                           _mgr.attachLiveStream(client: widget.client, session: _session);
                         },

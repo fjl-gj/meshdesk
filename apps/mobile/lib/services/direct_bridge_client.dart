@@ -24,6 +24,7 @@ class BridgeHealthResult {
     this.e2eeVerified = false,
     this.latencyMs,
     this.remoteDeviceName,
+    this.hostId,
     this.defaultWorkdir,
     this.version,
     this.providers = const [],
@@ -36,6 +37,7 @@ class BridgeHealthResult {
   final bool e2eeVerified;
   final int? latencyMs;
   final String? remoteDeviceName;
+  final String? hostId;
   final String? defaultWorkdir;
   final String? version;
   final List<AgentProviderInfo> providers;
@@ -47,17 +49,20 @@ class DirectBridgeClient {
   DirectBridgeClient(this.device);
   final RemoteDevice device;
 
-  static http.Client _http = http.Client();
+  static final _pools = <String, http.Client>{};
+  http.Client get _http => _pools.putIfAbsent(device.id, http.Client.new);
   static final Set<String> _reportedEndpoints = {};
 
-  /// Closes the shared HTTP client and allocates a fresh pool to discard
-  /// half-open / NAT-expired sockets after background sleep or Wi-Fi <-> 5G switches.
-  static void resetConnectionPool() {
-    final prev = _http;
-    _http = http.Client();
-    try {
-      prev.close();
-    } catch (_) {}
+  /// A retry on one PC must not interrupt requests to another PC.
+  static void resetConnectionPool([String? deviceId]) {
+    if (deviceId != null) {
+      _pools.remove(deviceId)?.close();
+      return;
+    }
+    for (final client in _pools.values) {
+      client.close();
+    }
+    _pools.clear();
   }
 
   String get _base => EndpointRouter.instance.activeBaseFor(device);
@@ -81,7 +86,7 @@ class DirectBridgeClient {
       pairCode: pairCode,
       deviceId: devId,
     );
-    final resp = await _http
+    final resp = await http
         .post(
           Uri.parse('$base/api/v1/pair'),
           headers: const {'Content-Type': 'application/json'},
@@ -183,7 +188,7 @@ class DirectBridgeClient {
                 resp.statusCode == 503 ||
                 resp.statusCode == 504) &&
             attempt + 1 < maxAttempts) {
-          resetConnectionPool();
+          resetConnectionPool(device.id);
           await Future.delayed(const Duration(milliseconds: 450));
           continue;
         }
@@ -210,7 +215,7 @@ class DirectBridgeClient {
             relayEndpoint: relayEp,
             relayEndpoints: relayEps,
           ));
-          if (_reportedEndpoints.add(base)) {
+          if (_reportedEndpoints.add('${device.id}|$base')) {
             unawaited(reportDeviceMeta());
           }
           return BridgeHealthResult(
@@ -219,6 +224,9 @@ class DirectBridgeClient {
             message: S.t('E2EE 加密通道已验证', 'E2EE tunnel verified'),
             latencyMs: sw.elapsedMilliseconds,
             remoteDeviceName: data['deviceName'] as String?,
+            // Only an authenticated envelope can identify a legacy pairing.
+            hostId: device.instanceId == null && data['hostId'] is String && _encryptedResponse(resp)
+                ? data['hostId'] as String : null,
             defaultWorkdir: data['defaultWorkdir'] as String?,
             version: data['version'] as String?,
             providers: rawProvs
@@ -245,7 +253,7 @@ class DirectBridgeClient {
         );
       } catch (_) {
         if (attempt + 1 < maxAttempts) {
-          resetConnectionPool();
+          resetConnectionPool(device.id);
           await Future.delayed(const Duration(milliseconds: 350));
           continue;
         }
@@ -302,7 +310,7 @@ class DirectBridgeClient {
       } catch (e) {
         lastErr = e;
         if (attempt < retries) {
-          resetConnectionPool();
+          resetConnectionPool(device.id);
           EndpointRouter.instance.markFailed(device, _base);
           await Future.delayed(const Duration(milliseconds: 350));
           continue;
@@ -313,6 +321,11 @@ class DirectBridgeClient {
     throw lastErr ?? Exception('GET $path failed');
   }
 
+  static bool _encryptedResponse(http.Response response) {
+    final envelope = jsonDecode(utf8.decode(response.bodyBytes));
+    return envelope is Map && envelope.containsKey('v') && envelope.containsKey('n') && envelope.containsKey('c');
+  }
+
   Future<List<AgentSession>> listSessions() async {
     final res = await _signedGetWithCtxRetry('/api/v1/sessions');
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
@@ -321,7 +334,8 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: res.ctx.aad,
     );
-    final raw = (data['sessions'] as List<dynamic>?) ?? const [];
+    final raw = data['sessions'];
+    if (raw is! List) throw const FormatException('Invalid session catalog');
     return raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList();
   }
 
@@ -387,27 +401,36 @@ class DirectBridgeClient {
     final resp = await _http
         .delete(uri, headers: ctx.headers)
         .timeout(const Duration(seconds: 8));
-    if (resp.statusCode != 200) return const [];
+    if (resp.statusCode != 200) throw Exception('未能确认队列变化');
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
       aad: ctx.aad,
     );
+    if (!data.containsKey('queue')) throw Exception('队列响应不完整');
     return ((data['queue'] as List<dynamic>?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ServerQueuedTurn.fromJson)
         .toList();
   }
 
-  Future<void> flushServerQueue(String sessionId) async {
+  Future<bool> _confirmedPost(String path, String flag) async {
     try {
-      final path = '/api/v1/sessions/$sessionId/queue/flush';
       final ctx = await _sign('POST', path);
-      await _http
-          .post(Uri.parse('$_base$path'), headers: ctx.headers)
+      final resp = await _http.post(Uri.parse('$_base$path'), headers: ctx.headers)
           .timeout(const Duration(seconds: 6));
-    } catch (_) {}
+      if (resp.statusCode != 200) return false;
+      final data = await E2eeHttp.decodeResponse(
+        resp: resp, sharedKey: device.sharedKey!, aad: ctx.aad,
+      );
+      return data[flag] == true;
+    } catch (_) {
+      return false;
+    }
   }
+
+  Future<bool> flushServerQueue(String sessionId) =>
+      _confirmedPost('/api/v1/sessions/$sessionId/queue/flush', 'ok');
 
   Future<void> deleteSession(String id) async {
     final path = '/api/v1/sessions/$id';
@@ -417,15 +440,8 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
-  Future<void> cancelSession(String id) async {
-    try {
-      final path = '/api/v1/sessions/$id/cancel';
-      final ctx = await _sign('POST', path);
-      await _http
-          .post(Uri.parse('$_base$path'), headers: ctx.headers)
-          .timeout(const Duration(seconds: 6));
-    } catch (_) {}
-  }
+  Future<bool> cancelSession(String id) =>
+      _confirmedPost('/api/v1/sessions/$id/cancel', 'cancelled');
 
   Future<void> reportDeviceMeta() async {
     try {
@@ -592,6 +608,8 @@ class DirectBridgeClient {
       final opened = await _openSignedStream(
         method: 'POST',
         path: path,
+        // Delivery is ambiguous after a disconnect. Reattach by GET, never replay a prompt.
+        maxAttempts: 1,
         payload: {
           'prompt': prompt,
           if (model != null && model.isNotEmpty) 'model': model,
@@ -621,7 +639,9 @@ class DirectBridgeClient {
         return;
       }
 
+      var terminal = false;
       await for (final line in streamed.stream
+          .timeout(const Duration(seconds: 45))
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())) {
         if (!line.startsWith('data:')) continue;
@@ -634,7 +654,10 @@ class DirectBridgeClient {
             envelope: outer,
             aad: ctx.aad,
           );
-          yield BridgeStreamEvent.fromJson(plain);
+          final event = BridgeStreamEvent.fromJson(plain);
+          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
+          yield event;
+          if (terminal) return;
         } catch (e) {
           yield BridgeStreamEvent(
             type: 'error',
@@ -642,6 +665,7 @@ class DirectBridgeClient {
           );
         }
       }
+      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
@@ -664,10 +688,12 @@ class DirectBridgeClient {
       final streamed = opened.response;
       final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
-        yield const BridgeStreamEvent(type: 'idle');
+        yield BridgeStreamEvent(type: 'transport_lost', text: 'HTTP ${streamed.statusCode}');
         return;
       }
+      var terminal = false;
       await for (final line in streamed.stream
+          .timeout(const Duration(seconds: 45))
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())) {
         if (!line.startsWith('data:')) continue;
@@ -680,9 +706,13 @@ class DirectBridgeClient {
             envelope: outer,
             aad: ctx.aad,
           );
-          yield BridgeStreamEvent.fromJson(plain);
+          final event = BridgeStreamEvent.fromJson(plain);
+          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
+          yield event;
+          if (terminal) return;
         } catch (_) {}
       }
+      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
@@ -807,7 +837,8 @@ class DirectBridgeClient {
       req.headers.addAll(ctx.headers);
       final streamed = await client.send(req).timeout(const Duration(seconds: 15));
       if (streamed.statusCode != 200) return;
-      await for (final line in streamed.stream
+      // Bridge sends a heartbeat every 25s. Reconnect a silent half-open socket.
+      await for (final line in streamed.stream.timeout(const Duration(seconds: 60))
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())) {
         if (!line.startsWith('data:')) continue;
@@ -839,7 +870,9 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: ctx.aad,
     );
-    if (resp.statusCode != 200) return const [];
+    if (resp.statusCode != 200 || !data.containsKey('items')) {
+      throw Exception('审批列表暂不可用');
+    }
     return ((data['items'] as List<dynamic>?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(PendingApproval.fromJson)
@@ -896,6 +929,7 @@ class DirectBridgeClient {
       final opened = await _openSignedStream(
         method: 'POST',
         path: path,
+        maxAttempts: 1,
         payload: {'runId': runId, 'command': command, 'cwd': cwd},
         timeout: const Duration(seconds: 20),
       );
@@ -928,7 +962,7 @@ class DirectBridgeClient {
         );
         return;
       }
-      await for (final line in streamed.stream
+      await for (final line in streamed.stream.timeout(const Duration(seconds: 45))
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())) {
         if (!line.startsWith('data:')) continue;
@@ -941,9 +975,13 @@ class DirectBridgeClient {
             envelope: outer,
             aad: ctx.aad,
           );
-          yield TerminalStreamEvent.fromJson(plain);
+          final event = TerminalStreamEvent.fromJson(plain);
+          yield event;
+          if (event.type == 'exit') return;
         } catch (_) {}
       }
+      yield TerminalStreamEvent(type: 'error',
+        text: S.t('未收到命令退出状态，请在主机核实后再重试', 'Command outcome unknown. Check the host before retrying.'));
     } catch (e) {
       yield TerminalStreamEvent(
         type: 'error',

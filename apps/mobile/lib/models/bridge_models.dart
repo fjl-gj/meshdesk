@@ -167,6 +167,7 @@ class AgentSession {
     required this.workdir,
     required this.updatedAt,
     this.projectName = '未分组',
+    this.projectKey = '',
     this.model = '',
     this.running = false,
     this.source = 'local',
@@ -184,6 +185,7 @@ class AgentSession {
   final String id;
   final String providerId;
   final String projectName;
+  final String projectKey;
   final String title;
   final String workdir;
   final String model;
@@ -254,6 +256,7 @@ class AgentSession {
       id: j['id'] as String? ?? '',
       providerId: j['providerId'] as String? ?? 'codex',
       projectName: proj.isEmpty ? S.t('未分组', 'Ungrouped') : proj,
+      projectKey: j['projectKey'] as String? ?? '',
       title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
       workdir: workdir,
       model: j['model'] as String? ?? '',
@@ -281,11 +284,14 @@ class AgentSession {
         'id': id,
         'providerId': providerId,
         'projectName': projectName,
+        if (projectKey.isNotEmpty) 'projectKey': projectKey,
         'title': title,
         'workdir': workdir,
         'model': model,
         'running': running,
         'source': source,
+        if (originForm.isNotEmpty) 'originForm': originForm,
+        if (remoteSessionId != null) 'remoteSessionId': remoteSessionId,
         'artifactCount': artifactCount,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };

@@ -434,6 +434,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version":        s.version,
 		"providers":      s.registry.ListEnabledInfo(),
 	}
+	if s.auth != nil {
+		payload["hostId"] = s.auth.PublicKeyB64()
+	}
 	if lans := s.detectLANEndpoints(); len(lans) > 0 {
 		payload["lanEndpoints"] = lans
 	}

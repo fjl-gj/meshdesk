@@ -127,11 +127,37 @@ func (s *Server) handleLocalAccountRoute(w http.ResponseWriter, r *http.Request)
 		s.handleLocalAccountRedeem(w, r)
 	case sub == "/apply-relay" && r.Method == http.MethodPost:
 		s.handleLocalAccountApplyRelay(w, r)
+	case (sub == "/bind-host" || sub == "/unbind-host") && r.Method == http.MethodPost:
+		s.handleLocalHostBinding(w, sub == "/bind-host")
 	case sub == "/logout" && r.Method == http.MethodPost:
 		s.handleLocalAccountLogout(w)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleLocalHostBinding(w http.ResponseWriter, bind bool) {
+	sess := s.loadAccountSession()
+	if sess.SessionToken == "" || s.auth == nil {
+		writePlainJSON(w, http.StatusUnauthorized, map[string]string{"error": "请先登录账号"})
+		return
+	}
+	// The LAN address can change. The bridge public key also appears on the pairing QR.
+	body := map[string]string{"id": s.auth.PublicKeyB64()}
+	method := http.MethodDelete
+	if bind {
+		method = http.MethodPost
+		body["name"] = s.deviceName
+		if body["name"] == "" {
+			body["name"] = desktopDeviceLabel()
+		}
+	}
+	code, out, err := callAccountAPI(sess.APIBase, "/hosts", method, sess.SessionToken, body)
+	if err != nil || code != http.StatusOK || out["ok"] != true {
+		writePlainJSON(w, http.StatusBadGateway, map[string]string{"error": "主机目录更新失败，请检查账号服务版本和连接"})
+		return
+	}
+	writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true, "hostBound": bind})
 }
 
 func (s *Server) handleLocalAccountState(w http.ResponseWriter) {
@@ -161,6 +187,19 @@ func (s *Server) handleLocalAccountState(w http.ResponseWriter) {
 	res["loggedIn"] = true
 	res["user"] = me["user"]
 	res["vaultVersion"] = me["vaultVersion"]
+	if s.auth != nil {
+		if status, directory, err := callAccountAPI(sess.APIBase, "/hosts", http.MethodGet, sess.SessionToken, nil); err == nil && status == http.StatusOK {
+			if hosts, ok := directory["hosts"].([]any); ok {
+				res["hostBound"] = false
+				for _, item := range hosts {
+					if host, ok := item.(map[string]any); ok && host["id"] == s.auth.PublicKeyB64() {
+						res["hostBound"] = true
+						break
+					}
+				}
+			}
+		}
+	}
 	if tCode, tBody, tErr := callAccountAPI(sess.APIBase, "/tokens", http.MethodGet, sess.SessionToken, nil); tErr == nil && tCode == http.StatusOK {
 		if toks, ok := tBody["tokens"]; ok {
 			res["tokens"] = toks

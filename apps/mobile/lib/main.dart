@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -6,6 +7,8 @@ import 'l10n/app_strings.dart';
 import 'screens/main_shell_screen.dart';
 import 'services/app_preferences.dart';
 import 'services/app_updater.dart';
+import 'services/cloud_account_service.dart';
+import 'services/native_bridge.dart';
 import 'services/device_repository.dart';
 import 'services/direct_bridge_client.dart';
 import 'services/relay_repository.dart';
@@ -68,22 +71,47 @@ class _MeshDeskAppState extends State<MeshDeskApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
+  final _cloud = CloudAccountService.instance;
+  Timer? _retry;
+  bool _foreground = true;
+
+  void _scheduleRetry() {
+    _retry?.cancel();
+    if (_foreground && _cloud.retryPending && !_cloud.loading) {
+      _retry = Timer(const Duration(seconds: 30), _networkChanged);
+    }
+  }
+
+  void _networkChanged() {
+    if (!_foreground || NativeBridge.networkTransportNotifier.value == 'none') return;
+    if (_cloud.retryPending) unawaited(_cloud.ensureLoaded());
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _cloud.addListener(_scheduleRetry);
+    NativeBridge.networkTransportNotifier.addListener(_networkChanged);
+    unawaited(_cloud.ensureLoaded());
   }
 
   @override
   void dispose() {
+    _retry?.cancel();
+    _cloud.removeListener(_scheduleRetry);
+    NativeBridge.networkTransportNotifier.removeListener(_networkChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    _retry?.cancel();
+    if (_foreground) {
       DirectBridgeClient.resetConnectionPool();
+      unawaited(_cloud.refresh());
     }
   }
 

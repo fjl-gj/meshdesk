@@ -3,6 +3,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
+import '../services/session_stream_manager.dart';
 import '../services/app_updater.dart';
 import '../services/device_info_service.dart';
 import '../services/workspace_prefs.dart';
@@ -164,6 +165,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     subtitle: S.t('不影响已绑定主机、密钥和偏好设置', 'Keeps paired hosts, keys & settings intact'),
                     onTap: () async {
                       final n = await prefs.clearRuntimeCaches();
+                      SessionStreamManager.clearInactiveHistory();
                       _flash(S.t('已清理 $n 项本地缓存', 'Cleared $n cached entries'));
                     },
                   ),

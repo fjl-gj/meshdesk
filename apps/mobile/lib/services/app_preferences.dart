@@ -91,7 +91,10 @@ class AppPreferences extends ChangeNotifier {
     final keys = prefs.getKeys().where(
           (k) =>
               k.startsWith('meshdesk_sessions_') ||
-              k.startsWith('meshdesk_draft_'),
+              k.startsWith('meshdesk_draft_') ||
+              k.startsWith('meshdesk_chat_snap_v1_') ||
+              k == 'meshdesk_chat_snap_index_v1' ||
+              k.startsWith('meshdesk_providers_'),
         );
     var removed = 0;
     for (final k in keys.toList()) {

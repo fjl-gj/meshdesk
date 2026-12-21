@@ -1,5 +1,10 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
@@ -11,332 +16,393 @@ import 'dock_alert_center.dart';
 import 'endpoint_router.dart';
 import 'native_bridge.dart';
 import 'session_stream_manager.dart';
+import 'session_summary_cache.dart';
 import 'workspace_prefs.dart';
 
-/// Foreground background watcher that polls the active bridge every 10s,
-/// tracks remote running sessions, and notifies when computer-side tasks finish.
+/// Each paired PC owns its event stream, fallback timer and running set.
+/// Selecting a different tab never changes which PCs are watched.
+class _HostWatch {
+  _HostWatch(this.device)
+    : bus = BridgeEventBus.forDevice(device.id),
+      streams = SessionStreamManager.forDevice(device.id),
+      approvals = ApprovalCenter.forDevice(device.id);
+  RemoteDevice device;
+  final BridgeEventBus bus;
+  final SessionStreamManager streams;
+  final ApprovalCenter approvals;
+  late final StreamSubscription<BridgeHubEvent> events;
+  late final VoidCallback connectionChanged;
+  BridgeHealthResult? health;
+  List<AgentSession>? sessions;
+  Set<String> running = {};
+  final localTurns = <String>{};
+  int failed = 0;
+  int revision = 0;
+  bool pending = false;
+  bool syncLoaded = false;
+  Timer? timer;
+  Future<void>? poll;
+
+  String get id => device.id;
+  Set<String> get active => {...running, ...streams.streamingSessionIds};
+  Set<String> get important =>
+      active.intersection(WorkspacePrefs.instance.forDevice(id).watchedSessions);
+  bool same(RemoteDevice d) =>
+      d.id == id &&
+      d.endpoint == device.endpoint &&
+      d.clientDeviceId == device.clientDeviceId &&
+      d.sharedKey == device.sharedKey;
+}
+
 class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   SessionWatchService._() {
     WidgetsBinding.instance.addObserver(this);
-    SessionStreamManager.instance.streamingIdsNotifier
-        .addListener(_syncCombinedRunningCount);
-    AppPreferences.instance.addListener(_onPrefsChanged);
-    BridgeEventBus.instance.connectedNotifier.addListener(_onBusConnChanged);
-    BridgeEventBus.instance.events.listen(_onHubEvent);
-    NativeBridge.networkTransportNotifier.addListener(_onNetworkTransportChanged);
-  }
-
-  void _onNetworkTransportChanged() {
-    final kind = NativeBridge.networkTransportNotifier.value;
-    EndpointRouter.instance.setNetworkTransport(kind);
-    if (_device == null || kind == 'none') return;
-    if (_foreground || _hasActiveWatchedSession()) {
-      BridgeEventBus.instance.reconnectNow();
-      unawaited(pollNow());
-    }
+    AppPreferences.instance.addListener(_reschedule);
+    WorkspacePrefs.instance.addListener(_onPrefsChanged);
+    NativeBridge.networkTransportNotifier.addListener(_networkChanged);
   }
 
   static final SessionWatchService instance = SessionWatchService._();
-
-  RemoteDevice? _device;
-  Timer? _timer;
-  int _timerIntervalSec = 10;
-  bool _inFlight = false;
-  bool _pendingPoll = false;
+  final _hosts = <String, _HostWatch>{};
+  final _waiting = Queue<Completer<void>>();
+  int _inUse = 0;
   bool _foreground = true;
-  bool _watchServiceRunning = false;
+  String? _serviceKey;
+  void Function(RemoteDevice device, String id)? onHostIdentified;
+  String? get singleHost => _hosts.length == 1 ? _hosts.keys.single : null;
 
-  void _syncForegroundWatchService() {
-    final activeIds = _activeWatchedSessionIds();
-    final shouldRun = !_foreground && activeIds.isNotEmpty && _device != null;
-    if (shouldRun) {
-      final firstId = activeIds.first;
-      final list = _sessionsByDevice[_device!.id] ?? const <AgentSession>[];
-      AgentSession? first;
-      for (final s in list) {
-        if (s.id == firstId) {
-          first = s;
-          break;
-        }
+  BridgeHealthResult? healthOf(String id) => _hosts[id]?.health;
+  List<AgentSession>? sessionsOf(String id) => _hosts[id]?.sessions;
+  bool isRemoteRunning(String sessionId, {String? deviceId}) => deviceId == null
+      ? _hosts.values.any((h) => h.running.contains(sessionId))
+      : _hosts[deviceId]?.running.contains(sessionId) == true;
+
+  bool _current(_HostWatch h) => identical(_hosts[h.id], h);
+  bool _enabled(_HostWatch h) => _current(h) && (_foreground || h.important.isNotEmpty);
+
+  void watchDevices(Iterable<RemoteDevice> devices) {
+    final next = {
+      for (final d in devices)
+        if (d.mode == ConnectionMode.directBridge && d.hasE2ee) d.id: d,
+    };
+    for (final h in _hosts.values.toList()) {
+      final d = next[h.id];
+      if (d == null || !h.same(d)) {
+        _hosts.remove(h.id);
+        h.timer?.cancel();
+        h.events.cancel();
+        h.bus.connectedNotifier.removeListener(h.connectionChanged);
+        h.streams.streamingIdsNotifier.removeListener(_streamsChanged);
+        SessionStreamManager.release(h.id);
+        ApprovalCenter.release(h.id);
+        BridgeEventBus.release(h.id);
+        DirectBridgeClient.resetConnectionPool(h.id);
+        DockAlertCenter.instance.forgetHost(h.id);
       }
-      final title = activeIds.length == 1
-          ? S.t(
-              '⭐ 正在守候：${first?.title ?? '重要会话'}',
-              '⭐ Watching: ${first?.title ?? 'Important session'}',
-            )
-          : S.t(
-              '⭐ 正在守候 ${activeIds.length} 个重要会话',
-              '⭐ Watching ${activeIds.length} important sessions',
-            );
-      final body = S.t(
-        '完成后将弹窗震动提醒 · 点击查看进度',
-        'Will alert with sound & vibration when done · Tap to view',
-      );
-      _watchServiceRunning = true;
-      unawaited(NativeBridge.startWatchService(
-        title: title,
-        body: body,
-        sessionId: firstId,
-      ));
-    } else if (_watchServiceRunning) {
-      _watchServiceRunning = false;
-      unawaited(NativeBridge.stopWatchService());
+    }
+    for (final d in next.values) {
+      watchDevice(d);
+    }
+    _syncStatus();
+  }
+
+  void watchDevice(RemoteDevice device) {
+    if (!device.hasE2ee || device.mode != ConnectionMode.directBridge) return;
+    final existing = _hosts[device.id];
+    if (existing != null) {
+      if (existing.same(device)) {
+        existing.device = device;
+        existing.approvals.attachDevice(device);
+      }
+      return;
+    }
+    final h = _HostWatch(device);
+    _hosts[h.id] = h;
+    h.streams.appInBackground = !_foreground;
+    h.streams.streamingIdsNotifier.addListener(_streamsChanged);
+    h.events = h.bus.events.listen((e) => _event(h, e));
+    h.connectionChanged = () {
+      if (!_enabled(h)) return;
+      _schedule(h, connect: false);
+      if (h.bus.connected) unawaited(_poll(h, followUp: true));
+    };
+    h.bus.connectedNotifier.addListener(h.connectionChanged);
+    unawaited(_restore(h));
+    if (_enabled(h)) {
+      h.approvals.attachDevice(device);
+      _schedule(h);
+      unawaited(_poll(h));
     }
   }
 
-  List<String> _activeWatchedSessionIds() {
-    final watched = WorkspacePrefs.instance.watchedSessions;
-    if (watched.isEmpty) return const [];
-    final out = <String>[];
-    for (final id in watched) {
-      if (_remoteRunningIds.contains(id) ||
-          SessionStreamManager.instance.isStreaming(id)) {
-        out.add(id);
-      }
+  Future<void> _restore(_HostWatch h) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_current(h) || h.sessions != null) return;
+      final list = SessionSummaryCache.read(prefs, h.id);
+      if (list.isEmpty) return;
+      h.sessions = list;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void _streamsChanged() {
+    for (final h in _hosts.values) {
+      // A stream attached to a desktop turn has no local completion alert.
+      h.localTurns.removeWhere((id) => !h.streams.sendsCompletion(id));
+      h.localTurns.addAll(h.streams.streamingSessionIds.where(h.streams.sendsCompletion));
     }
-    return out;
+    _syncStatus();
+    if (!_foreground) _reschedule();
+    notifyListeners();
   }
 
   void _onPrefsChanged() {
-    final nextSec = _desiredIntervalSec();
-    if (nextSec != _timerIntervalSec && _timer != null) {
-      _stopTimer();
-      _ensureTimer();
-    }
+    _syncStatus();
+    if (!_foreground) _reschedule();
   }
 
-  void _onBusConnChanged() {
-    if (_timer != null) {
-      _stopTimer();
-      _ensureTimer();
-    }
-  }
-
-  void _onHubEvent(BridgeHubEvent evt) {
-    if ((!_foreground && !_hasActiveWatchedSession()) || _device == null) return;
-    if (evt.type == 'session_started' ||
-        evt.type == 'session_finished' ||
-        evt.type == 'session_created' ||
-        evt.type == 'session_deleted') {
-      if (_inFlight) {
-        _pendingPoll = true;
-      } else {
-        unawaited(pollNow());
-      }
-    }
-  }
-
-  bool _hasActiveWatchedSession() {
-    final watched = WorkspacePrefs.instance.watchedSessions;
-    if (watched.isEmpty) return false;
-    for (final id in watched) {
-      if (_remoteRunningIds.contains(id) ||
-          SessionStreamManager.instance.isStreaming(id)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  int _desiredIntervalSec() {
-    if (!_foreground) return 15;
-    final base = AppPreferences.instance.syncIntervalSeconds;
-    if (BridgeEventBus.instance.connected) {
-      final relaxed = base * 3;
-      return relaxed < 45 ? 45 : relaxed;
-    }
-    return base;
-  }
-
-  final Map<String, BridgeHealthResult> _healthByDevice = {};
-  final Map<String, List<AgentSession>> _sessionsByDevice = {};
-  final Map<String, bool> _prevRunningBySession = {};
-  final Map<String, int> _healthFailStreak = {};
-  Set<String> _remoteRunningIds = const {};
-
-  BridgeHealthResult? healthOf(String deviceId) => _healthByDevice[deviceId];
-  List<AgentSession>? sessionsOf(String deviceId) => _sessionsByDevice[deviceId];
-  bool isRemoteRunning(String sessionId) => _remoteRunningIds.contains(sessionId);
-
-  void watchDevice(RemoteDevice? device) {
-    if (device == null ||
-        device.mode != ConnectionMode.directBridge ||
-        !device.hasE2ee) {
-      _device = null;
-      _stopTimer();
-      BridgeEventBus.instance.disconnect();
-      ApprovalCenter.instance.attachDevice(null);
-      _remoteRunningIds = const {};
-      _syncCombinedRunningCount();
+  void _syncStatus() {
+    final alerts = DockAlertCenter.instance;
+    alerts.updateRunningCount(_hosts.values.fold<int>(0, (count, h) => count + h.active.length));
+    alerts.reportHostOffline({
+      for (final h in _hosts.values)
+        if (h.health?.reachable == false) h.id,
+    });
+    final watched = [
+      if (!_foreground)
+        for (final h in _hosts.values)
+          for (final id in h.important) (h, id),
+    ];
+    if (watched.isEmpty) {
+      if (_serviceKey != null) unawaited(NativeBridge.stopWatchService());
+      _serviceKey = null;
       return;
     }
-    final changed = _device?.id != device.id ||
-        _device?.endpoint != device.endpoint ||
-        _device?.sharedKey != device.sharedKey;
-    _device = device;
-    if (changed) {
-      _prevRunningBySession.clear();
-      _remoteRunningIds = const {};
+    final (host, id) = watched.first;
+    final key = '${host.id}/$id/${watched.length}';
+    if (key == _serviceKey) return;
+    _serviceKey = key;
+    final name = host.sessions?.where((s) => s.id == id).firstOrNull?.title ?? host.device.name;
+    unawaited(
+      NativeBridge.startWatchService(
+        title: watched.length == 1
+            ? S.t('⭐ 正在守候：$name', '⭐ Watching: $name')
+            : S.t(
+                '⭐ 正在守候 ${watched.length} 个重要会话',
+                '⭐ Watching ${watched.length} important sessions',
+              ),
+        body: S.t(
+          '完成后将弹窗震动提醒 · 点击查看进度',
+          'Will alert with sound & vibration when done · Tap to view',
+        ),
+        sessionId: id,
+        deviceId: host.id,
+      ),
+    );
+  }
+
+  void _event(_HostWatch h, BridgeHubEvent evt) {
+    if (!_enabled(h)) return;
+    if (!const {
+      'session_started',
+      'session_finished',
+      'session_created',
+      'session_deleted',
+    }.contains(evt.type)) {
+      return;
     }
-    if (_foreground) {
-      BridgeEventBus.instance.connect(_device);
-      ApprovalCenter.instance.attachDevice(_device);
+    h.revision++;
+    final session = h.sessions
+        ?.where(
+          (s) =>
+              s.id == evt.sessionId ||
+              (evt.sessionId.isNotEmpty && s.remoteSessionId == evt.sessionId),
+        )
+        .firstOrNull;
+    final id = session?.id ?? evt.sessionId;
+    if (id.isNotEmpty) {
+      if (evt.type == 'session_started') {
+        h.running.add(id);
+        if (!h.streams.isStreaming(id)) h.localTurns.remove(id);
+      } else if (evt.type == 'session_finished') {
+        if (h.running.remove(id)) _complete(h, id, session, evt.title);
+      } else if (evt.type == 'session_deleted') {
+        h.running.remove(id);
+      }
     }
-    _ensureTimer();
-    if (changed) {
-      unawaited(pollNow());
+    _syncStatus();
+    notifyListeners();
+    if (!_enabled(h)) _schedule(h);
+    unawaited(_poll(h, followUp: true));
+  }
+
+  void _complete(_HostWatch h, String id, AgentSession? s, [String title = '']) {
+    // A locally streamed turn already issues its own completion notification.
+    if (h.localTurns.remove(id)) return;
+    if (_foreground && h.streams.activeVisibleSessionId == id) return;
+    final important = WorkspacePrefs.instance.forDevice(h.id).isSessionWatched(id);
+    DockAlertCenter.instance.markSessionCompletedUnread(id, deviceId: h.id);
+    if (!important && !AppPreferences.instance.taskNotificationsEnabled) return;
+    if (important) AppPreferences.instance.hapticMedium();
+    final label = s?.title ?? title;
+    unawaited(
+      NativeBridge.notifyTask(
+        '${important ? "⭐ " : ""}${h.device.name} · ${s?.projectName ?? label}',
+        S.t('$label 已执行结束，点击查看结果', '$label has finished — tap to review'),
+        important: important,
+        deviceId: h.id,
+        sessionId: id,
+      ),
+    );
+  }
+
+  void _schedule(_HostWatch h, {bool connect = true}) {
+    h.timer?.cancel();
+    if (!_enabled(h)) {
+      h.bus.disconnect();
+      return;
+    }
+    if (connect) h.bus.connect(h.device);
+    final base = AppPreferences.instance.syncIntervalSeconds;
+    final interval = !_foreground
+        ? 15
+        : h.bus.connected
+        ? max(45, base * 3)
+        : base;
+    h.timer = Timer.periodic(Duration(seconds: interval), (_) => unawaited(_poll(h)));
+  }
+
+  void _reschedule() {
+    for (final h in _hosts.values) {
+      _schedule(h);
+    }
+  }
+
+  void _networkChanged() {
+    final kind = NativeBridge.networkTransportNotifier.value;
+    EndpointRouter.instance.setNetworkTransport(kind);
+    if (kind == 'none') return;
+    DirectBridgeClient.resetConnectionPool();
+    for (final h in _hosts.values.where(_enabled)) {
+      h.bus.reconnectNow();
+      unawaited(_poll(h, followUp: true));
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) {
-      _syncForegroundWatchService();
-      BridgeEventBus.instance.connect(_device);
-      ApprovalCenter.instance.attachDevice(_device);
-      unawaited(ApprovalCenter.instance.refresh());
-      _stopTimer();
-      _ensureTimer();
-      unawaited(pollNow());
-    } else if (_hasActiveWatchedSession()) {
-      // Keep lightweight watch + Android foreground service alive while an important session runs.
-      _syncForegroundWatchService();
-      _stopTimer();
-      _ensureTimer();
-    } else {
-      _syncForegroundWatchService();
-      BridgeEventBus.instance.disconnect();
-      _stopTimer();
+    for (final h in _hosts.values) {
+      h.streams.appInBackground = !_foreground;
+      if (_foreground) h.approvals.attachDevice(h.device);
+      _schedule(h);
+      if (_foreground) unawaited(_poll(h, followUp: true));
     }
-  }
-
-  void _ensureTimer() {
-    if ((!_foreground && !_hasActiveWatchedSession()) ||
-        _device == null ||
-        _timer != null) {
-      return;
-    }
-    _timerIntervalSec = _desiredIntervalSec();
-    _timer = Timer.periodic(Duration(seconds: _timerIntervalSec), (_) {
-      unawaited(pollNow());
-    });
-  }
-
-  void _stopTimer() {
-    _timer?.cancel();
-    _timer = null;
+    _syncStatus();
   }
 
   Future<void> pollNow({RemoteDevice? overrideDevice}) async {
-    final target = overrideDevice ?? _device;
-    if (target == null || _inFlight) return;
-    _inFlight = true;
+    await Future.wait([
+      for (final h in _hosts.values)
+        if (overrideDevice == null || overrideDevice.id == h.id) _poll(h),
+    ]);
+  }
+
+  Future<void> _poll(_HostWatch h, {bool followUp = false}) {
+    if (!_enabled(h)) return Future.value();
+    if (h.poll != null) {
+      h.pending |= followUp;
+      return h.poll!;
+    }
+    return h.poll = _fetch(h).whenComplete(() {
+      h.poll = null;
+      if (h.pending && _enabled(h)) {
+        h.pending = false;
+        unawaited(_poll(h));
+      }
+    });
+  }
+
+  Future<void> _fetch(_HostWatch h) async {
+    if (_inUse >= 4) {
+      final ready = Completer<void>();
+      _waiting.add(ready);
+      await ready.future;
+    } else {
+      _inUse++;
+    }
     try {
-      final client = DirectBridgeClient(target);
-      final healthFuture = client.checkHealth();
-      final listFuture = client.listSessions().then<List<AgentSession>?>(
-            (v) => v,
-            onError: (_) => null,
-          );
-      final prevHealth = _healthByDevice[target.id];
-      final prevEndpoint = prevHealth?.activeEndpoint ?? '';
-      final health = await healthFuture;
+      if (!_enabled(h)) return;
+      final revision = h.revision;
+      final client = DirectBridgeClient(h.device);
+      final health = await client.checkHealth();
+      if (!_current(h)) return;
+      final prev = h.health;
       if (!health.reachable) {
-        final streak = (_healthFailStreak[target.id] ?? 0) + 1;
-        _healthFailStreak[target.id] = streak;
-        // Tolerate a single transient probe hiccup (e.g. post-turn disk flush / NAT switch).
-        if (streak < 2 && prevHealth != null && prevHealth.reachable) {
-          return;
-        }
-        _healthByDevice[target.id] = BridgeHealthResult(
+        if (++h.failed < 2 && prev?.reachable == true) return;
+        h.health = BridgeHealthResult(
           reachable: false,
-          remoteDeviceName: prevHealth?.remoteDeviceName ?? health.remoteDeviceName,
-          version: prevHealth?.version ?? health.version,
-          providers: (prevHealth != null && prevHealth.providers.isNotEmpty)
-              ? prevHealth.providers
-              : health.providers,
-          defaultWorkdir: (prevHealth?.defaultWorkdir ?? '').isNotEmpty
-              ? prevHealth!.defaultWorkdir
-              : health.defaultWorkdir,
-          activeEndpoint: prevEndpoint,
-          routeKind: prevHealth?.routeKind ?? health.routeKind,
           message: health.message,
+          remoteDeviceName: prev?.remoteDeviceName,
+          providers: prev?.providers ?? health.providers,
+          defaultWorkdir: prev?.defaultWorkdir,
+          version: prev?.version,
+          activeEndpoint: prev?.activeEndpoint ?? '',
+          routeKind: prev?.routeKind ?? health.routeKind,
         );
-        DockAlertCenter.instance.reportHostOffline({target.id});
-        notifyListeners();
-        return;
-      }
-      _healthFailStreak[target.id] = 0;
-      _healthByDevice[target.id] = health;
-      if (health.activeEndpoint.isNotEmpty &&
-          prevEndpoint.isNotEmpty &&
-          health.activeEndpoint != prevEndpoint) {
-        BridgeEventBus.instance.reconnectNow();
-      }
-      DockAlertCenter.instance.reportHostOffline(const {});
-      final list = await listFuture;
-      if (list != null) {
-        _sessionsByDevice[target.id] = list;
-        _diffRunningStates(list);
-      }
-      notifyListeners();
-    } catch (_) {
-    } finally {
-      _inFlight = false;
-      if (_pendingPoll && _foreground && _device != null) {
-        _pendingPoll = false;
-        unawaited(pollNow());
-      }
-    }
-  }
-
-  void _diffRunningStates(List<AgentSession> list) {
-    final nextRunning = <String>{};
-    final localStreaming = SessionStreamManager.instance.streamingSessionIds;
-    final visibleId = SessionStreamManager.instance.activeVisibleSessionId;
-
-    for (final s in list) {
-      if (s.running) nextRunning.add(s.id);
-      final wasRunning = _prevRunningBySession[s.id] == true;
-      if (wasRunning && !s.running && !localStreaming.contains(s.id)) {
-        final isImportant = WorkspacePrefs.instance.isSessionWatched(s.id);
-        final shouldAlert = visibleId != s.id || !_foreground;
-        if (shouldAlert) {
-          DockAlertCenter.instance.markSessionCompletedUnread(s.id);
-          if (isImportant) {
-            AppPreferences.instance.hapticMedium();
-            NativeBridge.notifyTask(
-              S.t('⭐ 重要会话已完成 · ${s.projectName}', '⭐ Important Session Done · ${s.projectName}'),
-              S.t('${s.title} 已执行结束，点击查看结果', '${s.title} has finished — tap to review'),
-              important: true,
-              sessionId: s.id,
-            );
-          } else if (AppPreferences.instance.taskNotificationsEnabled) {
-            NativeBridge.notifyTask(
-              '${s.projectName} · ${s.title}',
-              S.t('电脑端智能体任务已完成', 'Desktop agent task completed'),
-              sessionId: s.id,
-            );
-          }
+      } else {
+        h.failed = 0;
+        h.health = health;
+        if (health.e2eeVerified && health.hostId != null && h.device.instanceId == null) {
+          onHostIdentified?.call(h.device, health.hostId!);
         }
+        if (prev != null &&
+            prev.activeEndpoint.isNotEmpty &&
+            prev.activeEndpoint != health.activeEndpoint) {
+          h.bus.reconnectNow();
+        }
+        unawaited(h.approvals.refresh());
+        if (!h.syncLoaded) unawaited(_syncPrefs(h, client));
+        final list = await client.listSessions();
+        if (!_current(h) || revision != h.revision) return;
+        final next = {
+          for (final s in list)
+            if (s.running) s.id,
+        };
+        for (final s in list) {
+          if (!s.running && h.running.contains(s.id)) _complete(h, s.id, s);
+        }
+        h.sessions = list;
+        h.running = next;
+        h.localTurns.retainAll(h.active);
+        unawaited(SessionSummaryCache.save(h.id, list));
       }
-      _prevRunningBySession[s.id] = s.running;
-    }
-    _remoteRunningIds = nextRunning;
-    _syncCombinedRunningCount();
-    _syncForegroundWatchService();
-    if (!_foreground && !_hasActiveWatchedSession()) {
-      BridgeEventBus.instance.disconnect();
-      _stopTimer();
+    } catch (_) {
+      // Keep the last valid host snapshot when a refresh fails.
+    } finally {
+      if (_waiting.isNotEmpty) {
+        _waiting.removeFirst().complete();
+      } else {
+        _inUse--;
+      }
+      if (_current(h)) {
+        _syncStatus();
+        if (!_foreground && !_enabled(h)) _schedule(h);
+        notifyListeners();
+      }
     }
   }
 
-  void _syncCombinedRunningCount() {
-    final merged = <String>{
-      ..._remoteRunningIds,
-      ...SessionStreamManager.instance.streamingSessionIds,
-    };
-    DockAlertCenter.instance.updateRunningCount(merged.length);
+  Future<void> _syncPrefs(_HostWatch h, DirectBridgeClient client) async {
+    final sync = await client.getWorkspaceSync();
+    if (!_current(h) || sync == null) return;
+    h.syncLoaded = true;
+    final watched = sync['watchedSessions'];
+    if (watched is List && watched.isNotEmpty) {
+      await WorkspacePrefs.instance
+          .forDevice(h.id)
+          .mergeWatchedFromSync(watched.whereType<String>());
+    }
   }
 }

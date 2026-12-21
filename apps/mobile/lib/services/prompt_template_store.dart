@@ -201,6 +201,21 @@ class PromptTemplateStore extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> mergeBackup(List<dynamic> rows) async {
+    await ensureLoaded();
+    final merged = {for (final t in _templates) t.id: t};
+    for (final row in rows.whereType<Map<String, dynamic>>()) {
+      if (row['id'] is! String || row['title'] is! String || row['prompt'] is! String) continue;
+      final t = PromptTemplate.fromJson(row);
+      if (t.id.isNotEmpty && t.title.trim().isNotEmpty && t.prompt.trim().isNotEmpty) {
+        merged[t.id] = t;
+      }
+    }
+    _templates = merged.values.toList();
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> resetDefaults() async {
     _templates = defaultPromptTemplates();
     notifyListeners();

@@ -8,6 +8,25 @@ import (
 	"time"
 )
 
+func TestCodexCompressedThreadResumed(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-thread.jsonl")
+	if err := os.WriteFile(path+".zst", []byte("compressed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, mtime, size := probeCodexSessionDisk(root, "thread", "")
+	if p != path+".zst" || mtime.IsZero() {
+		t.Fatal("compressed thread was not found")
+	}
+	st := &codexLoadedThread{lastUsed: time.Now().Add(-time.Minute), filePath: p, diskMtime: mtime, diskSize: size}
+	if err := os.WriteFile(path, []byte("live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !isCodexThreadStale(root, "thread", st) || findCodexSessionFile(root, "thread") != path {
+		t.Fatal("expected live thread after resume")
+	}
+}
+
 func TestCodexThreadDiskStaleDetection(t *testing.T) {
 	root := t.TempDir()
 	dayDir := filepath.Join(root, "2026", "12", "07")
