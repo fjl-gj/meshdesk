@@ -3,6 +3,7 @@ import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/main.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/system_config_screen.dart';
+import 'package:meshdesk_mobile/services/app_preferences.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -156,6 +157,27 @@ void main() {
       ),
     );
     expect(configScroll.position.maxScrollExtent, 0.0);
+
+    final prefs = AppPreferences.instance;
+    expect(prefs.keepWatching, isFalse);
+    await tester.tap(find.text('常驻'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(prefs.keepWatching, isFalse);
+    await tester.tap(find.text('常驻'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开启'));
+    await tester.pumpAndSettle();
+    expect(prefs.keepWatching, isTrue);
+    await tester.tap(find.text('仅星标'));
+    await tester.pumpAndSettle();
+    expect(prefs.backgroundTasks, isFalse);
+    expect(prefs.keepWatching, isFalse);
+    await tester.tap(find.text('运行中'));
+    await tester.pumpAndSettle();
+    expect(prefs.backgroundTasks, isTrue);
+    expect(prefs.keepWatching, isFalse);
 
     await AppStrings.instance.setLanguage(AppLanguage.system);
   });

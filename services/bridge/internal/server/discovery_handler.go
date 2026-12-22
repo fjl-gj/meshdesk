@@ -56,14 +56,27 @@ func (s *Server) invalidateSessionsCache() {
 // Resolve volatile turn state after the disk cache. A slow scan must not
 // replace an already delivered finish event with a stale running snapshot.
 func (s *Server) listMergedSessions() []discovery.SessionSummary {
+	rows, _, _ := s.sessionSnapshot(-1)
+	return rows
+}
+
+// Read the catalog overlay and the bounded completion log under one lock.
+// A negative cursor establishes a baseline without replaying old notifications.
+func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []turnResult, int64) {
 	rows := s.listSessionCatalog()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	last := make(map[string]turnResult, len(s.recentRuns))
+	var completed []turnResult
+	var cursor int64
 	for _, result := range s.recentRuns {
-		last[result.id] = result
-		if result.remoteID != "" {
-			last[result.remoteID] = result
+		last[result.SessionID] = result
+		if result.RemoteID != "" {
+			last[result.RemoteID] = result
+		}
+		cursor = result.cursor
+		if after >= 0 && cursor > after {
+			completed = append(completed, result)
 		}
 	}
 	for i := range rows {
@@ -81,10 +94,10 @@ func (s *Server) listMergedSessions() []discovery.SessionSummary {
 			result, ok = last[row.RemoteSessionID]
 		}
 		if ok && !row.Running {
-			row.RunID, row.Outcome = result.runID, result.outcome
+			row.RunID, row.Outcome = result.RunID, result.Outcome
 		}
 	}
-	return rows
+	return rows, completed, cursor
 }
 
 func (s *Server) listSessionCatalog() []discovery.SessionSummary {

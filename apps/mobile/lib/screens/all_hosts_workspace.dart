@@ -131,9 +131,8 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
       session: s,
       deviceId: d.id,
       hostLabel: offline ? '${d.name} · ${S.t("离线", "Offline")}' : d.name,
-      isStreaming:
-          SessionStreamManager.forDevice(d.id).isStreaming(s.id) ||
-          _watch.isRemoteRunning(s.id, deviceId: d.id),
+      isStreaming: !offline && (SessionStreamManager.forDevice(d.id).isStreaming(s.id) ||
+          _watch.isRemoteRunning(s.id, deviceId: d.id)),
       isPinned: item.prefs.isSessionPinned(s.id),
       isWatched: item.prefs.isSessionWatched(s.id),
       onTap: () => _open(item),
@@ -163,7 +162,8 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
             if (_provider != null && _provider != s.providerId) continue;
             final item = HostedSession(host, s);
             if (!item.matches(query)) continue;
-            if (_watch.isRemoteRunning(s.id, deviceId: host.id) || streams.isStreaming(s.id)) {
+            if (_watch.healthOf(host.id)?.reachable != false &&
+                (_watch.isRemoteRunning(s.id, deviceId: host.id) || streams.isStreaming(s.id))) {
               running.add(item);
             } else {
               recent.add(item);

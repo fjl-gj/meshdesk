@@ -517,7 +517,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         DockAlertCenter.instance,
       ]),
       builder: (context, _) {
-        final streamingIds = SessionStreamManager.forDevice(widget.device.id).streamingIdsNotifier.value;
+        final streamingIds = _health?.reachable == false
+            ? const <String>{}
+            : SessionStreamManager.forDevice(widget.device.id).streamingIdsNotifier.value;
         final prefs = _prefs;
         final activeRunCount = _sessions
             .where((s) => s.running || streamingIds.contains(s.id))

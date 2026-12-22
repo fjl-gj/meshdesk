@@ -30,7 +30,7 @@ export async function pairHost(rawUri, customName = '') {
       clientPub: mat.clientPubB64,
       pairCode: parsed.code,
       proof: mat.proofB64,
-      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: '0.12.35' },
+      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: '0.12.36' },
     }),
   });
   const data = await resp.json().catch(() => ({}));

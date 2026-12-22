@@ -58,14 +58,32 @@ class TaskRuns {
   bool finish(String id, String runId) {
     final active = _active[id];
     if (active == null) return false;
-    if (active.isNotEmpty && runId.isNotEmpty && active != runId) return false;
+    if (active.isNotEmpty && active != runId) return false;
     _active.remove(id);
-    if (runId.isNotEmpty) {
-      _finished.add(runId);
-      if (_finished.length > 256) _finished.remove(_finished.first);
-    }
+    remember(runId);
     return true;
   }
+
+  void remember(String runId) {
+    if (runId.isEmpty) return;
+    _finished.add(runId);
+    // Cover a complete Bridge replay plus overlapping live events.
+    if (_finished.length > 512) _finished.remove(_finished.first);
+  }
+
+  /// Missing a start is normal during reconnect. Only a distinct terminal
+  /// ID with a known outcome is sufficient evidence of a missed short turn.
+  bool reconcile(String id, String runId, TaskOutcome outcome, {required bool baseline}) {
+    if (runId.isNotEmpty && _finished.contains(runId)) return false;
+    if (finish(id, runId)) return true;
+    if (runId.isEmpty || outcome == TaskOutcome.unknown) return false;
+    remember(runId);
+    return !baseline;
+  }
+
+  // Losing the PC is not a terminal event. A fresh snapshot will establish
+  // liveness again, or supply an identified outcome for reconciliation.
+  void suspend() => _active.clear();
 
   void remove(String id) => _active.remove(id);
 

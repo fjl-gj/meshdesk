@@ -1,37 +1,37 @@
 {
-  "version": "0.12.35",
+  "version": "0.12.36",
   "zh": [
     {
       "tag": "Android",
-      "title": "后台监听多台电脑的运行中任务",
-      "desc": "手机切到后台后，普通任务也能收到完成提醒。所有任务结束后自动停止监听。关闭新开关后，后台只监听开启了重点提醒的任务。"
+      "title": "空闲时也能接收新任务和审批",
+      "desc": "在「设置 → 通用、动线与缓存 → 后台任务监听」选择「常驻」，即可在后台等待所有已配对电脑的新任务和审批。常驻会保留通知并增加耗电，系统超时后请重新打开应用。默认仍按运行中的任务监听。"
     },
     {
       "tag": "桌面端与 Android",
-      "title": "区分任务结果，减少重复提醒",
-      "desc": "执行成功和失败分别提醒，拒绝审批或取消任务不再显示为完成。断线重连时按执行编号核对状态。建议桌面端与 Android 一起更新。"
+      "title": "补发断线时错过的短任务提醒",
+      "desc": "同一会话连续执行的任务会按执行编号逐条核对。重新连接后补发错过的结果，避免重复提醒。请将桌面端与 Android 一起更新。"
     },
     {
-      "tag": "设备管理",
-      "title": "配对后自动刷新账号主机",
-      "desc": "Android 和移动网页版在配对后更新账号主机列表。Android 停留在主机页时，也能自动发现新绑定的电脑。"
+      "tag": "多台电脑",
+      "title": "离线后清除过期的运行状态",
+      "desc": "电脑意外断开后，手机会保留会话并清除运行中标记，不会把断线误报为完成。其他在线电脑仍可继续监听。"
     }
   ],
   "en": [
     {
       "tag": "Android",
-      "title": "Follow running tasks across PCs in the background",
-      "desc": "Receive completion alerts for ordinary tasks while the app is in the background. Monitoring stops when all tasks end. Turn off the new setting to monitor only starred tasks in the background."
+      "title": "Receive new tasks and approvals while idle",
+      "desc": "Choose Always under Settings → General, Navigation & Cache → Task Watch to listen for events from all paired PCs while idle. This keeps a notification visible and uses more battery. Reopen the app if Android stops monitoring. Running remains the default."
     },
     {
       "tag": "Desktop and Android",
-      "title": "Get accurate task results",
-      "desc": "Success and failure have distinct alerts. Rejected approvals and cancelled tasks no longer trigger completion alerts. Run IDs help reconcile status after reconnecting. Update both desktop and Android for full support."
+      "title": "Catch up on short tasks after reconnecting",
+      "desc": "Each run is tracked separately, even when several tasks finish in the same session. Reconnecting restores missed results without repeating alerts. Update both desktop and Android to enable this feature."
     },
     {
-      "tag": "Device management",
-      "title": "Refresh account PCs after pairing",
-      "desc": "Android and the mobile web app refresh the account PC list after pairing. The Android Hosts tab also checks for newly linked PCs while you keep it open."
+      "tag": "Multiple PCs",
+      "title": "Clear stale activity when a PC goes offline",
+      "desc": "If a PC disconnects, its sessions stay visible and their running indicators clear without a false completion alert. Other PCs continue to report activity."
     }
   ]
 }

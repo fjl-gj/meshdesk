@@ -13,7 +13,11 @@ import (
 
 // Retain terminal metadata only, to reconcile a missed event after reconnect.
 type turnResult struct {
-	id, remoteID, runID, outcome string
+	SessionID string `json:"sessionId"`
+	RemoteID  string `json:"remoteSessionId,omitempty"`
+	RunID     string `json:"runId"`
+	Outcome   string `json:"outcome"`
+	cursor    int64
 }
 
 type detachedRun struct {
@@ -151,7 +155,15 @@ func (s *Server) unregisterRun(run *detachedRun) {
 		if len(s.recentRuns) >= eventHistoryLimit {
 			s.recentRuns = s.recentRuns[1:]
 		}
-		s.recentRuns = append(s.recentRuns, turnResult{run.id, run.remoteID, run.runID, outcome})
+		// The cursor is host-local. Even rapid turns sharing a clock tick
+		// must have distinct positions in the completion log.
+		cursor := time.Now().UnixMicro()
+		if n := len(s.recentRuns); n > 0 && cursor <= s.recentRuns[n-1].cursor {
+			cursor = s.recentRuns[n-1].cursor + 1
+		}
+		s.recentRuns = append(s.recentRuns, turnResult{
+			SessionID: run.id, RemoteID: run.remoteID, RunID: run.runID, Outcome: outcome, cursor: cursor,
+		})
 	}
 	s.sessionsAt = time.Time{}
 	if s.runs[run.id] == run {

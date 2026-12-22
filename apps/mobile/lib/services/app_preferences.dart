@@ -13,6 +13,7 @@ class AppPreferences extends ChangeNotifier {
   static const _kSyncInterval = 'meshdesk_pref_sync_interval_v1';
   static const _kMsgLimit = 'meshdesk_pref_msg_limit_v1';
   static const _kBackgroundTasks = 'meshdesk_pref_background_tasks_v1';
+  static const _kKeepWatching = 'meshdesk_pref_keep_watching_v1';
   static const _kTaskNotif = 'meshdesk_pref_task_notif_v1';
   static const _kHaptic = 'meshdesk_pref_haptic_v1';
 
@@ -22,6 +23,9 @@ class AppPreferences extends ChangeNotifier {
   int _initialMessageLimit = 5;
   bool _backgroundTasks = true;
   bool get backgroundTasks => _backgroundTasks;
+  bool _keepWatching = false;
+  bool get supportsIdleWatch => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get keepWatching => supportsIdleWatch && _backgroundTasks && _keepWatching;
   bool _taskNotificationsEnabled = true;
   bool _hapticEnabled = true;
 
@@ -57,6 +61,7 @@ class AppPreferences extends ChangeNotifier {
     final lim = prefs.getInt(_kMsgLimit) ?? 5;
     _initialMessageLimit = (lim == 5 || lim == 15 || lim == 30) ? lim : 5;
     _backgroundTasks = prefs.getBool(_kBackgroundTasks) ?? true;
+    _keepWatching = _backgroundTasks && (prefs.getBool(_kKeepWatching) ?? false);
     _taskNotificationsEnabled = prefs.getBool(_kTaskNotif) ?? true;
     _hapticEnabled = prefs.getBool(_kHaptic) ?? true;
     notifyListeners();
@@ -68,6 +73,7 @@ class AppPreferences extends ChangeNotifier {
     int? syncIntervalSeconds,
     int? initialMessageLimit,
     bool? backgroundTasks,
+    bool? keepWatching,
     bool? taskNotificationsEnabled,
     bool? hapticEnabled,
   }) async {
@@ -76,6 +82,7 @@ class AppPreferences extends ChangeNotifier {
     if (syncIntervalSeconds != null) _syncIntervalSeconds = syncIntervalSeconds;
     if (initialMessageLimit != null) _initialMessageLimit = initialMessageLimit;
     if (backgroundTasks != null) _backgroundTasks = backgroundTasks;
+    _keepWatching = _backgroundTasks && (keepWatching ?? _keepWatching);
     if (taskNotificationsEnabled != null) {
       _taskNotificationsEnabled = taskNotificationsEnabled;
     }
@@ -88,6 +95,7 @@ class AppPreferences extends ChangeNotifier {
     await prefs.setInt(_kSyncInterval, _syncIntervalSeconds);
     await prefs.setInt(_kMsgLimit, _initialMessageLimit);
     await prefs.setBool(_kBackgroundTasks, _backgroundTasks);
+    await prefs.setBool(_kKeepWatching, _keepWatching);
     await prefs.setBool(_kTaskNotif, _taskNotificationsEnabled);
     await prefs.setBool(_kHaptic, _hapticEnabled);
   }

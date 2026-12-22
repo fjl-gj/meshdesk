@@ -45,6 +45,29 @@ void main() {
     expect(SessionSummaryCache.read(prefs, 'pc'), isEmpty);
   });
 
+  test('turn cursors are isolated by pairing and removed on unpair', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await SessionSummaryCache.saveTurns(prefs, 'a', 'client', 13, {'sent'});
+    expect(SessionSummaryCache.readTurns(prefs, 'a', 'client')?.delivered, ['sent']);
+    expect(SessionSummaryCache.readTurns(prefs, 'b', 'client'), isNull);
+    expect(SessionSummaryCache.readTurns(prefs, 'a', 'repaired'), isNull);
+    await SessionSummaryCache.forgetTurns('a');
+    expect(SessionSummaryCache.readTurns(prefs, 'a', 'client'), isNull);
+  });
+
+  test('old running flags are never treated as live evidence at startup', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'meshdesk_sessions_pc',
+      jsonEncode([
+        {'id': 'cached', 'title': 'cached task', 'running': true},
+      ]),
+    );
+    final row = SessionSummaryCache.read(prefs, 'pc').single;
+    expect(row.running, isFalse);
+    expect(row.title, 'cached task');
+  });
+
   test('previous caches without origin or remote id still load', () async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(

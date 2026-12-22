@@ -53,3 +53,36 @@ func TestTurnOutcomeMatchesEventStreamAndPoll(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotReplaysAllTurnsAfterCursor(t *testing.T) {
+	s := &Server{sessionsCache: []discovery.SessionSummary{{ID: "id"}}, sessionsAt: time.Now()}
+	s.recentRuns = make([]turnResult, eventHistoryLimit)
+	var cursor int64
+	for i := 0; i < 3; i++ {
+		run := newDetachedRun("id", "alias", "hidden", func() {})
+		run.finish(provider.StreamEvent{Type: "done", Outcome: "succeeded"})
+		s.unregisterRun(run)
+		if i == 0 {
+			s.mu.Lock()
+			s.sessionsAt = time.Now()
+			s.mu.Unlock()
+			_, old, c := s.sessionSnapshot(-1)
+			if len(old) != 0 || c == 0 {
+				t.Fatal("baseline replayed historical results")
+			}
+			cursor = c
+		}
+	}
+	s.mu.Lock()
+	s.sessionsAt = time.Now()
+	s.mu.Unlock()
+	rows, turns, next := s.sessionSnapshot(cursor)
+	if len(turns) != 2 || turns[0].RunID == turns[1].RunID || rows[0].RunID != turns[1].RunID || next <= cursor {
+		t.Fatal("rapid turns lost")
+	}
+	_, dup, _ := s.sessionSnapshot(next)
+	_, bounded, _ := s.sessionSnapshot(0)
+	if len(dup) != 0 || len(bounded) != 3 || len(s.recentRuns) != eventHistoryLimit {
+		t.Fatal("invalid replay bounds")
+	}
+}

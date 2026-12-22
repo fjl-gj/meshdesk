@@ -18,7 +18,19 @@ import (
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"sessions": s.listMergedSessions()})
+	after, err := strconv.ParseInt(r.URL.Query().Get("afterTurn"), 10, 64)
+	if err != nil {
+		after = -1
+	}
+	rows, turns, cursor := s.sessionSnapshot(after)
+	result := map[string]any{"sessions": rows}
+	if err == nil {
+		result["turnCursor"] = cursor
+		if len(turns) > 0 {
+			result["completedTurns"] = turns
+		}
+	}
+	writeEncryptedJSON(w, r, http.StatusOK, result)
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {

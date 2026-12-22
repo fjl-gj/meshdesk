@@ -36,9 +36,25 @@ class _HostWatch {
   BridgeHealthResult? health;
   List<AgentSession>? sessions;
   final turns = TaskRuns();
-  Set<String> get running => turns.running;
+  Set<String> get running => offline ? const {} : turns.running;
   final localTurns = <String>{};
   int failed = 0;
+  int cursor = -1;
+  late final Future<void> restored;
+  SharedPreferences? prefs;
+  final delivered = <String>{};
+  DateTime? lastSave;
+  void checkpoint() {
+    final store = prefs;
+    if (store == null || cursor < 0) return;
+    lastSave = DateTime.now();
+    unawaited(SessionSummaryCache.saveTurns(store, id, device.clientDeviceId!, cursor, delivered));
+  }
+
+  bool initialized = false;
+  Timer? retry;
+  Timer? expiry;
+  bool get offline => health?.reachable == false;
   int revision = 0;
   bool pending = false;
   bool syncLoaded = false;
@@ -46,7 +62,7 @@ class _HostWatch {
   Future<void>? poll;
 
   String get id => device.id;
-  Set<String> get active => {...running, ...streams.streamingSessionIds};
+  Set<String> get active => offline ? const {} : {...running, ...streams.streamingSessionIds};
   Set<String> get background => backgroundTasksFor(
     active, WorkspacePrefs.instance.forDevice(id).watchedSessions,
     all: AppPreferences.instance.backgroundTasks,
@@ -71,7 +87,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   final _waiting = Queue<Completer<void>>();
   int _inUse = 0;
   bool _foreground = true;
-  String? _serviceKey;
+  ({String title, String body, String? deviceId, String? sessionId})? _watchNotification;
   void Function(RemoteDevice device, String id)? onHostIdentified;
   String? get singleHost => _hosts.length == 1 ? _hosts.keys.single : null;
 
@@ -82,7 +98,11 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       : _hosts[deviceId]?.running.contains(sessionId) == true;
 
   bool _current(_HostWatch h) => identical(_hosts[h.id], h);
-  bool _enabled(_HostWatch h) => _current(h) && (_foreground || h.background.isNotEmpty);
+  // The foreground service counts tasks, not subscriptions. Idle paired
+  // hosts must still be able to report the first event of a new turn.
+  bool _enabled(_HostWatch h) => _current(h) && (_foreground ||
+      AppPreferences.instance.backgroundTasks ||
+      WorkspacePrefs.instance.forDevice(h.id).watchedSessions.isNotEmpty);
 
   void watchDevices(Iterable<RemoteDevice> devices) {
     final next = {
@@ -94,6 +114,8 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       if (d == null || !h.same(d)) {
         _hosts.remove(h.id);
         h.timer?.cancel();
+        h.retry?.cancel();
+        h.expiry?.cancel();
         h.events.cancel();
         h.bus.connectedNotifier.removeListener(h.connectionChanged);
         h.streams.streamingIdsNotifier.removeListener(_streamsChanged);
@@ -128,10 +150,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     h.connectionChanged = () {
       if (!_enabled(h)) return;
       _schedule(h, connect: false);
-      if (h.bus.connected) unawaited(_poll(h, followUp: true));
+      if (h.bus.connected || h.active.isNotEmpty) {
+        unawaited(_poll(h, followUp: true));
+      }
     };
     h.bus.connectedNotifier.addListener(h.connectionChanged);
-    unawaited(_restore(h));
+    h.restored = _restore(h);
     if (_enabled(h)) {
       h.approvals.attachDevice(device);
       _schedule(h);
@@ -142,7 +166,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _restore(_HostWatch h) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!_current(h) || h.sessions != null) return;
+      if (!_current(h)) return;
+      h.prefs = prefs;
+      final saved = SessionSummaryCache.readTurns(prefs, h.id, h.device.clientDeviceId!);
+      if (saved != null) {
+        h.cursor = saved.cursor;
+        h.delivered.addAll(saved.delivered);
+        for (final id in saved.delivered) {
+          h.turns.remember(id);
+        }
+      }
+      if (h.sessions != null) return;
       final list = SessionSummaryCache.read(prefs, h.id);
       if (list.isEmpty) return;
       h.sessions = list;
@@ -157,7 +191,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       h.localTurns.addAll(h.streams.streamingSessionIds.where(h.streams.sendsCompletion));
     }
     _syncStatus();
-    if (!_foreground) _reschedule();
+    _reschedule();
     notifyListeners();
   }
 
@@ -178,28 +212,72 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         for (final h in _hosts.values)
           for (final id in h.background) (h, id),
     ];
+    for (final h in _hosts.values) {
+      // Bound stale live state even if probes queue up behind other PCs.
+      if (h.active.isEmpty || !_enabled(h)) {
+        h.expiry?.cancel();
+        h.expiry = null;
+      } else {
+        h.expiry ??= Timer(const Duration(seconds: 65), () {
+          h.expiry = null;
+          if (!_enabled(h) || h.active.isEmpty) return;
+          _markOffline(h);
+          _syncStatus();
+          notifyListeners();
+          unawaited(_poll(h, followUp: true));
+        });
+      }
+    }
+    final keepWatching = !_foreground && _hosts.isNotEmpty && AppPreferences.instance.keepWatching;
+    if (watched.isEmpty && !keepWatching) {
+      if (_watchNotification != null) unawaited(NativeBridge.stopWatchService());
+      _watchNotification = null;
+      return;
+    }
+    // Transition in place so Android never revokes background network access
+    // between the last task ending and the next PC sending its first event.
     if (watched.isEmpty) {
-      if (_serviceKey != null) unawaited(NativeBridge.stopWatchService());
-      _serviceKey = null;
+      final total = _hosts.length;
+      final offline = _hosts.values.where((h) => h.offline).length;
+      _showWatchNotification(
+        title: S.t('正在监听已配对设备', 'Watching paired PCs'),
+        body: offline == total
+            ? S.t('所有设备均离线，等待重新连接', 'All PCs offline · Waiting to reconnect')
+            : S.t('等待新任务和审批 · 已配对 $total 台', 'Waiting for tasks and approvals · $total paired'),
+      );
       return;
     }
     final (host, id) = watched.first;
     final starred = WorkspacePrefs.instance.forDevice(host.id).isSessionWatched(id);
-    final key = '${host.id}/$id/${watched.length}/$starred';
-    if (key == _serviceKey) return;
-    _serviceKey = key;
     final name = host.sessions?.where((s) => s.id == id).firstOrNull?.title ?? host.device.name;
-    unawaited(
-      NativeBridge.startWatchService(
-        title: watched.length == 1
-            ? (starred ? S.t('⭐ 正在守候：$name', '⭐ Watching: $name')
-                : S.t('正在监听：$name', 'Watching: $name'))
-            : S.t('正在监听 ${watched.length} 个任务', 'Watching ${watched.length} tasks'),
-        body: S.t('任务结束后自动停止监听 · 点击查看进度', 'Stops when tasks end · Tap to view'),
-        sessionId: id,
-        deviceId: host.id,
-      ),
+    _showWatchNotification(
+      title: watched.length == 1
+          ? (starred ? S.t('⭐ 正在守候：$name', '⭐ Watching: $name')
+              : S.t('正在监听：$name', 'Watching: $name'))
+          : S.t('正在监听 ${watched.length} 个任务', 'Watching ${watched.length} tasks'),
+      body: keepWatching
+          ? S.t('任务结束后继续监听所有设备 · 点击查看进度', 'Keeps watching all PCs after tasks end · Tap to view')
+          : S.t('任务结束后自动停止监听 · 点击查看进度', 'Stops when tasks end · Tap to view'),
+      sessionId: id,
+      deviceId: host.id,
     );
+  }
+
+  void _showWatchNotification({
+    required String title,
+    required String body,
+    String? sessionId,
+    String? deviceId,
+  }) {
+    final next = (title: title, body: body, sessionId: sessionId, deviceId: deviceId);
+    if (_watchNotification == next) return;
+    _watchNotification = next;
+    unawaited(NativeBridge.startWatchService(
+      title: title,
+      body: body,
+      sessionId: sessionId,
+      deviceId: deviceId,
+    ));
   }
 
   void _event(_HostWatch h, BridgeHubEvent evt) {
@@ -227,8 +305,13 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         DockAlertCenter.instance.markSessionRead(id, deviceId: h.id);
         if (!h.streams.isStreaming(id)) h.localTurns.remove(id);
       } else if (evt.type == 'session_finished') {
-        if (h.turns.finish(id, evt.runId)) {
-          _complete(h, id, session, TaskOutcome.parse(evt.outcome), evt.title);
+        final outcome = TaskOutcome.parse(evt.outcome);
+        if (h.turns.reconcile(id, evt.runId, outcome, baseline: false)) {
+          _complete(h, id, session, outcome, evt.title);
+          if (evt.runId.isNotEmpty && h.delivered.add(evt.runId)) {
+            if (h.delivered.length > 256) h.delivered.remove(h.delivered.first);
+            h.checkpoint();
+          }
         }
       } else if (evt.type == 'session_deleted') {
         h.turns.remove(id);
@@ -237,7 +320,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
     _syncStatus();
     notifyListeners();
-    if (!_enabled(h)) _schedule(h);
+    _schedule(h);
     unawaited(_poll(h, followUp: true));
   }
 
@@ -251,7 +334,10 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     if (_foreground && h.streams.activeVisibleSessionId == id) return;
     final important = WorkspacePrefs.instance.forDevice(h.id).isSessionWatched(id);
     DockAlertCenter.instance.markSessionCompletedUnread(id, deviceId: h.id, outcome: outcome);
-    if (!important && !AppPreferences.instance.taskNotificationsEnabled) return;
+    if (!important && (!AppPreferences.instance.taskNotificationsEnabled ||
+        (!_foreground && !AppPreferences.instance.backgroundTasks))) {
+      return;
+    }
     if (important) AppPreferences.instance.hapticMedium();
     final label = s?.title ?? title;
     unawaited(
@@ -268,13 +354,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   void _schedule(_HostWatch h, {bool connect = true}) {
     h.timer?.cancel();
     if (!_enabled(h)) {
+      h.retry?.cancel();
+      h.retry = null;
       h.bus.disconnect();
       return;
     }
     if (connect) h.bus.connect(h.device);
     final base = AppPreferences.instance.syncIntervalSeconds;
-    final interval = !_foreground
-        ? 15
+    final interval = h.active.isNotEmpty
+        ? (_foreground ? min(base, 15) : 15)
+        : !_foreground
+        ? (h.bus.connected || h.offline ? 60 : 20)
         : h.bus.connected
         ? max(45, base * 3)
         : base;
@@ -290,7 +380,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   void _networkChanged() {
     final kind = NativeBridge.networkTransportNotifier.value;
     EndpointRouter.instance.setNetworkTransport(kind);
-    if (kind == 'none') return;
+    if (kind == 'none') {
+      for (final h in _hosts.values.where(_enabled)) {
+        if (h.active.isNotEmpty) unawaited(_poll(h, followUp: true));
+      }
+      return;
+    }
     DirectBridgeClient.resetConnectionPool();
     for (final h in _hosts.values.where(_enabled)) {
       h.bus.reconnectNow();
@@ -332,6 +427,38 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  void _markOffline(_HostWatch h, [BridgeHealthResult? failure]) {
+    if (h.offline) return;
+    final prev = h.health;
+    h.health = BridgeHealthResult(
+      reachable: false,
+      message: failure?.message ?? '',
+      remoteDeviceName: prev?.remoteDeviceName,
+      providers: prev?.providers ?? const [],
+      defaultWorkdir: prev?.defaultWorkdir,
+      version: prev?.version,
+      activeEndpoint: prev?.activeEndpoint ?? '',
+      routeKind: prev?.routeKind ?? failure?.routeKind ?? '',
+    );
+    h.turns.suspend();
+    h.sessions = h.sessions?.map((s) => s.running
+        ? AgentSession.fromJson({...s.toSummaryJson(), 'running': false})
+        : s).toList();
+    _schedule(h);
+  }
+
+  void _failed(_HostWatch h, [BridgeHealthResult? failure]) {
+    if (!_enabled(h)) return;
+    if (++h.failed >= 2 || (h.health == null && h.active.isEmpty)) {
+      _markOffline(h, failure);
+      return;
+    }
+    h.retry ??= Timer(const Duration(seconds: 4), () {
+      h.retry = null;
+      if (_enabled(h)) unawaited(_poll(h));
+    });
+  }
+
   Future<void> _fetch(_HostWatch h) async {
     if (_inUse >= 4) {
       final ready = Completer<void>();
@@ -342,26 +469,16 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }
     try {
       if (!_enabled(h)) return;
+      await h.restored;
+      if (!_enabled(h)) return;
       final revision = h.revision;
       final client = DirectBridgeClient(h.device);
       final health = await client.checkHealth();
       if (!_current(h)) return;
       final prev = h.health;
       if (!health.reachable) {
-        if (++h.failed < 2 && prev?.reachable == true) return;
-        h.health = BridgeHealthResult(
-          reachable: false,
-          message: health.message,
-          remoteDeviceName: prev?.remoteDeviceName,
-          providers: prev?.providers ?? health.providers,
-          defaultWorkdir: prev?.defaultWorkdir,
-          version: prev?.version,
-          activeEndpoint: prev?.activeEndpoint ?? '',
-          routeKind: prev?.routeKind ?? health.routeKind,
-        );
+        _failed(h, health);
       } else {
-        h.failed = 0;
-        h.health = health;
         if (health.e2eeVerified && health.hostId != null && h.device.instanceId == null) {
           onHostIdentified?.call(h.device, health.hostId!);
         }
@@ -372,24 +489,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         }
         unawaited(h.approvals.refresh());
         if (!h.syncLoaded) unawaited(_syncPrefs(h, client));
-        final list = await client.listSessions();
-        if (!_current(h) || revision != h.revision) return;
-        for (final s in list) {
-          if (s.running) {
-            if (h.turns.start(s.id, s.runId)) {
-              DockAlertCenter.instance.markSessionRead(s.id, deviceId: h.id);
-            }
-          } else if (h.turns.finish(s.id, s.runId)) {
-            _complete(h, s.id, s, TaskOutcome.parse(s.outcome));
-          }
-        }
-        h.turns.retain(list.map((s) => s.id));
-        h.sessions = list;
-        h.localTurns.retainAll(h.active);
-        unawaited(SessionSummaryCache.save(h.id, list));
+        final snapshot = await client.listSessionSnapshot(afterTurn: h.cursor);
+        if (!_enabled(h) || revision != h.revision) return;
+        _applySnapshot(h, health, snapshot);
       }
     } catch (_) {
-      // Keep the last valid host snapshot when a refresh fails.
+      _failed(h);
     } finally {
       if (_waiting.isNotEmpty) {
         _waiting.removeFirst().complete();
@@ -402,6 +507,61 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
       }
     }
+  }
+
+  void _applySnapshot(_HostWatch h, BridgeHealthResult health, SessionSnapshot snapshot) {
+    final prev = h.health;
+    h.failed = 0;
+    h.retry?.cancel();
+    h.retry = null;
+    h.expiry?.cancel();
+    h.expiry = null;
+    h.health = health;
+    final list = snapshot.sessions;
+    final wasActive = h.active.isNotEmpty;
+    // Consume the log first: several turns may share a session row.
+    if (snapshot.completed.isNotEmpty) {
+      final byId = {for (final row in list) row.id: row};
+      for (final row in list) {
+        if (row.remoteSessionId?.isNotEmpty == true) {
+          byId.putIfAbsent(row.remoteSessionId!, () => row);
+        }
+      }
+      for (final turn in snapshot.completed) {
+        final row = byId[turn.sessionId];
+        if (row == null || turn.runId.isEmpty) continue;
+        final outcome = TaskOutcome.parse(turn.outcome);
+        if (h.turns.reconcile(row.id, turn.runId, outcome, baseline: h.cursor < 0 && !h.initialized)) {
+          _complete(h, row.id, row, outcome);
+        }
+      }
+    }
+    for (final s in list) {
+      if (s.running) {
+        if (h.turns.start(s.id, s.runId)) {
+          DockAlertCenter.instance.markSessionRead(s.id, deviceId: h.id);
+        }
+      } else {
+        final outcome = TaskOutcome.parse(s.outcome);
+        if (h.turns.reconcile(s.id, s.runId, outcome, baseline: !h.initialized)) {
+          _complete(h, s.id, s, outcome);
+        }
+        h.turns.remove(s.id);
+      }
+    }
+    h.initialized = true;
+    final next = snapshot.cursor ?? -1;
+    if (next != h.cursor || h.delivered.isNotEmpty || h.lastSave == null ||
+        DateTime.now().difference(h.lastSave!) >= const Duration(hours: 1)) {
+      h.cursor = next;
+      h.delivered.clear();
+      h.checkpoint();
+    }
+    h.turns.retain(list.map((s) => s.id));
+    if (wasActive != h.active.isNotEmpty || prev?.reachable != true) _schedule(h);
+    h.sessions = list;
+    h.localTurns.retainAll(h.active);
+    unawaited(SessionSummaryCache.save(h.id, list));
   }
 
   Future<void> _syncPrefs(_HostWatch h, DirectBridgeClient client) async {

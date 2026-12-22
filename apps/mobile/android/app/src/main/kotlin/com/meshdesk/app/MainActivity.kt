@@ -38,12 +38,20 @@ class MainActivity : FlutterActivity() {
     private var pendingSessionId: String? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var lastTransport: String = ""
+    // MethodChannel calls run on the main thread. Replayed turns of one
+    // session may all arrive in the same millisecond.
+    private var nextNotificationId = System.currentTimeMillis().toInt()
     private val voice by lazy { VoiceController(this) }
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         captureDeepLinkIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        TaskWatchService.onAppResumed()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -126,6 +134,10 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "startWatchService" -> {
+                        if (TaskWatchService.timedOut) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         val title = call.argument<String>("title") ?: ""
                         val body = call.argument<String>("body") ?: ""
                         val sessionId = call.argument<String>("sessionId")
@@ -423,8 +435,7 @@ class MainActivity : FlutterActivity() {
             }
             manager.notify(approvalTag, 0, builder.setOnlyAlertOnce(true).build())
         } else {
-            // Two computers can finish in the same millisecond. The link includes the host.
-            manager.notify(sessionId, (System.currentTimeMillis() % 100000).toInt(), builder.build())
+            manager.notify(sessionId, nextNotificationId++, builder.build())
         }
     }
 

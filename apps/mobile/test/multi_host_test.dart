@@ -13,6 +13,7 @@ import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/all_hosts_workspace.dart';
 import 'package:meshdesk_mobile/screens/sessions_hub_screen.dart';
+import 'package:meshdesk_mobile/services/app_preferences.dart';
 import 'package:meshdesk_mobile/services/approval_center.dart';
 import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
@@ -416,6 +417,287 @@ void main() {
       );
     },
   );
+
+  test('reconnect catches missing whole turns but never replays old history', () async {
+    final d = host('reconnect');
+    var cursor = 7;
+    final requests = <String?>[];
+    await http.runWithClient(
+      () async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(calls.where((c) => c.method == 'showNotification'), isEmpty);
+        watch.watchDevices([]);
+        cursor = 9;
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(requests, ['-1', '7']);
+        await watch.pollNow();
+        expect(requests.last, '9');
+        expect(calls.where((c) => c.method == 'showNotification'), hasLength(2));
+        calls.clear();
+        final bus = BridgeEventBus.forDevice(d.id);
+        for (var i = 0; i < 2; i++) {
+          bus.emitForTest(
+            const BridgeHubEvent(
+              type: 'session_finished',
+              sessionId: 'same',
+              runId: 'ten',
+              outcome: 'failed',
+            ),
+          );
+        }
+        await Future<void>.delayed(Duration.zero);
+        await watch.pollNow();
+        expect(calls.where((c) => c.method == 'showNotification'), hasLength(1));
+        expect(alerts.unreadOutcome(d.id, 'same')?.name, 'failed');
+      },
+      () => MockClient((r) async {
+        if (r.url.path != '/api/v1/sessions') return http.Response('{}', 200);
+        final after = r.url.queryParameters['afterTurn'];
+        requests.add(after);
+        return http.Response(
+          jsonEncode({
+            'turnCursor': cursor,
+            'sessions': [
+              {...task('pc').toSummaryJson(), 'runId': 'turn-$cursor', 'outcome': 'succeeded'},
+            ],
+            if (after == '7')
+              'completedTurns': [
+                for (final n in [8, 9]) {'sessionId': 'same', 'runId': 'turn-$n', 'outcome': 'succeeded'},
+              ],
+          }),
+          200,
+        );
+      }),
+    );
+  });
+
+  test('an offline catalog never claims success when the PC lost its running state', () async {
+    final d = host('restart');
+    var phase = 0;
+    await http.runWithClient(
+      () async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 1);
+        phase = 1;
+        await watch.pollNow();
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 0);
+        phase = 2;
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 0);
+        expect(alerts.unreadDoneCount, 0);
+        expect(calls.where((c) => c.method == 'showNotification'), isEmpty);
+      },
+      () => MockClient((r) async {
+        if (phase == 1 && r.url.path == '/api/v1/sessions') return http.Response('bad', 200);
+        return http.Response(
+          jsonEncode({
+            'sessions': [
+              {...task('pc', running: phase == 0).toSummaryJson(), if (phase == 0) 'runId': 'old'},
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+  });
+
+  test('idle watch waits for the first approval and returns to idle without a gap', () async {
+    final prefs = AppPreferences.instance;
+    await prefs.update(keepWatching: true);
+    addTearDown(() => prefs.update(keepWatching: false));
+    final a = host('idle-one'), b = host('idle-two');
+    final starts = calls.where((c) => c.method == 'startWatchService');
+    final stops = calls.where((c) => c.method == 'stopWatchService');
+    var pending = false;
+    var running = false;
+    var finished = false;
+    await http.runWithClient(() async {
+      watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(starts, isEmpty);
+      watch.watchDevices([a, b]);
+      await watch.pollNow();
+      expect(starts.single.arguments['sessionId'], isNull);
+      expect(alerts.runningSessionCount, 0);
+      watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await watch.pollNow();
+      expect(starts, hasLength(1));
+
+      pending = true;
+      BridgeEventBus.forDevice(b.id).emitForTest(const BridgeHubEvent(type: 'approval_requested'));
+      for (var i = 0; i < 100 && ApprovalCenter.forDevice(b.id).items.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final approvals = calls.where((c) => c.method == 'showNotification' && c.arguments['approvalId'] != null);
+      expect(approvals.single.arguments['deviceId'], b.id);
+      expect(approvals.single.arguments['approvalId'], 'first');
+      pending = false;
+      running = true;
+      await watch.pollNow();
+      expect(alerts.runningSessionCount, 1);
+      expect(SessionLink.parse(starts.last.arguments['sessionId'])?.deviceId, b.id);
+      running = false;
+      finished = true;
+      await watch.pollNow();
+      await watch.pollNow();
+      expect(starts, hasLength(3));
+      expect(starts.last.arguments, starts.first.arguments);
+      expect(alerts.runningSessionCount, 0);
+      expect(stops, isEmpty);
+      expect(calls.where((c) => c.method == 'showNotification'), hasLength(2));
+      watch.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      expect(stops, hasLength(1));
+    }, () => MockClient((r) async {
+      final second = r.url.host.startsWith('idle-two.');
+      return http.Response(jsonEncode({
+        'items': [
+          if (second && pending) {'id': 'first', 'sessionId': 'same'},
+        ],
+        'sessions': [
+          {
+            ...task('task', running: second && running).toSummaryJson(),
+            if (second && (running || finished)) 'runId': 'one',
+            if (second && finished) 'outcome': 'succeeded',
+          },
+        ],
+      }), 200);
+    }));
+  });
+
+  test('idle watch survives offline without a stale link and stops on opt-out or unpair', () async {
+    final prefs = AppPreferences.instance;
+    await prefs.update(keepWatching: true);
+    addTearDown(() => prefs.update(keepWatching: false));
+    final d = host('idle-loss');
+    final starts = calls.where((c) => c.method == 'startWatchService');
+    final stops = calls.where((c) => c.method == 'stopWatchService');
+    var down = false;
+    await http.runWithClient(() async {
+      watch.watchDevices([d]);
+      await watch.pollNow();
+      expect(starts, isEmpty);
+      watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+      final idle = starts.single.arguments;
+      down = true;
+      await watch.pollNow();
+      await watch.pollNow();
+      expect(watch.healthOf(d.id)?.reachable, isFalse);
+      expect(starts.last.arguments['body'], isNot(idle['body']));
+      expect(starts.last.arguments['sessionId'], isNull);
+      expect(stops, isEmpty);
+      down = false;
+      await watch.pollNow();
+      expect(starts.last.arguments, idle);
+      expect(calls.where((c) => c.method == 'showNotification'), isEmpty);
+      await prefs.update(keepWatching: false);
+      expect(stops, hasLength(1));
+      await prefs.update(keepWatching: true);
+      watch.watchDevices([]);
+      expect(stops, hasLength(2));
+    }, () => MockClient((r) async =>
+        down ? http.Response('{}', 403) : http.Response('{"sessions":[],"items":[]}', 200)));
+  });
+
+  test('a second PC can finish short turns after the phone backgrounds', () async {
+    final a = host('anchor'), b = host('idle');
+    var run = 'baseline';
+    var history = <Map<String, dynamic>>[];
+    await http.runWithClient(
+      () async {
+        watch.watchDevices([a, b]);
+        await watch.pollNow();
+        watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+        calls.clear();
+        run = 'short';
+        await watch.pollNow();
+        await watch.pollNow();
+        expect(alerts.unreadOutcome(b.id, 'same')?.name, 'failed');
+        expect(alerts.runningSessionCount, 1);
+        history = [
+          for (final turn in ['short', 'two', 'three', 'four'])
+            {'sessionId': 'same', 'runId': turn, 'outcome': turn == 'four' ? 'cancelled' : 'succeeded'},
+        ];
+        run = 'four';
+        await watch.pollNow();
+        await watch.pollNow();
+        await Future<void>.delayed(Duration.zero);
+        final notices = calls.where((c) => c.method == 'showNotification');
+        expect(notices.map((c) => SessionLink.parse(c.arguments['sessionId'])?.deviceId), [
+          'idle',
+          'idle',
+          'idle',
+        ]);
+        expect(alerts.runningSessionCount, 1);
+      },
+      () => MockClient((r) async {
+        final active = r.url.host.startsWith('anchor.');
+        return http.Response(
+          jsonEncode({
+            'sessions': [
+              {
+                ...task('task', running: active).toSummaryJson(),
+                'runId': active ? 'long' : run,
+                if (!active) 'outcome': run == 'four' ? 'cancelled' : 'failed',
+              },
+            ],
+            if (!active && history.isNotEmpty) 'completedTurns': history,
+          }),
+          200,
+        );
+      }),
+    );
+  });
+
+  test('confirmed offline suspends a live turn without an invented completion', () async {
+    final d = host('lost');
+    var down = false;
+    var live = true;
+    await http.runWithClient(
+      () async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+        calls.clear();
+        down = true;
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 1);
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 0);
+        expect(watch.sessionsOf(d.id)!.single.running, isFalse);
+        expect(alerts.hasHostWarning, isTrue);
+        expect(calls.where((c) => c.method == 'stopWatchService'), hasLength(1));
+        expect(calls.where((c) => c.method == 'showNotification'), isEmpty);
+        down = false;
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 1);
+        expect(alerts.hasHostWarning, isFalse);
+        expect(calls.where((c) => c.method == 'startWatchService'), hasLength(1));
+        live = false;
+        await watch.pollNow();
+        await watch.pollNow();
+        expect(alerts.runningSessionCount, 0);
+        expect(calls.where((c) => c.method == 'showNotification'), hasLength(1));
+      },
+      () => MockClient((r) async {
+        if (down) return http.Response('{}', 403);
+        return http.Response(
+          jsonEncode({
+            'sessions': [
+              {
+                ...task('lost', running: live).toSummaryJson(),
+                'runId': 'one',
+                if (!live) 'outcome': 'succeeded',
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+  });
 
   test('unstarred background turns finish once and only actionable outcomes alert', () async {
     const results = {'one': 'rejected', 'two': 'cancelled', 'three': 'failed', 'four': 'succeeded'};

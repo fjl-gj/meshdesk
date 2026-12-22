@@ -11,6 +11,12 @@ import 'e2ee_http.dart';
 import 'e2ee_service.dart';
 import 'endpoint_router.dart';
 
+typedef SessionSnapshot = ({
+  List<AgentSession> sessions,
+  List<BridgeHubEvent> completed,
+  int? cursor,
+});
+
 class PairOutcome {
   const PairOutcome({required this.clientDeviceId, required this.sharedKey});
   final String clientDeviceId;
@@ -326,8 +332,15 @@ class DirectBridgeClient {
     return envelope is Map && envelope.containsKey('v') && envelope.containsKey('n') && envelope.containsKey('c');
   }
 
-  Future<List<AgentSession>> listSessions() async {
-    final res = await _signedGetWithCtxRetry('/api/v1/sessions');
+  Future<List<AgentSession>> listSessions() async =>
+      (await listSessionSnapshot()).sessions;
+
+  /// The watcher's first read uses -1 to establish a quiet baseline. Older
+  /// Bridges ignore the query and still provide the latest outcome per row.
+  Future<SessionSnapshot> listSessionSnapshot({int? afterTurn}) async {
+    final res = await _signedGetWithCtxRetry('/api/v1/sessions',
+      queryParameters: afterTurn == null ? null : {'afterTurn': '$afterTurn'},
+    );
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
@@ -336,7 +349,14 @@ class DirectBridgeClient {
     );
     final raw = data['sessions'];
     if (raw is! List) throw const FormatException('Invalid session catalog');
-    return raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList();
+    final turns = data['completedTurns'];
+    return (
+      sessions: raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList(),
+      completed: turns is List
+          ? turns.whereType<Map<String, dynamic>>().map(BridgeHubEvent.fromJson).toList()
+          : <BridgeHubEvent>[],
+      cursor: (data['turnCursor'] as num?)?.toInt(),
+    );
   }
 
   Future<AgentSession> createSession({

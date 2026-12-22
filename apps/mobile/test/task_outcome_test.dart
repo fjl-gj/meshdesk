@@ -30,6 +30,23 @@ void main() {
     },
   );
 
+  test('a recovered finish cannot terminate a newer turn or invent a legacy result', () {
+    final runs = TaskRuns();
+    bool collect(String run) => runs.reconcile('s', run, TaskOutcome.succeeded, baseline: false);
+    expect(runs.reconcile('s', 'old', TaskOutcome.succeeded, baseline: true), isFalse);
+    expect(collect('old'), isFalse);
+    expect(runs.start('s', 'new'), isTrue);
+    expect(collect('missed'), isTrue);
+    expect(collect('missed'), isFalse);
+    expect(collect(''), isFalse);
+    expect(runs.running, {'s'});
+    runs.suspend();
+    expect(runs.running, isEmpty);
+    expect(collect(''), isFalse);
+    expect(collect('new'), isTrue);
+    expect(collect('new'), isFalse);
+  });
+
   test('late events, poll duplicates and host-local session collisions', () {
     final a = TaskRuns(), b = TaskRuns();
     expect(a.start('x', 'r1'), isTrue);

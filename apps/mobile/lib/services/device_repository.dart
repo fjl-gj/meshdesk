@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/remote_device.dart';
 import 'link_parser.dart';
+import 'session_summary_cache.dart';
 
 class DeviceRepository extends ChangeNotifier {
   static const _devicesKey = 'meshdesk_devices_v1';
@@ -203,6 +204,7 @@ class DeviceRepository extends ChangeNotifier {
     _devices.removeWhere((d) => d.id == id);
     await _persist();
     notifyListeners();
+    await SessionSummaryCache.forgetTurns(id);
   }
 
   List<Map<String, dynamic>> exportVaultHosts() {

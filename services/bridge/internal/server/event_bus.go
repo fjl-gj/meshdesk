@@ -70,11 +70,12 @@ func (b *eventBus) subscribe() (chan HubEvent, func()) {
 }
 
 func (b *eventBus) publish(evt HubEvent) {
+	// Assign the sequence in the same order subscribers and replay see it.
+	b.mu.Lock()
 	evt.Seq = b.seq.Add(1)
 	if evt.Timestamp == 0 {
 		evt.Timestamp = time.Now().UnixMilli()
 	}
-	b.mu.Lock()
 	if len(b.history) >= eventHistoryLimit {
 		copy(b.history, b.history[1:])
 		b.history[len(b.history)-1] = evt
