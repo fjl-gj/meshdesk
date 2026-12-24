@@ -162,6 +162,9 @@ func (s *Server) pruneTelegramQueue() {
 		}
 		events = append(events, HubEvent{Type: "queue_changed", SessionID: id, QueueCount: len(keep), Source: "telegram"})
 	}
+	if len(events) > 0 {
+		s.saveQueueLocked()
+	}
 	s.mu.Unlock()
 	for _, event := range events {
 		s.emitHubEvent(event)

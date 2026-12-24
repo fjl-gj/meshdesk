@@ -139,18 +139,19 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		wbList  []discovery.SessionSummary
 		wg      sync.WaitGroup
 	)
+	// Grouping, search and automatic project access all use the full catalog.
+	// Apply any display limits only after filtering in the client.
 	if s.brainDir != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			agyList = discovery.ListAntigravitySessions(s.brainDir, 60)
+			agyList = discovery.ListAntigravitySessions(s.brainDir, 0)
 		}()
 	}
 	if s.codexIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// Clients group and search the full Codex catalog by project.
 			cdxList = s.codexIdx.List(0)
 		}()
 	}
@@ -158,21 +159,21 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cldList = s.claudeIdx.List(60)
+			cldList = s.claudeIdx.List(0)
 		}()
 	}
 	if s.dshIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dshList = s.dshIdx.List(60)
+			dshList = s.dshIdx.List(0)
 		}()
 	}
 	if s.workbuddyIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			wbList = s.workbuddyIdx.List(60)
+			wbList = s.workbuddyIdx.List(0)
 		}()
 	}
 	wg.Wait()
@@ -198,6 +199,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		b.Workdir = canonicalDir(b.Workdir)
 		if b.RemoteSessionID != "" {
 			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID)]; ok {
+				s.applyBridgeIdentity(&all[idx], b.ID)
 				if b.UpdatedAt.After(all[idx].UpdatedAt) {
 					all[idx].UpdatedAt = b.UpdatedAt
 				}
@@ -250,6 +252,7 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	}
 	copy := *d
 	copy.Workdir = canonicalDir(d.Workdir)
+	s.resolveLogicalSession(&copy)
 	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID)) {
 		copy.Running = true
 	}
@@ -320,11 +323,21 @@ func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !strings.HasPrefix(id, "agy_") {
+		if sess, ok := s.loadAnySession(id); ok && sess.ProviderID == "antigravity" {
+			key := nativeID(sess.ProviderID, sess.RemoteSessionID)
+			// Artifacts require a positive match, even if a turn could proceed
+			// while the local transcript is temporarily unavailable.
+			if local, found := s.readSession(key); key != "" && found && sameThread(sess.SessionSummary, local.SessionSummary) {
+				id = key
+			}
+		}
+	}
+	if !strings.HasPrefix(id, "agy_") {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "artifacts only available for Antigravity sessions"})
 		return
 	}
-	rawID := strings.TrimPrefix(id, "agy_")
-	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
+	sessDir, err := discovery.AntigravitySessionDir(s.brainDir, strings.TrimPrefix(id, "agy_"))
+	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 		return
 	}
@@ -340,7 +353,6 @@ func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	if body.Limit <= 0 || body.Limit > 1024*1024 {
 		body.Limit = 512 * 1024
 	}
-	sessDir := filepath.Join(s.brainDir, rawID)
 	full, err := discovery.ResolveSafeArtifactPath(sessDir, body.Path)
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})

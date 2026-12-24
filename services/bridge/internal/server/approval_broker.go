@@ -61,7 +61,7 @@ func NormalizePermissionMode(raw string) string {
 
 func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
 	norm := NormalizePermissionMode(mode)
-	id := strings.TrimSpace(sessID)
+	id := s.canonicalSessionID(strings.TrimSpace(sessID))
 	if id == "" {
 		return norm
 	}
@@ -76,7 +76,7 @@ func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
 }
 
 func (s *Server) GetSessionPermissionMode(sessID string) string {
-	id := strings.TrimSpace(sessID)
+	id := s.canonicalSessionID(strings.TrimSpace(sessID))
 	if id == "" {
 		return "supervised"
 	}
@@ -147,7 +147,7 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 		}
 		if active != nil && active.id != "" {
 			owner = active
-			if active.tg.Own() && (!active.tg.Grant.Control() || active.required != control) {
+			if active.required == chat || (active.tg.Own() && (!active.tg.Grant.Control() || active.required != control)) {
 				return false, fmt.Errorf("只读会话不允许授权操作")
 			}
 			sessID = active.id

@@ -117,6 +117,19 @@ func (s *SessionStore) Has(id string) bool {
 	return s.sessions[id] != nil
 }
 
+// HasRemote avoids copying and sorting the entire store for every native row.
+// Callers must still verify the actual project before treating it as an alias.
+func (s *SessionStore) HasRemote(provider, remote string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, sess := range s.sessions {
+		if remote != "" && sess.ProviderID == provider && sess.RemoteSessionID == remote {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *SessionStore) Get(id string) (*Session, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

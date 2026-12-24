@@ -346,6 +346,7 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		}
 		if json.NewDecoder(r.Body).Decode(&body) == nil && body.DeviceID != "" {
 			s.auth.Revoke(body.DeviceID)
+			s.revokeDeviceTasks(body.DeviceID)
 		}
 		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case p == "/local/session-access" && r.Method == http.MethodPost:

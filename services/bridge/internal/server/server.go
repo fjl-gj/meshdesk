@@ -66,8 +66,12 @@ type Server struct {
 	gwLocks           map[string]*sync.Mutex
 	activeRuns        map[string]int
 	runs              map[string]*detachedRun
+	writers           map[*detachedRun]chan struct{} // overlapping workspaces, including queued writers
 	recentRuns        []turnResult
 	queues            map[string][]QueuedTurn
+	interrupted       map[string][]QueuedTurn // display only, never eligible for execution
+	queuePath         string
+	queueBroken       bool
 	restoring         map[string]string // session -> canonical project during Git restore, protected by mu
 	events            *eventBus
 	approvalHub       *approvalBroker

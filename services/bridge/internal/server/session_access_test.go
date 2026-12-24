@@ -11,6 +11,27 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 )
 
+func TestProjectFirstInstallChatOnly(t *testing.T) {
+	s, _, _, _, dir := newPolicyFixture(t)
+	dir = canonicalDir(dir)
+	s.store.Create("unit", "chat only", dir, "")
+	if err := s.InitializeSessionDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.projectDir(dir, chat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.projectDir(dir, control); err == nil {
+		t.Fatal("first run granted edits")
+	}
+	if err := s.setSessionAccess("manual"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InitializeSessionDefaults(); err != nil || s.sessionAccessMode() != "manual" {
+		t.Fatal("lost existing manual settings")
+	}
+}
+
 func TestProjectSessionAccessAllChannels(t *testing.T) {
 	s, _, a, b, out := newPolicyFixture(t)
 	out = canonicalDir(out)

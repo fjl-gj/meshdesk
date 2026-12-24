@@ -290,16 +290,28 @@ func (s *Server) accessChanged() {
 	for id, q := range s.queues {
 		keep := q[:0]
 		for _, item := range q {
-			if _, a := p.resolve(item.dir); a >= chat {
+			_, a := p.resolve(item.dir)
+			if a == chat && item.ceiling == control {
+				// A queued edit is no longer the task the user authorized.
+				// Keep it as a non-executable draft, never replay it on upgrade.
+				if s.interrupted == nil {
+					s.interrupted = make(map[string][]QueuedTurn)
+				}
+				item.Interrupted = true
+				item.tg, item.binding, item.notify = nil, nil, nil
+				s.interrupted[id] = append(s.interrupted[id], item)
+			} else if a >= chat {
 				keep = append(keep, item)
 			}
 		}
+		clear(q[len(keep):])
 		if len(keep) == 0 {
 			delete(s.queues, id)
 		} else {
 			s.queues[id] = keep
 		}
 	}
+	s.saveQueueLocked()
 	s.mu.Unlock()
 	for r := range active {
 		if _, a := p.resolve(r.dir); a < max(chat, r.required) && r.cancel != nil {
@@ -389,7 +401,7 @@ func neededAccess(method, action string) accessLevel {
 	if (method == http.MethodGet && (action == "" || action == "stream")) || action == "artifact" {
 		return view
 	}
-	if action == "messages" || action == "upload" {
+	if action == "messages" || action == "upload" || action == "cancel" || (action == "queue" && method == http.MethodDelete) {
 		return chat
 	}
 	return control

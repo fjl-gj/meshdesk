@@ -24,7 +24,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, turns, cursor := s.sessionSnapshot(after)
 	rows = s.visibleSessions(rows)
-	result := map[string]any{"sessions": rows}
+	result := map[string]any{"sessions": rows, "projects": (&chatBackend{s}).Projects()}
 	if err == nil {
 		result["turnCursor"] = cursor
 		if len(turns) > 0 {
@@ -119,10 +119,10 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if access == control && sess.RemoteSessionID != "" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir, sess.OriginForm)
 	}
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
-		"session": sliced,
-		"queue":   s.listQueue(r.PathValue("id")),
-	})
+	sliced.ID = r.PathValue("id")
+	state := s.taskState(httpActor(r, false), access, sess)
+	state["session"] = sliced
+	writeEncryptedJSON(w, r, http.StatusOK, state)
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +144,7 @@ func (s *Server) deleteIdleSession(id string) (int, string) {
 	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID)
 	s.mu.RLock()
 	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.activeRuns[id] > 0
-	queued := len(s.queues[id])
+	queued := len(s.queues[id]) + len(s.interrupted[id])
 	restoring := s.restoring[id] != ""
 	s.mu.RUnlock()
 	if restoring {
@@ -190,7 +190,13 @@ func (s *Server) dispatchOrEnqueueTurn(
 
 // Snapshot each notification channel independently before the queue lock.
 // Only the originating channel owns cancellation and may receive the answer.
-func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov provider.AgentProvider, workdir, prompt, model, effort, source string, binding context.Context, job *telegrambot.Job) (*detachedRun, bool, []QueuedTurn) {
+func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov provider.AgentProvider, workdir, prompt, model, effort, source string, binding context.Context, job *telegrambot.Job, device ...string) (*detachedRun, bool, []QueuedTurn) {
+	if sess.ID != "" {
+		id = sess.ID
+	}
+	if !s.matchesTurnTarget(sess) || pathKey(canonicalDir(workdir)) != pathKey(canonicalDir(sess.Workdir)) {
+		return nil, false, nil
+	}
 	if sess.Source == "bridge" {
 		s.sessionGate.Lock()
 		defer s.sessionGate.Unlock()
@@ -206,6 +212,9 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 	run := newDetachedRun(id, runAlias(sess.ProviderID, workdir, sess.RemoteSessionID), prompt, cancel)
 	run.dir, run.provider, run.source, run.nativeID, run.binding = workdir, sess.ProviderID, source, sess.RemoteSessionID, binding
 	run.required = s.turnAccess(workdir)
+	if source == "mobile" && len(device) > 0 {
+		run.device = device[0]
+	}
 	run.tg = job
 	if job.Own() && !job.Grant.Control() {
 		run.required = chat
@@ -221,7 +230,7 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 		}
 	}
 	registered, qSnap := s.tryRegisterRunOrEnqueue(run, &QueuedTurn{
-		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify, tg: job, ceiling: run.required,
+		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify, tg: job, ceiling: run.required, device: run.device,
 		Prompt:          prompt,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -268,6 +277,12 @@ func (s *Server) launchDetachedTurn(
 			defer stop()
 		}
 		valid := func() bool {
+			if run.device != "" && s.auth != nil {
+				if _, ok := s.auth.SharedKey(run.device); !ok {
+					run.finish(provider.StreamEvent{Type: "error", Text: "设备已解除绑定", Outcome: "cancelled"})
+					return false
+				}
+			}
 			if _, a := s.policy().resolve(workdir); a < run.required || runCtx.Err() != nil || (run.binding != nil && run.binding.Err() != nil) {
 				run.finish(provider.StreamEvent{Type: "error", Text: "授权或连接已变化，任务已取消", Outcome: "cancelled"})
 				return false
@@ -327,9 +342,40 @@ func (s *Server) launchDetachedTurn(
 		mode := ""
 		if run.required == chat {
 			mode = "readonly"
+		} else if run.required == control {
+			release, acquired := s.acquireWriter(runCtx, run)
+			if !acquired {
+				run.finish(provider.StreamEvent{Type: "error", Text: "等待工作区时已取消", Outcome: "cancelled"})
+				return
+			}
+			defer release()
+			if !valid() {
+				return
+			}
+			if sess.ProviderID == "codex" {
+				mode = s.GetSessionPermissionMode(id)
+			}
+			if err := s.capturePreTurnCheckpoint(runCtx, id, workdir); err != nil {
+				run.finish(provider.StreamEvent{Type: "error", Text: "无法建立修改前恢复点，请检查 Git 工作区和磁盘权限"})
+				return
+			}
+			if !valid() {
+				return
+			}
+			// Include the resulting tree in the writer's critical section.
+			if gitWorkspace(workdir) {
+				defer s.captureSessionCheckpointAsync(id, "Turn 完成自动快照")
+			}
 		}
 		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
-			PermissionMode:  mode,
+			PermissionMode: mode,
+			Approve: func(ctx context.Context, req provider.ApprovalPrompt) (bool, error) {
+				if ctx.Err() != nil || s.getRun(id, "") != run || run.required != control {
+					return false, nil
+				}
+				req.SessionID, req.ProviderID = id, sess.ProviderID
+				return s.requestApproval(ctx, req)
+			},
 			Prompt:          prompt,
 			Workdir:         workdir,
 			RemoteSessionID: sess.RemoteSessionID,
@@ -442,6 +488,7 @@ func (s *Server) tryAdvanceQueue(id string) {
 	run, next, acquired := s.tryPopQueueAndRegisterRun(id, alias, func(q QueuedTurn) *detachedRun {
 		runCtx, cancel = context.WithTimeout(context.Background(), 30*time.Minute)
 		run := newDetachedRun(id, alias, q.Prompt, cancel)
+		run.device = q.device
 		run.required = required
 		run.tg = q.tg
 		if q.ceiling == chat {
@@ -453,11 +500,12 @@ func (s *Server) tryAdvanceQueue(id string) {
 	if !acquired {
 		return
 	}
-	wrongTarget := next.tg.Own() && (next.tg.Target.ID != id || next.tg.Target.Provider != sess.ProviderID || pathKey(next.tg.Target.Dir) != pathKey(workdir))
+	wrongTarget := !s.matchesTurnTarget(sess) || (next.tg.Own() && (s.canonicalSessionID(next.tg.Target.ID) != id || next.tg.Target.Provider != sess.ProviderID || pathKey(next.tg.Target.Dir) != pathKey(workdir)))
 	if wrongTarget || pathKey(next.dir) != pathKey(workdir) || next.provider != sess.ProviderID || (next.binding != nil && next.binding.Err() != nil) {
 		cancel()
 		run.finish(provider.StreamEvent{Type: "error", Text: "会话目标已变化，已取消排队消息", Outcome: "cancelled"})
 		s.unregisterRun(run)
+		s.notifyChatResult(run, sess)
 		go s.tryAdvanceQueue(id)
 		return
 	}
@@ -582,7 +630,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if model == "" && sess.RemoteSessionID == "" {
 		model = sess.Model
 	}
-	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, effort, "mobile")
+	run, queued, _ := s.dispatchChatTurn(id, sess, prov, workdir, prompt, model, effort, "mobile", nil, nil, httpActor(r, false).device)
 	if run == nil && !queued {
 		writeEncryptedJSON(w, r, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
 		return
@@ -612,15 +660,12 @@ func (s *Server) writeSingleEncryptedSSE(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	qid := strings.TrimSpace(r.URL.Query().Get("qid"))
-	rem := s.removeQueuedTurn(id, qid)
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"queue": rem})
+	s.taskAction(w, r, r.PathValue("id"), false, true)
 }
 
 func (s *Server) handleFlushQueue(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	go s.tryAdvanceQueue(id)
+	go s.tryAdvanceQueue(s.canonicalSessionID(id))
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -635,15 +680,5 @@ func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
-	}
-	if run := s.getRun(id, remoteID); run != nil {
-		run.cancel()
-		writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"cancelled": true})
-		return
-	}
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"cancelled": false})
+	s.taskAction(w, r, r.PathValue("id"), false, false)
 }

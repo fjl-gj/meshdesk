@@ -10,6 +10,10 @@ import (
 )
 
 type QueuedTurn struct {
+	device          string
+	CanRemove       bool `json:"canRemove"`
+	Interrupted     bool `json:"interrupted,omitempty"`
+	WasRunning      bool `json:"wasRunning,omitempty"`
 	tg              *telegrambot.Job
 	ceiling         accessLevel
 	dir, provider   string
@@ -48,6 +52,7 @@ func (s *Server) enqueueTurn(sessionID string, item QueuedTurn) []QueuedTurn {
 }
 
 func (s *Server) listQueue(sessionID string) []QueuedTurn {
+	sessionID = s.canonicalSessionID(sessionID)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if len(s.queues[sessionID]) == 0 {
@@ -84,6 +89,7 @@ func (s *Server) removeQueuedTurn(sessionID, qid string) []QueuedTurn {
 	s.mu.Lock()
 	if qid == "" {
 		delete(s.queues, sessionID)
+		s.saveQueueLocked()
 		s.mu.Unlock()
 		s.emitHubEvent(HubEvent{Type: "queue_changed", SessionID: sessionID, QueueCount: 0})
 		return nil

@@ -65,6 +65,42 @@ func captureGitCheckpoint(ctx context.Context, dir, sessionID, summary string) (
 	return saveCheckpointTree(ctx, dir, sessionID, summary, treeHash)
 }
 
+// A post-turn snapshot alone cannot undo the first edit, or preserve a user's
+// uncommitted changes between turns. A .git marker is also a file in worktrees.
+// Once such a marker is found, never mistake a Git failure for a non-Git folder.
+func gitWorkspace(dir string) bool {
+	for parent := filepath.Clean(dir); ; parent = filepath.Dir(parent) {
+		_, err := os.Lstat(filepath.Join(parent, ".git"))
+		if !os.IsNotExist(err) {
+			return true
+		}
+		if filepath.Dir(parent) == parent {
+			return false
+		}
+	}
+}
+
+func (s *Server) capturePreTurnCheckpoint(ctx context.Context, sessionID, dir string) error {
+	if !gitWorkspace(dir) {
+		return nil
+	}
+	tree, _, err := checkpointTrees(ctx, dir)
+	if err != nil {
+		return err
+	}
+	// Reuse the latest snapshot only when its complete working tree matches.
+	prefix := "refs/meshdesk/checkpoints/" + safeCheckpointSessionKey(sessionID) + "/"
+	latest, err := runGitCmd(ctx, dir, "for-each-ref", "--sort=-refname", "--count=1", "--format=%(tree)", prefix)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(latest) == tree {
+		return nil
+	}
+	_, err = saveCheckpointTree(ctx, dir, sessionID, "执行前工作区备份", tree)
+	return err
+}
+
 func saveCheckpointTree(ctx context.Context, dir, sessionID, summary, treeHash string) (*GitCheckpoint, error) {
 	env := []string{
 		"GIT_AUTHOR_NAME=MeshDesk Checkpoint",
@@ -104,7 +140,8 @@ func saveCheckpointTree(ctx context.Context, dir, sessionID, summary, treeHash s
 
 func listGitCheckpoints(ctx context.Context, dir, sessionID string) []GitCheckpoint {
 	prefix := "refs/meshdesk/checkpoints/" + safeCheckpointSessionKey(sessionID) + "/"
-	out, err := runGitCmd(ctx, dir, "for-each-ref", "--sort=-committerdate", "--count=30",
+	// Ref names include nanoseconds, unlike the second-resolution commit date.
+	out, err := runGitCmd(ctx, dir, "for-each-ref", "--sort=-refname", "--count=30",
 		"--format=%(refname)\t%(objectname:short)\t%(committerdate:iso-strict)\t%(subject)", prefix)
 	if err != nil {
 		return []GitCheckpoint{}

@@ -24,6 +24,7 @@ type turnResult struct {
 }
 
 type detachedRun struct {
+	device                string
 	tg                    *telegrambot.Job
 	dir, provider, source string
 	required              accessLevel
@@ -205,6 +206,7 @@ func (s *Server) unregisterRun(run *detachedRun) {
 	if run.remoteID != "" && s.runs[run.remoteID] == run {
 		delete(s.runs, run.remoteID)
 	}
+	s.saveQueueLocked()
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_finished",
@@ -213,7 +215,43 @@ func (s *Server) unregisterRun(run *detachedRun) {
 		SessionID: run.id,
 		Running:   false,
 	})
-	go s.captureSessionCheckpointAsync(run.id, "Turn 完成自动快照")
+}
+
+// A different session can be writing the same checkout. Join the list before
+// waiting so later writers cannot overtake us. Reads and independent projects
+// remain concurrent. No server lock is held while a provider or Git runs.
+func (s *Server) acquireWriter(ctx context.Context, run *detachedRun) (func(), bool) {
+	s.mu.Lock()
+	if s.writers == nil {
+		s.writers = make(map[*detachedRun]chan struct{})
+	}
+	var earlier []chan struct{}
+	for other, done := range s.writers {
+		if overlapsWorkspace(other.dir, run.dir) {
+			earlier = append(earlier, done)
+		}
+	}
+	done := make(chan struct{})
+	s.writers[run] = done
+	s.mu.Unlock()
+	release := func() {
+		s.mu.Lock()
+		delete(s.writers, run)
+		close(done)
+		s.mu.Unlock()
+	}
+	if len(earlier) > 0 {
+		run.publish(provider.StreamEvent{Type: "status", Text: "正在等待同一工作区的任务完成"})
+	}
+	for _, prior := range earlier {
+		select {
+		case <-prior:
+		case <-ctx.Done():
+			release()
+			return nil, false
+		}
+	}
+	return release, true
 }
 
 func (s *Server) getRun(id, remoteID string) *detachedRun {
@@ -260,7 +298,13 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (r
 			if s.queues == nil {
 				s.queues = make(map[string][]QueuedTurn)
 			}
-			s.queues[run.id] = append(s.queues[run.id], item)
+			old := s.queues[run.id]
+			s.queues[run.id] = append(old, item)
+			if !s.saveQueueLocked() {
+				s.queues[run.id] = old
+				s.mu.Unlock()
+				return false, nil
+			}
 			queueSnap = append([]QueuedTurn(nil), s.queues[run.id]...)
 			s.mu.Unlock()
 			s.emitHubEvent(HubEvent{
@@ -282,6 +326,12 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (r
 	}
 	if run.remoteID != "" {
 		s.runs[run.remoteID] = run
+	}
+	if !s.saveQueueLocked() {
+		delete(s.runs, run.id)
+		delete(s.runs, run.remoteID)
+		s.mu.Unlock()
+		return false, nil
 	}
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
@@ -325,6 +375,16 @@ func (s *Server) tryPopQueueAndRegisterRun(
 	}
 	if run.remoteID != "" {
 		s.runs[run.remoteID] = run
+	}
+	if !s.saveQueueLocked() {
+		delete(s.runs, run.id)
+		delete(s.runs, run.remoteID)
+		s.queues[id] = q
+		if run.cancel != nil {
+			run.cancel()
+		}
+		s.mu.Unlock()
+		return nil, QueuedTurn{}, false
 	}
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{

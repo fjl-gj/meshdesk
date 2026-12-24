@@ -67,16 +67,15 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 			s.handleLocalStreamSession(w, r, id)
 			return
 		case parts[1] == "cancel" && r.Method == http.MethodPost:
-			s.handleLocalCancelSession(w, id)
+			s.taskAction(w, r, id, true, false)
 			return
 		case parts[1] == "queue" && r.Method == http.MethodDelete:
-			rem := s.removeQueuedTurn(id, strings.TrimSpace(r.URL.Query().Get("qid")))
-			writePlainJSON(w, http.StatusOK, map[string]any{"queue": rem})
+			s.taskAction(w, r, id, true, true)
 			return
 		}
 	}
 	if len(parts) == 3 && parts[1] == "queue" && parts[2] == "flush" && r.Method == http.MethodPost {
-		go s.tryAdvanceQueue(id)
+		go s.tryAdvanceQueue(s.canonicalSessionID(id))
 		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
@@ -175,12 +174,10 @@ func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, i
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
 	sliced.PermissionMode = s.GetSessionPermissionMode(id)
-	hasLiveRun := s.getRun(id, runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)) != nil
-	writePlainJSON(w, http.StatusOK, map[string]any{
-		"session":    sliced,
-		"hasLiveRun": hasLiveRun,
-		"queue":      s.listQueue(id),
-	})
+	sliced.ID = id
+	state := s.taskState(taskActor{local: true}, access, sess)
+	state["session"] = sliced
+	writePlainJSON(w, http.StatusOK, state)
 }
 
 func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, id string) {
@@ -213,15 +210,24 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 	if model == "" {
 		model = sess.Model
 	}
-	run, queued, q := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
+	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
 	if run == nil && !queued {
 		writePlainJSON(w, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
 		return
 	}
 	if queued {
-		writePlainJSON(w, http.StatusAccepted, map[string]any{"queued": true, "queue": q})
+		_, level := s.policy().resolve(workdir)
+		if level < view {
+			writePlainJSON(w, 403, map[string]string{"error": "项目权限已变化"})
+			return
+		}
+		state := s.taskState(taskActor{local: true}, level, sess)
+		state["queued"] = true
+		writePlainJSON(w, http.StatusAccepted, state)
 		return
 	}
+	w.Header().Set("X-MeshDesk-Run-ID", run.runID)
+	w.Header().Set("X-MeshDesk-Can-Cancel", "true")
 	s.pipeRunToPlainSSE(w, r, run)
 }
 
@@ -255,7 +261,12 @@ func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request,
 	if sess, ok := s.loadAnySession(id); ok {
 		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
-	if run := s.getRun(id, remoteID); run != nil {
+	run := s.getRun(id, remoteID)
+	if expected := r.URL.Query().Get("runId"); expected != "" && (run == nil || run.runID != expected) {
+		writePlainJSON(w, 409, map[string]string{"error": "运行任务已变化，请刷新后重试"})
+		return
+	}
+	if run != nil {
 		run.cancel()
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
@@ -266,19 +277,6 @@ func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	s.handleLocalSendMessage(w, r, id)
-}
-
-func (s *Server) handleLocalCancelSession(w http.ResponseWriter, id string) {
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
-	}
-	if run := s.getRun(id, remoteID); run != nil {
-		run.cancel()
-		writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
-		return
-	}
-	writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": false})
 }
 
 func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {

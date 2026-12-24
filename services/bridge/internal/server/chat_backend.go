@@ -41,7 +41,7 @@ func (b *chatBackend) project(sum discovery.SessionSummary, info provider.Provid
 	if sum.ProjectAccess != "locked" {
 		queue = len(b.s.listQueue(sum.ID))
 	}
-	return messaging.Session{ID: sum.ID, ProviderID: sum.ProviderID, ProviderLbl: info.Name, ProjectName: sum.ProjectName, Workdir: sum.Workdir, Title: sum.Title,
+	return messaging.Session{ID: sum.ID, RunID: sum.RunID, ProviderID: sum.ProviderID, ProviderLbl: info.Name, ProjectName: sum.ProjectName, Workdir: sum.Workdir, Title: sum.Title,
 		OriginForm: sum.OriginForm, CanChat: info.Available && parseAccess(sum.ProjectAccess) >= chat, Access: sum.ProjectAccess,
 		Running: sum.Running, Queue: queue, Pending: sum.HasPendingApproval, Outcome: sum.Outcome, UpdatedAt: sum.UpdatedAt}
 }
@@ -60,6 +60,9 @@ func (b *chatBackend) ResolveSession(id string) (messaging.Session, bool) {
 		info = p.Info()
 	}
 	if row.ProjectAccess != "locked" {
+		if run := b.s.getRun(row.ID, runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)); run != nil {
+			row.RunID, row.Running = run.runID, true
+		}
 		b.s.mu.RLock()
 		for i := len(b.s.recentRuns) - 1; i >= 0; i-- {
 			t := b.s.recentRuns[i]

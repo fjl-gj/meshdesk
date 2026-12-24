@@ -105,6 +105,20 @@ func (s *Server) sessionAccessMode() string {
 	return s.sessionAccess.Mode
 }
 
+// Only the first launch of a new installation opts into read-only chat.
+// An upgrade, damaged policy or explicit manual scope must not broaden access.
+func (s *Server) InitializeSessionDefaults() error {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	s.mu.RLock()
+	configured := s.sessionAccess.Mode != "" || s.accessFailed || len(s.accessRules) > 0 || s.accessPath == ""
+	s.mu.RUnlock()
+	if configured {
+		return nil
+	}
+	return s.saveSessionAccess(sessionAccessConfig{Mode: "chat"})
+}
+
 // Called with policyMu held. Publish an immutable config only after durable
 // replacement. Manual roots and per-project restrictions are kept separately.
 func (s *Server) saveSessionAccess(cfg sessionAccessConfig) error {
