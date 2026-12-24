@@ -107,7 +107,7 @@ jobs:
 
   macos-desktop-build:
     needs: policy
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,6 +140,7 @@ jobs:
             rm -rf "/tmp/meshdesk-${arch}"
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "artifacts/MeshDesk-darwin-${arch}" "${APP_DIR}/Contents/MacOS/MeshDesk"
+            test "$(lipo -archs "$APP_DIR/Contents/MacOS/MeshDesk")" = "$CLANG_ARCH"
             cp "/tmp/MeshDesk.icns" "${APP_DIR}/Contents/Resources/MeshDesk.icns"
             chmod +x "${APP_DIR}/Contents/MacOS/MeshDesk"
             python3 -c 'import os, plistlib; plistlib.dump({"CFBundlePackageType":"APPL","CFBundleName":"MeshDesk","CFBundleDisplayName":"MeshDesk","CFBundleIdentifier":"com.meshdesk.desktop","CFBundleExecutable":"MeshDesk","CFBundleIconFile":"MeshDesk","CFBundleVersion":os.environ["VER"],"CFBundleShortVersionString":os.environ["VER"],"NSHighResolutionCapable":True}, open(os.environ["APP_DIR"]+"/Contents/Info.plist","wb"))'
