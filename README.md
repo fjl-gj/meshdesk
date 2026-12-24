@@ -79,7 +79,7 @@ flowchart LR
 
 ### 1. Run MeshDesk AI on Your Computer
 Download the latest release from **[meshdeskai.com](https://meshdeskai.com/#download)** or [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases):
-- **Windows**: Run `MeshDesk-windows-amd64.exe` (native Wails UI, system tray, auto-start, zero flashing consoles). *(On unsigned open-source builds, click **More info → Run anyway** if SmartScreen prompts.)*
+- **Windows x64** — Run `MeshDesk-Setup-x64.exe` for a per-user installation with a Start menu entry, an optional desktop shortcut and an uninstaller in **Installed apps**. For portable use, run `MeshDesk-windows-amd64.exe` directly. Both editions share your local settings and pairings. Exit Studio from the tray before switching or reinstalling.
 - **macOS**: Unzip `MeshDesk-macos-arm64.zip` (Apple Silicon) or `MeshDesk-macos-amd64.zip` (Intel) and move `MeshDesk.app` to `/Applications` (`xattr -cr /Applications/MeshDesk.app` on first run if needed).
 - **Linux**: Run `MeshDesk-linux-amd64` (GTK3 / WebKit2GTK 4.1) or headless `meshdesk-bridge-linux-amd64` / `arm64`.
 - **Headless CLI**:

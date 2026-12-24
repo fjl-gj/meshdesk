@@ -62,6 +62,33 @@ jobs:
           name: go-binaries
           path: artifacts/*
 
+  windows-installer:
+    needs: go-test-and-build
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-binaries
+          path: portable
+      - name: Build and test per-user installer
+        env:
+          MESHDESK_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          $portable = "portable\MeshDesk-windows-amd64.exe"
+          ./scripts/windows/build-installer.ps1 -PortablePath $portable -OutputDir $env:RUNNER_TEMP
+          ./scripts/windows/test-installer.ps1 -PortablePath $portable -SetupPath "$env:RUNNER_TEMP\MeshDesk-Setup-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/MeshDesk-Setup-x64.exe
+          if-no-files-found: error
+
   macos-desktop-build:
     runs-on: macos-latest
     continue-on-error: true
@@ -185,8 +212,8 @@ jobs:
           path: artifacts/*.apk
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.go-test-and-build.result == 'success' && needs.android-test-and-build.result == 'success'
-    needs: [go-test-and-build, macos-desktop-build, android-test-and-build]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.go-test-and-build.result == 'success' && needs.android-test-and-build.result == 'success' && needs.windows-installer.result == 'success'
+    needs: [go-test-and-build, windows-installer, macos-desktop-build, android-test-and-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

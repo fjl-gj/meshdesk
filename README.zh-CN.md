@@ -79,7 +79,7 @@ flowchart LR
 
 ### 1. 在电脑端启动 MeshDesk AI
 从 **[meshdeskai.com](https://meshdeskai.com/#download)**（内置加速通道）或 [GitHub Releases](https://github.com/fjl-gj/meshdesk/releases) 下载对应平台版本：
-- **Windows**：直接运行 `MeshDesk-windows-amd64.exe`（原生 Wails 界面、系统托盘、开机自启、子进程零黑框闪烁）。*（开源未购 EV 签名证书，首次运行如遇 SmartScreen 提示，点「更多信息 → 仍要运行」即可。）*
+- **Windows x64** — 运行 `MeshDesk-Setup-x64.exe` 安装到当前用户，可从开始菜单启动、选择创建桌面快捷方式，在「已安装的应用」里卸载。便携版直接运行 `MeshDesk-windows-amd64.exe`。两种版本共用本机配置和配对数据，切换或覆盖安装前请先从系统托盘退出 Studio。
 - **macOS**：解压 `MeshDesk-macos-arm64.zip`（Apple Silicon）或 `MeshDesk-macos-amd64.zip`（Intel）并拖入「应用程序」（未签名版本首次打开可运行 `xattr -cr /Applications/MeshDesk.app`）。
 - **Linux**：运行 `MeshDesk-linux-amd64`（需 GTK3 / WebKit2GTK 4.1），或使用零依赖无头版 `meshdesk-bridge-linux-amd64` / `arm64`。
 - **命令行无头模式**：

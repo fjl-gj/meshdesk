@@ -63,6 +63,34 @@ jobs:
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
 
+  windows-installer:
+    name: Windows installer lifecycle
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/bridge/go.sum
+      - name: Compile temporary Windows desktop executable
+        working-directory: services/bridge
+        run: |
+          $env:CGO_ENABLED = '0'
+          $version = (Get-Content -Raw ../../versions.json | ConvertFrom-Json).bridge
+          go build -mod=readonly -tags 'desktop,production' -ldflags "-H windowsgui -s -w -X main.bridgeVersion=$version" -o "$env:RUNNER_TEMP\MeshDesk-windows-amd64.exe" .
+      - name: Build and test per-user installer
+        env:
+          MESHDESK_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          $portable = "$env:RUNNER_TEMP\MeshDesk-windows-amd64.exe"
+          ./scripts/windows/build-installer.ps1 -PortablePath $portable -OutputDir $env:RUNNER_TEMP
+          ./scripts/windows/test-installer.ps1 -PortablePath $portable -SetupPath "$env:RUNNER_TEMP\MeshDesk-Setup-x64.exe"
+
   mobile:
     name: Flutter
     runs-on: ubuntu-latest
