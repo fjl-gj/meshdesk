@@ -2,7 +2,6 @@ package telegrambot
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -49,7 +48,7 @@ func (m *Manager) nav(thread int64) []button {
 
 // Called with mu held. The per-connection wire lock keeps an older progress
 // edit from overtaking a completion while allowing Studio to revoke immediately.
-func (m *Manager) callLocked(c *connection, method string, p params, out any) error {
+func (m *Manager) callLocked(c *connection, method string, p params, out any, guards ...func() bool) error {
 	if !m.live(c) {
 		return errUnavailable
 	}
@@ -57,7 +56,7 @@ func (m *Manager) callLocked(c *connection, method string, p params, out any) er
 	m.mu.Unlock()
 	c.wire.Lock()
 	m.mu.Lock()
-	if !m.live(c) || m.revision != revision {
+	if !m.live(c) || m.revision != revision || (len(guards) > 0 && !guards[0]()) {
 		c.wire.Unlock()
 		return errUnavailable
 	}
@@ -74,7 +73,7 @@ func (m *Manager) callLocked(c *connection, method string, p params, out any) er
 	return err
 }
 
-func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k keyboard) (int64, error) {
+func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k keyboard, guards ...func() bool) (int64, error) {
 	if !m.live(c) {
 		return 0, errUnavailable
 	}
@@ -91,7 +90,7 @@ func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k
 		p["reply_markup"] = params{"inline_keyboard": k}
 	}
 	var msg message
-	err := m.callLocked(c, method, p, &msg)
+	err := m.callLocked(c, method, p, &msg, guards...)
 	if err != nil {
 		return 0, err
 	}
@@ -125,7 +124,9 @@ func (m *Manager) resolve(t Target) (messaging.Session, bool) {
 		return messaging.Session{}, false
 	}
 	s, ok := m.backend.ResolveSession(t.ID)
-	return s, ok && target(s) == t && s.Access != "locked" && s.Access != "hidden"
+	// ResolveSession may return a canonical Bridge ID for a former native
+	// alias. Never accept a different workspace or provider as an alias.
+	return s, ok && s.ID != "" && s.ProviderID == t.Provider && s.Workdir == t.Dir && s.Access != "locked" && s.Access != "hidden"
 }
 func (m *Manager) threadOf(t Target) int64 {
 	if m.state.Settings.Level == "notify" {
@@ -135,6 +136,13 @@ func (m *Manager) threadOf(t Target) int64 {
 		for id, entry := range m.state.Threads {
 			if entry == t {
 				return id
+			}
+		}
+		for id, entry := range m.state.Threads {
+			if entry.Dir == t.Dir && entry.Provider == t.Provider {
+				if s, ok := m.resolve(entry); ok && target(s) == t {
+					return id
+				}
 			}
 		}
 	}
@@ -156,7 +164,7 @@ func (m *Manager) selected(thread int64) Target {
 	return m.current
 }
 func (m *Manager) header(s messaging.Session) string {
-	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(filepath.Base(s.Workdir), 36), short(s.ProviderID, 28), short(s.Title, 55), short(s.ID, 10))
+	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(m.project(s.Workdir), 36), short(s.ProviderID, 28), m.tag(target(s)), short(s.Title, 55))
 }
 func (m *Manager) chatHint() string {
 	if m.state.Settings.Level == "notify" {
@@ -210,7 +218,7 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		return func() { m.home(c, thread) }, nil
 	case "/help", "帮助":
 		return func() {
-			m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nApprove only in Studio or Go.")+"\n"+m.chatHint(), keyboard{m.nav(thread)})
+			m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n/status 进度 · /stop 停止当前 · /clearqueue 撤回本人排队消息\n/send 原文发送 · 审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\n/status · /stop current · /clearqueue remove my queued messages\n/send literal text · Approve only in Studio or Go.")+"\n"+m.chatHint(), keyboard{m.nav(thread)})
 		}, nil
 	case "/projects", "项目":
 		return func() { m.list(c, thread, action{kind: "projects"}) }, nil
@@ -218,33 +226,126 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		return func() { m.list(c, thread, action{kind: "list"}) }, nil
 	case "/search", "搜索":
 		return func() { m.list(c, thread, action{kind: "list", arg: strings.Join(fields[1:], " ")}) }, nil
-	case "/running", "进度", "全部进度":
+	case "/running", "运行中":
 		return func() { m.list(c, thread, action{kind: "running"}) }, nil
-	case "/pending", "待审批":
+	case "/pending", "待审批", "审批":
 		return func() { m.list(c, thread, action{kind: "pending"}) }, nil
-	case "/history", "历史":
+	case "y", "yes", "n", "no", "同意", "拒绝", "放行", "批准", "取消":
+		return func() {
+			m.send(c, thread, 0, m.tr("请在 Studio 或 Go 审批。作为普通消息请使用「发送 内容」。", "Approve in Studio or Go. Use /send for literal text."), nil)
+		}, nil
+	case "/history", "历史", "最近回复", "最后回复":
 		return func() { m.history(c, thread, t) }, nil
 	case "/new", "新建":
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
-		return func() { m.providers(c, thread, t.Dir) }, nil
+		return func() { m.current = Target{}; m.providers(c, thread, t.Dir) }, nil
 	case "/subscribe", "订阅", "/unsubscribe", "取消订阅":
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
 		return func() { m.subscribe(c, thread, t.Dir, cmd == "/subscribe" || cmd == "订阅") }, nil
-	default:
-		if strings.HasPrefix(cmd, "/") || t.ID == "" {
-			return func() { m.home(c, thread) }, nil
-		}
-		// A reply to an older task must never fall through to the current selection.
-		if msg.Reply != nil && msg.Reply.ID != thread && m.replies[msg.Reply.ID] != t {
-			return func() { m.invalid(c, thread) }, nil
-		}
-		r := &receipt{ID: nonce(), Thread: thread, Message: msg.ID}
-		return func() { m.submit(c, thread, t, text, r) }, r
 	}
+	arg := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+	kind, index := messaging.Control(strings.TrimSpace(cmd + " " + arg))
+	if kind == "running" || (kind == "progress" && t.ID == "") {
+		return func() { m.list(c, thread, action{kind: "running"}) }, nil
+	}
+	if kind == "progress" {
+		return func() { m.status(c, thread, t) }, nil
+	}
+	if kind != "" {
+		return func() {
+			if m.paused[thread] || kind == "invalid" || index != "" || (msg.Reply != nil && msg.Reply.ID != thread) {
+				m.send(c, thread, 0, m.tr("未执行。请进入目标会话，直接发送「停止」或「清空队列」。", "Nothing changed. Select a session and send /stop or /clearqueue directly."), nil)
+				return
+			}
+			m.stopTask(c, thread, t, kind == "queue")
+		}, nil
+	}
+	if isSwitch(cmd) {
+		return func() { m.pauseTarget(thread); m.list(c, thread, action{kind: "list"}) }, nil
+	}
+	if m.paused[thread] {
+		return func() { m.invalid(c, thread) }, nil
+	}
+	if cmd == "发送" || cmd == "/send" {
+		text = arg
+	} else if strings.HasPrefix(cmd, "/") {
+		return func() { m.home(c, thread) }, nil
+	}
+	if t.ID == "" || text == "" {
+		return func() { m.home(c, thread) }, nil
+	}
+	// A reply to an older task must never fall through to the current selection.
+	if msg.Reply != nil && msg.Reply.ID != thread && m.replies[msg.Reply.ID] != t {
+		return func() { m.invalid(c, thread) }, nil
+	}
+	r := &receipt{ID: nonce(), Thread: thread, Message: msg.ID}
+	return func() { m.submit(c, thread, t, text, r) }, r
+}
+
+func (m *Manager) pauseTarget(th int64) {
+	if th == 0 {
+		m.current = Target{}
+	} else if m.state.Threads[th].ID != "" {
+		// Do not delete the topic mapping or move the original job's
+		// notifications. Only direct input is paused until re-selection.
+		m.paused[th] = true
+	}
+}
+
+func isSwitch(cmd string) bool {
+	if strings.HasPrefix(cmd, "切换") || cmd == "/use" || cmd == "use" || strings.HasPrefix(cmd, "#") || strings.HasPrefix(cmd, "＃") {
+		return true
+	}
+	for _, prefix := range []string{"切", "查看"} {
+		if rest, ok := strings.CutPrefix(cmd, prefix); ok {
+			return rest == "" || strings.IndexAny(messaging.IndexArg(rest), "0123456789零〇一二三四五六七八九十百两") == 0
+		}
+	}
+	return false
+}
+
+func (m *Manager) status(c *connection, th int64, t Target) {
+	s, ok := m.resolve(t)
+	if !ok {
+		m.invalid(c, th)
+		return
+	}
+	label := m.tr("空闲", "Idle")
+	if s.Running {
+		label = m.tr("运行中", "Running")
+	}
+	if s.Pending {
+		label = m.tr("待审批", "Pending approval")
+	}
+	m.send(c, th, 0, fmt.Sprintf("%s\n%s · %s %d", m.header(s), label, m.tr("排队", "Queued"), s.Queue), nil)
+}
+
+func (m *Manager) stopTask(c *connection, th int64, t Target, queue bool) {
+	b, supported := m.backend.(interface{ StopTelegram(*Job, string, bool) bool })
+	s, ok := m.resolve(t)
+	if !ok || !m.permitted(t.Dir, true) || !supported {
+		m.invalid(c, th)
+		return
+	}
+	job := m.Observe(target(s))
+	if job == nil {
+		m.invalid(c, th)
+		return
+	}
+	job.Thread = th
+	label := m.tr("任务已变化或没有可操作的任务。请发「进度」核对。", "No matching task or task changed. Check /status.")
+	if (queue || (s.Running && s.RunID != "")) && b.StopTelegram(job, s.RunID, queue) {
+		if queue {
+			label = m.tr("已撤回本人排队的消息。", "Your queued messages were removed.")
+		} else {
+			label = m.tr("已请求停止当前任务。排队消息会继续执行。", "Stop requested. Queued tasks will continue.")
+		}
+	}
+	m.send(c, th, 0, m.header(s)+"\n"+label, nil)
 }
 func (m *Manager) ownerCallback(q *callback) bool {
 	msg := q.Message
@@ -259,13 +360,15 @@ func (m *Manager) click(c *connection, q *callback) {
 	}
 	a, ok := m.actions[q.Data]
 	if !ok || time.Now().After(a.expires) || a.thread != msg.Thread {
-		if msg.Thread == 0 {
-			m.current = Target{}
-		}
+		m.pauseTarget(msg.Thread)
 		_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
 		return
 	}
 	delete(m.actions, q.Data)
+	if a.kind == "create" || a.kind == "providers" || a.kind == "open" {
+		// Disarm before the acknowledgement, including all error paths.
+		m.current = Target{}
+	}
 	revision := m.revision
 	_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID}, nil)
 	if !m.live(c) || revision != m.revision {
@@ -285,11 +388,13 @@ func (m *Manager) click(c *connection, q *callback) {
 		m.providers(c, th, a.target.Dir)
 	case "create":
 		if !m.permitted(a.target.Dir, true) || !slices.Contains(m.backend.ListProviders(), a.arg) {
+			m.pauseTarget(th)
 			m.invalid(c, th)
 			return
 		}
 		s, err := m.backend.CreateSession(a.arg, a.target.Dir, m.tr("Telegram 新会话", "Telegram session"))
 		if err != nil || s.Workdir != a.target.Dir || s.ProviderID != a.arg {
+			m.pauseTarget(th)
 			m.invalid(c, th)
 			return
 		}
@@ -313,7 +418,7 @@ func (m *Manager) list(c *connection, th int64, a action) {
 				continue
 			}
 			choices = append(choices, action{kind: "list", target: Target{Dir: dir}})
-			labels = append(labels, fmt.Sprintf("%d · %s", i+1, filepath.Base(dir)))
+			labels = append(labels, fmt.Sprintf("%d · %s", i+1, m.project(dir)))
 		}
 	} else {
 		if a.target.Dir != "" {
@@ -321,7 +426,7 @@ func (m *Manager) list(c *connection, th int64, a action) {
 				m.invalid(c, th)
 				return
 			}
-			heading = short(filepath.Base(a.target.Dir), 50)
+			heading = short(m.project(a.target.Dir), 50)
 		}
 		if !notify {
 			needle := strings.ToLower(a.arg)
@@ -343,7 +448,7 @@ func (m *Manager) list(c *connection, th int64, a action) {
 					icon = "⏳"
 				}
 				choices = append(choices, action{kind: "open", target: target(s)})
-				labels = append(labels, fmt.Sprintf("%s P%d · %s · %s · %s · %s", icon, slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(filepath.Base(s.Workdir), 10), short(s.ProviderID, 10), short(s.ID, 7), short(s.Title, 17)))
+				labels = append(labels, m.sessionLabel(icon, s))
 			}
 		}
 	}
@@ -383,6 +488,7 @@ func (m *Manager) list(c *connection, th int64, a action) {
 }
 func (m *Manager) providers(c *connection, th int64, dir string) {
 	if !m.permitted(dir, true) {
+		m.pauseTarget(th)
 		m.invalid(c, th)
 		return
 	}
@@ -390,7 +496,7 @@ func (m *Manager) providers(c *connection, th int64, dir string) {
 	for _, id := range m.backend.ListProviders() {
 		k = append(k, []button{m.button(th, id, action{kind: "create", arg: id, target: Target{Dir: dir}})})
 	}
-	m.send(c, th, 0, short(filepath.Base(dir), 40)+" · "+m.tr("选择智能体，新建会话", "Select an agent to create a session"), append(k, m.nav(th)))
+	m.send(c, th, 0, short(m.project(dir), 40)+" · "+m.tr("选择智能体，新建会话", "Select an agent to create a session"), append(k, m.nav(th)))
 }
 func (m *Manager) subscribe(c *connection, th int64, dir string, enable bool) {
 	if !m.permitted(dir, false) {
@@ -413,7 +519,7 @@ func (m *Manager) subscribe(c *connection, th int64, dir string, enable bool) {
 		m.state.Subscriptions = old
 		label = m.tr("保存失败", "Save failed")
 	}
-	m.send(c, th, 0, label+" · "+short(filepath.Base(dir), 42), keyboard{m.nav(th)})
+	m.send(c, th, 0, label+" · "+short(m.project(dir), 42), keyboard{m.nav(th)})
 }
 func (m *Manager) remember(id int64, t Target) {
 	if id == 0 {
@@ -428,21 +534,26 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 	m.current = Target{}
 	s, ok := m.resolve(t)
 	if !ok || m.state.Settings.Level == "notify" {
+		m.pauseTarget(th)
 		m.invalid(c, th)
 		return
 	}
 	dest := m.threadOf(t)
+	if dest != 0 {
+		t = m.state.Threads[dest]
+	}
 	if m.state.Settings.Topics && dest == 0 {
 		var topic struct {
 			ID int64 `json:"message_thread_id"`
 		}
-		title := fmt.Sprintf("P%d · %s · %s · %s", slices.Index(m.state.Settings.Dirs, t.Dir)+1, short(filepath.Base(t.Dir), 22), short(t.ID, 8), short(s.Title, 28))
+		title := fmt.Sprintf("%s · %s · %s", m.tag(target(s)), short(m.project(t.Dir), 22), short(s.Title, 28))
 		revision := m.revision
 		err := m.callLocked(c, "createForumTopic", params{"chat_id": m.state.Owner, "name": title}, &topic)
 		if !m.live(c) || revision != m.revision {
 			return
 		}
 		if err != nil || topic.ID <= 0 || m.state.Threads[topic.ID].ID != "" {
+			m.pauseTarget(th)
 			m.send(c, th, 0, m.tr("未能创建独立话题。请检查 BotFather 的 Topics 设置，或在 Studio 关闭话题模式。", "Topic creation failed. Check BotFather or disable topics in Studio."), nil)
 			return
 		}
@@ -450,11 +561,13 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 		m.state.Threads[dest] = t
 		if m.save() != nil {
 			delete(m.state.Threads, dest)
+			m.pauseTarget(th)
 			m.invalid(c, th)
 			return
 		}
 	}
 	if _, ok = m.resolve(t); !ok {
+		m.pauseTarget(th)
 		m.invalid(c, th)
 		return
 	}
@@ -465,11 +578,17 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 	k := keyboard{{m.button(dest, m.tr("最近记录", "History"), action{kind: "history", target: t})}, m.nav(dest)}
 	id, err := m.send(c, dest, 0, m.header(s)+"\n"+hint, k)
 	if err != nil {
+		if !m.live(c) {
+			return
+		}
+		m.pauseTarget(th)
+		m.pauseTarget(dest)
 		if dest != 0 && th != dest {
 			m.send(c, th, 0, m.tr("无法送达原话题。请在 Studio 重置话题映射后重新选择。", "Original topic unavailable. Reset topic links in Studio and select again."), nil)
 		}
 		return
 	}
+	delete(m.paused, dest)
 	m.remember(id, t)
 	if dest == 0 {
 		m.current = t

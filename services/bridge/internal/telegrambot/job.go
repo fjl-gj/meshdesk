@@ -20,6 +20,14 @@ type Job struct {
 }
 
 func (j *Job) Own() bool { return j != nil && j.RequestID != "" }
+
+// Re-check after acquiring the wire, not only before waiting for it. A late
+// queue/progress edit cannot overwrite completion or cross a revoked binding.
+func (m *Manager) sendJob(c *connection, j *Job, th, edit int64, text string, k keyboard, final bool) (int64, error) {
+	return m.sendTo(c, m.state.Owner, th, edit, text, k, func() bool {
+		return j.finished == final && j.Grant == m.Capture(j.Target.Dir) && (!j.Own() || j.Thread == m.threadOf(j.Target))
+	})
+}
 func (m *Manager) Observe(t Target) *Job {
 	if g := m.Capture(t.Dir); g != nil {
 		return &Job{Target: t, Grant: g, created: time.Now()}
@@ -67,7 +75,7 @@ func (m *Manager) submit(c *connection, th int64, t Target, prompt string, rec *
 		return
 	}
 	if queued {
-		if _, err = m.send(c, th, id, header+m.tr("已排队", "Queued"), nil); err != nil {
+		if _, err = m.sendJob(c, job, th, id, header+m.tr("已排队", "Queued"), nil, false); err != nil {
 			return
 		}
 	}
@@ -103,7 +111,7 @@ func (m *Manager) Progress(j *Job, elapsed time.Duration, steps int) {
 	}
 	m.lastSend = time.Now()
 	label := fmt.Sprintf(m.tr("运行中 · %s · %d 次工具调用", "Running · %s · %d tool calls"), elapsed.Round(time.Second), steps)
-	m.send(m.active.Load(), th, j.Message, m.header(s)+"\n#"+short(j.RequestID, 8)+" · "+label, nil)
+	m.sendJob(m.active.Load(), j, th, j.Message, m.header(s)+"\n#"+short(j.RequestID, 8)+" · "+label, nil, false)
 }
 
 // Notify never forwards prompts, tool traces, approval commands or raw errors.
@@ -122,7 +130,15 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 	}
 	if outcome != "approval" {
 		j.finished = true
+		if j.Own() {
+			m.notifyResultLocked(j, runID, outcome, answer)
+			return
+		}
 	}
+	m.deliverLocked(j, runID, source, outcome, answer, s, th, false)
+}
+
+func (m *Manager) deliverLocked(j *Job, runID, source, outcome, answer string, s messaging.Session, th int64, retry bool) bool {
 	cfg := m.state.Settings
 	note := m.tr("执行失败，请在本机查看详情", "Failed. See Studio for details.")
 	deliver := cfg.Failure
@@ -132,7 +148,7 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 		deliver = cfg.Success
 	case "approval":
 		if !cfg.Approval || s.Access != "control" {
-			return
+			return true
 		}
 		note = m.tr("⏳ 待审批，请在 Studio 或 Go 处理", "⏳ Approval needed in Studio or Go")
 		deliver = true
@@ -161,15 +177,15 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 	c := m.active.Load()
 	if j.Own() {
 		header += " · " + short(j.RequestID, 8)
-		if outcome != "approval" && deliver {
-			m.send(c, th, j.Message, header, nil)
+		if !retry && outcome != "approval" && deliver {
+			m.sendJob(c, j, th, j.Message, header, nil, true)
 			if !m.live(c) || j.Grant != m.Capture(j.Target.Dir) {
-				return
+				return false
 			}
 		}
 	}
 	if !deliver && !j.Own() {
-		return
+		return true
 	}
 	var k keyboard
 	if cfg.Level != "notify" {
@@ -185,16 +201,19 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 		if len(r) > 1400 {
 			k = append(k, []button{m.button(th, m.tr("继续阅读", "Read more"), action{kind: "page", target: j.Target, arg: body, page: 1400})})
 		}
+	} else if retry && outcome == "succeeded" {
+		header += "\n" + m.tr("请打开原会话查看本次结果。", "Open the original session to review the result.")
 	}
-	if _, _, ok = m.eligible(j); !ok {
-		return
+	if _, _, ok := m.eligible(j); !ok {
+		return false
 	}
 	edit := int64(0)
-	if !deliver {
+	if !deliver || retry {
 		edit = j.Message
 	}
-	id, err := m.send(c, th, edit, header, k)
+	id, err := m.sendJob(c, j, th, edit, header, k, outcome != "approval")
 	if err == nil {
 		m.remember(id, j.Target)
 	}
+	return err == nil
 }

@@ -15,7 +15,7 @@ func (m *Manager) deviceTag() string {
 	return "MeshDesk Studio"
 }
 func (m *Manager) formatHelp() string {
-	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] / 审批 / y 编号 / n 编号\n新建 codex [已授权目录]\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
+	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] · 清空队列（仅本人）\n审批 / y 编号 / n 编号\n新建 codex（当前项目）或新建 codex 项目完整路径\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
 }
 func archiveKey(r SessionRef) string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
 
@@ -101,6 +101,10 @@ func (m *Manager) handleListSessions(filter string) string {
 const pageSize = 6
 
 func (m *Manager) renderList() string {
+	m.version++
+	if m.numbers == nil {
+		m.numbers = make(map[string]int)
+	}
 	if len(m.allRefs) == 0 {
 		return "没有匹配的会话。发送「列表」查看全部。"
 	}
@@ -138,7 +142,13 @@ func (m *Manager) renderList() string {
 				name = truncateRunes(parts[len(parts)-2], 10) + "/" + name
 			}
 		}
-		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, name, sessionLabel(s))
+		// Numbers are stable within a binding. A subsequent search must not
+		// transfer a visible number to another project, even on success.
+		key := archiveKey(s)
+		if m.numbers[key] == 0 {
+			m.numbers[key] = len(m.numbers) + 1
+		}
+		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, m.numbers[key], name, sessionLabel(s))
 		if s.Pending {
 			sb.WriteString(" · 待审批")
 		}
@@ -201,26 +211,54 @@ func (m *Manager) fresh(ref SessionRef) (SessionRef, bool) {
 	return SessionRef{}, false
 }
 func (m *Manager) resolveShortIndex(idx int) (SessionRef, bool) {
-	if idx < 1 || idx > len(m.shortMap) || idx > (m.page+1)*pageSize {
-		return SessionRef{}, false
+	for _, seen := range m.shortMap[:min(len(m.shortMap), (m.page+1)*pageSize)] {
+		if idx > 0 && m.numbers[archiveKey(seen)] == idx {
+			ref, ok := m.fresh(seen)
+			return ref, ok && ref.Workdir == seen.Workdir && ref.Access == seen.Access && ref.ProviderID == seen.ProviderID
+		}
 	}
-	return m.fresh(m.shortMap[idx-1])
+	return SessionRef{}, false
+}
+func (m *Manager) resolveStopIndex(idx int) (SessionRef, bool) {
+	ref, ok := m.resolveShortIndex(idx)
+	if ok {
+		for _, seen := range m.shortMap {
+			if m.numbers[archiveKey(seen)] == idx {
+				return ref, seen.RunID == ref.RunID
+			}
+		}
+	}
+	return SessionRef{}, false
 }
 func (m *Manager) active() (SessionRef, bool) {
 	st := m.store.Get()
 	if st.ActiveSessionID == "" || m.suspended {
 		return SessionRef{}, false
 	}
-	return m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir})
+	ref, ok := m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir})
+	if !ok || ref.Access == "locked" {
+		return ref, ok
+	}
+	if ref.Workdir != st.ActiveWorkdir || ref.ProviderID != st.ActiveProvider {
+		return SessionRef{}, false
+	}
+	if ref.ID != st.ActiveSessionID {
+		// The backend has matched the native history to a canonical Bridge ID.
+		// Keep reply archives, approvals and the Studio status on that ID too.
+		if err := m.store.Update(func(s *PersistedState) { s.ActiveSessionID = ref.ID }); err != nil {
+			return SessionRef{}, false
+		}
+	}
+	return ref, true
 }
-func (m *Manager) clearTarget() {
+func (m *Manager) clearTarget() error {
 	m.suspended = true
 	m.listMode = false
 	m.mu.Lock()
 	m.lastReply = nil
 	m.replyID = ""
 	m.mu.Unlock()
-	_ = m.store.Update(func(s *PersistedState) {
+	return m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ""
 		s.ActiveProvider = ""
 		s.ActiveTitle = ""
@@ -231,6 +269,13 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	if ref.Access == "locked" {
 		m.clearTarget()
 		return "🔒 " + sessionProject(ref) + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
+	}
+	if m.selection != nil {
+		if err := m.clearTarget(); err != nil {
+			return "保存会话失败，已暂停转发，请重新选择。"
+		}
+		*m.selection = ref
+		return m.targetMessage(ref)
 	}
 	if err := m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ref.ID
@@ -247,6 +292,9 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	m.lastReply = m.replies[archiveKey(ref)]
 	m.replyID = ref.ID
 	m.mu.Unlock()
+	return m.targetMessage(ref)
+}
+func (m *Manager) targetMessage(ref SessionRef) string {
 	label := "可直接发文字继续对话"
 	if !ref.CanChat {
 		label = "仅查看，可发送「历史 5」或「最近回复」"
@@ -256,7 +304,6 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), sessionLabel(ref), sessionProject(ref), ref.Title, label)
 }
 func (m *Manager) handleUseSession(arg string) string {
-	arg = strings.TrimSpace(strings.TrimPrefix(arg, "#"))
 	idx, err := strconv.Atoi(arg)
 	if err == nil && strings.Trim(arg, "0123456789") == "" {
 		if ref, ok := m.resolveShortIndex(idx); ok {

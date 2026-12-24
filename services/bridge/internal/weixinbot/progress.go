@@ -58,6 +58,7 @@ func (m *Manager) scopedApprovals() []ApprovalRef {
 		if !ok || target.Access != "control" {
 			return nil
 		}
+		id = target.ID
 	}
 	out := make([]ApprovalRef, 0, len(all))
 	for _, a := range all {
@@ -186,6 +187,7 @@ func (m *Manager) NotifyResult(ctx context.Context, ref SessionRef, own bool, ou
 		m.routeMu.Unlock()
 		return
 	}
+	active, selected := m.active()
 	label := map[string]string{"succeeded": "✅ 已完成", "cancelled": "已停止", "failed": "❌ 执行失败", "rejected": "审批未通过"}[outcome]
 	msg := fmt.Sprintf("%s · %s · %s\n%s · %s · %s", label, m.deviceTag(), sessionProject(current), sessionLabel(current), truncateRunes(current.Title, 36), elapsed.Round(time.Second))
 	if own && reply != "" && outcome == "succeeded" {
@@ -195,7 +197,7 @@ func (m *Manager) NotifyResult(ctx context.Context, ref SessionRef, own bool, ou
 	} else if outcome == "failed" {
 		msg += "\n请在电脑端查看错误详情。"
 	}
-	if st.ActiveSessionID != ref.ID {
+	if !selected || archiveKey(active) != archiveKey(current) {
 		msg += "\n该任务不在当前会话，回复前请先切换。"
 	}
 	m.routeMu.Unlock()

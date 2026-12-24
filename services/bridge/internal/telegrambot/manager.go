@@ -51,13 +51,15 @@ type Target struct{ ID, Provider, Dir string }
 func target(s messaging.Session) Target { return Target{s.ID, s.ProviderID, s.Workdir} }
 
 type persisted struct {
-	Receipts           []*receipt `json:",omitempty"`
+	Receipts           []*receipt      `json:",omitempty"`
+	Results            []*resultNotice `json:",omitempty"`
 	Key, Device, Proxy string
 	Bot                user
 	Owner              int64
 	OwnerName          string `json:",omitempty"`
 	StudioLanguage     string `json:",omitempty"`
 	TopicFallback      bool   `json:",omitempty"`
+	TopicError         string `json:",omitempty"`
 	Settings           Settings
 	Threads            map[int64]Target
 	Subscriptions      map[string]time.Time
@@ -69,6 +71,8 @@ type Status struct {
 	State         string    `json:"state"`
 	Bot           string    `json:"bot,omitempty"`
 	TopicSupport  bool      `json:"topicSupport"`
+	TopicSidebar  bool      `json:"topicSidebar"`
+	TopicError    string    `json:"topicError,omitempty"`
 	TopicFallback bool      `json:"topicFallback,omitempty"`
 	Account       string    `json:"account,omitempty"`
 	Candidate     string    `json:"candidate,omitempty"`
@@ -120,7 +124,9 @@ type Manager struct {
 	code, candidate, secret, problem, revision string
 	until                                      time.Time
 	actions                                    map[string]action
+	tags                                       map[string]Target
 	current                                    Target
+	paused                                     map[int64]bool
 	replies                                    map[int64]Target
 	lastSend                                   time.Time
 	volatile                                   bool
@@ -208,6 +214,8 @@ func (m *Manager) Status() Status {
 	st.Settings.Dirs = slices.Clone(s.Settings.Dirs)
 	st.Bot = s.Bot.Username
 	st.TopicSupport = s.Bot.Topics
+	st.TopicSidebar = s.Bot.Topics && s.Bot.Sidebar
+	st.TopicError = s.TopicError
 	st.TopicFallback = s.TopicFallback
 	if s.Owner != 0 {
 		st.State = "connected"
@@ -311,6 +319,7 @@ func (m *Manager) syncStudioLocked(projects []Project) {
 	m.actions = make(map[string]action)
 	m.revision = nonce()
 	m.state.Settings.Dirs = dirs
+	m.pruneResultsLocked()
 	m.updateGrants(c)
 	if m.save() != nil {
 		m.problem = "storage"
@@ -386,7 +395,7 @@ func (m *Manager) Confirm(candidate string) error {
 		return err
 	}
 	if m.state.Settings.Topics {
-		enabled, err := m.enableTopicsLocked(c)
+		check, err := m.enableTopicsLocked(c)
 		if err != nil {
 			return err
 		}
@@ -396,9 +405,10 @@ func (m *Manager) Confirm(candidate string) error {
 		if err := m.validate(&m.state.Settings); err != nil {
 			return err
 		}
-		m.state.Bot.Topics = enabled
-		m.state.Settings.Topics = enabled
-		m.state.TopicFallback = !enabled
+		m.state.Bot.Topics, m.state.Bot.Sidebar = check.enabled, check.sidebar
+		m.state.TopicError = check.problem
+		m.state.Settings.Topics = check.enabled
+		m.state.TopicFallback = !check.enabled
 	}
 	m.state.OwnerName = m.pending.displayName()
 	m.state.Owner = m.pending.ID
@@ -427,13 +437,13 @@ func (m *Manager) Confirm(candidate string) error {
 
 // Caller holds ops and mu. Let polling, revocations and Studio language
 // updates proceed while Telegram verifies the setting.
-func (m *Manager) enableTopicsLocked(c *connection) (bool, error) {
+func (m *Manager) enableTopicsLocked(c *connection) (topicCheck, error) {
 	revision, id := m.revision, m.state.Bot.ID
 	m.mu.Unlock()
 	enabled := c.api.enableTopics(c.ctx, id)
 	m.mu.Lock()
 	if !m.live(c) || revision != m.revision || m.state.Bot.ID != id {
-		return false, errors.New("expired")
+		return topicCheck{}, errors.New("expired")
 	}
 	return enabled, nil
 }
@@ -453,23 +463,32 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 	if s.Language == "" {
 		s.Language = "auto"
 	}
-	enabling := s.Topics && !m.state.Settings.Topics
+	enabling := s.Topics && (!m.state.Settings.Topics || !m.state.Bot.Sidebar)
+	var check topicCheck
 	if enabling {
-		enabled, err := m.enableTopicsLocked(c)
+		var err error
+		check, err = m.enableTopicsLocked(c)
 		if err != nil {
 			return err
 		}
 		if err := m.validate(&s); err != nil {
 			return err
 		}
-		s.Topics = enabled
+		if !check.enabled && check.problem == "network" && m.state.Settings.Topics {
+			// A failed sidebar probe must not retire working topics.
+			check.enabled = true
+		}
+		s.Topics = check.enabled
 	}
 	old := m.state
 	if enabling {
 		m.state.Bot.Topics = s.Topics
+		m.state.Bot.Sidebar = check.sidebar
+		m.state.TopicError = check.problem
 		m.state.TopicFallback = !s.Topics
 	} else if !s.Topics {
 		m.state.TopicFallback = false
+		m.state.TopicError = ""
 	}
 	m.state.Settings = s
 	modeChanged := resetTopics || old.Settings.Topics != s.Topics
@@ -488,11 +507,16 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 		}
 	}
 	m.state.Threads = make(map[int64]Target)
+	m.state.Results = slices.Clone(old.Results)
+	if modeChanged || old.Settings.Level != s.Level {
+		m.state.Results = nil
+	}
 	for id, t := range old.Threads {
 		if !resetTopics && slices.Contains(s.Dirs, t.Dir) && m.Capture(t.Dir) != nil {
 			m.state.Threads[id] = t
 		}
 	}
+	m.pruneResultsLocked()
 	if m.save() != nil {
 		m.state = old
 		return errors.New("storage")
@@ -507,6 +531,8 @@ func (m *Manager) resetRouting(c *connection, modeChanged bool) {
 	m.revision = nonce()
 	if modeChanged {
 		clear(m.replies)
+		clear(m.paused)
+		m.state.Results = nil
 		if gs := m.grants.Load(); gs != nil {
 			for _, g := range *gs {
 				g.cancel()
@@ -523,6 +549,8 @@ func (m *Manager) prepare(api *client) {
 	m.active.Store(c)
 	m.revision = nonce()
 	m.actions = make(map[string]action)
+	m.tags = make(map[string]Target)
+	m.paused = make(map[int64]bool)
 	m.replies = make(map[int64]Target)
 	if m.state.Owner > 0 {
 		m.updateGrants(c)
@@ -611,6 +639,7 @@ func (m *Manager) Revoke(allowed func(string) bool) {
 				delete(m.state.Subscriptions, d)
 			}
 		}
+		m.pruneResultsLocked()
 		m.revision = nonce()
 		if m.save() != nil {
 			m.problem = "storage"
@@ -668,6 +697,7 @@ func (m *Manager) stop(clear bool, revision string) error {
 	m.secret, m.problem, m.candidate, m.code = "", "", "", ""
 	m.revision = nonce()
 	m.actions, m.replies = nil, nil
+	m.tags = nil
 	m.volatile = false
 	m.current = Target{}
 	return nil
@@ -692,14 +722,19 @@ func (m *Manager) Test(ctx context.Context) error {
 	if !m.live(c) || me.ID != m.state.Bot.ID {
 		return errAuth
 	}
-	if me.Topics != m.state.Bot.Topics || me.Username != m.state.Bot.Username {
+	if me.Topics != m.state.Bot.Topics || me.Sidebar != m.state.Bot.Sidebar || me.Username != m.state.Bot.Username {
 		m.state.Bot = me
 		if !me.Topics && m.state.Settings.Topics {
 			m.state.Settings.Topics = false
 			m.state.TopicFallback = true
+			m.state.TopicError = "disabled"
 			m.resetRouting(c, true)
 		} else if me.Topics {
 			m.state.TopicFallback = false
+			m.state.TopicError = ""
+			if m.state.Settings.Topics && !me.Sidebar {
+				m.state.TopicError = "sidebar"
+			}
 		}
 		if m.save() != nil {
 			m.problem = "storage"
@@ -862,6 +897,8 @@ func (m *Manager) process(c *connection, u update) error {
 	}
 	if len(msg.Closed) > 0 {
 		delete(st.Threads, msg.Thread)
+		delete(m.paused, msg.Thread)
+		m.pruneResultsLocked()
 		if m.save() != nil {
 			m.problem = "storage"
 		}

@@ -16,7 +16,11 @@ const (
 )
 
 type Manager struct {
-	routeMu     sync.Mutex // serializes commands, binding transitions and cursor commits
+	inboundMu   sync.Mutex // order command acknowledgements without blocking local revocation
+	version     uint64
+	numbers     map[string]int
+	selection   *SessionRef // staged until the whole confirmation has been delivered
+	routeMu     sync.Mutex  // serializes commands, binding transitions and cursor commits
 	sendMu      sync.Mutex
 	binding     context.Context
 	qrSeq       uint64
@@ -80,6 +84,7 @@ func (m *Manager) RefreshAccess(canRead func(string) bool) {
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
 	m.mu.Lock()
+	m.version++
 	m.shortMap, m.allRefs = nil, nil
 	m.page, m.listMode = 0, false
 	m.lastReply, m.replyID = nil, ""
@@ -133,6 +138,8 @@ func (m *Manager) stopLocked() {
 	m.mu.Unlock()
 }
 func (m *Manager) resetLocked() {
+	m.version++
+	m.numbers = nil
 	m.state = "idle"
 	m.qrStatus = ""
 	m.qrCode = ""

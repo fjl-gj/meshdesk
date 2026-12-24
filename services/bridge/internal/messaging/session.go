@@ -18,6 +18,7 @@ type Session struct {
 	OriginForm      string
 	CanChat         bool
 	Running         bool
+	RunID           string
 }
 
 type Backend interface {

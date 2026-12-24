@@ -61,6 +61,7 @@ func (b *backend) StartTelegram(j *Job, prompt string) (bool, error) {
 
 type wire struct {
 	Method string
+	Edit   int64  `json:"message_id"`
 	Text   string `json:"text"`
 	Thread int64  `json:"message_thread_id"`
 	Chat   int64  `json:"chat_id"`
@@ -70,6 +71,7 @@ type wire struct {
 }
 type sendBarrier struct{ entered, release chan struct{} }
 type harness struct {
+	offline        atomic.Bool
 	stall          atomic.Pointer[sendBarrier]
 	failSend       atomic.Bool
 	mu             sync.Mutex
@@ -80,6 +82,7 @@ type harness struct {
 	b              *backend
 	updates        chan []update
 	topics         atomic.Bool
+	noSidebar      atomic.Bool
 	ignoreEnable   atomic.Bool
 	rejectEnable   atomic.Bool
 	settingsWrites atomic.Int32
@@ -89,7 +92,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 	if filepath.Base(r.URL.Path) == "setMySettings" {
 		h.settingsWrites.Add(1)
 		var body params
-		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 || body["has_topics_enabled"] != true {
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["has_topics_enabled"] != true || body["has_topic_sidebar"] != true {
 			http.Error(w, "unexpected bot settings", 400)
 			return
 		}
@@ -100,6 +103,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if !h.ignoreEnable.Load() {
 			h.topics.Store(true)
+			h.noSidebar.Store(false)
 		}
 		_ = json.NewEncoder(w).Encode(params{"ok": true, "result": true})
 		return
@@ -113,7 +117,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 	var res any = true
 	switch in.Method {
 	case "getMe":
-		res = user{ID: 55555, Username: "FixtureBot", Bot: true, Topics: h.topics.Load()}
+		res = user{ID: 55555, Username: "FixtureBot", Bot: true, Topics: h.topics.Load(), Sidebar: h.topics.Load() && !h.noSidebar.Load()}
 	case "getWebhookInfo":
 		res = params{"url": ""}
 	case "getUpdates":
@@ -123,7 +127,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 		case res = <-h.updates:
 		}
 	case "createForumTopic", "sendMessage", "editMessageText":
-		if h.failSend.Swap(false) {
+		if h.offline.Load() || h.failSend.Swap(false) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(params{"ok": false, "error_code": 503})
 			return

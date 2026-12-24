@@ -1,0 +1,229 @@
+package telegrambot
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
+)
+
+func TestTelegramResultRecovery(t *testing.T) {
+	for _, mode := range []string{"online", "restart", "revoke", "topic_reset"} {
+		t.Run(mode, func(t *testing.T) {
+			h := paired(t, true)
+			m, c := h.m, h.c
+			th := h.open(t, 4, h.b.rows[0])
+			if err := m.process(c, incoming(5, th, "private request fixture")); err != nil {
+				t.Fatal(err)
+			}
+			j := h.b.jobs[0]
+			h.offline.Store(true)
+			n := len(h.log())
+			m.Notify(j, "run-123", "telegram", "succeeded", "private answer fixture")
+			if len(h.log()) != n || len(m.state.Results) != 1 {
+				t.Fatal("terminal notice was not retained")
+			}
+			raw, err := os.ReadFile(m.file)
+			if err != nil || strings.Contains(string(raw), "private request") || strings.Contains(string(raw), "private answer") {
+				t.Fatal("text leaked to delivery metadata")
+			}
+			h.offline.Store(false)
+			switch mode {
+			case "restart":
+				m.Stop()
+				m = New(m.file, "host", h.b)
+				defer m.Stop()
+				c = m.active.Load()
+				c.api = h.c.api
+			case "revoke":
+				m.Revoke(func(dir string) bool { return dir != "a" })
+			case "topic_reset":
+				st := m.Status()
+				if err := m.Configure(st.Revision, st.Settings, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Add(1)
+				go func() { defer wg.Done(); m.retryReceipts(c) }()
+			}
+			wg.Wait()
+			m.Notify(j, "run-123", "telegram", "succeeded", "duplicate")
+			log := h.log()
+			m.mu.Lock()
+			pending := len(m.state.Results)
+			m.mu.Unlock()
+			if pending != 0 || len(h.b.jobs) != 1 {
+				t.Fatal("replayed task or stale outbox")
+			}
+			if mode == "revoke" || mode == "topic_reset" {
+				if len(log) != n {
+					t.Fatal("delivered to a stale destination")
+				}
+				return
+			}
+			if len(log) != n+1 || log[n].Edit != j.Message || len(log[n].Markup.Rows) == 0 || !strings.Contains(log[n].Text, "Completed") {
+				t.Fatalf("recovery did not edit the original bot message exactly once: %v", log[n:])
+			}
+			if strings.Contains(log[n].Text, "private answer") != (mode == "online") {
+				t.Fatal("unexpected answer recovery")
+			}
+		})
+	}
+}
+
+type stopBackend struct {
+	*backend
+	calls []string
+}
+
+func (b *stopBackend) StopTelegram(job *Job, runID string, queue bool) bool {
+	b.calls = append(b.calls, fmt.Sprintf("%s:%s:%d:%t:%t", job.Target.ID, runID, job.Thread, job.Grant.CanChat(), queue))
+	return true
+}
+
+func TestTelegramControlsAndFailedCreate(t *testing.T) {
+	h := paired(t, false)
+	m, c := h.m, h.c
+	b := &stopBackend{backend: h.b}
+	m.mu.Lock()
+	m.backend = b
+	b.rows[0].Running, b.rows[0].RunID = true, "run"
+	m.mu.Unlock()
+	h.open(t, 4, b.rows[0])
+	for i, cmd := range []string{"/stop", "停止", "取消任务", "清空队列", "停止全部", "停止2", "查进度", "切换2", "would fall through"} {
+		if err := m.process(c, incoming(int64(i+5), 0, cmd)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(b.jobs) != 0 || strings.Join(b.calls, ",") != "a:run:0:true:false,a:run:0:true:false,a:run:0:true:false,a:run:0:true:true" {
+		t.Fatalf("control reached wrong path %+v", b.calls)
+	}
+	h.open(t, 15, b.rows[0])
+	_ = m.process(c, incoming(16, 0, "发送 停止"))
+	key := h.button(t, 0, action{kind: "create", arg: "removed", target: Target{Dir: "b"}})
+	_ = m.process(c, pressed(17, 0, key))
+	_ = m.process(c, incoming(18, 0, "unsafe fallback"))
+	if len(b.jobs) != 1 || b.jobs[0].Target.ID != "a" || b.creates != 0 {
+		t.Fatal("failed creation fell back to previous selection")
+	}
+}
+
+func TestTelegramUniqueLabelsAcrossPages(t *testing.T) {
+	h := paired(t, false)
+	m := h.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h.b.rows = nil
+	for i := range 252 {
+		h.b.rows = append(h.b.rows, messaging.Session{ID: fmt.Sprintf("codex_identical_prefix_%04d", i), ProviderID: "codex", Workdir: "a", Title: strings.Repeat("同名", 60), Access: "chat", UpdatedAt: time.Now()})
+	}
+	first := map[Target]string{}
+	for pass := range 2 {
+		for page := range 42 {
+			m.list(h.c, 0, action{kind: "list", page: page})
+			log := h.log()
+			seen := map[string]bool{}
+			for _, row := range log[len(log)-1].Markup.Rows[:6] {
+				v := row[0]
+				if seen[v.Text] {
+					t.Fatalf("duplicate visible label %q", v.Text)
+				}
+				seen[v.Text] = true
+				to := m.actions[v.Data].target
+				if pass == 0 {
+					first[to] = v.Text
+				}
+				if first[to] != v.Text || !strings.Contains(v.Text, m.tag(to)) {
+					t.Fatal("unstable tag after reorder")
+				}
+			}
+		}
+		slices.Reverse(h.b.rows)
+	}
+	if len(first) != 252 {
+		t.Fatal("pagination lost sessions")
+	}
+}
+
+func TestTelegramTopicSidebarAndFallback(t *testing.T) {
+	h := paired(t, true)
+	m := h.m
+	h.noSidebar.Store(true)
+	if err := m.Test(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := m.Status()
+	if !st.Settings.Topics || st.TopicSidebar || st.TopicError != "sidebar" {
+		t.Fatalf("sidebar state %q", st.TopicError)
+	}
+	h.ignoreEnable.Store(true)
+	if err := m.Configure(st.Revision, st.Settings, false); err != nil {
+		t.Fatal(err)
+	}
+	st = m.Status()
+	if !st.Settings.Topics || st.TopicSidebar || st.TopicError != "sidebar" {
+		t.Fatal("read-back missing")
+	}
+	h.ignoreEnable.Store(false)
+	if err := m.Configure(st.Revision, st.Settings, false); err != nil {
+		t.Fatal(err)
+	}
+	st = m.Status()
+	if !st.TopicSidebar || st.TopicError != "" || h.settingsWrites.Load() != 2 {
+		t.Fatal("sidebar retry failed")
+	}
+}
+
+type aliasBackend struct{ *backend }
+
+func (b *aliasBackend) ResolveSession(id string) (messaging.Session, bool) {
+	if id == "native" {
+		id = "a"
+	}
+	return b.backend.ResolveSession(id)
+}
+
+func TestTelegramAliasKeepsTopicAndWorkspace(t *testing.T) {
+	h := paired(t, true)
+	m := h.m
+	m.mu.Lock()
+	m.backend = &aliasBackend{h.b}
+	m.state.Threads[99] = Target{ID: "native", Provider: "agent", Dir: "a"}
+	m.mu.Unlock()
+	if th := h.open(t, 4, h.b.rows[0]); th != 99 {
+		t.Fatal("canonical target did not reuse existing topic")
+	}
+	_ = m.process(h.c, incoming(5, 99, "continued"))
+	h.b.rows[0].Workdir = "b"
+	_ = m.process(h.c, incoming(6, 99, "wrong project"))
+	if len(h.b.jobs) != 1 || h.b.jobs[0].Thread != 99 || h.b.jobs[0].Target.Dir != "a" {
+		t.Fatal("alias crossed workspace")
+	}
+}
+
+func TestTelegramFailedTopicSwitchPausesOnlyThatInput(t *testing.T) {
+	h := paired(t, true)
+	a, b := h.open(t, 4, h.b.rows[0]), h.open(t, 5, h.b.rows[1])
+	key := h.button(t, a, action{kind: "create", arg: "removed", target: Target{Dir: "b"}})
+	_ = h.m.process(h.c, pressed(6, a, key))
+	_ = h.m.process(h.c, incoming(7, a, "failed switch"))
+	_ = h.m.process(h.c, incoming(8, b, "still active"))
+	if len(h.b.jobs) != 1 || h.b.jobs[0].Thread != b {
+		t.Fatal("failed switch crossed topic")
+	}
+	if h.open(t, 9, h.b.rows[0]) != a {
+		t.Fatal("lost topic mapping")
+	}
+	_ = h.m.process(h.c, incoming(10, a, "resumed"))
+	if len(h.b.jobs) != 2 || h.b.jobs[1].Thread != a {
+		t.Fatal("could not resume after explicit selection")
+	}
+}

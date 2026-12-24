@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
 func (m *Manager) handleNewSession(args []string) string {
@@ -17,6 +19,13 @@ func (m *Manager) handleNewSession(args []string) string {
 	}
 	if len(args) >= 2 {
 		workdir = strings.TrimSpace(strings.Join(args[1:], " "))
+	} else {
+		current, ok := m.active()
+		if !ok || current.Workdir == "" || !current.CanChat {
+			m.clearTarget()
+			return "请先从「列表」选择可对话的项目，或发送「新建 codex 项目完整路径」。"
+		}
+		workdir = current.Workdir
 	}
 	ref, err := m.backend.CreateSession(prov, workdir, "微信新建 · "+prov)
 	if err != nil {
@@ -25,14 +34,25 @@ func (m *Manager) handleNewSession(args []string) string {
 	}
 	return m.selectTarget(ref)
 }
-func (m *Manager) stop(r SessionRef) string {
-	if r.Access != "" && r.Access != "control" {
-		return "停止任务需要该项目的完全控制权限。"
+func (m *Manager) stop(ctx context.Context, r SessionRef, queue bool) string {
+	if r.Access != "" && r.Access != "control" && r.Access != "chat" {
+		return "当前会话仅可查看，未执行操作。"
 	}
-	if m.backend.StopSession(r.ID) {
-		return "已请求停止 " + sessionProject(r) + " · " + r.Title
+	var stopped bool
+	if b, ok := m.backend.(interface {
+		StopWeixin(context.Context, SessionRef, bool) bool
+	}); ok {
+		stopped = b.StopWeixin(ctx, r, queue)
+	} else if !queue && r.Access != "chat" {
+		stopped = m.backend.StopSession(r.ID)
 	}
-	return "该会话没有可停止的任务。"
+	if !stopped {
+		return "未找到可操作的任务，或任务已变化。请发送「进度」核对。"
+	}
+	if queue {
+		return "已撤回本人排队的消息 · " + sessionProject(r)
+	}
+	return "已请求停止当前任务，排队消息将继续执行 · " + sessionProject(r) + " · " + r.Title
 }
 
 func (m *Manager) assignApprovalCode(realID string) string {
@@ -107,6 +127,17 @@ func (m *Manager) handleSingleTargetPrompt(ctx context.Context, st PersistedStat
 	ref, ok := m.resolveShortIndex(idx)
 	if !ok {
 		return "未找到该编号，请先发送「列表」查看可用序号。"
+	}
+	if kind, arg := messaging.Control(prompt); kind != "" {
+		if arg == "" && (kind == "stop" || kind == "queue") {
+			if kind == "stop" {
+				if ref, ok = m.resolveStopIndex(idx); !ok {
+					return "任务已变化，请刷新「列表」后再停止。"
+				}
+			}
+			return m.stop(ctx, ref, kind == "queue")
+		}
+		return "这条指令未转发，请切到目标会话后操作。"
 	}
 	return m.executePrompt(ctx, st, from, ctxTok, ref, prompt)
 }

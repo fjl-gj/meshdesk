@@ -58,4 +58,5 @@ func (m *Manager) retryReceipts(c *connection) {
 			break
 		}
 	}
+	m.retryResultsLocked(c)
 }

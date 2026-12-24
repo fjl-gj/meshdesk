@@ -23,6 +23,7 @@ type user struct {
 	LastName  string `json:"last_name,omitempty"`
 	Bot       bool   `json:"is_bot"`
 	Topics    bool   `json:"has_topics_enabled"`
+	Sidebar   bool   `json:"has_topic_sidebar"`
 }
 type message struct {
 	ID     int64 `json:"message_id"`
@@ -175,22 +176,48 @@ func (c *client) probe(ctx context.Context) (user, error) {
 	return me, nil
 }
 
-// Only change the private topic flag on a verified, dedicated bot. Read it
-// back even after an ambiguous response. An older API can reject this method
-// (including with a 404) without invalidating the token or private chat.
-func (c *client) enableTopics(ctx context.Context, botID int64) bool {
+type topicCheck struct {
+	enabled, sidebar bool
+	problem          string
+}
+
+// Change only the two private topic settings on the verified dedicated bot.
+// Read them back independently, including after ambiguous transport errors.
+func (c *client) enableTopics(ctx context.Context, botID int64) topicCheck {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	me, err := c.identity(ctx)
-	if err != nil || me.ID != botID {
-		return false
+	if err != nil {
+		return topicCheck{problem: "network"}
+	}
+	if me.ID != botID {
+		return topicCheck{problem: "rejected"}
+	}
+	if me.Topics && me.Sidebar {
+		return topicCheck{enabled: true, sidebar: true}
+	}
+	setErr := c.call(ctx, "setMySettings", params{"has_topics_enabled": true, "has_topic_sidebar": true}, nil)
+	me, err = c.identity(ctx)
+	if err != nil {
+		return topicCheck{problem: "network"}
+	}
+	if me.ID != botID {
+		return topicCheck{problem: "rejected"}
 	}
 	if me.Topics {
-		return true
+		if !me.Sidebar {
+			return topicCheck{enabled: true, problem: "sidebar"}
+		}
+		return topicCheck{enabled: true, sidebar: true}
 	}
-	_ = c.call(ctx, "setMySettings", params{"has_topics_enabled": true}, nil)
-	me, err = c.identity(ctx)
-	return err == nil && me.ID == botID && me.Topics
+	switch setErr {
+	case errAuth:
+		return topicCheck{problem: "unsupported"}
+	case errNetwork:
+		return topicCheck{problem: "network"}
+	default:
+		return topicCheck{problem: "rejected"}
+	}
 }
 
 // Account names are untrusted display text. Keep direction controls and

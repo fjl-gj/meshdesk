@@ -5,9 +5,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
 func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
+	m.inboundMu.Lock()
+	defer m.inboundMu.Unlock()
 	m.routeMu.Lock()
 	if ctx.Err() != nil || msg.MessageType != 1 {
 		m.routeMu.Unlock()
@@ -33,29 +37,62 @@ func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
 		s.RecentIDs = recent
 	})
 	var reply string
+	var chosen SessionRef
+	before := m.version
 	if err != nil {
 		reply = "本机状态保存失败，指令未执行。"
 	} else {
+		m.selection = &chosen
 		reply = m.routeCommand(ctx, st, from, ctxTok, text)
+		m.selection = nil
+	}
+	version := m.version
+	list := before != version
+	if list {
+		// A failed or partial page must invalidate *both* numbering schemes.
+		m.shortMap = nil
 	}
 	m.routeMu.Unlock()
-	if strings.TrimSpace(reply) != "" {
-		m.send(ctx, st, ctxTok, reply)
+	delivered := strings.TrimSpace(reply) != "" && m.send(ctx, st, ctxTok, reply)
+	if !list && chosen.ID == "" {
+		return
+	}
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
+	if ctx.Err() != nil || m.version != version {
+		return
+	}
+	if list {
+		if delivered {
+			m.shortMap = m.allRefs
+		} else {
+			m.allRefs, m.listMode, m.page = nil, false, 0
+		}
+	}
+	if delivered && chosen.ID != "" {
+		if ref, ok := m.fresh(chosen); ok && ref.Access == chosen.Access && ref.Workdir == chosen.Workdir && ref.ProviderID == chosen.ProviderID {
+			m.selectTarget(ref)
+		}
 	}
 }
-func (m *Manager) send(ctx context.Context, st PersistedState, token, text string) {
+func (m *Manager) send(ctx context.Context, st PersistedState, token, text string) bool {
 	m.sendMu.Lock()
 	defer m.sendMu.Unlock()
 	if ctx.Err() != nil || st.OwnerUserID == "" || st.BotToken == "" {
-		return
+		return false
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if err := m.currentClient().SendTextSplit(sendCtx, st.BaseURL, st.BotToken, st.OwnerUserID, token, text); err != nil && ctx.Err() == nil {
+	if err := m.currentClient().SendTextSplit(sendCtx, st.BaseURL, st.BotToken, st.OwnerUserID, token, text); err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
 		m.mu.Lock()
 		m.lastErr = "微信消息发送失败"
 		m.mu.Unlock()
+		return false
 	}
+	return true
 }
 
 func extractInboundText(msg InboundMsg) string {
@@ -94,14 +131,14 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	}
 	cmd := strings.ToLower(fields[0])
 
-	if lower == "help" || lower == "/help" || lower == "帮助" || lower == "菜单" {
+	if lower == "help" || lower == "/help" || lower == "帮助" || lower == "菜单" || lower == "/menu" {
 		return m.formatHelp()
 	}
-	if cmd == "/ls" || cmd == "ls" || cmd == "列表" || cmd == "会话" || cmd == "搜索" {
+	if cmd == "/ls" || cmd == "ls" || cmd == "/list" || cmd == "/search" || cmd == "列表" || cmd == "会话" || cmd == "搜索" {
 		return m.handleListSessions(strings.Join(fields[1:], " "))
 	}
 	switch lower {
-	case "运行中", "正在运行":
+	case "运行中", "正在运行", "/running":
 		return m.handleListSessions("运行中")
 	case "下一页", "/next":
 		if m.listMode {
@@ -109,18 +146,14 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 		}
 	case "上一页":
 		return m.listPage(-1)
-	case "进度", "当前进度", "查进度", "查看进度", "当前进度怎么样", "查看当前进度", "任务进度", "进度如何", "看看进度":
-		return m.progress(false)
-	case "全部进度", "所有进度", "整体进度", "查看全部进度":
-		return m.progress(true)
-	case "审批", "待审批":
+	case "审批", "待审批", "/pending":
 		return m.approvalStatus()
-	case "订阅", "开启通知", "取消订阅", "关闭通知":
-		return m.subscribeProject(lower == "订阅" || lower == "开启通知")
+	case "订阅", "开启通知", "取消订阅", "关闭通知", "/subscribe", "/unsubscribe":
+		return m.subscribeProject(lower == "订阅" || lower == "开启通知" || lower == "/subscribe")
 	case "最近回复", "最近一次回复", "最后回复":
 		return m.history(1, true)
 	}
-	if cmd == "历史" {
+	if cmd == "历史" || cmd == "/history" {
 		n := 5
 		if len(fields) > 1 {
 			n, _ = strconv.Atoi(fields[1])
@@ -133,20 +166,25 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	if cmd == "/status" || cmd == "status" || cmd == "状态" {
 		return m.handleStatus()
 	}
-	if cmd == "/stop" || cmd == "stop" || cmd == "停止" {
-		if len(fields) > 1 {
-			idx, _ := strconv.Atoi(fields[1])
-			r, ok := m.resolveShortIndex(idx)
+	switch kind, arg := messaging.Control(text); kind {
+	case "progress", "running":
+		return m.progress(kind == "running")
+	case "invalid":
+		return "未执行。使用「停止」停止当前任务，或「清空队列」撤回本人排队的消息。"
+	case "stop", "queue":
+		if arg != "" {
+			idx, _ := strconv.Atoi(arg)
+			r, ok := m.resolveStopIndex(idx)
 			if !ok {
 				return "请先发「列表」核对编号。"
 			}
-			return m.stop(r)
+			return m.stop(ctx, r, false)
 		}
 		r, ok := m.active()
 		if !ok {
 			return "未选择会话，请先发「列表」。"
 		}
-		return m.stop(r)
+		return m.stop(ctx, r, kind == "queue")
 	}
 	// Parse compact and spaced switches before falling through to the agent.
 	// A failed switch must not leave the previous recipient armed.
@@ -154,16 +192,7 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 		if !strings.HasPrefix(lower, prefix) {
 			continue
 		}
-		arg := strings.TrimSpace(strings.TrimPrefix(lower, prefix))
-		arg = strings.Map(func(r rune) rune {
-			if r >= '０' && r <= '９' {
-				return '0' + r - '０'
-			}
-			if r == '＃' {
-				return '#'
-			}
-			return r
-		}, arg)
+		arg := messaging.IndexArg(strings.TrimPrefix(lower, prefix))
 		numberLike := strings.IndexAny(arg, "#0123456789") == 0
 		if arg != "" && strings.Trim(arg, "零〇一二三四五六七八九十百两") == "" {
 			numberLike = true
@@ -203,11 +232,16 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 			return m.handleSingleTargetPrompt(ctx, st, from, ctxTok, idx, prompt)
 		}
 	}
-	if strings.HasPrefix(cmd, "#") {
+	if strings.HasPrefix(cmd, "#") || strings.HasPrefix(cmd, "＃") {
 		return "指定会话的格式为「#编号 内容」，本次未转发。"
 	}
-	if cmd == "发送" && len(fields) > 1 {
-		text = strings.TrimSpace(strings.TrimPrefix(text, "发送"))
+	if cmd == "发送" || cmd == "/send" {
+		if len(fields) < 2 {
+			return "请在「发送」后输入内容。"
+		}
+		text = strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+	} else if strings.HasPrefix(cmd, "/") {
+		return "未知指令，请发「帮助」。发送普通文字请用「发送 内容」。"
 	}
 	return m.handleActivePrompt(ctx, st, from, ctxTok, text)
 }
