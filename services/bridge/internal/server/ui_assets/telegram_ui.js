@@ -109,7 +109,7 @@
       current = data;
       render(data);
       if (path === 'test') toast(t('已发送测试消息', 'Test message sent'));
-      if (path === 'settings' && !data.topicFallback) toast(t('设置已保存', 'Settings saved'));
+      if (path === 'settings' && !data.topicFallback && !data.topicError) toast(t('设置已保存', 'Settings saved'));
     } catch {
       if (seq === ticket) error('unknown');
     } finally {
@@ -122,6 +122,26 @@
   }
   function load() { return request('status'); }
   window.loadTelegramStatus = load;
+
+  function projectScope(projects, settings) {
+    const levels = ['notify','view','chat','control'];
+    const labels = [t('仅通知','Notifications only'), t('仅查看','View only'), t('只读对话','Read-only chat'), t('可控制','Control')];
+    const selected = new Set(settings.dirs || []);
+    const counts = [0,0,0,0];
+    for (const project of projects || []) {
+      if (!settings.followStudio && !selected.has(project.dir)) continue;
+      const level = Math.min(levels.indexOf(project.access), levels.indexOf(settings.level));
+      if (level >= 0) counts[level]++;
+    }
+    const total = counts.reduce((sum,n) => sum+n, 0);
+    const parts = counts.flatMap((n,i) => n ? [labels[i] + ' ' + n] : []);
+    if (!settings.followStudio && selected.size > total) parts.push(t('失效目录 ','Unavailable ') + (selected.size - total));
+    return {
+      total, chat:counts[2] + counts[3],
+      text: [t('实际权限','Effective access'), ...parts].join(' · ') +
+        (total ? '' : t(' · 暂无可用项目',' · No available projects')),
+    };
+  }
 
   function form(st, binding, draft) {
     editing = true;
@@ -176,11 +196,18 @@
     const follow = check(box,t('跟随 Studio 项目范围（包括以后新增的项目）','Follow Studio projects, including future projects'),cfg.followStudio);
     follow.id = 'tgFollowStudio';
     const dirs = node('div', '', 'tg-dirs');
-    follow.onchange = () => { dirs.hidden = follow.checked; };
     const access = {view:t('查看','View'), chat:t('对话','Chat'), control:t('控制','Control')};
     const picks = (st.projects || []).map(p => [p.dir, check(dirs, p.dir + ' · ' + (access[p.access] || p.access), cfg.dirs?.includes(p.dir))]);
     if (!picks.length) dirs.append(node('span', t('请先在「设置 → 服务与目录」授权项目。', 'Authorize a workspace in Settings first.')));
     box.append(dirs);
+    const scope = node('div', '', 'muted');
+    scope.id = 'tgEffective';
+    const selection = () => ({level:level.value, language:language.value, followStudio:follow.checked, dirs:follow.checked ? [] : picks.filter(([,c]) => c.checked).map(([d]) => d)});
+    follow.onchange = level.onchange = dirs.onchange = () => {
+      dirs.hidden = follow.checked;
+      scope.textContent = projectScope(st.projects, selection()).text;
+    };
+    box.append(scope);
     const opts = node('div', '', 'tg-row');
     const choices = {};
     for (const [id,zh,en] of [['progress','进度更新','Progress'],['success','完成通知','Completion'],['failure','失败通知','Failure'],['approval','待审批提醒','Approval alerts']]) {
@@ -193,7 +220,7 @@
     const reset = !binding && st.topicSupport ? check(box,t('重置话题关联，保留 Telegram 历史', 'Reset topic links without deleting chat history'), false) : null;
     if (!binding) box.append(node('div', t('调整权限或重置话题会取消受影响的 Telegram 任务。','Permission or topic changes cancel affected Telegram tasks.'), 'muted'));
     box.append(btn(binding ? t('验证并生成二维码', 'Verify and show QR') : t('保存设置', 'Save settings'), () => {
-      const settings = { level:level.value, language:language.value, followStudio:follow.checked, dirs:follow.checked ? [] : picks.filter(([,c]) => c.checked).map(([d]) => d) };
+      const settings = selection();
       for (const [k,v] of Object.entries(choices)) settings[k] = v.checked;
       if (!settings.followStudio && !settings.dirs.length) return error('projects');
       if (!binding) {
@@ -269,25 +296,39 @@
       identity.append(node('bdi', '@' + st.bot), node('span',t('绑定账号','Account'), 'muted'), node('bdi',st.account));
       const info = node('div','','tg-identity muted');
       const language = {zh:'简体中文', en:'English'}[st.settings.language] || t('跟随 Studio','Follow Studio');
-      info.append(node('span',st.settings.topics ? t('独立话题','Topics') : t('普通私聊','Private chat'), 'wx-pill'),
-        node('span', (st.settings.followStudio ? t('跟随 Studio · 目录 ','Studio · Directories ') : t('授权目录 ','Directories ')) + (st.settings.dirs || []).length),
+      const topics = st.settings.topics && st.topicSupport && !st.topicFallback;
+      const sidebar = topics && st.topicSidebar;
+      const scope = projectScope(st.projects, st.settings);
+      info.append(node('span', topics ? t('独立话题','Topics') : t('普通私聊','Private chat'), 'wx-pill'),
+        node('span', (st.settings.followStudio ? t('跟随 Studio · 目录 ','Studio · Directories ') : t('授权目录 ','Directories ')) + scope.total),
+        node('span', scope.text),
         node('span', t('消息语言 ','Language ') + language));
+      if (sidebar) info.append(node('span', t('话题侧栏已开启','Topics sidebar enabled')));
       if (st.last) info.append(node('span', t('最近活动 ','Last update ') + new Date(st.last*1000).toLocaleString(t('zh-CN','en'))));
       meta.replaceChildren(identity,info);
       const help = node('div','','tg-row');
-      if (!st.settings.topics && st.settings.level !== 'notify') {
-        help.append(btn(t('开启独立话题','Enable topics'), () => confirmTopics(() =>
-          request('settings', {revision:st.revision,settings:{...st.settings,topics:true}}), true)));
+      if (st.settings.level !== 'notify' && !sidebar) {
+        const enable = () => request('settings', {revision:st.revision,settings:{...st.settings,topics:true}});
+        const label = topics ? t('重试开启侧栏','Retry sidebar') : st.topicFallback ? t('重试开启独立话题','Retry · Enable topics') : t('开启独立话题','Enable topics');
+        help.append(btn(label, () => topics ? enable() : confirmTopics(enable, true)));
       }
-      const hint = st.settings.level === 'notify' ? t('发送 /menu 管理项目订阅。','Send /menu to manage subscriptions.') :
-        st.settings.level === 'view' ? t('发送 /menu 选择会话并查看记录。','Send /menu to choose a session and view history.') :
-        st.settings.topics ? t('发送 /menu 选择会话，自动创建或复用对应话题。','Send /menu to select a session and open its topic.') :
+      const hint = !scope.total ? t('请在权限设置中选择可用项目。','Choose an available project in Settings.') :
+        st.settings.level === 'notify' ? t('发送 /menu 管理项目订阅。','Send /menu to manage subscriptions.') :
+        !scope.chat ? t('发送 /menu 选择会话并查看记录。','Send /menu to choose a session and view history.') :
+        topics ? t('发送 /menu 选择会话，自动创建或复用对应话题。','Send /menu to select a session and open its topic.') :
         t('发送 /menu 选择会话，再在私聊中发消息。','Send /menu to select a session before sending messages.');
       help.append(node('span',hint,'muted'));
       box.append(help);
-      if (st.topicFallback) {
-        const note = node('div', t('未能确认话题已开启，仍可使用普通私聊。请重试，或在 BotFather 开启私聊 Topics 后再点「开启独立话题」。',
-          'Topics could not be verified. Private chat still works. Retry or enable private Topics in BotFather, then click Enable topics.'), 'tg-warning');
+      if (st.topicFallback || st.topicError || (topics && st.topicSidebar === false)) {
+        const reason = {
+          unsupported:t('此 Bot 暂不支持自动开启。','This bot does not support automatic setup.'),
+          network:t('无法确认 Telegram 设置，请检查网络或代理。','Could not verify Telegram settings. Check the network or proxy.'),
+          rejected:t('Telegram 拒绝了设置请求。','Telegram declined the settings request.'),
+          disabled:t('Telegram 端的话题已关闭。','Topics were turned off on Telegram.'),
+        }[st.topicError] || '';
+        const advice = topics ? t('独立话题仍可使用，侧栏尚未开启。','Topics still work. The sidebar is not enabled.') :
+          t('仍可使用普通私聊。可重试，或在 BotFather 开启私聊 Topics 后再试。','Private chat still works. Retry or enable private Topics in BotFather first.');
+        const note = node('div', [reason,advice].filter(Boolean).join(' '), 'tg-warning');
         note.setAttribute('role','status');
         box.append(note);
       }

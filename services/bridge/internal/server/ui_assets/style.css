@@ -621,7 +621,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 23
 .dmsg code{background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;font-size:12px;font-family:var(--font-mono)}
 .dmsg pre code{background:none;padding:0}
 .dmsg h1,.dmsg h2,.dmsg h3{font-size:13.5px;font-weight:700;margin:6px 0 4px}
-.sess-queue{margin:0 12px 6px;padding:7px 10px;border-radius:10px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);font-size:12px}
+.sess-queue{margin:0 12px 6px;padding:7px 10px;border-radius:10px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);font-size:12px;max-height:160px;overflow:auto}
 .sess-q-hd{display:flex;align-items:center;justify-content:space-between;color:#2563eb;font-weight:600;margin-bottom:4px}
 .sess-q-item{display:flex;align-items:center;gap:6px;padding:2px 0}
 .sess-q-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

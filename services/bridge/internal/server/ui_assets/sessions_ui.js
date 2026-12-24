@@ -1,6 +1,9 @@
 (() => {
   let deskSessions = [];
   let activeSessId = '';
+  let canonicalId = '';
+  let runId = '', canCancel = false, cancelling = '';
+  const tr = (zh, en) => window.t ? window.t(zh, en) : zh;
   let activeAccess = 'locked';
   let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
   const drafts = new Map();
@@ -84,16 +87,26 @@
 
   function setLiveState(running, hint = '') {
     liveStreaming = running;
+    if (!running) {
+      runId = cancelling = '';
+      canCancel = false;
+    }
     const badge = document.getElementById('deskLiveBadge');
     const stopBtn = document.getElementById('deskBtnStop');
     const steerBtn = document.getElementById('deskBtnSteer');
     const sendBtn = document.getElementById('deskBtnSend');
     const statusEl = document.getElementById('deskChatStatus');
     if (badge) badge.style.display = running ? 'inline-flex' : 'none';
-    if (stopBtn) stopBtn.style.display = running && activeAccess === 'control' ? 'inline-flex' : 'none';
-    if (steerBtn) steerBtn.style.display = running && activeAccess === 'control' ? 'inline-flex' : 'none';
+    if (stopBtn) stopBtn.style.display = running && runId && canCancel && canChat() && cancelling !== runId ? 'inline-flex' : 'none';
+    if (steerBtn) steerBtn.style.display = running && runId && activeAccess === 'control' && cancelling !== runId ? 'inline-flex' : 'none';
     if (sendBtn) sendBtn.textContent = running ? (window.t ? window.t('排队', 'Queue') : '排队') : (window.t ? window.t('发送', 'Send') : '发送');
     if (statusEl) statusEl.textContent = hint || '';
+  }
+
+  function updateRunControls(id, allowed) {
+    runId = id || '';
+    canCancel = Boolean(allowed);
+    setLiveState(true, document.getElementById('deskChatStatus')?.textContent);
   }
 
   function closeLiveES() {
@@ -103,17 +116,22 @@
   function renderQueue() {
     const box = document.getElementById('deskQueueBox');
     if (!box) return;
-    if (!deskQueue.length || activeAccess !== 'control') {
+    if (!deskQueue.length || !canChat()) {
       box.style.display = 'none';
       box.innerHTML = '';
       return;
     }
     box.style.display = 'block';
-    const rows = deskQueue.slice(0, 4).map((q, i) => {
+    const rows = deskQueue.map((q, i) => {
       const tag = q.source === 'telegram' ? '[Telegram] ' : q.source === 'weixin' ? '[微信] ' : q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
-      return `<div class="sess-q-item"><span class="muted mono">${i + 1}.</span><span class="sess-q-text">${escHtml(tag + (q.prompt || ''))}</span><button class="link-btn" onclick="removeDesktopQueue('${escHtml(q.id)}')">×</button></div>`;
+      const status = q.interrupted ? tr('已中断，不会自动重发', 'Interrupted · no automatic retry') : '';
+      const recover = q.interrupted && q.canRemove ? `<button class="link-btn" data-recover="${escHtml(q.id)}" onclick="recoverDesktopDraft(this.dataset.recover)">${tr('填入草稿','Copy to draft')}</button>` : '';
+      const remove = q.canRemove ? `<button class="link-btn" data-qid="${escHtml(q.id)}" onclick="removeDesktopQueue(this.dataset.qid)">${tr('移除','Remove')}</button>` : '';
+      return `<div class="sess-q-item"><span class="muted mono">${i + 1}.</span>${status ? '<strong>' + status + '</strong>' : ''}<span class="sess-q-text" title="${escHtml(q.prompt)}">${escHtml(tag + (q.prompt || ''))}</span>${recover}${remove}</div>`;
     }).join('');
-    box.innerHTML = `<div class="sess-q-hd"><span>待发送队列 (${deskQueue.length})</span><button class="link-btn" onclick="removeDesktopQueue('')">清空</button></div>${rows}`;
+    const label = deskQueue.every(q => q.canRemove) ? tr('清空全部','Clear all') : tr('清空可移除任务','Clear removable tasks');
+    const clear = deskQueue.some(q => q.canRemove) ? `<button class="link-btn" onclick="removeDesktopQueue('')">${label}</button>` : '';
+    box.innerHTML = `<div class="sess-q-hd"><span>${tr('任务队列','Queue')} (${deskQueue.length})</span>${clear}</div>${rows}`;
   }
 
   function normalizeToolItems(m) {
@@ -516,6 +534,7 @@
       if (view !== viewVersion || liveES !== owner || activeSessId !== id) return;
       try {
         const evt = JSON.parse(e.data);
+        if (evt.runId && runId && evt.runId !== runId) { recover(); return; }
         check(evt);
         if (evt.type === 'idle') { recover(); return; }
         if (!started) {
@@ -541,6 +560,7 @@
       ++viewVersion;
       if (activeSessId && input && canChat()) drafts.set(activeSessId,input.value);
       activeSessId = id;
+      canonicalId = id;
       closeLiveES();
       setAccess('locked');
       if (input) input.value = '';
@@ -558,6 +578,7 @@
       if (id !== activeSessId || version !== fetchVersion) return;
       if (!r.ok || d.session?.id !== id) throw new Error(d.error || '会话不可用，请刷新列表');
       const s = d.session;
+      canonicalId = d.canonicalSessionId || id;
       const restore = !canChat();
       setAccess(s.projectAccess || 'control');
       if (restore && canChat() && input) input.value = drafts.get(id) || '';
@@ -591,8 +612,15 @@
       deskQueue = d.queue || [];
       renderMsgs();
       renderQueue();
-      setLiveState(Boolean(s.running || d.hasLiveRun));
-      if (d.hasLiveRun && !liveES) attachDesktopStream(id, retry);
+      // A native file timestamp is only an activity hint. No Bridge stream
+      // owns this view, so keep polling for progress and the final answer.
+      if (d.hasLiveRun) {
+        updateRunControls(d.runId, d.canCancel);
+        if (!liveES) attachDesktopStream(id, retry);
+      } else {
+        closeLiveES();
+        setLiveState(false, s.running ? tr('原生会话近期有活动，正在自动刷新','Recent native activity · refreshing') : '');
+      }
       if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange(s);
     } catch (err) {
       if (version !== fetchVersion || activeSessId !== id) return;
@@ -607,37 +635,63 @@
     }
   };
 
+  // While an SSE reader owns the transcript, refresh controls independently.
+  // In particular, queued messages from other devices must appear mid-turn.
+  async function refreshTasks() {
+    const view = viewVersion, change = ++queueVersion, id = activeSessId, expected = runId;
+    try {
+      const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=1');
+      const d = await r.json();
+      if (view !== viewVersion || change !== queueVersion || !liveStreaming || runId !== expected) return;
+      if (!r.ok || d.session?.id !== id) return;
+      deskQueue = d.queue || [];
+      renderQueue();
+      if (d.hasLiveRun && (!expected || expected === d.runId)) updateRunControls(d.runId, d.canCancel);
+    } catch (_) { /* Next scheduled refresh retries without disturbing the stream. */ }
+  }
+
+  window.recoverDesktopDraft = function (qid) {
+    const input = document.getElementById('deskChatInput');
+    const item = deskQueue.find(q => q.interrupted && q.canRemove && q.id === qid);
+    if (!input || !item || !canChat()) return;
+    if (input.value) return window.toast?.(tr('请先保留或清空当前草稿','Save or clear the current draft first'));
+    input.value = item.prompt || '';
+    input.focus();
+  };
+
   window.removeDesktopQueue = async function (qid) {
-    if (!activeSessId || activeAccess !== 'control') return;
+    if (!activeSessId || !canChat() || !deskQueue.some(q => q.canRemove && (!qid || q.id === qid))) return;
     const view = viewVersion;
     const change = ++queueVersion;
     const qs = qid ? ('?qid=' + encodeURIComponent(qid)) : '';
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/queue' + qs, { method: 'DELETE' });
-      if (r.ok) {
-        const d = await r.json();
-        if(view !== viewVersion || change !== queueVersion) return;
-        deskQueue = d.queue || [];
-        renderQueue();
-      }
-    } catch (_) {}
+      const d = await r.json();
+      if (view !== viewVersion || change !== queueVersion) return;
+      if (!r.ok) throw new Error(d.error || tr('移除失败，请刷新队列','Could not remove task. Refresh the queue.'));
+      deskQueue = d.queue || [];
+      renderQueue();
+    } catch (e) {
+      if (view === viewVersion) window.toast?.(e.message);
+    }
   };
 
   window.sendDesktopChat = async function (steer = false) {
     const input = document.getElementById('deskChatInput');
     const prompt = input?.value.trim();
     const id = activeSessId;
-    if (!id || !prompt || !canChat() || (steer && activeAccess !== 'control')) return;
-    const view = steer ? ++viewVersion : viewVersion;
+    if (!id || !prompt || !canChat() || (steer && (activeAccess !== 'control' || !runId || cancelling))) return;
+    const route = steer ? '/steer?runId=' + encodeURIComponent(runId) : '/messages';
+    let view = steer ? ++viewVersion : viewVersion;
     const current = () => view === viewVersion && id === activeSessId;
     ++fetchVersion;
     const change = ++queueVersion;
     input.value = ''; drafts.delete(id);
     const wasLive = liveStreaming && !steer;
-    if (!wasLive) {closeLiveES(); setLiveState(true,'正在发送…');}
+    if (!wasLive) {closeLiveES(); updateRunControls('', false); setLiveState(true,'正在发送…');}
     let ownsStream = false;
     try {
-      const resp = await fetch('/local/sessions/' + encodeURIComponent(id) + (steer ? '/steer' : '/messages'), {
+      const resp = await fetch('/local/sessions/' + encodeURIComponent(id) + route, {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt}),
       });
       if (!current()) {await resp.body?.cancel(); return;}
@@ -647,11 +701,15 @@
         if (!current()) return;
         if (change === queueVersion) {deskQueue = d.queue || []; renderQueue();}
         window.toast?.('已加入当前会话队列');
-        if (!wasLive && !liveES) attachDesktopStream(id);
+        if (!wasLive && !liveES) await window.openDesktopSession(id, true);
         return;
       }
       ownsStream = true;
+      // The previous run may have finished between typing and POST. Its
+      // reader must never clear the new run's controls on a late EOF.
+      if (wasLive) view = ++viewVersion;
       closeLiveES();
+      updateRunControls(resp.headers?.get('X-MeshDesk-Run-ID'), resp.headers?.get('X-MeshDesk-Can-Cancel') === 'true');
       const assistantMsg = {role:'assistant',content:'',tools:[]};
       deskMsgs.push({role:'user',content:prompt},assistantMsg);
       renderMsgs(); setLiveState(true,'正在执行…');
@@ -672,6 +730,7 @@
           if (!line.startsWith('data:')) continue;
           try {
             const evt=JSON.parse(line.slice(5).trim());
+            if (!runId && evt.runId) updateRunControls(evt.runId, true);
             check(evt);
             terminal=evt.type==='done' || evt.type==='error';
             applyLiveEvent(evt,assistantMsg);
@@ -697,14 +756,24 @@
   };
 
   window.cancelDesktopChat = async function () {
-    if (!activeSessId || activeAccess !== 'control') return;
-    const view=viewVersion;
-    const r=await fetch('/local/sessions/'+encodeURIComponent(activeSessId)+'/cancel',{method:'POST'});
-    const data=await r.json();
-    if (view !== viewVersion) return;
-    if(!r.ok || !data.cancelled){window.toast?.(data.error || '任务已结束');return;}
-    closeLiveES(); setLiveState(false,'');
-    window.toast?.('已请求停止当前任务');
+    if (!activeSessId || !canChat() || !canCancel || !runId || cancelling) return;
+    const view = viewVersion, expected = runId;
+    cancelling = expected;
+    setLiveState(true, tr('正在停止…','Stopping…'));
+    try {
+      const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/cancel?runId=' + encodeURIComponent(expected), {method:'POST'});
+      const data = await r.json();
+      if (view !== viewVersion || expected !== runId) return;
+      if (!r.ok || !data.cancelled) throw new Error(data.error || tr('任务已结束或已切换','Task has ended or changed'));
+      // Keep reading until the terminal event, including the last output.
+      window.toast?.(tr('已请求停止当前任务','Stop requested'));
+    } catch (e) {
+      if (view !== viewVersion || expected !== runId) return;
+      cancelling = '';
+      setLiveState(true, '');
+      window.toast?.(e.message);
+      refreshTasks();
+    }
   };
 
   window.loadDesktopApprovals = async function () {
@@ -800,7 +869,7 @@
             window.loadDesktopSessions(false);
           }
           if (evt.type === 'checkpoint_created' || evt.type === 'session_finished') {
-            if (evt.sessionId && evt.sessionId === activeSessId && typeof window.wbRefreshGitPanel === 'function') {
+            if (evt.sessionId && evt.sessionId === canonicalId && typeof window.wbRefreshGitPanel === 'function') {
               window.wbRefreshGitPanel(true);
             }
           }
@@ -814,8 +883,9 @@
             evt.type === 'queue_changed'
           ) {
             window.loadDesktopSessions(false);
-            if (evt.sessionId && evt.sessionId === activeSessId && !liveStreaming && !liveES) {
-              window.openDesktopSession(activeSessId, true);
+            if (evt.sessionId && evt.sessionId === canonicalId) {
+              if (!liveStreaming && !liveES) window.openDesktopSession(activeSessId, true);
+              else if (evt.type === 'queue_changed') refreshTasks();
             }
           }
         } catch (_) {}
@@ -928,7 +998,7 @@
         await window.loadDesktopSessions(false);
         if (activeSessId && !liveStreaming && !liveES) {
           await window.openDesktopSession(activeSessId, true);
-        }
+        } else if (activeSessId && liveStreaming) await refreshTasks();
       }, 3000);
     }
   };

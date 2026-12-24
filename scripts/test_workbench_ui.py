@@ -53,6 +53,108 @@ class Workbench(unittest.TestCase):
         page.evaluate("stream.onmessage({data:JSON.stringify({type:'delta',seq:4,text:'stale'})})")
         self.assertEqual(page.locator('#deskChatMsgs').inner_text(), 'complete B')
 
+    def test_external_activity_and_bound_task_controls(self):
+        page = self.page
+        page.route('**/*', lambda r: r.fulfill(body='<meta charset="utf-8">', content_type='text/html'))
+        page.goto('https://studio.test/')
+        page.set_content('<main class="active" id="panel-sessions"></main><textarea id="deskChatInput"></textarea>' +
+                         ''.join('<div id="desk'+name+'"></div>' for name in
+                                 ('ChatTitle', 'ChatAvatar', 'ChatMeta', 'ChatMsgs', 'LiveBadge',
+                                  'ChatStatus', 'QueueBox', 'BtnStop', 'BtnSteer', 'BtnSend')))
+        page.evaluate("""() => {
+          window.setInterval = cb => { window.tick = cb; return 1; };
+          window.EventSource = class {
+            constructor(url) { window[url.includes('/stream') ? 'stream' : 'hub'] = this; }
+            close() { this.closed = true; }
+          };
+          window.posts = [];
+          window.toast = msg => window.toastMessage = msg;
+          window.state = {session:{id:'A', running:true, projectAccess:'chat', messages:[]}, hasLiveRun:false};
+          window.fetch = async (url, opts) => {
+            if (opts?.method) posts.push([opts.method, url]);
+            if (opts?.method === 'DELETE') state.queue = [];
+            const data = url.includes('/cancel') ? {cancelled:false,error:'stale run'} :
+              url.includes('/local/sessions/A') ? state : {};
+            return {ok:true,json:async()=>structuredClone(data)};
+          };
+        }""")
+        page.add_script_tag(path=ASSETS / 'sessions_ui.js')
+        page.evaluate("onDesktopSessionsTabActive()")
+        page.evaluate("openDesktopSession('A')")
+        self.assertEqual(page.locator('#deskBtnSend').inner_text(), '发送')
+        self.assertFalse(page.locator('#deskBtnStop').is_visible())
+        self.assertIn('原生会话', page.locator('#deskChatStatus').inner_text())
+        page.evaluate("""async () => {
+          state.session.running=false;
+          state.session.messages=[{role:'assistant', content:'native finished'}];
+          await tick();
+        }""")
+        self.assertEqual(page.locator('#deskChatMsgs').inner_text(), 'native finished')
+        self.assertEqual(page.locator('#deskChatStatus').inner_text(), '')
+        self.assertFalse(page.evaluate("!!window.stream"))
+        page.evaluate("""async () => {
+          Object.assign(state,{hasLiveRun:true,runId:'run/old',canCancel:true,canonicalSessionId:'bridgeA'});
+          await tick();
+          stream.onmessage({data:JSON.stringify({type:'delta',seq:1,text:'streamed',runId:'run/old'})});
+          state.queue=[{id:'1',prompt:'other',canRemove:false},
+            {id:'q/2',prompt:'<img src=x>',canRemove:true,interrupted:true}];
+          hub.onmessage({data:JSON.stringify({type:'queue_changed',sessionId:'bridgeA'})});
+        }""")
+        queue = page.locator('#deskQueueBox')
+        queue.locator('[data-qid]').wait_for()
+        self.assertEqual(queue.locator('[data-qid]').count(),1)
+        self.assertEqual(queue.locator('img').count(),0)
+        self.assertIn('已中断', queue.inner_text())
+        self.assertIn('streamed',page.locator('#deskChatMsgs').inner_text())
+        queue.locator('[data-recover]').click()
+        self.assertEqual(page.locator('#deskChatInput').input_value(), '<img src=x>')
+        page.locator('#deskChatInput').fill('existing draft')
+        queue.locator('[data-recover]').click()
+        self.assertEqual(page.locator('#deskChatInput').input_value(), 'existing draft')
+        self.assertEqual(page.evaluate("posts"), [])
+        queue.locator('[data-qid]').click()
+        queue.wait_for(state='hidden')
+        self.assertEqual(page.locator('#deskBtnSteer').evaluate('e=>e.style.display'), 'none')
+        self.assertEqual(page.locator('#deskBtnStop').evaluate('e=>e.style.display'), 'inline-flex')
+        page.evaluate("Promise.all([cancelDesktopChat(),cancelDesktopChat()])")
+        self.assertEqual(page.evaluate("toastMessage"), 'stale run')
+        self.assertEqual(page.evaluate("posts"), [
+            ['DELETE','/local/sessions/A/queue?qid=q%2F2'],
+            ['POST','/local/sessions/A/cancel?runId=run%2Fold'],
+        ])
+        page.evaluate("state.canCancel=false; openDesktopSession('A')")
+        page.evaluate("cancelDesktopChat()")
+        self.assertEqual(page.evaluate("posts.length"),2)
+
+        # The local sender can stop precisely its POST stream before the next poll.
+        page.evaluate("""async () => {
+          state.hasLiveRun=false;
+          await openDesktopSession('A');
+          const mock=window.fetch;
+          window.fetch=async (url, opts) => {
+            if (url.endsWith('/messages')) {
+              const body=new ReadableStream({start(c){window.writer=c;}});
+              return new Response(body, {headers:{'X-MeshDesk-Run-ID':'new','X-MeshDesk-Can-Cancel':'true'}});
+            }
+            if (url.endsWith('/cancel?runId=new')) {
+              posts.push([opts.method,url]);
+              return {ok:true,json:async()=>({cancelled:true})};
+            }
+            return mock(url,opts);
+          };
+          deskChatInput.value='new turn';
+          window.sent=sendDesktopChat();
+        }""")
+        page.wait_for_function("deskBtnStop.style.display === 'inline-flex'")
+        page.evaluate('cancelDesktopChat()')
+        self.assertEqual(page.evaluate("posts[2]"), ['POST','/local/sessions/A/cancel?runId=new'])
+        page.evaluate("""() => {
+          writer.enqueue(new TextEncoder().encode('data:{"type":"done","seq":1,"runId":"new"}\\n'));
+          writer.close();
+          return sent;
+        }""")
+        self.assertEqual(page.locator('#deskBtnSend').inner_text(),'发送')
+
     def test_restore_confirmation(self):
         page = self.page
         errors, writes, previews = [], [], []

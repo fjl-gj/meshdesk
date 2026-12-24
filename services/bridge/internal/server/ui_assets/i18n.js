@@ -24,7 +24,7 @@
     '仅手动授权的目录': 'Manual workspaces only',
     '自动允许续聊（只读执行）': 'Allow chat (read-only execution)',
     '自动允许操作（可修改代码）': 'Allow control (can edit code)',
-    '自动模式适用于本机、已配对设备和微信。Telegram 可跟随 Studio。仅匹配已有会话的项目目录，手动设置优先。终端和外部 API 仍需手动授权。': 'Applies to Studio, paired devices and WeChat. Telegram can follow Studio. Only exact session directories are included. Manual rules take priority. Terminals and external APIs still require explicit workspaces.',
+    '已配对手机、网页、微信和跟随 Studio 的 Telegram 使用相同项目范围。可对话时能停止本人任务、撤回本人排队消息。仅信任的项目开启控制。手动限制优先，终端和外部 API 仍需单独授权。': 'Paired phones, web, WeChat and Telegram following Studio share the same project scope. Chat access lets you stop your own tasks and withdraw your queued messages. Enable control only for trusted projects. Manual restrictions take priority. Terminals and external APIs still need explicit access.',
     '项目目录': 'Workspaces',
     '网络与端口': 'Network & Port',
     '本地 API': 'Local API',

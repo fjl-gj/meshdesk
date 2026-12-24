@@ -59,11 +59,11 @@ class TelegramCard(unittest.TestCase):
                                       qr='data:image/png;base64,AA==', expires=int(time.time()*1000)+120000)
                     elif path.endswith('/confirm'):
                         status.update(state='connected', revision='two', account='小明 · ID …2345',
-                                      topicSupport=False, topicFallback=True)
+                                      topicSupport=False, topicFallback=True, topicError='unsupported', topicSidebar=False)
                         status['settings'] = dict(status['settings'], topics=False)
                     elif path.endswith('/settings'):
                         status.update(settings=data['settings'], revision='three' if status['revision'] == 'two' else 'four',
-                                      topicSupport=data['settings']['topics'], topicFallback=False)
+                                      topicSupport=data['settings']['topics'], topicFallback=False, topicError='', topicSidebar=True)
                     elif path.endswith('/disconnect'):
                         status.update(state='idle', bot='', revision='four')
                 req.fulfill(json=status)
@@ -76,6 +76,7 @@ class TelegramCard(unittest.TestCase):
         panel = page.locator('#tgPanel')
         actions.last.click()
         self.assertTrue(panel.locator('#tgFollowStudio').is_checked())
+        self.assertIn('Read-only chat 1' if english else '只读对话 1', panel.locator('#tgEffective').inner_text())
         self.assertFalse(panel.locator('.tg-dirs').is_visible())
         panel.locator('#tgFollowStudio').uncheck()
         submit = panel.locator('button').last
@@ -118,6 +119,7 @@ class TelegramCard(unittest.TestCase):
         self.assertEqual(languages, [locale, other, locale])
         self.assertIn('小明 · ID …2345', page.locator('#tgMeta').inner_text())
         self.assertIn('BotFather', panel.locator('.tg-warning').inner_text())
+        self.assertIn('automatic setup' if english else '暂不支持自动开启', panel.locator('.tg-warning').inner_text())
         self.assertIn('Enable topics' if english else '开启独立话题', panel.inner_text())
         page.once('dialog', lambda dialog: dialog.dismiss())
         panel.locator('button').click()
@@ -129,10 +131,21 @@ class TelegramCard(unittest.TestCase):
         self.assertTrue(writes[-1][1]['settings']['topics'])
         self.assertEqual(writes[-1][1]['settings']['dirs'], [project])
         self.assertIn('Topics' if english else '独立话题', page.locator('#tgMeta').inner_text())
+        self.assertIn('sidebar enabled' if english else '侧栏已开启', page.locator('#tgMeta').inner_text())
+        status.update(topicError='sidebar',topicSidebar=False)
+        status['projects'].append(dict(dir='/tmp/view',access='view'))
+        page.evaluate('window.loadTelegramStatus()')
+        self.assertIn('Retry sidebar' if english else '重试开启侧栏', panel.inner_text())
+        self.assertIn('Topics still work' if english else '独立话题仍可使用', panel.locator('.tg-warning').inner_text())
+        self.assertNotIn('Private chat' if english else '普通私聊', page.locator('#tgMeta').inner_text())
         actions.last.click()
         panel.locator('#tgFollowStudio').check()
         self.assertFalse(panel.locator('.tg-dirs').is_visible())
+        panel.locator('#tgLevel').select_option('control')
+        self.assertIn('View only 1' if english else '仅查看 1', panel.locator('#tgEffective').inner_text())
+        self.assertIn('Control 1' if english else '可控制 1', panel.locator('#tgEffective').inner_text())
         panel.locator('#tgLevel').select_option('view')
+        self.assertIn('View only 2' if english else '仅查看 2', panel.locator('#tgEffective').inner_text())
         panel.locator('#tgLanguage').select_option(other)
         self.assertLessEqual(page.locator('#tgCard').evaluate('el => el.scrollWidth - el.clientWidth'), 1)
         panel.locator('button').last.click()
