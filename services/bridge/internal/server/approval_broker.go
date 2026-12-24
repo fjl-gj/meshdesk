@@ -138,6 +138,7 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 	if title == "" {
 		title = "高风险操作审批"
 	}
+	var owner *detachedRun
 	sessID := strings.TrimSpace(req.SessionID)
 	if sessID != "" {
 		active, unambiguous := s.approvalRun(sessID, req.ProviderID)
@@ -145,6 +146,10 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 			return false, fmt.Errorf("无法唯一识别审批会话")
 		}
 		if active != nil && active.id != "" {
+			owner = active
+			if active.tg.Own() && (!active.tg.Grant.Control() || active.required != control) {
+				return false, fmt.Errorf("只读会话不允许授权操作")
+			}
 			sessID = active.id
 		}
 	}
@@ -189,7 +194,14 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 		Title:     item.Reason,
 	})
 	if item.SessionID != "" {
-		s.notifyWeixinApproval(item)
+		// Approval prompts can contain commands and secrets. Do not copy
+		// Telegram text into another third-party channel.
+		if owner == nil || !owner.tg.Own() {
+			s.notifyWeixinApproval(item)
+		}
+		if owner != nil && owner.tg != nil {
+			go s.tgBot.Notify(owner.tg, owner.runID, owner.source, "approval", "")
+		}
 	}
 
 	defer func() {

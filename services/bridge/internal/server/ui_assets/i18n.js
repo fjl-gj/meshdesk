@@ -1,6 +1,8 @@
 (function () {
   const LANG_KEY = 'meshdesk_lang';
   const DICT = {
+    '第三方直连': 'Direct integrations',
+    '本机直连 Telegram，消息经 Telegram 云端传输。敏感内容请使用 MeshDesk Go。': 'Connects directly to Telegram. Messages travel through the Telegram cloud. Use MeshDesk Go for sensitive content.',
     // Main & Settings Sidebar
     '会话': 'Sessions',
     '智能体': 'Agents',

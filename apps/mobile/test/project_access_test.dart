@@ -88,6 +88,16 @@ void main() {
     }
   });
 
+  test('Telegram queue labels preserve the original prompt and device', () {
+    final a = SessionStreamManager.forDevice('tg-device-a');
+    final b = SessionStreamManager.forDevice('tg-device-b');
+    const task = ServerQueuedTurn(id: 'tg-task', prompt: 'hello', source: 'telegram');
+    a.syncServerQueue('session', [task]);
+    expect(a.stateOf('session').combinedQueue.single.rawText, '[Telegram] hello');
+    expect(b.stateOf('session').combinedQueue, isEmpty);
+    expect(task.prompt, 'hello');
+  });
+
   test('revocation clears only the selected session and host', () {
     final a = SessionStreamManager.forDevice('fixture-a');
     final b = SessionStreamManager.forDevice('fixture-b');

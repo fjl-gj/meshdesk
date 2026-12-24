@@ -1,0 +1,464 @@
+package telegrambot
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
+)
+
+// Only a short opaque capability goes on the wire. All routing state stays local.
+type action struct {
+	kind    string
+	thread  int64
+	target  Target
+	arg     string
+	page    int
+	expires time.Time
+}
+
+func (m *Manager) button(thread int64, label string, a action) button {
+	now := time.Now()
+	if len(m.actions) >= 256 {
+		var oldest string
+		var expiry time.Time
+		for k, v := range m.actions {
+			if v.expires.Before(now) {
+				delete(m.actions, k)
+				continue
+			}
+			if oldest == "" || v.expires.Before(expiry) {
+				oldest, expiry = k, v.expires
+			}
+		}
+		if len(m.actions) >= 256 {
+			delete(m.actions, oldest)
+		}
+	}
+	k := nonce()
+	a.thread, a.expires = thread, now.Add(15*time.Minute)
+	m.actions[k] = a
+	return button{Text: short(label, 52), Data: k}
+}
+func (m *Manager) nav(thread int64) []button {
+	return []button{m.button(thread, m.tr("控制中心", "Home"), action{kind: "home"}), m.button(thread, m.tr("项目", "Projects"), action{kind: "projects"})}
+}
+
+func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k keyboard) (int64, error) {
+	if !m.live(c) {
+		return 0, errUnavailable
+	}
+	p := params{"chat_id": chat, "text": clean(text), "link_preview_options": params{"is_disabled": true}, "protect_content": true}
+	method := "sendMessage"
+	if edit > 0 {
+		method = "editMessageText"
+		p["message_id"] = edit
+		delete(p, "protect_content")
+	} else if thread > 0 {
+		p["message_thread_id"] = thread
+	}
+	if len(k) > 0 {
+		p["reply_markup"] = params{"inline_keyboard": k}
+	}
+	var msg message
+	err := c.api.call(c.ctx, method, p, &msg)
+	if err != nil {
+		m.problem = err.Error()
+		return 0, err
+	}
+	if edit > 0 {
+		return edit, nil
+	}
+	if msg.ID <= 0 || msg.Chat.ID != chat || msg.Thread != thread {
+		return 0, errUnavailable
+	}
+	return msg.ID, nil
+}
+func (m *Manager) send(c *connection, thread, edit int64, text string, k keyboard) (int64, error) {
+	return m.sendTo(c, m.state.Owner, thread, edit, text, k)
+}
+func (m *Manager) invalid(c *connection, thread int64) {
+	m.send(c, thread, 0, m.tr("目标或按钮已失效，未转发。请重新选择会话。", "Target or button expired. Nothing sent. Select a session again."), keyboard{m.nav(thread)})
+}
+func (m *Manager) permitted(dir string, write bool) bool {
+	g := m.Capture(dir)
+	if g == nil {
+		return false
+	}
+	a := m.backend.Access(dir)
+	if write {
+		return (g.level == "chat" || g.level == "control") && (a == "chat" || a == "control")
+	}
+	return a == "view" || a == "chat" || a == "control"
+}
+func (m *Manager) resolve(t Target) (messaging.Session, bool) {
+	if t.ID == "" || !m.permitted(t.Dir, false) {
+		return messaging.Session{}, false
+	}
+	s, ok := m.backend.ResolveSession(t.ID)
+	return s, ok && target(s) == t && s.Access != "locked" && s.Access != "hidden"
+}
+func (m *Manager) threadOf(t Target) int64 {
+	if m.state.Settings.Level == "notify" {
+		return 0
+	}
+	if m.state.Settings.Topics {
+		for id, entry := range m.state.Threads {
+			if entry == t {
+				return id
+			}
+		}
+	}
+	return 0
+}
+func (m *Manager) selected(thread int64) Target {
+	if m.state.Settings.Level == "notify" {
+		return Target{}
+	}
+	if m.state.Settings.Topics {
+		if thread > 0 {
+			return m.state.Threads[thread]
+		}
+		return Target{}
+	}
+	if thread != 0 {
+		return Target{}
+	}
+	return m.current
+}
+func (m *Manager) header(s messaging.Session) string {
+	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(filepath.Base(s.Workdir), 36), short(s.ProviderID, 28), short(s.Title, 55), short(s.ID, 10))
+}
+func (m *Manager) home(c *connection, thread int64) {
+	btn := func(label, kind string) button { return m.button(thread, label, action{kind: kind}) }
+	k := keyboard{
+		{btn(m.tr("📂 我的项目", "📂 Projects"), "projects"), btn(m.tr("💬 最近会话", "💬 Recent"), "list")},
+		{btn(m.tr("▶ 运行任务", "▶ Running"), "running"), btn(m.tr("待处理", "Pending"), "pending")},
+	}
+	text := "MeshDesk · " + short(m.backend.DeviceName(), 40) + "\n" + m.tr("用 /search 关键词 搜索，/help 查看命令。", "Use /search query or /help.")
+	if m.state.Settings.Level == "notify" {
+		text += "\n" + m.tr("仅接收通知，选择项目管理订阅。", "Notifications only. Select a project to subscribe.")
+		k = k[:1]
+		k[0] = k[0][:1]
+	}
+	if s, ok := m.resolve(m.selected(thread)); ok {
+		text += "\n\n" + m.header(s)
+	}
+	m.send(c, thread, 0, text, k)
+}
+func (m *Manager) route(c *connection, msg *message, text string) {
+	thread := msg.Thread
+	if thread != 0 && m.selected(thread).ID == "" {
+		m.invalid(c, thread)
+		return
+	}
+	fields := strings.Fields(text)
+	cmd := strings.ToLower(fields[0])
+	if strings.HasPrefix(cmd, "/") {
+		name, to, ok := strings.Cut(cmd, "@")
+		if ok && !strings.EqualFold(to, m.state.Bot.Username) {
+			return
+		}
+		cmd = name
+	}
+	t := m.selected(thread)
+	switch cmd {
+	case "/start", "/menu", "菜单":
+		m.home(c, thread)
+	case "/help", "帮助":
+		m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n请在会话话题中发送文字。审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nOpen a session to send text. Approve only in Studio or Go."), keyboard{m.nav(thread)})
+	case "/projects", "项目":
+		m.list(c, thread, action{kind: "projects"})
+	case "/list", "列表":
+		m.list(c, thread, action{kind: "list"})
+	case "/search", "搜索":
+		m.list(c, thread, action{kind: "list", arg: strings.Join(fields[1:], " ")})
+	case "/running", "进度", "全部进度":
+		m.list(c, thread, action{kind: "running"})
+	case "/pending", "待审批":
+		m.list(c, thread, action{kind: "pending"})
+	case "/history", "历史":
+		m.history(c, thread, t)
+	case "/new", "新建":
+		if t.ID == "" {
+			m.list(c, thread, action{kind: "projects"})
+			return
+		}
+		m.providers(c, thread, t.Dir)
+	case "/subscribe", "订阅", "/unsubscribe", "取消订阅":
+		if t.ID == "" {
+			m.list(c, thread, action{kind: "projects"})
+			return
+		}
+		m.subscribe(c, thread, t.Dir, cmd == "/subscribe" || cmd == "订阅")
+	default:
+		if strings.HasPrefix(cmd, "/") || t.ID == "" {
+			m.home(c, thread)
+			return
+		}
+		// A reply to an older task must never fall through to the current selection.
+		if msg.Reply != nil && msg.Reply.ID != thread && m.replies[msg.Reply.ID] != t {
+			m.invalid(c, thread)
+			return
+		}
+		m.submit(c, thread, t, text)
+	}
+}
+func (m *Manager) click(c *connection, q *callback) {
+	msg := q.Message
+	if m.state.Owner == 0 || q.From.Bot || q.From.ID != m.state.Owner || msg.Chat.Type != "private" || msg.Chat.ID != m.state.Owner || msg.From.ID != m.state.Bot.ID {
+		return
+	}
+	a, ok := m.actions[q.Data]
+	if !ok || time.Now().After(a.expires) || a.thread != msg.Thread {
+		if msg.Thread == 0 {
+			m.current = Target{}
+		}
+		_ = c.api.call(c.ctx, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
+		return
+	}
+	delete(m.actions, q.Data)
+	_ = c.api.call(c.ctx, "answerCallbackQuery", params{"callback_query_id": q.ID}, nil)
+	if !m.live(c) {
+		return
+	}
+	th := a.thread
+	switch a.kind {
+	case "home":
+		m.home(c, th)
+	case "projects", "list", "running", "pending":
+		m.list(c, th, a)
+	case "open":
+		m.open(c, th, a.target)
+	case "history":
+		m.history(c, th, a.target)
+	case "providers":
+		m.providers(c, th, a.target.Dir)
+	case "create":
+		if !m.permitted(a.target.Dir, true) || !slices.Contains(m.backend.ListProviders(), a.arg) {
+			m.invalid(c, th)
+			return
+		}
+		s, err := m.backend.CreateSession(a.arg, a.target.Dir, m.tr("Telegram 新会话", "Telegram session"))
+		if err != nil || s.Workdir != a.target.Dir || s.ProviderID != a.arg {
+			m.invalid(c, th)
+			return
+		}
+		m.open(c, th, target(s))
+	case "subscribe", "unsubscribe":
+		m.subscribe(c, th, a.target.Dir, a.kind == "subscribe")
+	case "page":
+		m.page(c, th, a.target, a.arg, a.page)
+	}
+}
+
+func (m *Manager) list(c *connection, th int64, a action) {
+	var choices []action
+	var labels []string
+	heading := m.tr("选择会话", "Select a session")
+	notify := m.state.Settings.Level == "notify"
+	if a.kind == "projects" {
+		heading = m.tr("选择项目", "Select a project")
+		for i, dir := range m.state.Settings.Dirs {
+			if !m.permitted(dir, false) {
+				continue
+			}
+			choices = append(choices, action{kind: "list", target: Target{Dir: dir}})
+			labels = append(labels, fmt.Sprintf("%d · %s", i+1, filepath.Base(dir)))
+		}
+	} else {
+		if a.target.Dir != "" {
+			if !m.permitted(a.target.Dir, false) {
+				m.invalid(c, th)
+				return
+			}
+			heading = short(filepath.Base(a.target.Dir), 50)
+		}
+		if !notify {
+			needle := strings.ToLower(a.arg)
+			for _, s := range m.backend.ListSessions() {
+				if (a.target.Dir != "" && s.Workdir != a.target.Dir) || s.Access == "locked" || s.Access == "hidden" || m.Capture(s.Workdir) == nil {
+					continue
+				}
+				if a.kind == "running" && !s.Running && s.Queue == 0 || a.kind == "pending" && !s.Pending {
+					continue
+				}
+				if !strings.Contains(strings.ToLower(s.ProjectName+" "+s.Title+" "+s.ProviderID), needle) {
+					continue
+				}
+				icon := "💬"
+				if s.Running {
+					icon = "▶"
+				}
+				if s.Pending {
+					icon = "⏳"
+				}
+				choices = append(choices, action{kind: "open", target: target(s)})
+				labels = append(labels, fmt.Sprintf("%s P%d · %s · %s · %s · %s", icon, slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(filepath.Base(s.Workdir), 10), short(s.ProviderID, 10), short(s.ID, 7), short(s.Title, 17)))
+			}
+		}
+	}
+	const size = 6
+	start := min(a.page*size, len(choices))
+	end := min(len(choices), start+size)
+	var k keyboard
+	for i := start; i < end; i++ {
+		k = append(k, []button{m.button(th, labels[i], choices[i])})
+	}
+	var pages []button
+	if start > 0 {
+		prev := a
+		prev.page--
+		pages = append(pages, m.button(th, m.tr("上一页", "Previous"), prev))
+	}
+	if end < len(choices) {
+		next := a
+		next.page++
+		pages = append(pages, m.button(th, m.tr("下一页", "Next"), next))
+	}
+	if len(pages) > 0 {
+		k = append(k, pages)
+	}
+	if d := a.target.Dir; d != "" {
+		if m.permitted(d, true) {
+			k = append(k, []button{m.button(th, m.tr("＋ 新建会话", "＋ New session"), action{kind: "providers", target: a.target})})
+		}
+		label, kind := m.tr("订阅项目", "Subscribe"), "subscribe"
+		if _, ok := m.state.Subscriptions[d]; ok {
+			label, kind = m.tr("取消订阅", "Unsubscribe"), "unsubscribe"
+		}
+		k = append(k, []button{m.button(th, label, action{kind: kind, target: a.target})})
+	}
+	k = append(k, m.nav(th))
+	m.send(c, th, 0, fmt.Sprintf("💻 %s · %s (%d)", short(m.backend.DeviceName(), 36), heading, len(choices)), k)
+}
+func (m *Manager) providers(c *connection, th int64, dir string) {
+	if !m.permitted(dir, true) {
+		m.invalid(c, th)
+		return
+	}
+	var k keyboard
+	for _, id := range m.backend.ListProviders() {
+		k = append(k, []button{m.button(th, id, action{kind: "create", arg: id, target: Target{Dir: dir}})})
+	}
+	m.send(c, th, 0, short(filepath.Base(dir), 40)+" · "+m.tr("选择智能体，新建会话", "Select an agent to create a session"), append(k, m.nav(th)))
+}
+func (m *Manager) subscribe(c *connection, th int64, dir string, enable bool) {
+	if !m.permitted(dir, false) {
+		m.invalid(c, th)
+		return
+	}
+	old := m.state.Subscriptions
+	m.state.Subscriptions = make(map[string]time.Time)
+	for d, v := range old {
+		if d != dir {
+			m.state.Subscriptions[d] = v
+		}
+	}
+	label := m.tr("已取消订阅", "Unsubscribed")
+	if enable {
+		m.state.Subscriptions[dir] = time.Now()
+		label = m.tr("已订阅", "Subscribed")
+	}
+	if m.save() != nil {
+		m.state.Subscriptions = old
+		label = m.tr("保存失败", "Save failed")
+	}
+	m.send(c, th, 0, label+" · "+short(filepath.Base(dir), 42), keyboard{m.nav(th)})
+}
+func (m *Manager) remember(id int64, t Target) {
+	if id == 0 {
+		return
+	}
+	if len(m.replies) >= 512 {
+		clear(m.replies)
+	}
+	m.replies[id] = t
+}
+func (m *Manager) open(c *connection, th int64, t Target) {
+	m.current = Target{}
+	s, ok := m.resolve(t)
+	if !ok || m.state.Settings.Level == "notify" {
+		m.invalid(c, th)
+		return
+	}
+	dest := m.threadOf(t)
+	if m.state.Settings.Topics && dest == 0 {
+		var topic struct {
+			ID int64 `json:"message_thread_id"`
+		}
+		title := fmt.Sprintf("P%d · %s · %s · %s", slices.Index(m.state.Settings.Dirs, t.Dir)+1, short(filepath.Base(t.Dir), 22), short(t.ID, 8), short(s.Title, 28))
+		err := c.api.call(c.ctx, "createForumTopic", params{"chat_id": m.state.Owner, "name": title}, &topic)
+		if err != nil || topic.ID <= 0 || m.state.Threads[topic.ID].ID != "" {
+			m.send(c, th, 0, m.tr("未能创建独立话题。请检查 BotFather 的 Topics 设置，或在 Studio 关闭话题模式。", "Topic creation failed. Check BotFather or disable topics in Studio."), nil)
+			return
+		}
+		dest = topic.ID
+		m.state.Threads[dest] = t
+		if m.save() != nil {
+			delete(m.state.Threads, dest)
+			m.invalid(c, th)
+			return
+		}
+	}
+	if _, ok = m.resolve(t); !ok {
+		m.invalid(c, th)
+		return
+	}
+	hint := m.tr("只读", "View only")
+	if s.CanChat && m.permitted(t.Dir, true) {
+		hint = m.tr("在此发送文字继续对话", "Send a message here to continue")
+	}
+	k := keyboard{{m.button(dest, m.tr("最近记录", "History"), action{kind: "history", target: t})}, m.nav(dest)}
+	id, err := m.send(c, dest, 0, m.header(s)+"\n"+hint, k)
+	if err != nil {
+		if dest != 0 && th != dest {
+			m.send(c, th, 0, m.tr("无法送达原话题。请在 Studio 重置话题映射后重新选择。", "Original topic unavailable. Reset topic links in Studio and select again."), nil)
+		}
+		return
+	}
+	m.remember(id, t)
+	if dest == 0 {
+		m.current = t
+	} else if dest != th {
+		m.send(c, th, 0, m.header(s), keyboard{{{Text: m.tr("打开话题", "Open topic"), URL: topicURL(m.state.Bot.Username, dest)}}})
+	}
+}
+func (m *Manager) history(c *connection, th int64, t Target) {
+	s, ok := m.resolve(t)
+	if !ok || m.state.Settings.Level == "notify" || m.selected(th) != t {
+		m.invalid(c, th)
+		return
+	}
+	text, err := m.backend.History(s, 3, false)
+	if err != nil {
+		m.invalid(c, th)
+		return
+	}
+	if text == "" {
+		text = m.tr("暂无记录", "No messages")
+	}
+	m.page(c, th, t, clean(text), 0)
+}
+func (m *Manager) page(c *connection, th int64, t Target, body string, pos int) {
+	s, ok := m.resolve(t)
+	if !ok || m.state.Settings.Level == "notify" || m.selected(th) != t {
+		m.invalid(c, th)
+		return
+	}
+	r := []rune(body)
+	if pos >= len(r) {
+		m.invalid(c, th)
+		return
+	}
+	end := min(len(r), pos+1600)
+	var k keyboard
+	if end < len(r) {
+		k = append(k, []button{m.button(th, m.tr("下一页", "Next"), action{kind: "page", target: t, arg: body, page: end})})
+	}
+	id, _ := m.send(c, th, 0, m.header(s)+"\n"+string(r[pos:end]), append(k, m.nav(th)))
+	m.remember(id, t)
+}

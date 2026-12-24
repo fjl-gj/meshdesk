@@ -110,7 +110,7 @@
     }
     box.style.display = 'block';
     const rows = deskQueue.slice(0, 4).map((q, i) => {
-      const tag = q.source === 'weixin' ? '[微信] ' : q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
+      const tag = q.source === 'telegram' ? '[Telegram] ' : q.source === 'weixin' ? '[微信] ' : q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
       return `<div class="sess-q-item"><span class="muted mono">${i + 1}.</span><span class="sess-q-text">${escHtml(tag + (q.prompt || ''))}</span><button class="link-btn" onclick="removeDesktopQueue('${escHtml(q.id)}')">×</button></div>`;
     }).join('');
     box.innerHTML = `<div class="sess-q-hd"><span>待发送队列 (${deskQueue.length})</span><button class="link-btn" onclick="removeDesktopQueue('')">清空</button></div>${rows}`;

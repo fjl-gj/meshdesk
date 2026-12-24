@@ -157,6 +157,8 @@ func main() {
 	srv.SetPortNotice(portNotice)
 	srv.SetCustomACPPath(customACPPath)
 	srv.SetGatewayDataDir(dataDir)
+	srv.InitTelegramBot(dataDir)
+	defer srv.StopTelegramBot()
 	srv.InitWeixinBot(dataDir)
 	defer srv.StopWeixinBot()
 	srv.SetRelayConfig(activeURL, activeSec)

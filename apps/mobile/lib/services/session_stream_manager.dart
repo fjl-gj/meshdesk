@@ -69,7 +69,12 @@ class ActiveSessionState {
         for (final sq in serverQueue)
           QueuedPrompt(
             id: 'srv:${sq.id}',
-            rawText: sq.source == 'weixin' ? '[微信] ${sq.prompt}' : sq.source == 'desktop' ? '[桌面] ${sq.prompt}' : sq.prompt,
+            rawText: switch (sq.source) {
+              'telegram' => '[Telegram] ${sq.prompt}',
+              'weixin' => '[微信] ${sq.prompt}',
+              'desktop' => '[桌面] ${sq.prompt}',
+              _ => sq.prompt,
+            },
             createdAt: DateTime.now(),
           ),
         ...queue,

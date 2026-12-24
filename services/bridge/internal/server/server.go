@@ -21,6 +21,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/screenqr"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/weixinbot"
 )
 
@@ -91,6 +92,7 @@ type Server struct {
 	sessionsFlushedAt time.Time
 	syncStore         *store.SyncStore
 	wxBot             *weixinbot.Manager
+	tgBot             *telegrambot.Manager
 	screenQRScanner   func() (*screenqr.ScanResult, error)
 	localToken        string
 	mux               *http.ServeMux

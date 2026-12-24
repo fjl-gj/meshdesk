@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 )
 
 // Retain terminal metadata only, to reconcile a missed event after reconnect.
@@ -22,6 +23,7 @@ type turnResult struct {
 }
 
 type detachedRun struct {
+	tg                    *telegrambot.Job
 	dir, provider, source string
 	required              accessLevel
 	started               time.Time

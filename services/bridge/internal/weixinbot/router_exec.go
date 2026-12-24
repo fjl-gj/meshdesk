@@ -30,7 +30,7 @@ func (m *Manager) stop(r SessionRef) string {
 		return "停止任务需要该项目的完全控制权限。"
 	}
 	if m.backend.StopSession(r.ID) {
-		return "已请求停止 " + r.project() + " · " + r.Title
+		return "已请求停止 " + sessionProject(r) + " · " + r.Title
 	}
 	return "该会话没有可停止的任务。"
 }
@@ -127,7 +127,7 @@ func (m *Manager) executePrompt(ctx context.Context, st PersistedState, from, ct
 	if !ref.CanChat {
 		return "该会话仅可查看，消息未转发。"
 	}
-	header := fmt.Sprintf("📍 [%s · %s · %s] · %s\n", m.deviceTag(), ref.ProviderID, truncateRunes(ref.Title, 24), ref.project())
+	header := fmt.Sprintf("📍 [%s · %s · %s] · %s\n", m.deviceTag(), ref.ProviderID, truncateRunes(ref.Title, 24), sessionProject(ref))
 	if live, ok := m.backend.(LiveBackend); ok {
 		queued, err := live.StartTurn(ctx, ref, prompt)
 		if err != nil {

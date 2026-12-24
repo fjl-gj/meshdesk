@@ -1499,3 +1499,21 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
  #panel-conn .dev-row {flex-wrap:wrap}
 }
 .sess-apr-context { font-size: 12px; color: var(--muted); margin-bottom: 5px; overflow-wrap: anywhere; }
+
+/* Telegram uses the same integration header and spacing as WeChat. */
+#tgCard .tg-icon { color:#229ed9; }
+#tgCard, #tgPanel, #tgCard .wx-body { min-width:0; }
+#tgCard .box-hd, #tgActions, .tg-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#tgPanel:empty { display:none; }
+#tgPanel { display:grid; gap:12px; padding:12px 0 4px; border-top:1px solid var(--border); }
+#tgPanel .tg-field { display:grid; gap:6px; min-width:0; }
+#tgPanel input:not([type=checkbox]), #tgPanel select { width:100%; min-width:0; box-sizing:border-box; }
+.tg-dirs { max-height:172px; overflow:auto; border:1px solid var(--border); border-radius:10px; padding:6px 10px; }
+.tg-dirs label, #tgPanel .tg-check { display:flex; align-items:center; gap:7px; padding:5px 0; font-size:12px; cursor:pointer; }
+#tgPanel input[type=checkbox] { width:15px; height:15px; flex:0 0 auto; padding:0; margin:0; accent-color:#168acd; }
+.tg-dirs label { overflow-wrap:anywhere; }
+#tgPanel .tg-row { column-gap:16px; }
+#tgError { color:var(--danger,#ba482d); font-size:12px; overflow-wrap:anywhere; }
+#tgPanel .tg-guide, #tgPanel .wx-qr-info { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+#tgPanel .tg-guide a { color:inherit; text-decoration:underline; }
+#tgPanel button { justify-self:start; }

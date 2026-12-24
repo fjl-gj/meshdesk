@@ -114,6 +114,7 @@ function switchTab(tab) {
     loadDevicesFast();
     loadState(false);
     if (typeof loadWeixinStatus === 'function') loadWeixinStatus();
+    window.loadTelegramStatus?.();
   }
   if (tab === 'relay') loadRelays(true);
   if (tab === 'settings') syncSettingsPane();

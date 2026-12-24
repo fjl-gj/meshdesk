@@ -240,6 +240,7 @@ func (s *Server) accessChanged() {
 	p := s.policy()
 	s.mu.Lock()
 	s.policyEpoch++
+	s.tgBot.Revoke(func(dir string) bool { path, a := p.resolve(dir); return a >= view && pathKey(path) == pathKey(dir) })
 	mgr := s.wxBot
 	s.sessionsAt = time.Time{}
 	for id, dir := range s.termDirs {

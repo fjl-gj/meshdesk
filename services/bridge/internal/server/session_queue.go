@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"sync/atomic"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 )
 
 type QueuedTurn struct {
+	tg              *telegrambot.Job
+	ceiling         accessLevel
 	dir, provider   string
 	binding, notify context.Context
 	ID              string    `json:"id"`

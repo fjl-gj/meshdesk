@@ -77,7 +77,7 @@ func TestProjectScopeAllChannels(t *testing.T) {
 	if err := s.store.AppendMessage(first.ID, "assistant", "secret-first", ""); err != nil {
 		t.Fatal(err)
 	}
-	wx := &serverWeixinBackend{s}
+	wx := &chatBackend{s}
 	for _, level := range []string{"hidden", "view", "chat", "control"} {
 		if err := s.setAccess(a, level); err != nil {
 			t.Fatal(err)
@@ -199,7 +199,7 @@ func TestProjectQueueRevocationAndRouting(t *testing.T) {
 	if s.getRun(other, runAlias("unit", b, "overlap")) != nil {
 		t.Fatal("duplicate native id crossed project")
 	}
-	if (&serverWeixinBackend{s}).StopSession(other) {
+	if (&chatBackend{s}).StopSession(other) {
 		t.Fatal("wrong session stopped")
 	}
 	agent.release <- struct{}{}

@@ -16,21 +16,21 @@ func (m *Manager) deviceTag() string {
 func (m *Manager) formatHelp() string {
 	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] / 审批 / y 编号 / n 编号\n新建 codex [已授权目录]\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
 }
-func (r SessionRef) archiveKey() string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
+func archiveKey(r SessionRef) string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
 
-func (r SessionRef) project() string {
+func sessionProject(r SessionRef) string {
 	if r.ProjectName != "" {
 		return r.ProjectName
 	}
 	return "未分组"
 }
-func (r SessionRef) label() string {
+func sessionLabel(r SessionRef) string {
 	if r.ProviderLbl != "" {
 		return strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
 	}
 	return r.ProviderID
 }
-func (r SessionRef) bucket() int {
+func sessionBucket(r SessionRef) int {
 	switch {
 	case r.Access == "locked":
 		return 3
@@ -42,7 +42,7 @@ func (r SessionRef) bucket() int {
 		return 1
 	}
 }
-func (r SessionRef) stateLabel() string {
+func stateLabel(r SessionRef) string {
 	if r.Access == "locked" {
 		return "需授权"
 	}
@@ -83,7 +83,7 @@ func (m *Manager) handleListSessions(filter string) string {
 		}
 		rows = append(rows, s)
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].bucket() < rows[j].bucket() })
+	sort.SliceStable(rows, func(i, j int) bool { return sessionBucket(rows[i]) < sessionBucket(rows[j]) })
 	m.allRefs = rows
 	m.page = 0
 	m.listMode = true
@@ -106,7 +106,7 @@ func (m *Manager) renderList() string {
 		if r.Workdir == "" {
 			continue
 		}
-		name := r.project()
+		name := sessionProject(r)
 		if prev, ok := names[name]; ok && prev != r.Workdir {
 			names[name] = ""
 		} else {
@@ -116,22 +116,22 @@ func (m *Manager) renderList() string {
 	prev := -1
 	for i := m.page * pageSize; i < min(len(m.allRefs), (m.page+1)*pageSize); i++ {
 		s := m.allRefs[i]
-		if s.bucket() != prev {
-			prev = s.bucket()
+		if sessionBucket(s) != prev {
+			prev = sessionBucket(s)
 			sb.WriteString("\n" + []string{"🟢 运行中", "💬 可继续", "📖 仅查看", "🔒 需授权"}[prev] + "\n")
 		}
 		mark := ""
 		if active == s.ID {
 			mark = "▶ "
 		}
-		name := s.project()
+		name := sessionProject(s)
 		if s.Workdir != "" && names[name] == "" {
 			parts := strings.Split(strings.ReplaceAll(strings.TrimRight(s.Workdir, "/\\"), "\\", "/"), "/")
 			if len(parts) > 1 {
 				name = parts[len(parts)-2] + "/" + name
 			}
 		}
-		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, truncateRunes(name, 34), s.label())
+		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, truncateRunes(name, 34), sessionLabel(s))
 		if s.Pending {
 			sb.WriteString(" · 待审批")
 		}
@@ -223,7 +223,7 @@ func (m *Manager) clearTarget() {
 func (m *Manager) selectTarget(ref SessionRef) string {
 	if ref.Access == "locked" {
 		m.clearTarget()
-		return "🔒 " + ref.project() + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
+		return "🔒 " + sessionProject(ref) + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
 	}
 	if err := m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ref.ID
@@ -237,7 +237,7 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	m.suspended = false
 	m.listMode = false
 	m.mu.Lock()
-	m.lastReply = m.replies[ref.archiveKey()]
+	m.lastReply = m.replies[archiveKey(ref)]
 	m.replyID = ref.ID
 	m.mu.Unlock()
 	label := "可直接发文字继续对话"
@@ -246,7 +246,7 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	} else if ref.Running {
 		label = "任务运行中，新消息将按顺序排队"
 	}
-	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), ref.label(), ref.project(), ref.Title, label)
+	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), sessionLabel(ref), sessionProject(ref), ref.Title, label)
 }
 func (m *Manager) handleUseSession(arg string) string {
 	idx, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(arg), "#"))

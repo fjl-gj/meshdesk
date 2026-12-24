@@ -14,7 +14,7 @@ func (m *Manager) progress(all bool) string {
 		if !ok || ref.Access == "locked" {
 			return "请先从「列表」选择已授权会话。"
 		}
-		return fmt.Sprintf("📍 %s · %s\n%s · %s\n%s · 排队 %d 条", m.deviceTag(), ref.project(), ref.label(), truncateRunes(ref.Title, 50), ref.stateLabel(), ref.Queue)
+		return fmt.Sprintf("📍 %s · %s\n%s · %s\n%s · 排队 %d 条", m.deviceTag(), sessionProject(ref), sessionLabel(ref), truncateRunes(ref.Title, 50), stateLabel(ref), ref.Queue)
 	}
 	rows := m.backend.ListSessions()
 	var sb strings.Builder
@@ -38,7 +38,7 @@ func (m *Manager) progress(all bool) string {
 			if shown > 10 {
 				continue
 			}
-			fmt.Fprintf(&sb, "\n%s · %s · %s", r.project(), truncateRunes(r.Title, 20), r.stateLabel())
+			fmt.Fprintf(&sb, "\n%s · %s · %s", sessionProject(r), truncateRunes(r.Title, 20), stateLabel(r))
 		}
 	}
 	return fmt.Sprintf("🖥 %s · 全部进度\n运行中 %d · 排队 %d · 待审批会话 %d%s", m.deviceTag(), busy, waiting, pending, sb.String())
@@ -88,7 +88,7 @@ func (m *Manager) NotifyApproval(a ApprovalRef) {
 	}
 	code := m.assignApprovalCode(a.ID)
 	m.routeMu.Unlock()
-	msg := fmt.Sprintf("⚠️ %s · %s · %s\n审批 #%s · %s\n%s\n回复「y %s」放行或「n %s」拒绝", m.deviceTag(), ref.project(), ref.Title, code, truncateRunes(a.Reason, 80), truncateRunes(a.Command, 180), code, code)
+	msg := fmt.Sprintf("⚠️ %s · %s · %s\n审批 #%s · %s\n%s\n回复「y %s」放行或「n %s」拒绝", m.deviceTag(), sessionProject(ref), ref.Title, code, truncateRunes(a.Reason, 80), truncateRunes(a.Command, 180), code, code)
 	m.send(ctx, st, st.LastContextToken, msg)
 }
 func (m *Manager) history(count int, last bool) string {
@@ -105,7 +105,7 @@ func (m *Manager) history(count int, last bool) string {
 		return "当前会话暂无记录。"
 	}
 	fr := formatForWeChat(raw)
-	header := "📖 " + r.project() + " · " + truncateRunes(r.Title, 32) + "\n"
+	header := "📖 " + sessionProject(r) + " · " + truncateRunes(r.Title, 32) + "\n"
 	m.saveFor(r, header, fr)
 	return header + summary(fr)
 }
@@ -127,7 +127,7 @@ func (m *Manager) saveFor(r SessionRef, header string, fr formattedReply) {
 			}
 		}
 	}
-	m.replies[r.archiveKey()] = arc
+	m.replies[archiveKey(r)] = arc
 	if st := m.store.Get(); st.ActiveSessionID == r.ID && (st.ActiveWorkdir == "" || r.Workdir == st.ActiveWorkdir) && (st.ActiveProvider == "" || r.ProviderID == st.ActiveProvider) {
 		m.lastReply = arc
 		m.replyID = r.ID
@@ -159,9 +159,9 @@ func (m *Manager) subscribeProject(enable bool) string {
 		return "订阅保存失败，请重试。"
 	}
 	if enable {
-		return "已订阅 " + ref.project() + " 的完成和异常通知。"
+		return "已订阅 " + sessionProject(ref) + " 的完成和异常通知。"
 	}
-	return "已取消 " + ref.project() + " 的项目通知。"
+	return "已取消 " + sessionProject(ref) + " 的项目通知。"
 }
 
 // Capture the binding at dispatch, not completion. A replacement owner must
@@ -187,7 +187,7 @@ func (m *Manager) NotifyResult(ctx context.Context, ref SessionRef, own bool, ou
 		return
 	}
 	label := map[string]string{"succeeded": "✅ 已完成", "cancelled": "已停止", "failed": "❌ 执行失败", "rejected": "审批未通过"}[outcome]
-	msg := fmt.Sprintf("%s · %s · %s\n%s · %s · %s", label, m.deviceTag(), current.project(), current.label(), truncateRunes(current.Title, 36), elapsed.Round(time.Second))
+	msg := fmt.Sprintf("%s · %s · %s\n%s · %s · %s", label, m.deviceTag(), sessionProject(current), sessionLabel(current), truncateRunes(current.Title, 36), elapsed.Round(time.Second))
 	if own && reply != "" && outcome == "succeeded" {
 		fr := formatForWeChat(reply)
 		m.saveFor(current, msg+"\n", fr)

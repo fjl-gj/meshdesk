@@ -14,6 +14,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 )
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -137,17 +138,31 @@ func (s *Server) dispatchOrEnqueueTurn(
 	prov provider.AgentProvider,
 	workdir, prompt, model, effort, source string, bindings ...context.Context,
 ) (*detachedRun, bool, []QueuedTurn) {
-	workdir = canonicalDir(workdir)
-	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	var binding context.Context
 	if len(bindings) > 0 {
 		binding = bindings[0]
 	}
+	return s.dispatchChatTurn(id, sess, prov, workdir, prompt, model, effort, source, binding, nil)
+}
+
+// Snapshot each notification channel independently before the queue lock.
+// Only the originating channel owns cancellation and may receive the answer.
+func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov provider.AgentProvider, workdir, prompt, model, effort, source string, binding context.Context, job *telegrambot.Job) (*detachedRun, bool, []QueuedTurn) {
+	workdir = canonicalDir(workdir)
+	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	if job == nil {
+		job = s.tgBot.Observe(telegrambot.Target{ID: id, Provider: sess.ProviderID, Dir: workdir})
+	}
 	run := newDetachedRun(id, runAlias(sess.ProviderID, workdir, sess.RemoteSessionID), prompt, cancel)
 	run.dir, run.provider, run.source, run.nativeID, run.binding = workdir, sess.ProviderID, source, sess.RemoteSessionID, binding
 	run.required = s.turnAccess(workdir)
-	run.notify = binding
-	if binding == nil {
+	run.tg = job
+	if job.Own() && !job.Grant.Control() {
+		run.required = chat
+	}
+	if source == "weixin" {
+		run.notify = binding
+	} else {
 		s.mu.RLock()
 		mgr := s.wxBot
 		s.mu.RUnlock()
@@ -156,7 +171,7 @@ func (s *Server) dispatchOrEnqueueTurn(
 		}
 	}
 	registered, qSnap := s.tryRegisterRunOrEnqueue(run, &QueuedTurn{
-		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify,
+		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify, tg: job, ceiling: run.required,
 		Prompt:          prompt,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -193,8 +208,11 @@ func (s *Server) launchDetachedTurn(
 			if len(s.listQueue(id)) > 0 {
 				go s.tryAdvanceQueue(id)
 			}
-			s.notifyWeixinResult(run, sess)
+			s.notifyChatResult(run, sess)
 		}()
+		if run.tg.Own() {
+			go s.trackTelegram(runCtx, run)
+		}
 		if run.binding != nil {
 			stop := context.AfterFunc(run.binding, cancel)
 			defer stop()
@@ -326,7 +344,7 @@ func (s *Server) launchDetachedTurn(
 		}
 		run.mu.Lock()
 		run.answer = res.AssistantText
-		if run.answer == "" && run.source == "weixin" {
+		if run.answer == "" && (run.source == "weixin" || run.tg.Own()) {
 			for _, evt := range run.events {
 				if evt.Type == "delta" || evt.Type == "text" {
 					run.answer += evt.Text
@@ -363,13 +381,18 @@ func (s *Server) tryAdvanceQueue(id string) {
 		runCtx, cancel = context.WithTimeout(context.Background(), 30*time.Minute)
 		run := newDetachedRun(id, alias, q.Prompt, cancel)
 		run.required = required
+		run.tg = q.tg
+		if q.ceiling == chat {
+			run.required = chat
+		}
 		run.dir, run.provider, run.source, run.nativeID, run.binding, run.notify = workdir, sess.ProviderID, q.Source, sess.RemoteSessionID, q.binding, q.notify
 		return run
 	})
 	if !acquired {
 		return
 	}
-	if pathKey(next.dir) != pathKey(workdir) || next.provider != sess.ProviderID || (next.binding != nil && next.binding.Err() != nil) {
+	wrongTarget := next.tg.Own() && (next.tg.Target.ID != id || next.tg.Target.Provider != sess.ProviderID || pathKey(next.tg.Target.Dir) != pathKey(workdir))
+	if wrongTarget || pathKey(next.dir) != pathKey(workdir) || next.provider != sess.ProviderID || (next.binding != nil && next.binding.Err() != nil) {
 		cancel()
 		run.finish(provider.StreamEvent{Type: "error", Text: "会话目标已变化，已取消排队消息", Outcome: "cancelled"})
 		s.unregisterRun(run)
