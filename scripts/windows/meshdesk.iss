@@ -37,9 +37,10 @@ Type: files; Name: "{app}\MeshDesk Studio.exe.new"
 
 [Code]
 // Portable and installed copies share preferences. Only remove our own Run entry.
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Current: String;
 begin
