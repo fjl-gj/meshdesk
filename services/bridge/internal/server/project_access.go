@@ -370,7 +370,11 @@ func (s *Server) visibleSessions(rows []discovery.SessionSummary) []discovery.Se
 		}
 		if a == locked {
 			// A locked placeholder lets the owner identify which project to authorize.
-			row = discovery.SessionSummary{ID: row.ID, ProjectName: row.ProjectName, ProviderID: row.ProviderID, Source: row.Source, Title: "需授权项目目录"}
+			title := p.lockedReason(row.Workdir)
+			if title == "" {
+				title = "需授权项目目录"
+			}
+			row = discovery.SessionSummary{ID: row.ID, ProjectName: row.ProjectName, ProviderID: row.ProviderID, Source: row.Source, Title: title}
 		}
 		row.ProjectAccess = a.String()
 		if a < control {
@@ -396,12 +400,18 @@ func (s *Server) authorizeSession(w http.ResponseWriter, r *http.Request, id, ac
 	code := http.StatusNotFound
 	msg := "会话不存在，请刷新列表"
 	if ok {
-		_, a := s.policy().resolve(sess.Workdir)
+		p := s.policy()
+		_, a := p.resolve(sess.Workdir)
 		if a >= need {
 			return true
 		}
 		code = http.StatusForbidden
 		msg = accessError(a).Error()
+		if a == locked {
+			if reason := p.lockedReason(sess.Workdir); reason != "" {
+				msg = reason
+			}
+		}
 	} else if action == "stream" && s.getRun(id, "") == nil {
 		// Preserve the terminal idle event for an already deleted session.
 		return true

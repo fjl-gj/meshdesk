@@ -158,3 +158,19 @@ func TestProjectSessionAccessRevokesActiveAndQueued(t *testing.T) {
 		t.Fatal("queue retained")
 	}
 }
+
+func TestProjectSessionAccessMissingWorkdirs(t *testing.T) {
+	s, _, _, _, out := newPolicyFixture(t)
+	if err := s.setSessionAccess("chat"); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	for _, tc := range []struct{ dir, reason string }{
+		{"", "缺少项目目录"}, {canonicalDir(home), "主目录不能自动授权"}, {filepath.Join(out, "absent"), "项目目录不可用"},
+	} {
+		rows := s.visibleSessions([]discovery.SessionSummary{{ID: "one", ProviderID: "unit", Workdir: tc.dir, Title: "private"}})
+		if len(rows) != 1 || rows[0].ProjectAccess != "locked" || rows[0].Workdir != "" || strings.Contains(rows[0].Title, "private") || !strings.Contains(rows[0].Title, tc.reason) {
+			t.Fatalf("unexpected placeholder %+v", rows)
+		}
+	}
+}

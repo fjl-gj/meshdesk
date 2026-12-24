@@ -172,7 +172,7 @@
     }
     level.value = cfg.level;
     field(t('Telegram 权限上限', 'Telegram permission limit'), level);
-    box.append(node('div', t('仅允许勾选的目录，仍受电脑端权限限制。', 'Only selected directories are available. Studio restrictions still apply.'), 'muted'));
+    box.append(node('div', t('每个项目以 Studio 和 Telegram 中较低的权限为准。', 'Each project uses the more restrictive of Studio and Telegram permissions.'), 'muted'));
     const follow = check(box,t('跟随 Studio 项目范围（包括以后新增的项目）','Follow Studio projects, including future projects'),cfg.followStudio);
     follow.id = 'tgFollowStudio';
     const dirs = node('div', '', 'tg-dirs');

@@ -90,7 +90,10 @@ class TelegramCard(unittest.TestCase):
         other = 'zh' if english else 'en'
         page.evaluate('(lang) => setLanguage(lang)', other)
         page.evaluate('() => applyI18n()')
-        self.assertIn('跟随 Studio' if english else 'Follow Studio', panel.locator('#tgLanguage').inner_text())
+        # WebKit does not expose native select labels through select.innerText.
+        self.assertEqual(panel.locator('#tgLanguage').input_value(), 'auto')
+        self.assertEqual(panel.locator('#tgLanguage option:checked').text_content(),
+                         '跟随 Studio' if english else 'Follow Studio')
         self.assertEqual(panel.locator('input[type=password]').input_value(), 'fixture-token')
         self.assertTrue(panel.locator('.tg-dirs input').is_checked())
         submit.evaluate('b => { b.click(); b.click(); }')

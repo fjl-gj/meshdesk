@@ -60,6 +60,26 @@ func (p accessPolicy) hasRoot(dir string) bool {
 	}
 }
 
+// Only return a generic reason. Never include a locked path or its original title.
+func (p accessPolicy) lockedReason(dir string) string {
+	if p.auto < chat {
+		return ""
+	}
+	if strings.TrimSpace(dir) == "" || !filepath.IsAbs(dir) {
+		return "会话缺少项目目录，请在原项目中打开会话"
+	}
+	if filepath.Dir(dir) == dir || strings.HasPrefix(filepath.ToSlash(dir), "//") {
+		return "根目录或网络目录不能自动授权"
+	}
+	if home, err := os.UserHomeDir(); err == nil && pathKey(dir) == pathKey(canonicalDir(home)) {
+		return "主目录不能自动授权，请使用具体项目目录"
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "项目目录不可用，请检查目录是否已移动"
+	}
+	return ""
+}
+
 type sessionAccessConfig struct {
 	Mode     string          `json:"mode"`
 	Excluded map[string]bool `json:"excluded,omitempty"`
