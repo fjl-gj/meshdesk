@@ -117,8 +117,14 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 	if title == "" {
 		title = fmt.Sprintf("%s · %s", providerID, now.Format("15:04"))
 	}
+	n := now.UnixNano()
+	id := fmt.Sprintf("s_%d", n)
+	for s.sessions[id] != nil {
+		n++
+		id = fmt.Sprintf("s_%d", n)
+	}
 	sess := &Session{
-		ID:          fmt.Sprintf("s_%d", now.UnixNano()),
+		ID:          id,
 		ProviderID:  providerID,
 		ProjectName: deriveProjectName(workdir),
 		Title:       title,
@@ -130,7 +136,8 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 	}
 	s.sessions[sess.ID] = sess
 	_ = s.persistLocked()
-	return sess
+	snapshot := *sess
+	return &snapshot
 }
 
 func (s *SessionStore) AppendMessage(sessionID, role, content, remoteID string) error {
