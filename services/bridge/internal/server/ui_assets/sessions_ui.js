@@ -811,7 +811,7 @@
     const create = document.getElementById('btnCreateDeskSess');
     dirSel.onchange = () => {
       const control = dirSel.value && (window.__projectAccess?.[dirSel.value] || 'control') === 'control';
-      if (worktree) {worktree.value = ''; worktree.disabled = !control;}
+      if (worktree) {worktree.value = ''; worktree.disabled = !control || window.__autoSessionDirs?.has(dirSel.value) === true;}
       if (permission) {permission.value = 'supervised'; permission.disabled = !control;}
       if (create) create.disabled = !dirSel.value || !provSel.value;
     };

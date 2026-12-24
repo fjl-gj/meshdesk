@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -39,6 +40,8 @@ type Server struct {
 	accessPath        string
 	accessRules       map[string]string
 	accessFailed      bool
+	sessionAccess     sessionAccessConfig
+	sessionDirs       map[string]string
 	policyEpoch       uint64
 	configMu          sync.Mutex
 	mu                sync.RWMutex
@@ -431,6 +434,7 @@ func (s *Server) detectLANEndpoints() []string {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	dirs := s.visibleDirs(chat)
+	extras := s.autoSessionDirs()
 	defDir := ""
 	if len(dirs) > 0 {
 		defDir = dirs[0]
@@ -440,7 +444,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"e2ee":           true,
 		"deviceName":     s.deviceName,
 		"defaultWorkdir": defDir,
-		"allowedDirs":    dirs,
+		"allowedDirs":    append(dirs, extras...),
 		"version":        s.version,
 		"providers":      s.registry.ListEnabledInfo(),
 	}
@@ -579,6 +583,18 @@ func (s *Server) removeAllowedDir(dir string) bool {
 		s.mu.Unlock()
 		return false
 	}
+	// Removing an explicit workspace must not re-open it through discovery.
+	cfg := s.sessionAccess
+	s.mu.Unlock()
+	cfg.Excluded = maps.Clone(cfg.Excluded)
+	if cfg.Excluded == nil {
+		cfg.Excluded = make(map[string]bool)
+	}
+	cfg.Excluded[pathKey(canonicalDir(dir))] = true
+	if err := s.saveSessionAccess(cfg); err != nil {
+		return false
+	}
+	s.mu.Lock()
 	s.allowedDirs = out
 	s.mu.Unlock()
 	s.persistLaunchConfig()

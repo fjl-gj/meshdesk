@@ -233,7 +233,9 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	dirs := catalogDirs(all)
 	s.mu.Lock()
+	s.sessionDirs = dirs
 	s.sessionsCache = append([]discovery.SessionSummary(nil), all...)
 	s.sessionsAt = time.Now()
 	s.mu.Unlock()

@@ -16,6 +16,11 @@
     '服务与目录': 'Service & Workspaces',
     '管理授权代码目录、本地监听端口、下载加速代理与本地 API 网关': 'Manage whitelisted workspaces, bridge port, download mirror, and local API.',
     '授权项目目录': 'Authorized Workspaces',
+    '已发现的会话项目': 'Discovered session projects',
+    '仅手动授权的目录': 'Manual workspaces only',
+    '自动允许续聊（只读执行）': 'Allow chat (read-only execution)',
+    '自动允许操作（可修改代码）': 'Allow control (can edit code)',
+    '自动模式适用于本机、已配对设备和微信。Telegram 可跟随 Studio。仅匹配已有会话的项目目录，手动设置优先。终端和外部 API 仍需手动授权。': 'Applies to Studio, paired devices and WeChat. Telegram can follow Studio. Only exact session directories are included. Manual rules take priority. Terminals and external APIs still require explicit workspaces.',
     '项目目录': 'Workspaces',
     '网络与端口': 'Network & Port',
     '本地 API': 'Local API',
@@ -250,6 +255,7 @@
   const origText = new WeakMap();
   let observer = null;
   let rafId = null;
+  let lastLanguage;
 
   function getLangPref() { return localStorage.getItem(LANG_KEY) || 'system'; }
   function isEn() {
@@ -276,6 +282,11 @@
     const en = isEn();
     const pref = getLangPref();
     document.documentElement.lang = en ? 'en' : 'zh-CN';
+    const language = en ? 'en' : 'zh';
+    if (lastLanguage !== language) {
+      lastLanguage = language;
+      window.dispatchEvent(new CustomEvent('meshdesk-language', {detail:language}));
+    }
     ['system', 'zh', 'en'].forEach((k) => {
       document.getElementById('lang-' + k)?.classList.toggle('active', pref === k);
     });
@@ -322,6 +333,9 @@
     localStorage.setItem(LANG_KEY, lang);
     applyI18n();
   };
+
+  window.addEventListener('languagechange', applyI18n);
+  window.addEventListener('storage', e => { if (e.key === LANG_KEY) applyI18n(); });
 
   function bootI18n() {
     observer = new MutationObserver(scheduleI18n);

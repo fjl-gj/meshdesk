@@ -161,7 +161,11 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 		dir = d.Workdir
 	}
 	if s.store != nil {
-		if _, err := s.projectDir(dir, control); err != nil {
+		checkDir := s.projectDir
+		if sessID == "" {
+			checkDir = s.explicitDir
+		}
+		if _, err := checkDir(dir, control); err != nil {
 			return false, err
 		}
 	}
@@ -325,11 +329,12 @@ func (s *Server) handleLocalDecideApproval(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) canApprove(item PendingApproval) bool {
 	if item.dir != "" {
+		if item.SessionID == "" {
+			_, err := s.explicitDir(item.dir, control)
+			return item.ProviderID == "terminal" && err == nil
+		}
 		if _, err := s.projectDir(item.dir, control); err != nil {
 			return false
-		}
-		if item.SessionID == "" {
-			return item.ProviderID == "terminal"
 		}
 		d, ok := s.loadAnySession(item.SessionID)
 		return ok && (item.ProviderID == "" || item.ProviderID == d.ProviderID) && pathKey(d.Workdir) == pathKey(item.dir)

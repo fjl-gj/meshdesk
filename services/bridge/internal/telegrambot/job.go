@@ -3,7 +3,6 @@ package telegrambot
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
@@ -125,7 +124,16 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 	if cfg.Level == "notify" {
 		head = short(m.backend.DeviceName(), 36) + " · " + short(filepath.Base(j.Target.Dir), 36)
 	}
-	if !slices.Contains([]string{"telegram", "weixin", "desktop", "mobile"}, source) {
+	switch source {
+	case "telegram":
+		source = "Telegram"
+	case "weixin":
+		source = m.tr("微信", "WeChat")
+	case "desktop":
+		source = m.tr("电脑端", "desktop")
+	case "mobile":
+		source = m.tr("手机端", "mobile")
+	default:
 		source = "Bridge"
 	}
 	header := fmt.Sprintf("%s\n%s · %s · #%s", head, note, source, short(runID, 8))

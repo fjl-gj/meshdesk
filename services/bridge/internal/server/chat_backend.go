@@ -98,7 +98,7 @@ func (b *chatBackend) CreateSession(providerID, workdir, title string) (messagin
 	if !info.Available {
 		return messaging.Session{}, fmt.Errorf("智能体 %s 尚未在本机就绪", info.Name)
 	}
-	safeDir, err := b.s.newProjectDir(workdir, chat)
+	safeDir, err := b.s.newSessionDir(workdir, chat)
 	if err != nil {
 		return messaging.Session{}, err
 	}

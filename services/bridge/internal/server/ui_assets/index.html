@@ -515,7 +515,15 @@
           <div class="pref-sec">
             <h3 class="pref-title">授权项目目录</h3>
             <div class="box">
-              <div class="sec-sub" style="margin-bottom:10px">电脑、手机与微信共用这些项目权限。子目录优先使用自己的设置。未授权项目只显示授权提示。</div>
+              <label class="row access-row" for="sessionAccess">
+                <span>已发现的会话项目</span>
+                <select id="sessionAccess" class="pref-select" disabled>
+                  <option value="manual">仅手动授权的目录</option>
+                  <option value="chat">自动允许续聊（只读执行）</option>
+                  <option value="control">自动允许操作（可修改代码）</option>
+                </select>
+              </label>
+              <p class="sec-sub access-help">自动模式适用于本机、已配对设备和微信。Telegram 可跟随 Studio。仅匹配已有会话的项目目录，手动设置优先。终端和外部 API 仍需手动授权。</p>
               <div id="downloadsDirHint" class="dir-hint" style="display:none">
                 <span>当前仅授权了下载目录（Downloads），建议添加你的真实代码项目文件夹以便手机远程开发。</span>
                 <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>

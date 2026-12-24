@@ -85,16 +85,28 @@ func pathKey(path string) string {
 }
 
 type accessPolicy struct {
-	roots map[string]accessLevel
-	epoch uint64
+	roots      map[string]accessLevel
+	discovered map[string]string
+	auto       accessLevel
+	excluded   map[string]bool
+	epoch      uint64
 }
 
 func (s *Server) policy() accessPolicy {
 	s.mu.RLock()
+	if (s.sessionDirs == nil || time.Since(s.sessionsAt) >= 3*time.Second) && s.store != nil && parseAccess(s.sessionAccess.Mode) >= chat && !s.accessFailed {
+		s.mu.RUnlock()
+		s.listSessionCatalog()
+		s.mu.RLock()
+	}
+	cfg, discovered := s.sessionAccess, s.sessionDirs
 	dirs := append([]string(nil), s.allowedDirs...)
 	rules, failed, epoch := s.accessRules, s.accessFailed, s.policyEpoch
 	s.mu.RUnlock()
 	p := accessPolicy{roots: make(map[string]accessLevel), epoch: epoch}
+	if !failed && (cfg.Mode == "chat" || cfg.Mode == "control") {
+		p.auto, p.discovered, p.excluded = parseAccess(cfg.Mode), discovered, cfg.Excluded
+	}
 	for _, d := range dirs {
 		root, err := security.CanonicalPath(d)
 		if err != nil || strings.TrimSpace(d) == "" {
@@ -122,15 +134,24 @@ func (p accessPolicy) resolve(dir string) (string, accessLevel) {
 	if err != nil {
 		return "", locked
 	}
-	for root := pathKey(path); ; {
+	key := pathKey(path)
+	for root := key; ; {
 		if level, ok := p.roots[root]; ok {
 			return path, level
+		}
+		if p.excluded[root] {
+			return path, locked
 		}
 		next := filepath.Dir(root)
 		if next == root {
 			break
 		}
 		root = next
+	}
+	if p.discovered[key] != "" && filepath.IsAbs(dir) && pathKey(dir) == key {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return path, p.auto
+		}
 	}
 	return path, locked
 }
@@ -141,6 +162,15 @@ func (s *Server) projectDir(dir string, need accessLevel) (string, error) {
 	}
 	return path, nil
 }
+func (s *Server) newSessionDir(dir string, need accessLevel) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		if len(s.autoSessionDirs()) > 0 {
+			return "", errors.New("请明确选择会话的项目目录")
+		}
+		return s.newProjectDir(dir, need)
+	}
+	return s.projectDir(dir, need)
+}
 func (s *Server) newProjectDir(dir string, need accessLevel) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		dirs := s.getAllowedDirs()
@@ -149,10 +179,11 @@ func (s *Server) newProjectDir(dir string, need accessLevel) (string, error) {
 		}
 		dir = dirs[0]
 	}
-	return s.projectDir(dir, need)
+	return s.explicitDir(dir, need)
 }
 func (s *Server) loadAccessLocked(path string) {
 	s.accessPath = path
+	s.loadSessionAccessLocked()
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return
@@ -243,8 +274,10 @@ func (s *Server) accessChanged() {
 	s.tgBot.Revoke(func(dir string) bool { path, a := p.resolve(dir); return a >= view && pathKey(path) == pathKey(dir) })
 	mgr := s.wxBot
 	s.sessionsAt = time.Time{}
+	terminalPolicy := p
+	terminalPolicy.discovered = nil
 	for id, dir := range s.termDirs {
-		if _, a := p.resolve(dir); a < control {
+		if _, a := terminalPolicy.resolve(dir); a < control {
 			if cancel := s.termRuns[id]; cancel != nil {
 				cancel()
 			}

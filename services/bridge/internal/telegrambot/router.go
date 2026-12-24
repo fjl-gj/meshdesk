@@ -132,6 +132,18 @@ func (m *Manager) selected(thread int64) Target {
 func (m *Manager) header(s messaging.Session) string {
 	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(filepath.Base(s.Workdir), 36), short(s.ProviderID, 28), short(s.Title, 55), short(s.ID, 10))
 }
+func (m *Manager) chatHint() string {
+	if m.state.Settings.Level == "notify" {
+		return m.tr("仅接收通知，选择项目管理订阅。", "Notifications only. Select a project to subscribe.")
+	}
+	if m.state.Settings.Level == "view" {
+		return m.tr("仅可查看。选择会话后可查看最近记录。", "View only. Select a session to read its history.")
+	}
+	if m.state.Settings.Topics {
+		return m.tr("独立话题已开启。选择会话后，在对应话题中发送消息。", "Topics are on. Select a session and send messages in its topic.")
+	}
+	return m.tr("普通私聊。选择会话后，请核对项目和会话再发送消息。", "Private chat. Select a session and check its project before sending messages.")
+}
 func (m *Manager) home(c *connection, thread int64) {
 	btn := func(label, kind string) button { return m.button(thread, label, action{kind: kind}) }
 	k := keyboard{
@@ -139,8 +151,8 @@ func (m *Manager) home(c *connection, thread int64) {
 		{btn(m.tr("▶ 运行任务", "▶ Running"), "running"), btn(m.tr("待处理", "Pending"), "pending")},
 	}
 	text := "MeshDesk · " + short(m.backend.DeviceName(), 40) + "\n" + m.tr("用 /search 关键词 搜索，/help 查看命令。", "Use /search query or /help.")
+	text += "\n" + m.chatHint()
 	if m.state.Settings.Level == "notify" {
-		text += "\n" + m.tr("仅接收通知，选择项目管理订阅。", "Notifications only. Select a project to subscribe.")
 		k = k[:1]
 		k[0] = k[0][:1]
 	}
@@ -169,7 +181,7 @@ func (m *Manager) route(c *connection, msg *message, text string) {
 	case "/start", "/menu", "菜单":
 		m.home(c, thread)
 	case "/help", "帮助":
-		m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n请在会话话题中发送文字。审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nOpen a session to send text. Approve only in Studio or Go."), keyboard{m.nav(thread)})
+		m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nApprove only in Studio or Go.")+"\n"+m.chatHint(), keyboard{m.nav(thread)})
 	case "/projects", "项目":
 		m.list(c, thread, action{kind: "projects"})
 	case "/list", "列表":
@@ -207,9 +219,15 @@ func (m *Manager) route(c *connection, msg *message, text string) {
 		m.submit(c, thread, t, text)
 	}
 }
+func (m *Manager) ownerCallback(q *callback) bool {
+	msg := q.Message
+	return m.state.Owner > 0 && !q.From.Bot && q.From.ID == m.state.Owner &&
+		msg.Chat.Type == "private" && msg.Chat.ID == m.state.Owner && msg.From.ID == m.state.Bot.ID
+}
+
 func (m *Manager) click(c *connection, q *callback) {
 	msg := q.Message
-	if m.state.Owner == 0 || q.From.Bot || q.From.ID != m.state.Owner || msg.Chat.Type != "private" || msg.Chat.ID != m.state.Owner || msg.From.ID != m.state.Bot.ID {
+	if !m.ownerCallback(q) {
 		return
 	}
 	a, ok := m.actions[q.Data]

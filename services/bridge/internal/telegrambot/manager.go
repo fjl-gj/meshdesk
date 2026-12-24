@@ -36,14 +36,15 @@ type Backend interface {
 	StartTelegram(*Job, string) (queued bool, err error)
 }
 type Settings struct {
-	Level    string   `json:"level"`
-	Dirs     []string `json:"dirs"`
-	Topics   bool     `json:"topics"`
-	Progress bool     `json:"progress"`
-	Success  bool     `json:"success"`
-	Failure  bool     `json:"failure"`
-	Approval bool     `json:"approval"`
-	English  bool     `json:"english"`
+	FollowStudio bool     `json:"followStudio,omitempty"`
+	Level        string   `json:"level"`
+	Dirs         []string `json:"dirs"`
+	Topics       bool     `json:"topics"`
+	Progress     bool     `json:"progress"`
+	Success      bool     `json:"success"`
+	Failure      bool     `json:"failure"`
+	Approval     bool     `json:"approval"`
+	Language     string   `json:"language"`
 }
 type Target struct{ ID, Provider, Dir string }
 
@@ -53,6 +54,9 @@ type persisted struct {
 	Key, Device, Proxy string
 	Bot                user
 	Owner              int64
+	OwnerName          string `json:",omitempty"`
+	StudioLanguage     string `json:",omitempty"`
+	TopicFallback      bool   `json:",omitempty"`
 	Settings           Settings
 	Threads            map[int64]Target
 	Subscriptions      map[string]time.Time
@@ -61,20 +65,21 @@ type persisted struct {
 	Since              int64
 }
 type Status struct {
-	State        string    `json:"state"`
-	Bot          string    `json:"bot,omitempty"`
-	TopicSupport bool      `json:"topicSupport"`
-	Account      string    `json:"account,omitempty"`
-	Candidate    string    `json:"candidate,omitempty"`
-	Link         string    `json:"link,omitempty"`
-	QR           string    `json:"qr,omitempty"`
-	Expires      int64     `json:"expires,omitempty"`
-	Last         int64     `json:"last,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	Projects     []Project `json:"projects"`
-	Settings     Settings  `json:"settings"`
-	Volatile     bool      `json:"volatile,omitempty"`
-	Revision     string    `json:"revision"`
+	State         string    `json:"state"`
+	Bot           string    `json:"bot,omitempty"`
+	TopicSupport  bool      `json:"topicSupport"`
+	TopicFallback bool      `json:"topicFallback,omitempty"`
+	Account       string    `json:"account,omitempty"`
+	Candidate     string    `json:"candidate,omitempty"`
+	Link          string    `json:"link,omitempty"`
+	QR            string    `json:"qr,omitempty"`
+	Expires       int64     `json:"expires,omitempty"`
+	Last          int64     `json:"last,omitempty"`
+	Error         string    `json:"error,omitempty"`
+	Projects      []Project `json:"projects"`
+	Settings      Settings  `json:"settings"`
+	Volatile      bool      `json:"volatile,omitempty"`
+	Revision      string    `json:"revision"`
 }
 
 // Grants are immutable snapshots. A queued turn retains the original grant,
@@ -141,6 +146,11 @@ func New(file, device string, backend Backend) *Manager {
 		m.problem = "storage"
 		return m
 	}
+	// The former "english" checkbox also stored the UI default. Old
+	// bindings therefore follow Studio until an explicit override is chosen.
+	if m.state.Settings.Language == "" {
+		m.state.Settings.Language = "auto"
+	}
 	token, err := keyring.Get(service, m.state.Key)
 	if err != nil {
 		m.problem = "credentials"
@@ -186,19 +196,21 @@ func (m *Manager) save() error {
 }
 
 func (m *Manager) Status() Status {
-	projects := m.backend.Projects()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	projects := m.backend.Projects()
+	m.syncStudioLocked(projects)
 	st := Status{State: "idle", Revision: m.revision, Error: m.problem, Projects: projects, Volatile: m.volatile}
 	s := m.state
 	st.Settings = s.Settings
 	st.Settings.Dirs = slices.Clone(s.Settings.Dirs)
 	st.Bot = s.Bot.Username
 	st.TopicSupport = s.Bot.Topics
+	st.TopicFallback = s.TopicFallback
 	if s.Owner != 0 {
 		st.State = "connected"
 		st.Last = s.LastUpdate
-		st.Account = fmt.Sprintf("…%04d", s.Owner%10000)
+		st.Account = accountLabel(s.OwnerName, fmt.Sprintf("…%04d", s.Owner%10000))
 		if !m.live(m.active.Load()) {
 			st.State = "error"
 		}
@@ -209,7 +221,7 @@ func (m *Manager) Status() Status {
 			st.State = "expired"
 		} else if m.pending.ID != 0 {
 			st.State = "confirm"
-			st.Account = fmt.Sprintf("@%s · %d", m.pending.Username, m.pending.ID)
+			st.Account = accountLabel(m.pending.displayName(), number(m.pending.ID))
 			st.Candidate = m.candidate
 		} else {
 			st.Link = "https://t.me/" + s.Bot.Username + "?start=" + m.code
@@ -222,9 +234,97 @@ func (m *Manager) Status() Status {
 	return st
 }
 
-func (m *Manager) validate(s Settings) error {
-	if !slices.Contains([]string{"notify", "view", "chat", "control"}, s.Level) || len(s.Dirs) == 0 || len(s.Dirs) > 512 {
+func accountLabel(name, id string) string {
+	if name == "" {
+		return "Telegram ID " + id
+	}
+	return name + " · ID " + id
+}
+
+// Language changes are presentation only. They must not invalidate a
+// candidate, a Studio revision, a selection, a callback or a running grant.
+func (m *Manager) SetStudioLanguage(lang string) error {
+	if lang != "zh" && lang != "en" {
+		return errors.New("language")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.state.StudioLanguage
+	if prev == lang {
+		return nil
+	}
+	m.state.StudioLanguage = lang
+	if m.save() != nil {
+		m.state.StudioLanguage = prev
+		return errors.New("storage")
+	}
+	return nil
+}
+
+func studioDirs(projects []Project) []string {
+	dirs := make([]string, 0, len(projects))
+	for _, p := range projects {
+		if p.Dir != "" && (p.Access == "view" || p.Access == "chat" || p.Access == "control") {
+			dirs = append(dirs, p.Dir)
+		}
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
+}
+
+// Reconcile under mu, only for an opted-in binding. Keep working sessions
+// and grants stable when unrelated projects appear. A cancelled generation
+// cannot transfer its topics or subscriptions to a new grant.
+func (m *Manager) syncStudioLocked(projects []Project) {
+	c := m.active.Load()
+	if !m.state.Settings.FollowStudio || m.state.Owner == 0 || !m.live(c) {
+		return
+	}
+	dirs := studioDirs(projects)
+	if slices.Equal(dirs, m.state.Settings.Dirs) && !slices.ContainsFunc(dirs, func(dir string) bool { return m.Capture(dir) == nil }) {
+		return
+	}
+	keep := func(dir string) bool {
+		_, found := slices.BinarySearch(dirs, dir)
+		return found && m.Capture(dir) != nil
+	}
+	for id, t := range m.state.Threads {
+		if !keep(t.Dir) {
+			delete(m.state.Threads, id)
+		}
+	}
+	for d := range m.state.Subscriptions {
+		if !keep(d) {
+			delete(m.state.Subscriptions, d)
+		}
+	}
+	for id, t := range m.replies {
+		if !keep(t.Dir) {
+			delete(m.replies, id)
+		}
+	}
+	if !keep(m.current.Dir) {
+		m.current = Target{}
+	}
+	m.actions = make(map[string]action)
+	m.revision = nonce()
+	m.state.Settings.Dirs = dirs
+	m.updateGrants(c)
+	if m.save() != nil {
+		m.problem = "storage"
+	}
+}
+
+func (m *Manager) validate(s *Settings) error {
+	if !slices.Contains([]string{"", "auto", "en", "zh"}, s.Language) {
+		return errors.New("language")
+	}
+	if !slices.Contains([]string{"notify", "view", "chat", "control"}, s.Level) || (!s.FollowStudio && (len(s.Dirs) == 0 || len(s.Dirs) > 512)) {
 		return errors.New("projects")
+	}
+	if s.FollowStudio {
+		s.Dirs = studioDirs(m.backend.Projects())
+		return nil
 	}
 	allowed := make(map[string]bool)
 	for _, p := range m.backend.Projects() {
@@ -247,7 +347,7 @@ func (m *Manager) Begin(ctx context.Context, token, proxy string, s Settings) er
 	if busy {
 		return errors.New("busy")
 	}
-	if err := m.validate(s); err != nil {
+	if err := m.validate(&s); err != nil {
 		return err
 	}
 	token = strings.TrimSpace(token)
@@ -261,8 +361,10 @@ func (m *Manager) Begin(ctx context.Context, token, proxy string, s Settings) er
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.Topics = s.Topics && me.Topics
-	m.state = persisted{Key: nonce(), Device: m.device, Proxy: proxy, Bot: me, Settings: s, Threads: map[int64]Target{}, Subscriptions: map[string]time.Time{}}
+	if s.Language == "" {
+		s.Language = "auto"
+	}
+	m.state = persisted{StudioLanguage: m.state.StudioLanguage, Key: nonce(), Device: m.device, Proxy: proxy, Bot: me, Settings: s, Threads: map[int64]Target{}, Subscriptions: map[string]time.Time{}}
 	m.code, m.until, m.secret = nonce(), time.Now().Add(ttl), token
 	m.problem = ""
 	m.prepare(c)
@@ -278,15 +380,32 @@ func (m *Manager) Confirm(candidate string) error {
 	if c == nil || c.ctx.Err() != nil || m.pending.ID == 0 || m.candidate != candidate || time.Now().After(m.until) {
 		return errors.New("expired")
 	}
-	if err := m.validate(m.state.Settings); err != nil {
+	if err := m.validate(&m.state.Settings); err != nil {
 		return err
 	}
+	if m.state.Settings.Topics {
+		enabled, err := m.enableTopicsLocked(c)
+		if err != nil {
+			return err
+		}
+		if time.Now().After(m.until) {
+			return errors.New("expired")
+		}
+		if err := m.validate(&m.state.Settings); err != nil {
+			return err
+		}
+		m.state.Bot.Topics = enabled
+		m.state.Settings.Topics = enabled
+		m.state.TopicFallback = !enabled
+	}
+	m.state.OwnerName = m.pending.displayName()
 	m.state.Owner = m.pending.ID
 	m.state.Since = time.Now().Unix()
 	m.volatile = m.file == "" || keyring.Set(service, m.state.Key, m.secret) != nil
 	if err := m.save(); err != nil {
 		_ = keyring.Delete(service, m.state.Key)
 		m.state.Owner = 0
+		m.state.OwnerName = ""
 		return errors.New("storage")
 	}
 	m.pending = user{}
@@ -304,10 +423,23 @@ func (m *Manager) Confirm(candidate string) error {
 	return nil
 }
 
+// Caller holds ops and mu. Let polling, revocations and Studio language
+// updates proceed while Telegram verifies the setting.
+func (m *Manager) enableTopicsLocked(c *connection) (bool, error) {
+	revision, id := m.revision, m.state.Bot.ID
+	m.mu.Unlock()
+	enabled := c.api.enableTopics(c.ctx, id)
+	m.mu.Lock()
+	if !m.live(c) || revision != m.revision || m.state.Bot.ID != id {
+		return false, errors.New("expired")
+	}
+	return enabled, nil
+}
+
 func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error {
 	m.ops.Lock()
 	defer m.ops.Unlock()
-	if err := m.validate(s); err != nil {
+	if err := m.validate(&s); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -316,9 +448,37 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 	if !m.live(c) || m.state.Owner == 0 || m.revision != revision {
 		return errors.New("expired")
 	}
+	if s.Language == "" {
+		s.Language = "auto"
+	}
+	enabling := s.Topics && !m.state.Settings.Topics
+	if enabling {
+		enabled, err := m.enableTopicsLocked(c)
+		if err != nil {
+			return err
+		}
+		if err := m.validate(&s); err != nil {
+			return err
+		}
+		s.Topics = enabled
+	}
 	old := m.state
-	s.Topics = s.Topics && old.Bot.Topics
+	if enabling {
+		m.state.Bot.Topics = s.Topics
+		m.state.TopicFallback = !s.Topics
+	} else if !s.Topics {
+		m.state.TopicFallback = false
+	}
 	m.state.Settings = s
+	modeChanged := resetTopics || old.Settings.Topics != s.Topics
+	if !modeChanged && s.Level == old.Settings.Level && slices.Equal(s.Dirs, old.Settings.Dirs) {
+		if m.save() != nil {
+			m.state = old
+			return errors.New("storage")
+		}
+		m.revision = nonce()
+		return nil
+	}
 	m.state.Subscriptions = make(map[string]time.Time)
 	for d, v := range old.Subscriptions {
 		if slices.Contains(s.Dirs, d) && m.Capture(d) != nil {
@@ -335,10 +495,16 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 		m.state = old
 		return errors.New("storage")
 	}
+	m.resetRouting(c, modeChanged)
+	return nil
+}
+
+func (m *Manager) resetRouting(c *connection, modeChanged bool) {
 	m.current = Target{}
 	m.actions = make(map[string]action)
 	m.revision = nonce()
-	if resetTopics || old.Settings.Topics != s.Topics {
+	if modeChanged {
+		clear(m.replies)
 		if gs := m.grants.Load(); gs != nil {
 			for _, g := range *gs {
 				g.cancel()
@@ -346,7 +512,6 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 		}
 	}
 	m.updateGrants(c)
-	return nil
 }
 
 // Called with mu held except at construction. Polling is never done under mu.
@@ -359,6 +524,9 @@ func (m *Manager) prepare(api *client) {
 	m.replies = make(map[int64]Target)
 	if m.state.Owner > 0 {
 		m.updateGrants(c)
+		if m.state.Settings.FollowStudio {
+			m.syncStudioLocked(m.backend.Projects())
+		}
 	}
 }
 
@@ -480,7 +648,7 @@ func (m *Manager) stop(clear bool, revision string) error {
 			return errors.New("storage")
 		}
 	}
-	m.state = persisted{}
+	m.state = persisted{StudioLanguage: m.state.StudioLanguage}
 	m.pending = user{}
 	m.until = time.Time{}
 	m.secret, m.problem, m.candidate, m.code = "", "", "", ""
@@ -491,6 +659,8 @@ func (m *Manager) stop(clear bool, revision string) error {
 	return nil
 }
 func (m *Manager) Test(ctx context.Context) error {
+	m.ops.Lock()
+	defer m.ops.Unlock()
 	c := m.active.Load()
 	if !m.live(c) {
 		return errors.New("expired")
@@ -506,11 +676,15 @@ func (m *Manager) Test(ctx context.Context) error {
 	}
 	if me.Topics != m.state.Bot.Topics || me.Username != m.state.Bot.Username {
 		m.state.Bot = me
-		if !me.Topics {
+		if !me.Topics && m.state.Settings.Topics {
 			m.state.Settings.Topics = false
-			m.current = Target{}
+			m.state.TopicFallback = true
+			m.resetRouting(c, true)
+		} else if me.Topics {
+			m.state.TopicFallback = false
 		}
 		if m.save() != nil {
+			m.problem = "storage"
 			return errors.New("storage")
 		}
 	}
@@ -608,20 +782,33 @@ func (m *Manager) process(c *connection, u update) error {
 	if u.ID < st.Offset {
 		return nil
 	}
-	off, last := st.Offset, st.LastUpdate
+	msg := u.Message
+	validMessage := msg != nil && msg.Date >= now.Unix()-300 && msg.Date <= now.Unix()+30 && msg.Date >= st.Since &&
+		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
+	off, last, name := st.Offset, st.LastUpdate, st.OwnerName
+	if st.Settings.FollowStudio && st.Owner != 0 && ((validMessage && msg.From.ID == st.Owner) || (u.Callback != nil && m.ownerCallback(u.Callback))) {
+		m.syncStudioLocked(m.backend.Projects())
+	}
+	// Refresh old bindings only from the verified owner's private updates.
+	if q := u.Callback; q != nil {
+		if m.ownerCallback(q) {
+			st.OwnerName = q.From.displayName()
+		}
+	} else if validMessage && msg.From.ID == st.Owner {
+		st.OwnerName = msg.From.displayName()
+	}
 	st.Offset, st.LastUpdate = u.ID+1, now.Unix()
 	// Commit the deduplication cursor before any side effects. Do not replay
 	// uncertain executions after a crash.
 	if m.save() != nil {
-		st.Offset, st.LastUpdate = off, last
+		st.Offset, st.LastUpdate, st.OwnerName = off, last, name
 		return errors.New("storage")
 	}
 	if q := u.Callback; q != nil {
 		m.click(c, q)
 		return nil
 	}
-	msg := u.Message
-	if msg == nil || msg.Date < now.Unix()-300 || msg.Date > now.Unix()+30 || msg.Date < st.Since || msg.From.Bot || msg.From.ID <= 0 || msg.From.ID != msg.Chat.ID || msg.Chat.Type != "private" || len(msg.Forward) > 0 {
+	if !validMessage {
 		return nil
 	}
 	text := strings.TrimSpace(msg.Text)
@@ -650,7 +837,8 @@ func (m *Manager) process(c *connection, u update) error {
 	return nil
 }
 func (m *Manager) tr(zh, en string) string {
-	if m.state.Settings.English {
+	lang := m.state.Settings.Language
+	if lang == "en" || (lang != "zh" && m.state.StudioLanguage == "en") {
 		return en
 	}
 	return zh

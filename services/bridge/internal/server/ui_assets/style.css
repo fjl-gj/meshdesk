@@ -1504,6 +1504,9 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 #tgCard .tg-icon { color:#229ed9; }
 #tgCard, #tgPanel, #tgCard .wx-body { min-width:0; }
 #tgCard .box-hd, #tgActions, .tg-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#tgCard .tg-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; overflow-wrap:anywhere; }
+#tgMeta .tg-identity + .tg-identity { margin-top:6px; font-size:12px; }
+#tgPanel .tg-warning { font-size:12px; border-left:3px solid #d99729; padding-left:9px; line-height:1.6; }
 #tgPanel:empty { display:none; }
 #tgPanel { display:grid; gap:12px; padding:12px 0 4px; border-top:1px solid var(--border); }
 #tgPanel .tg-field { display:grid; gap:6px; min-width:0; }

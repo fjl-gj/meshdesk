@@ -83,7 +83,7 @@ sudo bash install-relay-ubuntu.sh 9443
 
 ## Telegram 直连（开发分支）
 
-每台电脑绑定一个专用 Bot，按项目授权，使用独立话题管理并发会话。[查看配置、权限和隐私说明](docs/telegram.md)。
+每台电脑绑定一个专用 Bot，可跟随 Studio 项目权限或手动选择目录，使用独立话题管理并发会话。[查看配置、权限和隐私说明](docs/telegram.md)。
 
 ## 连接与隐私
 

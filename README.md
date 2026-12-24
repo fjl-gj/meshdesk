@@ -83,7 +83,7 @@ These examples use demo data from an earlier release. The QR code is illustrativ
 
 ## Telegram direct connection (development branch)
 
-Pair a dedicated bot per computer, select workspaces and keep concurrent sessions in separate topics. [Setup, permissions and privacy](docs/telegram.md#english).
+Pair a dedicated bot per computer, follow Studio or select individual workspaces, and keep concurrent sessions in separate topics. [Setup, permissions and privacy](docs/telegram.md#english).
 
 ## How it works
 

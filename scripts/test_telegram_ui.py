@@ -30,6 +30,8 @@ class TelegramCard(unittest.TestCase):
         project = '/tmp/very-long-project-' + 'a' * 95 + '<img src=x>'
         status = dict(state='idle', revision='one', projects=[dict(dir=project, access='control')])
         writes = []
+        languages = []
+        locale = 'en' if english else 'zh'
 
         def route(req):
             path = urlsplit(req.request.url).path
@@ -39,22 +41,29 @@ class TelegramCard(unittest.TestCase):
                 req.fulfill(content_type='text/html', body=(
                     '<meta charset="utf-8"><link href="/style.css" rel="stylesheet">'
                     '<main id="panel-conn" class="active">' + card + '</main>'
-                    '<script>window.toast=()=>{};window.t=(zh,en)=>' + ('en' if english else 'zh') +
-                    ';</script><script src="/telegram_ui.js"></script>'))
-            elif path in ['/style.css', '/telegram_ui.js']:
+                    '<script>window.toast=()=>{};localStorage.setItem("meshdesk_lang","' + locale + '");</script>'
+                    '<script src="/telegram_ui.js"></script><script src="/i18n.js"></script>'))
+            elif path in ['/style.css', '/telegram_ui.js', '/i18n.js']:
                 req.fulfill(path=ASSETS / path[1:])
             elif path.startswith('/local/telegram/'):
                 if req.request.method == 'POST':
                     data = json.loads(req.request.post_data)
+                    if path.endswith('/language'):
+                        languages.append(data['language'])
+                        req.fulfill(status=204)
+                        return
                     writes.append((path.split('/')[-1], data))
                     if path.endswith('/bind'):
                         status.update(state='waiting', bot='FixtureBot', settings=data['settings'],
                                       topicSupport=True, link='https://t.me/FixtureBot?start=one',
                                       qr='data:image/png;base64,AA==', expires=int(time.time()*1000)+120000)
                     elif path.endswith('/confirm'):
-                        status.update(state='connected', revision='two')
+                        status.update(state='connected', revision='two', account='小明 · ID …2345',
+                                      topicSupport=False, topicFallback=True)
+                        status['settings'] = dict(status['settings'], topics=False)
                     elif path.endswith('/settings'):
-                        status.update(settings=data['settings'], revision='three')
+                        status.update(settings=data['settings'], revision='three' if status['revision'] == 'two' else 'four',
+                                      topicSupport=data['settings']['topics'], topicFallback=False)
                     elif path.endswith('/disconnect'):
                         status.update(state='idle', bot='', revision='four')
                 req.fulfill(json=status)
@@ -66,39 +75,133 @@ class TelegramCard(unittest.TestCase):
         actions = page.locator('#tgActions button')
         panel = page.locator('#tgPanel')
         actions.last.click()
+        self.assertTrue(panel.locator('#tgFollowStudio').is_checked())
+        self.assertFalse(panel.locator('.tg-dirs').is_visible())
+        panel.locator('#tgFollowStudio').uncheck()
         submit = panel.locator('button').last
         submit.click()
         self.assertTrue(page.locator('#tgError').is_visible())
         self.assertFalse(writes)
         panel.locator('.tg-dirs input').check()
         self.assertEqual(panel.locator('img').count(), 0)
+        self.assertEqual(panel.locator('#tgLanguage').input_value(), 'auto')
+        self.assertTrue(panel.locator('#tgTopics').is_checked())
         panel.locator('input[type=password]').fill('fixture-token')
+        other = 'zh' if english else 'en'
+        page.evaluate('(lang) => setLanguage(lang)', other)
+        page.evaluate('() => applyI18n()')
+        self.assertIn('跟随 Studio' if english else 'Follow Studio', panel.locator('#tgLanguage').inner_text())
+        self.assertEqual(panel.locator('input[type=password]').input_value(), 'fixture-token')
+        self.assertTrue(panel.locator('.tg-dirs input').is_checked())
         submit.evaluate('b => { b.click(); b.click(); }')
         panel.locator('a').wait_for()
+        self.assertEqual(languages, [locale, other])
         self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][1]['token'], 'fixture-token')
+        self.assertEqual(writes[0][1]['settings']['language'], 'auto')
+        self.assertTrue(writes[0][1]['settings']['topics'])
+        page.evaluate('(lang) => setLanguage(lang)', locale)
+        self.assertFalse(writes[0][1]['settings']['followStudio'])
         self.assertEqual(writes[0][1]['settings']['dirs'], [project])
         self.assertEqual(writes[0][1]['settings']['level'], 'chat')
         self.assertNotIn('fixture-token', page.content())
-        status.update(state='confirm', account='@account · 42', candidate='proof')
+        status.update(state='confirm', account='小明 <img src=x> · ID 12345', candidate='proof')
         page.evaluate('window.loadTelegramStatus()')
+        self.assertIn('ID 12345', panel.locator('bdi').inner_text())
+        self.assertEqual(panel.locator('img').count(), 0)
         panel.locator('button').click()
         actions.nth(2).wait_for()
         self.assertEqual(writes[-1], ('confirm', {'candidate': 'proof'}))
+        self.assertEqual(languages, [locale, other, locale])
+        self.assertIn('小明 · ID …2345', page.locator('#tgMeta').inner_text())
+        self.assertIn('BotFather', panel.locator('.tg-warning').inner_text())
+        self.assertIn('Enable topics' if english else '开启独立话题', panel.inner_text())
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        panel.locator('button').click()
+        self.assertEqual(len(writes), 2)
+        page.once('dialog', lambda dialog: dialog.accept())
+        panel.locator('button').click()
+        panel.locator('.tg-warning').wait_for(state='detached')
+        self.assertEqual(writes[-1][1]['revision'], 'two')
+        self.assertTrue(writes[-1][1]['settings']['topics'])
+        self.assertEqual(writes[-1][1]['settings']['dirs'], [project])
+        self.assertIn('Topics' if english else '独立话题', page.locator('#tgMeta').inner_text())
         actions.last.click()
-        panel.locator('select').select_option('view')
+        panel.locator('#tgFollowStudio').check()
+        self.assertFalse(panel.locator('.tg-dirs').is_visible())
+        panel.locator('#tgLevel').select_option('view')
+        panel.locator('#tgLanguage').select_option(other)
         self.assertLessEqual(page.locator('#tgCard').evaluate('el => el.scrollWidth - el.clientWidth'), 1)
         panel.locator('button').last.click()
         actions.nth(2).wait_for()
+        self.assertTrue(writes[-1][1]['settings']['followStudio'])
+        self.assertEqual(writes[-1][1]['settings']['dirs'], [])
         self.assertEqual(writes[-1][1]['settings']['level'], 'view')
-        self.assertEqual(writes[-1][1]['revision'], 'two')
+        self.assertEqual(writes[-1][1]['settings']['language'], other)
+        self.assertEqual(writes[-1][1]['revision'], 'three')
         page.once('dialog', lambda dialog: dialog.dismiss())
         actions.first.click()
-        self.assertEqual(len(writes), 3)
+        self.assertEqual(len(writes), 4)
         page.once('dialog', lambda dialog: dialog.accept())
         actions.first.click()
         page.wait_for_function("document.querySelectorAll('#tgActions button').length===1")
-        self.assertEqual(writes[-1], ('disconnect', {'revision': 'three'}))
+        self.assertEqual(writes[-1], ('disconnect', {'revision': 'four'}))
         self.assertFalse(errors)
+
+    def test_studio_project_mode(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        markup = (ASSETS / 'index.html').read_text(encoding='utf-8')
+        field = re.search(r'<select id="sessionAccess".*?</select>', markup, re.S)[0]
+        js = (ASSETS / 'app.js').read_text(encoding='utf-8')
+        handler = js[js.index('function renderSessionAccess('):js.index('function renderProjectAccess(')]
+        page.set_content(field)
+        page.add_script_tag(content="""
+            window.posts = [];
+            window.toast = window.loadState = () => {};
+            window.fetch = async (url, req) => {
+                const body = JSON.parse(req.body);
+                posts.push([url, body.mode]);
+                return {ok:true, json:async () => body};
+            };
+        """ + handler)
+        page.evaluate("renderSessionAccess('manual')")
+        mode = page.locator('#sessionAccess')
+        mode.select_option('chat')
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        mode.select_option('control')
+        self.assertEqual(mode.input_value(), 'chat')
+        page.once('dialog', lambda dialog: dialog.accept())
+        mode.select_option('control')
+        mode.select_option('manual')
+        self.assertEqual(page.evaluate("posts"), [['/local/session-access', m] for m in ('chat', 'control', 'manual')])
+
+    def test_language_sync_without_opening_devices(self):
+        page = self.browser.new_page(locale='zh-CN')
+        self.addCleanup(page.close)
+        page.set_default_timeout(5000)
+        sent = []
+
+        def route(req):
+            path = urlsplit(req.request.url).path
+            if path == '/':
+                req.fulfill(content_type='text/html', body=(
+                    '<body><main id="panel-conn"></main><script src="/telegram_ui.js"></script>'
+                    '<script src="/i18n.js"></script></body>'))
+            elif path in ['/telegram_ui.js', '/i18n.js']:
+                req.fulfill(path=ASSETS / path[1:])
+            elif path.startswith('/local/telegram/'):
+                sent.append((path, req.request.post_data_json))
+                req.fulfill(status=204)
+            else:
+                req.abort()
+
+        page.route('**/*', route)
+        with page.expect_response('**/local/telegram/language'):
+            page.goto('https://studio.test/')
+        with page.expect_response('**/local/telegram/language'):
+            page.evaluate('() => { setLanguage("en"); setLanguage("zh"); setLanguage("en"); applyI18n(); }')
+        self.assertEqual(sent, [('/local/telegram/language', {'language': tag}) for tag in ['zh', 'en']])
 
     def test_english(self):
         self.exercise(True, 960)

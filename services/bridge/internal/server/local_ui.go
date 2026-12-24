@@ -348,6 +348,8 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 			s.auth.Revoke(body.DeviceID)
 		}
 		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case p == "/local/session-access" && r.Method == http.MethodPost:
+		s.handleSessionAccess(w, r)
 	case p == "/local/project-access" && r.Method == http.MethodPost:
 		s.handleProjectAccess(w, r)
 	case p == "/local/allow-dirs" && r.Method == http.MethodPost:
@@ -522,6 +524,8 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"providers":         s.registry.ListInfo(),
 		"allowedDirs":       s.getAllowedDirs(),
 		"projectAccess":     s.accessByDir(),
+		"sessionAccess":     s.sessionAccessMode(),
+		"autoSessionDirs":   s.autoSessionDirs(),
 		"devices":           devs,
 		"adbDevices":        adbList,
 		"pairUri":           uri,

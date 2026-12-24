@@ -2,7 +2,44 @@
   const el = id => document.getElementById(id);
   const t = (zh, en) => window.t ? window.t(zh, en) : zh;
   let seq = 0, busy = false, timer, editing = false, current;
+  // Studio starts on other tabs too. Serialize locale writes separately from
+  // card polling so a language change cannot submit or discard a draft.
+  let localeWrite = Promise.resolve(), lastSynced, retry;
+  function syncLanguage(language) {
+    clearTimeout(retry);
+    localeWrite = localeWrite.then(async () => {
+      if (language === lastSynced || language !== t('zh','en')) return;
+      try {
+        const response = await fetch('/local/telegram/language', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({language}),
+        });
+        if (response.ok) {
+          lastSynced = language;
+          return;
+        }
+        if (response.status === 404) return;
+      } catch { /* Studio may still be starting. */ }
+      lastSynced = undefined;
+      if (language === t('zh','en')) retry = setTimeout(() => syncLanguage(language), 5000);
+    });
+  }
+  window.addEventListener('meshdesk-language', e => {
+    syncLanguage(e.detail);
+    if (!current || busy) return;
+    // Keep any unsaved choices and reuse the credential inputs in place.
+    if (editing) {
+      const panel = el('tgPanel');
+      const draft = {
+        level:el('tgLevel').value, language:el('tgLanguage').value,
+        checks:[...panel.querySelectorAll('input[type=checkbox]')].map(c => c.checked),
+        token:panel.querySelector('input[type=password]'), proxy:panel.querySelector('input[placeholder]'),
+      };
+      render(current);
+      form(current, current.state === 'idle', draft);
+    } else render(current);
+  });
   const errors = {
+    language: ['请选择跟随 Studio、简体中文或英文。','Choose Studio, Chinese or English.'],
     network: ['无法连接 Telegram，请检查网络或代理。', 'Cannot reach Telegram. Check your network or proxy.'],
     invalid_token: ['Bot Token 无效或已撤销。', 'Invalid or revoked bot token.'],
     invalid_proxy: ['请输入无账号密码的 HTTP、HTTPS 或 SOCKS5 代理地址。', 'Enter an HTTP, HTTPS or SOCKS5 proxy without credentials.'],
@@ -57,6 +94,7 @@
     clearTimeout(timer);
     if (payload) { busy = true; updateDisabled(true); }
     try {
+      if (payload) await localeWrite;
       const response = await fetch('/local/telegram/' + path, payload ? {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       } : {cache:'no-store'});
@@ -71,7 +109,7 @@
       current = data;
       render(data);
       if (path === 'test') toast(t('已发送测试消息', 'Test message sent'));
-      if (path === 'settings') toast(t('设置已保存', 'Settings saved'));
+      if (path === 'settings' && !data.topicFallback) toast(t('设置已保存', 'Settings saved'));
     } catch {
       if (seq === ticket) error('unknown');
     } finally {
@@ -85,7 +123,7 @@
   function load() { return request('status'); }
   window.loadTelegramStatus = load;
 
-  function form(st, binding) {
+  function form(st, binding, draft) {
     editing = true;
     ++seq;
     clearTimeout(timer);
@@ -93,7 +131,7 @@
     const box = el('tgPanel');
     box.replaceChildren();
     el('tgActions').replaceChildren(btn(t('取消', 'Cancel'), () => { editing = false; render(st); load(); }));
-    const cfg = binding ? { level:'chat', dirs:[], topics:true, progress:true, success:true, failure:true, approval:true, english:t(false,true) } : st.settings;
+    const cfg = binding ? { level:'chat', dirs:[], followStudio:true, topics:true, progress:true, success:true, failure:true, approval:true, language:'auto' } : st.settings;
     const field = (name, input) => {
       const l = node('label', name, 'tg-field');
       l.append(input);
@@ -106,19 +144,27 @@
       link.href = 'https://t.me/BotFather';
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      guide.append(node('span', t('在 ', 'In ')), link, node('span', t(' 用 /newbot 为本机创建专用 Bot。需要独立话题时先开启 Topics。', ', use /newbot to create a bot for this computer. Enable Topics for separate chats.')));
+      guide.append(node('span', t('在 ', 'In ')), link, node('span', t(' 用 /newbot 为本机创建专用 Bot。', ', use /newbot to create a bot for this computer.')));
       box.append(guide);
-      token = node('input');
+      token = draft?.token || node('input');
       token.type = 'password';
       token.autocomplete = 'new-password';
       token.spellcheck = false;
       token.maxLength = 160;
       field('Bot Token', token);
-      proxy = node('input');
+      proxy = draft?.proxy || node('input');
       proxy.placeholder = 'socks5://127.0.0.1:1080';
       field(t('可选代理，留空使用系统环境设置', 'Optional proxy, otherwise use environment settings'), proxy);
     }
+    const language = node('select', '', 'pref-select');
+    language.id = 'tgLanguage';
+    for (const [key,label] of [['auto',t('跟随 Studio','Follow Studio')], ['zh','简体中文'], ['en','English']]) {
+      language.append(new Option(label,key));
+    }
+    language.value = cfg.language || 'auto';
+    field(t('Bot 消息语言','Bot message language'), language);
     const level = node('select', '', 'pref-select');
+    level.id = 'tgLevel';
     for (const [id, zh, en] of [['notify','仅接收订阅通知','Subscriptions only'],['view','查看会话','View sessions'],['chat','对话 · 只读执行','Chat · read-only execution'],['control','允许项目控制 · 仍需在 Studio 或 Go 审批','Project control · approvals in Studio or Go']]) {
       const item = node('option', t(zh,en));
       item.value = id;
@@ -127,31 +173,54 @@
     level.value = cfg.level;
     field(t('Telegram 权限上限', 'Telegram permission limit'), level);
     box.append(node('div', t('仅允许勾选的目录，仍受电脑端权限限制。', 'Only selected directories are available. Studio restrictions still apply.'), 'muted'));
+    const follow = check(box,t('跟随 Studio 项目范围（包括以后新增的项目）','Follow Studio projects, including future projects'),cfg.followStudio);
+    follow.id = 'tgFollowStudio';
     const dirs = node('div', '', 'tg-dirs');
-    const picks = (st.projects || []).map(p => [p.dir, check(dirs, p.dir + ' · ' + p.access, cfg.dirs?.includes(p.dir))]);
+    follow.onchange = () => { dirs.hidden = follow.checked; };
+    const access = {view:t('查看','View'), chat:t('对话','Chat'), control:t('控制','Control')};
+    const picks = (st.projects || []).map(p => [p.dir, check(dirs, p.dir + ' · ' + (access[p.access] || p.access), cfg.dirs?.includes(p.dir))]);
     if (!picks.length) dirs.append(node('span', t('请先在「设置 → 服务与目录」授权项目。', 'Authorize a workspace in Settings first.')));
     box.append(dirs);
     const opts = node('div', '', 'tg-row');
     const choices = {};
-    for (const [id,zh,en] of [['topics','独立话题','Topics'],['progress','进度更新','Progress'],['success','完成通知','Completion'],['failure','失败通知','Failure'],['approval','待审批提醒','Approval alerts'],['english','英文消息','English messages']]) {
+    for (const [id,zh,en] of [['progress','进度更新','Progress'],['success','完成通知','Completion'],['failure','失败通知','Failure'],['approval','待审批提醒','Approval alerts']]) {
       choices[id] = check(opts,t(zh,en),cfg[id]);
     }
-    if (!binding && !st.topicSupport) choices.topics.disabled = true;
     box.append(opts);
-    if (binding || !st.topicSupport) box.append(node('span', t('Bot 未启用 Topics 时使用普通私聊。', 'Private chat is used if Topics are unavailable.'), 'muted'));
+    choices.topics = check(box,t('自动开启独立话题','Enable separate topics automatically'),cfg.topics);
+    choices.topics.id = 'tgTopics';
+    box.append(node('div', t('确认后在 Telegram 开启私聊话题，每个会话使用独立话题。取消勾选只关闭本机的话题模式。', 'On confirmation, enable private topics on Telegram and use one per session. Unchecking only disables local routing.'), 'muted'));
     const reset = !binding && st.topicSupport ? check(box,t('重置话题关联，保留 Telegram 历史', 'Reset topic links without deleting chat history'), false) : null;
     if (!binding) box.append(node('div', t('调整权限或重置话题会取消受影响的 Telegram 任务。','Permission or topic changes cancel affected Telegram tasks.'), 'muted'));
     box.append(btn(binding ? t('验证并生成二维码', 'Verify and show QR') : t('保存设置', 'Save settings'), () => {
-      const settings = { level:level.value, dirs:picks.filter(([,c]) => c.checked).map(([d]) => d) };
+      const settings = { level:level.value, language:language.value, followStudio:follow.checked, dirs:follow.checked ? [] : picks.filter(([,c]) => c.checked).map(([d]) => d) };
       for (const [k,v] of Object.entries(choices)) settings[k] = v.checked;
-      if (!settings.dirs.length) return error('projects');
-      if (!binding) return request('settings', { revision:st.revision, settings, resetTopics:!!reset?.checked });
+      if (!settings.followStudio && !settings.dirs.length) return error('projects');
+      if (!binding) {
+        const save = () => request('settings', { revision:st.revision, settings, resetTopics:!!reset?.checked });
+        if (settings.topics !== cfg.topics || reset?.checked) return confirmTopics(save, settings.topics && !cfg.topics);
+        return save();
+      }
       const secret = token.value.trim();
       if (!secret) return error('invalid_token');
       token.value = '';
       request('bind', { token:secret, proxy:proxy.value.trim(), settings });
     }, true));
-    if (binding) token.focus();
+    if (draft) {
+      box.querySelectorAll('input[type=checkbox]').forEach((field,i) => { field.checked = draft.checks[i]; });
+      level.value = draft.level;
+      language.value = draft.language;
+    }
+    follow.onchange();
+    if (binding && !draft) token.focus();
+  }
+
+  function confirmTopics(save, enabling) {
+    const title = enabling ? t('开启独立话题','Enable topics') : t('更改话题设置','Change topic settings');
+    const desc = (enabling ? t('将为这个 Bot 开启 Telegram 私聊话题。','Enable private chat topics for this bot. ') : '') +
+      t('切换或重置话题会取消此连接发起的运行中和排队任务。Telegram 历史消息会保留。', 'Changing or resetting topics cancels active and queued tasks from this connection. Telegram history is preserved.');
+    if (window.openStudioConfirm) window.openStudioConfirm({title,desc,okText:title,onConfirm:save});
+    else if (window.confirm(desc)) save();
   }
 
   function render(st) {
@@ -190,12 +259,38 @@
       wrap.append(qr,info);
       box.append(wrap);
     } else if (st.state === 'confirm') {
-      box.append(node('span',t('仅确认你本人的账号  ','Only confirm your own account  ') + st.account));
+      const identity = node('div', '', 'tg-identity');
+      identity.append(node('span',t('请核对本人账号','Verify your account'), 'muted'), node('bdi',st.account));
+      box.append(identity);
+      if (st.settings?.topics) box.append(node('span',t('确认后将尝试自动开启独立话题。','Studio will try to enable topics after confirmation.'), 'muted'));
       box.append(btn(t('确认绑定','Confirm account'), () => request('confirm',{candidate:st.candidate}),true));
     } else if (connected) {
-      meta.textContent += ' · ' + st.account + ' · ' + (st.settings.topics ? t('独立话题','Topics') : t('普通私聊','Private chat')) +
-        ' · ' + t('授权目录 ','Directories ') + (st.settings.dirs || []).length + ' · /menu';
-      if (st.last) meta.textContent += ' · ' + t('最近活动 ','Last update ') + new Date(st.last*1000).toLocaleString();
+      const identity = node('div', '', 'tg-identity');
+      identity.append(node('bdi', '@' + st.bot), node('span',t('绑定账号','Account'), 'muted'), node('bdi',st.account));
+      const info = node('div','','tg-identity muted');
+      const language = {zh:'简体中文', en:'English'}[st.settings.language] || t('跟随 Studio','Follow Studio');
+      info.append(node('span',st.settings.topics ? t('独立话题','Topics') : t('普通私聊','Private chat'), 'wx-pill'),
+        node('span', (st.settings.followStudio ? t('跟随 Studio · 目录 ','Studio · Directories ') : t('授权目录 ','Directories ')) + (st.settings.dirs || []).length),
+        node('span', t('消息语言 ','Language ') + language));
+      if (st.last) info.append(node('span', t('最近活动 ','Last update ') + new Date(st.last*1000).toLocaleString(t('zh-CN','en'))));
+      meta.replaceChildren(identity,info);
+      const help = node('div','','tg-row');
+      if (!st.settings.topics && st.settings.level !== 'notify') {
+        help.append(btn(t('开启独立话题','Enable topics'), () => confirmTopics(() =>
+          request('settings', {revision:st.revision,settings:{...st.settings,topics:true}}), true)));
+      }
+      const hint = st.settings.level === 'notify' ? t('发送 /menu 管理项目订阅。','Send /menu to manage subscriptions.') :
+        st.settings.level === 'view' ? t('发送 /menu 选择会话并查看记录。','Send /menu to choose a session and view history.') :
+        st.settings.topics ? t('发送 /menu 选择会话，自动创建或复用对应话题。','Send /menu to select a session and open its topic.') :
+        t('发送 /menu 选择会话，再在私聊中发消息。','Send /menu to select a session before sending messages.');
+      help.append(node('span',hint,'muted'));
+      box.append(help);
+      if (st.topicFallback) {
+        const note = node('div', t('未能确认话题已开启，仍可使用普通私聊。请重试，或在 BotFather 开启私聊 Topics 后再点「开启独立话题」。',
+          'Topics could not be verified. Private chat still works. Retry or enable private Topics in BotFather, then click Enable topics.'), 'tg-warning');
+        note.setAttribute('role','status');
+        box.append(note);
+      }
       if (st.volatile) box.append(node('span', t('系统凭证库不可用，重启后需重新绑定。','Credential store unavailable. Pair again after restart.')));
       actions.append(btn(t('测试连接','Test'), () => request('test',{})),btn(t('权限设置','Settings'), () => form(st,false),true));
     }

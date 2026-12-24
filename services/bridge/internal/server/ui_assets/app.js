@@ -244,13 +244,16 @@ async function loadState(notify = false, forceRefresh = false) {
   window.__lastAgyCount = agyCnt;
   if (typeof window.renderProvidersList === 'function') window.renderProvidersList();
   if (typeof window.loadAgentEnv === 'function') window.loadAgentEnv(forceRefresh);
-  if (typeof window.renderDownloadsDirHint === 'function') window.renderDownloadsDirHint(s.allowedDirs || []);
+  if (typeof window.renderDownloadsDirHint === 'function') window.renderDownloadsDirHint(s.autoSessionDirs?.length ? [] : s.allowedDirs || []);
   const gwEl = document.getElementById('localGatewayUrl');
   if (gwEl) gwEl.textContent = `http://127.0.0.1:${window.__listenPort || 7890}/local/v1`;
 
+  renderSessionAccess(s.sessionAccess || 'manual');
   renderProjectAccess(dirs,s.projectAccess || {});
-  window.__projectAccess = s.projectAccess || {};
-  window.__lastAllowedDirs = dirs.filter(dir => ['control','chat'].includes(s.projectAccess?.[dir] || 'control'));
+  window.__autoSessionDirs = new Set(s.autoSessionDirs || []);
+  window.__projectAccess = {...s.projectAccess};
+  for (const dir of window.__autoSessionDirs) window.__projectAccess[dir] = s.sessionAccess;
+  window.__lastAllowedDirs = dirs.filter(dir => ['control','chat'].includes(s.projectAccess?.[dir] || 'control')).concat([...window.__autoSessionDirs]);
 
   applyDevicesState(s.devices || [], s.adbDevices || []);
 
@@ -596,6 +599,37 @@ function copyUri() {
 function copyInstallAgy() {
   navigator.clipboard.writeText('irm https://antigravity.google/cli/install.ps1 | iex');
   toast('已复制安装命令');
+}
+
+function renderSessionAccess(mode) {
+  const field = document.getElementById('sessionAccess');
+  if (!field || field.dataset.busy) return;
+  field.disabled = false;
+  field.value = mode;
+  field.onchange = async () => {
+    const next = field.value;
+    const t = (zh,en) => window.t ? window.t(zh,en) : zh;
+    if (next === 'control' && !confirm(t('已配对设备和直连账号将能修改已发现项目的代码。手动限制仍有效，确认开启？',
+      'Paired devices and linked accounts will be able to edit discovered projects. Manual restrictions remain. Enable control?'))) {
+      field.value = mode;
+      return;
+    }
+    field.disabled = true;
+    field.dataset.busy = '1';
+    try {
+      const result = await fetch('/local/session-access', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:next})});
+      if (!result.ok || (await result.json()).mode !== next) throw new Error();
+      mode = next;
+      toast(t('会话项目权限已更新','Session project access updated'));
+      window.loadTelegramStatus?.();
+    } catch {
+      toast(t('修改未确认，请刷新核对','Change unconfirmed. Refresh to verify.'));
+    } finally {
+      delete field.dataset.busy;
+      renderSessionAccess(mode);
+      loadState();
+    }
+  };
 }
 
 function renderProjectAccess(dirs, levels) {

@@ -105,7 +105,11 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 	if body.WorktreeBranch != "" || NormalizePermissionMode(body.PermissionMode) != "supervised" {
 		level = control
 	}
-	safeDir, err := s.newProjectDir(body.Workdir, level)
+	resolve := s.newSessionDir
+	if body.WorktreeBranch != "" {
+		resolve = s.newProjectDir
+	}
+	safeDir, err := resolve(body.Workdir, level)
 	if err != nil {
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return

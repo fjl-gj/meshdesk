@@ -69,16 +69,38 @@ type wire struct {
 	} `json:"reply_markup"`
 }
 type harness struct {
-	mu       sync.Mutex
-	messages []wire
-	next     int64
-	m        *Manager
-	c        *connection
-	b        *backend
-	updates  chan []update
+	mu             sync.Mutex
+	messages       []wire
+	next           int64
+	m              *Manager
+	c              *connection
+	b              *backend
+	updates        chan []update
+	topics         atomic.Bool
+	ignoreEnable   atomic.Bool
+	rejectEnable   atomic.Bool
+	settingsWrites atomic.Int32
 }
 
 func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
+	if filepath.Base(r.URL.Path) == "setMySettings" {
+		h.settingsWrites.Add(1)
+		var body params
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 || body["has_topics_enabled"] != true {
+			http.Error(w, "unexpected bot settings", 400)
+			return
+		}
+		if h.rejectEnable.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(params{"ok": false, "error_code": 404})
+			return
+		}
+		if !h.ignoreEnable.Load() {
+			h.topics.Store(true)
+		}
+		_ = json.NewEncoder(w).Encode(params{"ok": true, "result": true})
+		return
+	}
 	var in wire
 	if json.NewDecoder(r.Body).Decode(&in) != nil {
 		w.WriteHeader(400)
@@ -88,7 +110,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 	var res any = true
 	switch in.Method {
 	case "getMe":
-		res = user{ID: 55555, Username: "FixtureBot", Bot: true, Topics: true}
+		res = user{ID: 55555, Username: "FixtureBot", Bot: true, Topics: h.topics.Load()}
 	case "getWebhookInfo":
 		res = params{"url": ""}
 	case "getUpdates":
@@ -134,7 +156,7 @@ func waitFor(t *testing.T, ok func() bool) {
 		}
 	}
 }
-func paired(t *testing.T, topics bool) *harness {
+func newHarness(t *testing.T) *harness {
 	t.Helper()
 	keyring.MockInit()
 	t.Cleanup(keyring.MockRestore)
@@ -150,7 +172,14 @@ func paired(t *testing.T, topics bool) *harness {
 	m.makeClient = func(token, proxy string) (*client, error) {
 		return &client{http: server.Client(), endpoint: server.URL + "/"}, nil
 	}
-	cfg := Settings{Dirs: []string{"a", "b"}, Level: "chat", Topics: topics, Success: true, Failure: true, Approval: true, Progress: true, English: true}
+	return h
+}
+func paired(t *testing.T, topics bool) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.topics.Store(true)
+	m := h.m
+	cfg := Settings{Dirs: []string{"a", "b"}, Level: "chat", Topics: topics, Success: true, Failure: true, Approval: true, Progress: true, Language: "en"}
 	secret := "55555:" + strings.Repeat("sample", 6)
 	if err := m.Begin(context.Background(), secret, "", cfg); err != nil {
 		t.Fatal(err)
@@ -173,6 +202,9 @@ func paired(t *testing.T, topics bool) *harness {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(h.log()) >= 2 })
+	if h.settingsWrites.Load() != 0 {
+		t.Fatal("changed settings for an already capable bot")
+	}
 	b, err := os.ReadFile(m.file)
 	if err != nil || strings.Contains(string(b), secret) || strings.Contains(string(b), code) {
 		t.Fatal("credential leaked or state missing")

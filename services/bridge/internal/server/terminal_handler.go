@@ -206,7 +206,7 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 		} else {
 			nextDir = filepath.Join(workdir, target)
 		}
-		safeNext, cdErr := s.projectDir(nextDir, control)
+		safeNext, cdErr := s.explicitDir(nextDir, control)
 		if cdErr != nil {
 			sendEvt(terminalEvent{Type: "stderr", Text: cdErr.Error() + "\n"})
 			sendEvt(terminalEvent{Type: "exit", Code: 1, Cwd: workdir})
@@ -251,7 +251,7 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 		sendEvt(terminalEvent{Type: "status", Text: "✅ 审批已通过，开始执行..."})
 	}
 
-	if _, err := s.projectDir(workdir, control); err != nil {
+	if _, err := s.explicitDir(workdir, control); err != nil {
 		sendEvt(terminalEvent{Type: "error", Text: err.Error()})
 		return
 	}

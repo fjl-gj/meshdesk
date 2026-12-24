@@ -17,10 +17,12 @@ import (
 )
 
 type user struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Bot      bool   `json:"is_bot"`
-	Topics   bool   `json:"has_topics_enabled"`
+	ID        int64  `json:"id"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name,omitempty"`
+	LastName  string `json:"last_name,omitempty"`
+	Bot       bool   `json:"is_bot"`
+	Topics    bool   `json:"has_topics_enabled"`
 }
 type message struct {
 	ID     int64 `json:"message_id"`
@@ -145,13 +147,21 @@ func (c *client) call(ctx context.Context, method string, p params, out any) err
 	}
 }
 
-func (c *client) probe(ctx context.Context) (user, error) {
+func (c *client) identity(ctx context.Context) (user, error) {
 	var me user
 	if err := c.call(ctx, "getMe", params{}, &me); err != nil {
 		return me, err
 	}
 	if me.ID <= 0 || !me.Bot || !validName.MatchString(me.Username) {
 		return me, errAuth
+	}
+	return me, nil
+}
+
+func (c *client) probe(ctx context.Context) (user, error) {
+	me, err := c.identity(ctx)
+	if err != nil {
+		return me, err
 	}
 	var hook struct {
 		URL string `json:"url"`
@@ -163,6 +173,43 @@ func (c *client) probe(ctx context.Context) (user, error) {
 		return me, errors.New("webhook")
 	}
 	return me, nil
+}
+
+// Only change the private topic flag on a verified, dedicated bot. Read it
+// back even after an ambiguous response. An older API can reject this method
+// (including with a 404) without invalidating the token or private chat.
+func (c *client) enableTopics(ctx context.Context, botID int64) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	me, err := c.identity(ctx)
+	if err != nil || me.ID != botID {
+		return false
+	}
+	if me.Topics {
+		return true
+	}
+	_ = c.call(ctx, "setMySettings", params{"has_topics_enabled": true}, nil)
+	me, err = c.identity(ctx)
+	return err == nil && me.ID == botID && me.Topics
+}
+
+// Account names are untrusted display text. Keep direction controls and
+// line breaks out of the adjacent numeric identifier.
+func (u user) displayName() string {
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case r == '\u061c', r == '\u200e', r == '\u200f', r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069':
+			return -1
+		case r < ' ' || r == '\u007f':
+			return ' '
+		}
+		return r
+	}, u.FirstName+" "+u.LastName)
+	name = short(name, 48)
+	if validName.MatchString(u.Username) {
+		return strings.TrimSpace(name + " @" + u.Username)
+	}
+	return name
 }
 
 var sensitive = regexp.MustCompile(`(?i)(?:[0-9]{4,20}:[\w-]{20,}|(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{8,}|(?:token|secret|password|api[-_]?key|authorization|bearer|密码|令牌|密钥)["']*[\s:=]+[^\n]+|[a-z]+://[^/\s]+:[^/\s]+@)`)

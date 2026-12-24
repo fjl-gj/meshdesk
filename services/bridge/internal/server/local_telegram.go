@@ -23,6 +23,7 @@ func (b *chatBackend) Access(dir string) string {
 // The Telegram allowlist is exact, including for nested worktrees. Never
 // substitute a clone's remote, display name or parent for a selected directory.
 func (b *chatBackend) Projects() []telegrambot.Project {
+	rows := b.s.listMergedSessions()
 	p := b.s.policy()
 	result := []telegrambot.Project{}
 	seen := map[string]bool{}
@@ -37,7 +38,7 @@ func (b *chatBackend) Projects() []telegrambot.Project {
 	for _, dir := range b.s.getAllowedDirs() {
 		add(dir)
 	}
-	for _, row := range b.s.listMergedSessions() {
+	for _, row := range rows {
 		add(row.Workdir)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Dir < result[j].Dir })
@@ -92,6 +93,7 @@ func (s *Server) handleLocalTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Language    string               `json:"language"`
 		ResetTopics bool                 `json:"resetTopics"`
 		Token       string               `json:"token"`
 		Proxy       string               `json:"proxy"`
@@ -105,6 +107,12 @@ func (s *Server) handleLocalTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch r.URL.Path {
+	case "/local/telegram/language":
+		err = m.SetStudioLanguage(req.Language)
+		if err == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	case "/local/telegram/bind":
 		err = m.Begin(r.Context(), req.Token, req.Proxy, req.Settings)
 	case "/local/telegram/confirm":
@@ -123,7 +131,7 @@ func (s *Server) handleLocalTelegram(w http.ResponseWriter, r *http.Request) {
 		writePlainJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if r.URL.Path == "/local/telegram/disconnect" || r.URL.Path == "/local/telegram/settings" {
+	if r.URL.Path == "/local/telegram/disconnect" || r.URL.Path == "/local/telegram/settings" || r.URL.Path == "/local/telegram/test" {
 		s.pruneTelegramQueue()
 	}
 	writePlainJSON(w, 200, m.Status())

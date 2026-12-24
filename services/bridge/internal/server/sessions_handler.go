@@ -62,7 +62,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
 		return
 	}
-	safeDir, err := s.newProjectDir(body.Workdir, chat)
+	safeDir, err := s.newSessionDir(body.Workdir, chat)
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
