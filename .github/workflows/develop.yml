@@ -1,0 +1,99 @@
+name: Develop checks
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go / ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [bridge, relay]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      # TestWebPWAInterop skips its browser-client checks without Node.js.
+      - uses: actions/setup-node@v4
+        if: matrix.service == 'bridge'
+        with:
+          node-version: '22'
+      - run: go vet -mod=readonly ./...
+      - run: go test -mod=readonly -count=1 -timeout=5m ./...
+      - name: Check session isolation and Weixin routing for races
+        if: matrix.service == 'bridge'
+        run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Project|Weixin|RoutingOwnerLock)' ./internal/server ./internal/weixinbot ./internal/provider
+
+  windows:
+    name: Windows process lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/bridge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/bridge/go.sum
+      - run: go test -mod=readonly -count=1 -timeout=3m ./internal/procutil
+      - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
+      - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
+
+  mobile:
+    name: Flutter
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+
+  web:
+    name: PWA and desktop UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JavaScript syntax
+        run: git ls-files -z 'apps/web/*.js' 'services/bridge/internal/server/ui_assets/*.js' | xargs -0 -n1 node --check
+      - run: node --test scripts/*.test.mjs
