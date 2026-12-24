@@ -154,28 +154,38 @@ async function startWeixinQR() {
 }
 
 function disconnectWeixinBot() {
+  if (_wxBusy) return;
   const run = async () => {
     if (_wxBusy) return;
     _wxBusy = true;
     stopWeixinTimers();
     const request = ++_wxRequest;
+    const unbind = document.getElementById('btnWxDisconnect');
+    const bind = document.getElementById('btnWxBind');
+    if (unbind) { unbind.disabled = true; unbind.textContent = '正在解绑…'; }
+    if (bind) bind.disabled = true;
     try {
       const r = await fetch('/local/weixin/disconnect', { method: 'POST' });
       const d = await r.json();
       if (request !== _wxRequest) return;
-      if(!r.ok) throw new Error(d.error || '清除失败');
+      if (!r.ok || d.connected !== false) throw new Error(d.error || '未确认解绑状态，请刷新后重试');
       renderWeixinStatus(d);
       toast('已断开并清除本机微信直连凭证');
     } catch (e) {
       toast('断开失败：' + e.message, true);
     } finally {
+      if (unbind) { unbind.disabled = false; unbind.textContent = '断开解绑'; }
+      if (bind) bind.disabled = false;
       _wxBusy = false;
       loadWeixinStatus();
     }
   };
-  if (typeof openStudioConfirm === 'function') {
-    openStudioConfirm('断开微信直连', '将停止监听微信消息并清除本机保存的 ClawBot 凭证，后续可随时重新扫码绑定。', run);
-  } else {
+  const desc = '将停止监听微信消息并清除本机保存的 ClawBot 凭证。已绑定的手机不受影响，后续可重新扫码连接。';
+  if (typeof window.openStudioConfirm === 'function') {
+    window.openStudioConfirm({
+      title: '断开微信直连', desc, okText: '确认解绑', danger: true, onConfirm: run,
+    });
+  } else if (window.confirm(desc)) {
     run();
   }
 }
