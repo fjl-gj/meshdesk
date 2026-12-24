@@ -115,6 +115,7 @@ class SessionRowTile extends StatelessWidget {
     final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id, deviceId: deviceId);
     final subtitleParts = <String>[
       ?hostLabel,
+      if (session.accessLabel.isNotEmpty) session.accessLabel,
       if (showProject && session.projectName.isNotEmpty) session.projectName,
       if (!showProject && session.model.isNotEmpty) session.model,
     ];

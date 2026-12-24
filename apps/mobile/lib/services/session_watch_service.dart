@@ -316,6 +316,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     if (!const {
       'session_started',
       'session_finished',
+      'project_access_changed',
       'session_created',
       'session_deleted',
     }.contains(evt.type)) {
@@ -325,7 +326,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         ?.where(
           (s) =>
               s.id == evt.sessionId ||
-              (evt.sessionId.isNotEmpty && s.remoteSessionId == evt.sessionId),
+              (s.projectAccess.isEmpty && evt.sessionId.isNotEmpty && s.remoteSessionId == evt.sessionId),
         )
         .firstOrNull;
     final id = session?.id ?? evt.sessionId;
@@ -602,7 +603,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     if (snapshot.completed.isNotEmpty) {
       final byId = {for (final row in list) row.id: row};
       for (final row in list) {
-        if (row.remoteSessionId?.isNotEmpty == true) {
+        if (row.projectAccess.isEmpty && row.remoteSessionId?.isNotEmpty == true) {
           byId.putIfAbsent(row.remoteSessionId!, () => row);
         }
       }

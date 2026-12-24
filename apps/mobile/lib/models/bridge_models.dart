@@ -168,6 +168,7 @@ class AgentSession {
     required this.updatedAt,
     this.projectName = '未分组',
     this.projectKey = '',
+    this.projectAccess = '',
     this.model = '',
     this.running = false,
     this.runId = '',
@@ -190,6 +191,21 @@ class AgentSession {
   final String providerId;
   final String projectName;
   final String projectKey;
+  // Empty is the legacy Bridge contract. Unknown levels fail closed.
+  final String projectAccess;
+  bool get canView => const {'', 'control', 'chat', 'view'}.contains(projectAccess);
+  bool get canSend => const {'', 'control', 'chat'}.contains(projectAccess);
+  bool get canControl => projectAccess.isEmpty || projectAccess == 'control';
+  String get accessLabel => switch (projectAccess) {
+    'view' => S.t('仅查看', 'View only'),
+    'chat' => S.t('可对话', 'Chat'),
+    'control' || '' => '',
+    _ => S.t('需授权', 'Access required'),
+  };
+  static String get accessHint => S.t(
+    '请在电脑端「设置 → 服务与目录 → 授权项目目录」授权后刷新。',
+    'Authorize this project in Studio settings, then refresh.',
+  );
   final String title;
   final String workdir;
   final String model;
@@ -261,6 +277,7 @@ class AgentSession {
       providerId: j['providerId'] as String? ?? 'codex',
       projectName: proj.isEmpty ? S.t('未分组', 'Ungrouped') : proj,
       projectKey: j['projectKey'] as String? ?? '',
+      projectAccess: j['projectAccess'] as String? ?? '',
       title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
       workdir: workdir,
       model: j['model'] as String? ?? '',
@@ -291,6 +308,7 @@ class AgentSession {
         'providerId': providerId,
         'projectName': projectName,
         if (projectKey.isNotEmpty) 'projectKey': projectKey,
+        if (projectAccess.isNotEmpty) 'projectAccess': projectAccess,
         'title': title,
         'workdir': workdir,
         'model': model,
@@ -447,6 +465,7 @@ class PendingApproval {
     required this.title,
     required this.reason,
     this.providerId = '',
+    this.projectName = '',
     this.command = '',
     this.riskLevel = 'high',
     this.createdAt,
@@ -456,6 +475,7 @@ class PendingApproval {
   final String id;
   final String sessionId;
   final String providerId;
+  final String projectName;
   final String title;
   final String reason;
   final String command;
@@ -468,6 +488,7 @@ class PendingApproval {
   factory PendingApproval.fromJson(Map<String, dynamic> j) => PendingApproval(
         id: j['id'] as String? ?? '',
         sessionId: j['sessionId'] as String? ?? '',
+        projectName: j['projectName'] as String? ?? '',
         providerId: j['providerId'] as String? ?? '',
         title: j['title'] as String? ?? '',
         reason: j['reason'] as String? ?? '',

@@ -123,6 +123,11 @@ class BridgeHealthResult {
   final String activeEndpoint;
 }
 
+class SessionAccessDenied implements Exception {
+  @override
+  String toString() => AgentSession.accessHint;
+}
+
 class DirectBridgeClient {
   DirectBridgeClient(this.device);
   final RemoteDevice device;
@@ -464,6 +469,7 @@ class DirectBridgeClient {
     if (limit != null && limit > 0) qp['limit'] = '$limit';
     if (before != null && before >= 0) qp['before'] = '$before';
     final res = await _signedGetWithCtxRetry(path, queryParameters: qp);
+    if (res.resp.statusCode == 403) throw SessionAccessDenied();
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,

@@ -59,6 +59,10 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
   }
 
   Future<void> _open(HostedSession item) async {
+    if (!item.session.canView) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AgentSession.accessHint)));
+      return;
+    }
     final id = item.host.id;
     final health = _watch.healthOf(id);
     final providers = health?.providers ?? const <AgentProviderInfo>[];

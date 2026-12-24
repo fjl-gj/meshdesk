@@ -114,6 +114,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
       final b = next[i];
       if (a.id != b.id ||
           a.projectKey != b.projectKey ||
+          a.projectAccess != b.projectAccess ||
           a.updatedAt != b.updatedAt ||
           a.running != b.running ||
           a.title != b.title ||
@@ -277,7 +278,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final out = <CreateProjectOption>[];
     for (final s in sorted) {
       final wd = s.workdir.trim();
-      if (wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
+      if (!s.canSend || wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
       final key = wd.toLowerCase();
       if (!seen.add(key)) continue;
       out.add(CreateProjectOption(name: s.projectName, workdir: wd));
@@ -328,6 +329,10 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     AgentSession sess, {
     String initialReasoningEffort = '',
   }) async {
+    if (!sess.canView) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AgentSession.accessHint)));
+      return;
+    }
     DockAlertCenter.instance.markSessionRead(sess.id, deviceId: widget.device.id);
     await Navigator.of(context).push(
       buildSlidePageRoute(
@@ -460,8 +465,14 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   List<MapEntry<String, List<AgentSession>>> _groupedByProject(List<AgentSession> list) {
     final prefs = _prefs;
     final map = <String, List<AgentSession>>{};
+    final paths = <String, Set<String>>{};
     for (final s in list) {
-      map.putIfAbsent(s.projectName, () => []).add(s);
+      paths.putIfAbsent(s.projectName, () => <String>{}).add(s.workdir);
+    }
+    for (final s in list) {
+      final distinct = paths[s.projectName]!.length > 1;
+      final label = distinct && s.workdir.isNotEmpty ? s.workdir : s.projectName;
+      map.putIfAbsent(label, () => []).add(s);
     }
     final entries = map.entries.toList();
     for (final e in entries) {

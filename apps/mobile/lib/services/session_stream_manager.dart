@@ -69,7 +69,7 @@ class ActiveSessionState {
         for (final sq in serverQueue)
           QueuedPrompt(
             id: 'srv:${sq.id}',
-            rawText: sq.source == 'desktop' ? '[桌面] ${sq.prompt}' : sq.prompt,
+            rawText: sq.source == 'weixin' ? '[微信] ${sq.prompt}' : sq.source == 'desktop' ? '[桌面] ${sq.prompt}' : sq.prompt,
             createdAt: DateTime.now(),
           ),
         ...queue,
@@ -344,6 +344,28 @@ class SessionStreamManager extends ChangeNotifier {
     return true;
   }
 
+  void revokeSession(String id) {
+    final st = _states[id];
+    if (st == null) return;
+    st.recoveryEpoch++;
+    unawaited(st._sub?.cancel());
+    st._sub = null;
+    st.streaming = false;
+    st._sendsCompletion = false;
+    st._lastSession = null;
+    st._lastClient = null;
+    st.statusHint = null;
+    st.messages.clear();
+    st.artifacts.clear();
+    st.toolTraces.clear();
+    st.thoughts.clear();
+    st.queue.clear();
+    st.serverQueue.clear();
+    st.loadedOnce = false;
+    _syncStreamingIds();
+    _emitSession(id);
+  }
+
   void syncServerQueue(String sessionId, List<ServerQueuedTurn> items) {
     final st = stateOf(sessionId);
     final same = st.serverQueue.length == items.length &&
@@ -435,6 +457,7 @@ class SessionStreamManager extends ChangeNotifier {
     String? reasoningEffort,
   }) async {
     if (_released) throw StateError('Host disconnected');
+    if (!session.canSend) throw SessionAccessDenied();
     final st = stateOf(session.id);
     st._lastClient = client;
     st._lastSession = session;
@@ -496,7 +519,7 @@ class SessionStreamManager extends ChangeNotifier {
     String? model,
     String? reasoningEffort,
   }) async {
-    if (_released) return;
+    if (_released || !session.canSend) return;
     final st = stateOf(session.id);
     st._lastClient = client;
     st._lastSession = session;
@@ -506,7 +529,8 @@ class SessionStreamManager extends ChangeNotifier {
         ? '[${S.t('图片', 'Image')}: ${image.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
         : rawText;
 
-    st.recoveryEpoch++;
+    final epoch = ++st.recoveryEpoch;
+    bool stale() => _released || st.recoveryEpoch != epoch;
     st._sendsCompletion = true;
     st.streaming = true;
     st.loadedOnce = true;
@@ -539,7 +563,7 @@ class SessionStreamManager extends ChangeNotifier {
           bytes: image.bytes,
           workdir: session.workdir,
         );
-        if (_released) return;
+        if (stale()) return;
         final prefix = S.t(
           '请查看我刚从手机上传的本地图片文件：$remotePath',
           'Please inspect the local image I just uploaded from mobile: $remotePath',
@@ -548,6 +572,7 @@ class SessionStreamManager extends ChangeNotifier {
             ? S.t('$prefix\n请分析图片内容。', '$prefix\nPlease analyze this image.')
             : '$prefix\n\n$rawText';
       } catch (e) {
+        if (stale()) return;
         st.streaming = false;
         st.statusHint = null;
         _replaceLast(st, assistantId, 'error', S.t('图片上传失败：$e', 'Image upload failed: $e'), now);
@@ -573,6 +598,7 @@ class SessionStreamManager extends ChangeNotifier {
         )
         .listen(
       (evt) {
+        if (stale()) return;
         var immediate = true;
         switch (evt.type) {
           case 'transport_lost':
@@ -622,6 +648,7 @@ class SessionStreamManager extends ChangeNotifier {
         _emitSession(session.id, immediate: immediate);
       },
       onDone: () {
+        if (stale()) return;
         st._sub = null;
         if (transportLost && !hadError) {
           st._sendsCompletion = false;
@@ -646,8 +673,10 @@ class SessionStreamManager extends ChangeNotifier {
           unawaited(() async {
             try {
               final full = await client.getSession(session.id, limit: 1);
+              if (stale()) return;
               syncServerQueue(session.id, full.serverQueue);
             } catch (_) {}
+            if (stale()) return;
             attachLiveStream(client: client, session: session);
           }());
           return;
@@ -689,15 +718,18 @@ class SessionStreamManager extends ChangeNotifier {
         _emitSession(session.id, immediate: true);
         if (!hadError && st.serverQueue.isNotEmpty) {
           Future.delayed(const Duration(milliseconds: 350), () {
+            if (stale()) return;
             attachLiveStream(client: client, session: session);
           });
         } else if (!hadError && st.queue.isNotEmpty) {
           Future.delayed(const Duration(milliseconds: 180), () {
+            if (stale()) return;
             unawaited(flushNextQueued(session.id, client: client));
           });
         }
       },
       onError: (e) {
+        if (stale()) return;
         st._sub = null;
         st.streaming = false;
         st.statusHint = null;

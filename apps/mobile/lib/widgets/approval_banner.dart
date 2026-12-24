@@ -15,7 +15,7 @@ class ApprovalBanner extends StatelessWidget {
     this.remoteSessionId,
   });
 
-  /// Optional session ID (and remoteSessionId) to filter; when null shows all pending items.
+  /// Remote ids are only a fallback for legacy hosts without project access.
   final String? deviceId;
   final bool showHost;
   final String? sessionId;
@@ -35,8 +35,7 @@ class ApprovalBanner extends StatelessWidget {
             : all
                 .where((e) =>
                     e.sessionId == sessionId ||
-                    (rid.isNotEmpty && e.sessionId == rid) ||
-                    e.sessionId.isEmpty)
+                    (rid.isNotEmpty && e.sessionId == rid))
                 .toList();
         if (visible.isEmpty) return const SizedBox.shrink();
         return Padding(
@@ -88,6 +87,13 @@ class _ApprovalCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (item.projectName.isNotEmpty)
+            Text([item.projectName, item.providerId,
+              if (item.sessionId.isNotEmpty) item.sessionId.length > 8
+                  ? item.sessionId.substring(item.sessionId.length - 8)
+                  : item.sessionId,
+            ].where((s) => s.isNotEmpty).join(' · '),
+                style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
           if (showHost)
             Text('${center.hostName} · ${item.title}', style: TextStyle(fontWeight: FontWeight.w600, color: p.textPrimary)),
           Row(
