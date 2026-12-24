@@ -1,6 +1,22 @@
 (() => {
   let deskSessions = [];
   let activeSessId = '';
+  let activeAccess = 'locked';
+  let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
+  const drafts = new Map();
+  const canChat = () => activeAccess === 'control' || activeAccess === 'chat';
+  function setAccess(level) {
+    activeAccess = level;
+    const input = document.getElementById('deskChatInput');
+    if (input) {
+      input.disabled = !canChat();
+      input.placeholder = canChat() ? '输入消息，Enter 发送' : (level === 'view' ? '此项目仅可查看' : '请先选择已授权的会话');
+    }
+    const send = document.getElementById('deskBtnSend');
+    if (send) send.disabled = !canChat();
+  }
+  const accessName = {locked:'需授权',view:'仅查看',chat:'可对话',control:'完全控制'};
+
   let activeProviderFilter = 'all';
   let provMenuOpen = false;
   const collapsedProjects = new Set();
@@ -74,8 +90,8 @@
     const sendBtn = document.getElementById('deskBtnSend');
     const statusEl = document.getElementById('deskChatStatus');
     if (badge) badge.style.display = running ? 'inline-flex' : 'none';
-    if (stopBtn) stopBtn.style.display = running ? 'inline-flex' : 'none';
-    if (steerBtn) steerBtn.style.display = running ? 'inline-flex' : 'none';
+    if (stopBtn) stopBtn.style.display = running && activeAccess === 'control' ? 'inline-flex' : 'none';
+    if (steerBtn) steerBtn.style.display = running && activeAccess === 'control' ? 'inline-flex' : 'none';
     if (sendBtn) sendBtn.textContent = running ? (window.t ? window.t('排队', 'Queue') : '排队') : (window.t ? window.t('发送', 'Send') : '发送');
     if (statusEl) statusEl.textContent = hint || '';
   }
@@ -87,14 +103,14 @@
   function renderQueue() {
     const box = document.getElementById('deskQueueBox');
     if (!box) return;
-    if (!deskQueue.length) {
+    if (!deskQueue.length || activeAccess !== 'control') {
       box.style.display = 'none';
       box.innerHTML = '';
       return;
     }
     box.style.display = 'block';
     const rows = deskQueue.slice(0, 4).map((q, i) => {
-      const tag = q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
+      const tag = q.source === 'weixin' ? '[微信] ' : q.source === 'mobile' ? '[手机] ' : (q.source === 'desktop' ? '[桌面] ' : '');
       return `<div class="sess-q-item"><span class="muted mono">${i + 1}.</span><span class="sess-q-text">${escHtml(tag + (q.prompt || ''))}</span><button class="link-btn" onclick="removeDesktopQueue('${escHtml(q.id)}')">×</button></div>`;
     }).join('');
     box.innerHTML = `<div class="sess-q-hd"><span>待发送队列 (${deskQueue.length})</span><button class="link-btn" onclick="removeDesktopQueue('')">清空</button></div>${rows}`;
@@ -211,11 +227,12 @@
         ? '<i class="dot info wb-pulse" title="运行中"></i>'
         : (flat ? '' : '<i class="sess-leaf-dot"></i>');
     const wtBadge = s.worktreeBranch ? `<span class="wb-wt-tag mono" title="隔离 Worktree 分支: ${escHtml(s.worktreeBranch)}">${escHtml(s.worktreeBranch)}</span>` : '';
-    const when = fmtSessTime(s.updatedAt);
+    const when = s.projectAccess === 'locked' ? '' : fmtSessTime(s.updatedAt);
     return `<div class="sess-item ${flat ? 'sess-item-flat ' : ''}${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
       ${indicator}
       <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
       ${wtBadge}
+      ${['view','chat'].includes(s.projectAccess) ? '<span class="sess-item-time">'+accessName[s.projectAccess]+'</span>' : ''}
       ${when ? `<span class="sess-item-time">${escHtml(when)}</span>` : ''}
     </div>`;
   }
@@ -329,7 +346,7 @@
           ungrouped.push(s);
           continue;
         }
-        const proj = String(s.projectName).trim();
+        const proj = s.workdir || String(s.projectName).trim();
         if (!groups.has(proj)) groups.set(proj, []);
         groups.get(proj).push(s);
       }
@@ -337,8 +354,11 @@
       let out = '';
       let expandedAny = false;
       for (let i = 0; i < entries.length; i++) {
-        const [proj, pItems] = entries[i];
-        const key = `${pid}::${proj}`;
+        const [path, pItems] = entries[i];
+        const rawName = pItems[0].projectName;
+        const duplicate = entries.some(([other, items]) => other !== path && items[0].projectName === rawName);
+        const proj = duplicate && pItems[0].workdir ? path : rawName;
+        const key = `${pid}::${path}`;
         const hasActiveOrRun = pItems.some(s => s.id === activeSessId || s.running);
         let isExpanded;
         if (q) isExpanded = true;
@@ -412,6 +432,7 @@
 
   window.loadDesktopSessions = async function (notify = false) {
     try {
+      const version = ++listVersion;
       if (notify) {
         await fetch('/local/cache/flush', { method: 'POST' }).catch(() => {});
       }
@@ -419,6 +440,7 @@
       const r = await fetch('/local/sessions');
       if (!r.ok) return;
       const d = await r.json();
+      if (version !== listVersion) return;
       deskSessions = d.sessions || [];
       window.renderDesktopSessions();
       if (notify && typeof toast === 'function') toast('会话已刷盘并刷新');
@@ -463,7 +485,9 @@
       ? window.meshdeskStreamURL('/local/sessions/' + encodeURIComponent(id) + '/stream')
       : ('/local/sessions/' + encodeURIComponent(id) + '/stream' + (window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : ''));
     liveES = new EventSource(esUrl);
+    const owner = liveES, view = viewVersion;
     liveES.onmessage = (e) => {
+      if (view !== viewVersion || liveES !== owner || activeSessId !== id) return;
       try {
         const evt = JSON.parse(e.data);
         if (evt.type === 'idle') { closeLiveES(); return; }
@@ -475,22 +499,41 @@
         applyLiveEvent(evt, assistantMsg);
         if (evt.type === 'done' || evt.type === 'error') {
           closeLiveES();
-          setTimeout(() => window.openDesktopSession(id, true), 350);
+          setTimeout(() => { if(view === viewVersion && id === activeSessId) window.openDesktopSession(id,true); },350);
         }
       } catch (_) {}
     };
-    liveES.onerror = () => { closeLiveES(); if (started) setLiveState(false, ''); };
+    liveES.onerror = () => { if(liveES !== owner) return; closeLiveES(); if (started) setLiveState(false, ''); };
   }
 
   window.openDesktopSession = async function (id, silent = false) {
-    activeSessId = id;
-    if (!silent) closeLiveES();
+    if (silent && id !== activeSessId) return;
+    const version = ++fetchVersion;
+    const input = document.getElementById('deskChatInput');
+    if (!silent || activeSessId !== id) {
+      ++viewVersion;
+      if (activeSessId && input && canChat()) drafts.set(activeSessId,input.value);
+      activeSessId = id;
+      closeLiveES();
+      setAccess('locked');
+      if (input) input.value = '';
+      deskMsgs = []; deskQueue = [];
+      renderQueue(); renderMsgs(); setLiveState(false,'');
+      document.getElementById('deskChatTitle').textContent = '正在打开会话…';
+      document.getElementById('deskChatMeta').replaceChildren();
+      document.getElementById('deskChatAvatar').style.display = 'none';
+      window.onWorkbenchSessionChange?.(null);
+    }
     window.renderDesktopSessions();
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=30');
-      if (!r.ok) return;
       const d = await r.json();
-      const s = d.session || {};
+      if (id !== activeSessId || version !== fetchVersion) return;
+      if (!r.ok || d.session?.id !== id) throw new Error(d.error || '会话不可用，请刷新列表');
+      const s = d.session;
+      const restore = !canChat();
+      setAccess(s.projectAccess || 'control');
+      if (restore && canChat() && input) input.value = drafts.get(id) || '';
       document.getElementById('deskChatTitle').textContent = s.title || id;
       const avatarEl = document.getElementById('deskChatAvatar');
       if (avatarEl) {
@@ -500,6 +543,7 @@
       const metaEl = document.getElementById('deskChatMeta');
       if (metaEl) {
         const pills = [];
+        if (activeAccess !== 'control') pills.push('<span class="sess-pill">'+accessName[activeAccess]+'</span>');
         if (s.projectName) pills.push(`<span class="sess-pill" title="${escHtml(s.workdir || s.projectName)}">${miniFolderSvg}${escHtml(s.projectName)}</span>`);
         if (s.worktreeBranch) pills.push(`<span class="sess-pill mono wb-wt-pill" title="Git Worktree 隔离分支">⎇ ${escHtml(s.worktreeBranch)}</span>`);
         if (s.providerId) pills.push(`<span class="sess-pill">${escHtml(nameOf(s.providerId))}</span>`);
@@ -523,103 +567,114 @@
       setLiveState(Boolean(s.running || d.hasLiveRun));
       if (d.hasLiveRun && !liveES) attachDesktopStream(id);
       if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange(s);
-    } catch (_) {}
+    } catch (err) {
+      if (version !== fetchVersion || activeSessId !== id) return;
+      ++viewVersion;
+      closeLiveES(); setAccess('locked'); setLiveState(false,'');
+      if(input) input.value = '';
+      deskMsgs=[]; deskQueue=[]; renderQueue();
+      document.getElementById('deskChatMsgs').textContent = err.message;
+      document.getElementById('deskChatTitle').textContent = '会话不可用';
+      document.getElementById('deskChatMeta').replaceChildren();
+      window.onWorkbenchSessionChange?.(null);
+    }
   };
 
   window.removeDesktopQueue = async function (qid) {
-    if (!activeSessId) return;
+    if (!activeSessId || activeAccess !== 'control') return;
+    const view = viewVersion;
+    const change = ++queueVersion;
     const qs = qid ? ('?qid=' + encodeURIComponent(qid)) : '';
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/queue' + qs, { method: 'DELETE' });
       if (r.ok) {
         const d = await r.json();
+        if(view !== viewVersion || change !== queueVersion) return;
         deskQueue = d.queue || [];
         renderQueue();
       }
     } catch (_) {}
   };
 
-  window.sendDesktopChat = async function () {
-    const inp = document.getElementById('deskChatInput');
-    const prompt = (inp?.value || '').trim();
-    if (!activeSessId || !prompt) return;
-    inp.value = '';
-    if (liveStreaming) {
-      try {
-        const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/messages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt }),
-        });
-        if (resp.status === 202) {
-          const d = await resp.json();
-          deskQueue = d.queue || [];
-          renderQueue();
-          if (typeof toast === 'function') toast('已加入发送队列');
-          return;
-        }
-      } catch (_) {}
-      return;
-    }
-    closeLiveES();
-    deskMsgs.push({ role: 'user', content: prompt });
-    const assistantMsg = { role: 'assistant', content: '', tools: [] };
-    deskMsgs.push(assistantMsg);
-    renderMsgs();
-    setLiveState(true, '正在执行...');
+  window.sendDesktopChat = async function (steer = false) {
+    const input = document.getElementById('deskChatInput');
+    const prompt = input?.value.trim();
+    const id = activeSessId;
+    if (!id || !prompt || !canChat() || (steer && activeAccess !== 'control')) return;
+    const view = steer ? ++viewVersion : viewVersion;
+    const current = () => view === viewVersion && id === activeSessId;
+    ++fetchVersion;
+    const change = ++queueVersion;
+    input.value = ''; drafts.delete(id);
+    const wasLive = liveStreaming && !steer;
+    if (!wasLive) {closeLiveES(); setLiveState(true,'正在发送…');}
+    let ownsStream = false;
     try {
-      const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+      const resp = await fetch('/local/sessions/' + encodeURIComponent(id) + (steer ? '/steer' : '/messages'), {
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt}),
       });
+      if (!current()) {await resp.body?.cancel(); return;}
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || '发送失败');
       if (resp.status === 202) {
         const d = await resp.json();
-        deskQueue = d.queue || [];
-        renderQueue();
-        attachDesktopStream(activeSessId);
+        if (!current()) return;
+        if (change === queueVersion) {deskQueue = d.queue || []; renderQueue();}
+        window.toast?.('已加入当前会话队列');
+        if (!wasLive && !liveES) attachDesktopStream(id);
         return;
       }
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { value, done } = await reader.read();
+      ownsStream = true;
+      closeLiveES();
+      const assistantMsg = {role:'assistant',content:'',tools:[]};
+      deskMsgs.push({role:'user',content:prompt},assistantMsg);
+      renderMsgs(); setLiveState(true,'正在执行…');
+      const reader=resp.body.getReader(), dec=new TextDecoder();
+      let buf='';
+      while (current()) {
+        const {value,done}=await reader.read();
+        if (!current()) {await reader.cancel(); break;}
         if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
+        buf+=dec.decode(value,{stream:true});
+        const lines=buf.split('\n');
+        buf=lines.pop();
+        for (const line of lines) {
           if (!line.startsWith('data:')) continue;
-          try { applyLiveEvent(JSON.parse(line.slice(5).trim()), assistantMsg); } catch (_) {}
+          try {applyLiveEvent(JSON.parse(line.slice(5).trim()),assistantMsg);} catch (_) {}
         }
       }
-    } catch (err) {
-      assistantMsg.role = 'error';
-      assistantMsg.content = String(err);
-      renderMsgs();
+    } catch(err) {
+      if (!current()) return;
+      if (!wasLive) setLiveState(false,'');
+      if(!input.value && !ownsStream) input.value=prompt;
+      window.toast?.(err.message);
     } finally {
-      setLiveState(false, '');
-      setTimeout(() => window.openDesktopSession(activeSessId, true), 300);
-      window.loadDesktopSessions(false);
+      if (current() && ownsStream) {
+        setLiveState(false,'');
+        setTimeout(() => {if(current() && !liveStreaming) window.openDesktopSession(id,true);},300);
+        window.loadDesktopSessions(false);
+      }
     }
   };
 
   window.cancelDesktopChat = async function () {
-    if (!activeSessId) return;
-    await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/cancel', { method: 'POST' });
-    closeLiveES();
-    setLiveState(false, '');
-    if (typeof toast === 'function') toast('已中断当前任务');
+    if (!activeSessId || activeAccess !== 'control') return;
+    const view=viewVersion;
+    const r=await fetch('/local/sessions/'+encodeURIComponent(activeSessId)+'/cancel',{method:'POST'});
+    const data=await r.json();
+    if (view !== viewVersion) return;
+    if(!r.ok || !data.cancelled){window.toast?.(data.error || '任务已结束');return;}
+    closeLiveES(); setLiveState(false,'');
+    window.toast?.('已请求停止当前任务');
   };
 
   window.loadDesktopApprovals = async function () {
+    const version=++approvalVersion;
     const box = document.getElementById('deskApprovalBox');
     if (!box) return;
     try {
       const r = await fetch('/local/approvals');
       const d = await r.json();
+      if (version !== approvalVersion) return;
       const items = d.items || [];
       if (!items.length) {
         box.style.display = 'none';
@@ -629,6 +684,7 @@
       box.style.display = 'flex';
       box.innerHTML = items.map((it) => `
         <div class="sess-apr-card">
+          <div class="sess-apr-context">${[it.projectName, it.providerId, it.sessionId?.slice(-8)].filter(Boolean).map(escHtml).join(' · ')}</div>
           <div class="sess-apr-top">
             <span class="sess-apr-tag">${it.riskLevel === 'critical' ? '极危操作' : '高风险'}</span>
             <span>${escHtml(it.reason || it.title || '高风险操作审批')}</span>
@@ -645,14 +701,19 @@
 
   window.decideDesktopApproval = async function (id, approve) {
     try {
-      await fetch('/local/approvals/' + encodeURIComponent(id) + '/decide', {
+      const response = await fetch('/local/approvals/' + encodeURIComponent(id) + '/decide', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision: approve ? 'approve' : 'reject' }),
       });
+      if (!response.ok) {
+        window.toast?.('审批已处理、已过期或权限已变化');
+        window.loadDesktopApprovals();
+        return;
+      }
       if (typeof toast === 'function') toast(approve ? '已批准高风险操作' : '已拒绝高风险操作');
       window.loadDesktopApprovals();
-    } catch (_) {}
+    } catch (_) { window.toast?.('审批结果未确认，请刷新后核对'); }
   };
 
   function ensureHubEvents(forceReconnect = false) {
@@ -679,6 +740,13 @@
             return;
           }
           hubConnected = true;
+          if (evt.type === 'project_access_changed') {
+            if(activeSessId) window.openDesktopSession(activeSessId);
+            window.loadDesktopSessions(false);
+            window.loadDesktopApprovals();
+            return;
+          }
+          if(evt.type === 'weixin_connected' || evt.type === 'weixin_disconnected') window.loadWeixinStatus?.();
           if (evt.type === 'device_paired') {
             if (typeof window.loadDevicesFast === 'function') window.loadDevicesFast();
             if (typeof window.loadState === 'function') window.loadState(false);
@@ -732,9 +800,23 @@
       provSel.value = preselectProviderId;
     }
     const dirs = window.__lastAllowedDirs || [];
-    dirSel.innerHTML = dirs.length
-      ? dirs.map(d => `<option value="${escHtml(d)}">${escHtml(d)}</option>`).join('')
-      : '<option value="">默认授权目录</option>';
+    dirSel.replaceChildren();
+    if (dirs.length !== 1) dirSel.add(new Option(dirs.length ? '请先选择项目目录' : '请先在设置中授权可对话的项目', ''));
+    for (const dir of dirs) {
+      const suffix = window.__projectAccess?.[dir] === 'chat' ? ' · 可对话' : '';
+      dirSel.add(new Option(dir + suffix, dir));
+    }
+    const worktree = document.getElementById('newSessWorktree');
+    const permission = document.getElementById('newSessPerm');
+    const create = document.getElementById('btnCreateDeskSess');
+    dirSel.onchange = () => {
+      const control = dirSel.value && (window.__projectAccess?.[dirSel.value] || 'control') === 'control';
+      if (worktree) {worktree.value = ''; worktree.disabled = !control;}
+      if (permission) {permission.value = 'supervised'; permission.disabled = !control;}
+      if (create) create.disabled = !dirSel.value || !provSel.value;
+    };
+    provSel.onchange = () => {if (create) create.disabled = !dirSel.value || !provSel.value;};
+    dirSel.onchange();
     if (titleInp) titleInp.value = '';
     modal.classList.add('show');
   };
@@ -751,6 +833,8 @@
     const wtInp = document.getElementById('newSessWorktree');
     const permSel = document.getElementById('newSessPerm');
     const btn = document.getElementById('btnCreateDeskSess');
+    if (!dirSel?.value || btn?.disabled) return;
+    const owner = viewVersion;
     const providerId = (provSel?.value || '').trim();
     if (!providerId) {
       if (window.showToast) window.showToast('请先安装并选择一个智能体');
@@ -778,6 +862,7 @@
       }
       window.closeNewDesktopSessionModal();
       await window.loadDesktopSessions(false);
+      if (owner !== viewVersion) return;
       await window.openDesktopSession(data.session.id, false);
       const inp = document.getElementById('deskChatInput');
       if (inp) inp.focus();
@@ -808,49 +893,7 @@
     }
   };
   window.__getDeskSessions = () => deskSessions;
-  window.steerDesktopChat = async function () {
-    const inp = document.getElementById('deskChatInput');
-    const prompt = (inp?.value || '').trim();
-    if (!activeSessId || !prompt) { if (window.showToast) window.showToast('请先输入新的转向指令'); return; }
-    inp.value = '';
-    closeLiveES();
-    setLiveState(true, '正在中断当前轮并转向执行...');
-    deskMsgs.push({ role: 'user', content: prompt });
-    deskMsgs.push({ role: 'assistant', content: '', thought: '', toolSteps: [] });
-    renderMsgs();
-    try {
-      const resp = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/steer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
-      });
-      if (!resp.ok || !resp.body) { setLiveState(false, ''); return; }
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split('\n\n');
-        buf = parts.pop() || '';
-        for (const chunk of parts) {
-          const line = chunk.split('\n').find(l => l.startsWith('data:'));
-          if (!line) continue;
-          try {
-            const ev = JSON.parse(line.slice(5).trim());
-            const last = deskMsgs[deskMsgs.length - 1];
-            if (ev.type === 'delta' && last) { last.content += ev.text || ''; renderMsgs(); }
-            else if (ev.type === 'thought' && last) { last.thought += ev.text || ''; renderMsgs(); }
-            else if (ev.type === 'error' && last) { last.content += '\n[错误] ' + (ev.text || ''); renderMsgs(); }
-          } catch (_) {}
-        }
-      }
-    } finally {
-      setLiveState(false, '');
-      window.openDesktopSession(activeSessId, true);
-    }
-  };
+  window.steerDesktopChat = () => window.sendDesktopChat(true);
   window.reconnectHubEvents = function () { ensureHubEvents(true); };
   setTimeout(() => ensureHubEvents(false), 300);
 })();

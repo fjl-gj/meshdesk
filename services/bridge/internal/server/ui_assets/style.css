@@ -1471,3 +1471,31 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .wx-qr-info{display:flex;flex-direction:column;gap:6px}
 .wx-qr-cd{font-size:13px;font-weight:600;color:var(--fg,#111827)}
 .wx-privacy-note{font-size:11.5px;color:var(--muted,#6b7280);line-height:1.45}
+
+/* Same inset, icon column and action edge for both connection types. */
+#panel-conn .dev-box { padding: 0; overflow: hidden; }
+#panel-conn .dev-list-scroll { margin: 0; padding-right: 0; max-height: min(42vh, 420px); }
+#panel-conn .dev-row { padding: 16px; }
+.wx-section { font-size:15px; margin:8px 0 -4px; }
+.wx-box { padding:16px; }
+.wx-box .box-hd { margin-bottom:4px; }
+.wx-title-wrap { font-size:13.5px; gap:8px; }
+.wx-avatar { margin-right:4px; color:var(--ok); }
+.wx-body { padding:0 0 0 46px; gap:8px; }
+.wx-body > button { align-self:flex-start; margin-top:3px; }
+.wx-privacy-note, .wx-meta { overflow-wrap:anywhere; }
+.wx-pill.ok { color:var(--ok); }
+.wx-qr-wrap { flex-wrap:wrap; }
+.wx-qr-info { flex:1 1 175px; min-width:0; }
+.access-row .path { flex:1 1 200px; }
+.access-row select { min-height:32px; font-size:12px; color:var(--fg); background:var(--panel); border:1px solid var(--line-hi); border-radius:8px; padding:0 8px; }
+.access-help { margin:8px 0 12px; line-height:1.6; }
+#panel-conn button:focus-visible,.access-row select:focus-visible {outline:2px solid var(--fg-2);outline-offset:2px}
+@media(max-width:680px){
+ .wx-acts { margin:6px 0 6px 46px; flex-wrap:wrap; }
+ .wx-body {padding-left:0; padding-top:8px}
+ #panel-conn .ag-toolbar-acts {flex-wrap:wrap; width:100%}
+ #panel-conn .dev-search {flex:1 1 145px; min-width:0}
+ #panel-conn .dev-row {flex-wrap:wrap}
+}
+.sess-apr-context { font-size: 12px; color: var(--muted); margin-bottom: 5px; overflow-wrap: anywhere; }

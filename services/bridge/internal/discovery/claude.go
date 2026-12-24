@@ -50,7 +50,7 @@ func (c *ClaudeIndex) List(limit int) []SessionSummary {
 		size  int64
 	}
 	var files []fitem
-	walkJSONLFiles(c.rootDir, 6, func(path string, info os.FileInfo) {
+	walkJSONLFiles(c.rootDir, 6, false, func(path string, info os.FileInfo) {
 		if strings.HasPrefix(filepath.Base(path), "agent-") || info.Size() == 0 {
 			return
 		}

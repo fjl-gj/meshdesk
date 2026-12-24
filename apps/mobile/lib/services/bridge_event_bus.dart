@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
@@ -11,6 +12,14 @@ class BridgeEventBus {
   BridgeEventBus._();
 
   static final BridgeEventBus instance = BridgeEventBus._();
+  static final _hosts = <String, BridgeEventBus>{};
+  static BridgeEventBus forDevice(String id) => _hosts.putIfAbsent(id, BridgeEventBus._);
+
+  static void release(String id) {
+    final bus = _hosts.remove(id);
+    bus?.disconnect();
+    bus?._ctrl.close();
+  }
 
   final _ctrl = StreamController<BridgeHubEvent>.broadcast();
   final ValueNotifier<bool> connectedNotifier = ValueNotifier<bool>(false);
@@ -20,13 +29,17 @@ class BridgeEventBus {
   bool get connected => connectedNotifier.value;
 
   RemoteDevice? _device;
+  http.Client? _connection;
+  bool _paused = false;
   StreamSubscription<BridgeHubEvent>? _sub;
   Timer? _reconnectTimer;
   Timer? _bannerDelayTimer;
   int _generation = 0;
   int _backoffSec = 1;
+  int _cursor = 0;
 
   void connect(RemoteDevice? device) {
+    if (_ctrl.isClosed) return;
     if (device == null ||
         device.mode != ConnectionMode.directBridge ||
         !device.hasE2ee) {
@@ -36,26 +49,35 @@ class BridgeEventBus {
     final same = _device?.id == device.id &&
         _device?.endpoint == device.endpoint &&
         _device?.sharedKey == device.sharedKey;
+    if (!same) _cursor = 0;
     _device = device;
+    _paused = false;
     if (same && (_sub != null || _reconnectTimer != null)) return;
     _backoffSec = 1;
     _startStream();
   }
 
   void reconnectNow() {
-    if (_device == null) return;
+    if (_paused || _device == null) return;
     _backoffSec = 1;
+    _setConnected(false);
     _startStream();
   }
 
-  void disconnect() {
+  void disconnect({bool preserveCursor = false}) {
     _generation++;
-    _device = null;
+    _paused = true;
+    if (!preserveCursor) {
+      _device = null;
+      _cursor = 0;
+    }
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _bannerDelayTimer?.cancel();
     _bannerDelayTimer = null;
     _sub?.cancel();
+    _connection?.close();
+    _connection = null;
     _sub = null;
     _setConnected(false);
   }
@@ -91,17 +113,26 @@ class BridgeEventBus {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _sub?.cancel();
+    _connection?.close();
+    _connection = null;
 
     final client = DirectBridgeClient(target);
-    _sub = client.streamEvents().listen(
+    // Cancelling an async generator alone can leave a silent socket
+    // waiting for its heartbeat timeout after a network change.
+    _connection = http.Client();
+    _sub = client.streamEvents(since: _cursor, connection: _connection).listen(
       (evt) {
         if (gen != _generation) return;
         if (evt.type == 'connected') {
+          // A restarted Bridge has a new, lower event sequence.
+          if (_cursor == 0 || evt.seq < _cursor) _cursor = evt.seq;
           _backoffSec = 1;
           _setConnected(true);
         } else if (evt.type == 'heartbeat') {
           _setConnected(true);
         } else if (evt.type.isNotEmpty) {
+          if (evt.seq > 0 && evt.seq <= _cursor) return;
+          if (evt.seq > 0) _cursor = evt.seq;
           _setConnected(true);
           _ctrl.add(evt);
         }

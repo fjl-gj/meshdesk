@@ -10,7 +10,9 @@ class WorkspacePrefs extends ChangeNotifier {
   static const _kHiddenSessions = 'meshdesk_hidden_sessions';
   static const _kWatchedSessions = 'meshdesk_watched_sessions';
 
-  bool _loaded = false;
+  static const _kUnwatched = 'meshdesk_unwatched_sessions';
+  final Set<String> _unwatched = {};
+  Future<void>? _loading;
   final Set<String> _pinnedProjects = {};
   final Set<String> _pinnedSessions = {};
   final Set<String> _hiddenSessions = {};
@@ -21,14 +23,16 @@ class WorkspacePrefs extends ChangeNotifier {
   Set<String> get hiddenSessions => _hiddenSessions;
   Set<String> get watchedSessions => _watchedSessions;
 
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> ensureLoaded() => _loading ??= _load();
+
+  Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     _pinnedProjects.addAll(prefs.getStringList(_kPinnedProjects) ?? const []);
     _pinnedSessions.addAll(prefs.getStringList(_kPinnedSessions) ?? const []);
     _hiddenSessions.addAll(prefs.getStringList(_kHiddenSessions) ?? const []);
+    _unwatched.addAll(prefs.getStringList(_kUnwatched) ?? const []);
     _watchedSessions.addAll(prefs.getStringList(_kWatchedSessions) ?? const []);
+    _watchedSessions.removeAll(_unwatched);
     notifyListeners();
   }
 
@@ -52,21 +56,39 @@ class WorkspacePrefs extends ChangeNotifier {
   }
 
   Future<void> toggleWatchSession(String id) async {
-    if (!_watchedSessions.remove(id)) _watchedSessions.add(id);
+    await ensureLoaded();
+    if (_watchedSessions.remove(id)) {
+      _unwatched.add(id);
+    } else {
+      _unwatched.remove(id);
+      _watchedSessions.add(id);
+    }
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kUnwatched, _unwatched.toList());
     await prefs.setStringList(_kWatchedSessions, _watchedSessions.toList());
   }
 
   Future<void> mergeWatchedFromSync(Iterable<String> ids) async {
+    await ensureLoaded();
     var added = false;
     for (final id in ids) {
-      if (id.isNotEmpty && _watchedSessions.add(id)) added = true;
+      if (id.isNotEmpty && !_unwatched.contains(id) && !_hiddenSessions.contains(id) && _watchedSessions.add(id)) added = true;
     }
     if (!added) return;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_kWatchedSessions, _watchedSessions.toList());
+  }
+
+  Future<void> mergePins(Iterable<String> sessions, Iterable<String> projects) async {
+    await ensureLoaded();
+    _pinnedSessions.addAll(sessions.where((s) => !_hiddenSessions.contains(s)));
+    _pinnedProjects.addAll(projects);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kPinnedSessions, _pinnedSessions.toList());
+    await prefs.setStringList(_kPinnedProjects, _pinnedProjects.toList());
+    notifyListeners();
   }
 
   Future<void> hideSession(String id) async {
@@ -80,10 +102,66 @@ class WorkspacePrefs extends ChangeNotifier {
     await prefs.setStringList(_kWatchedSessions, _watchedSessions.toList());
   }
 
+  // Old preferences did not carry a host. Only migrate when unambiguous.
+  Future<void> migrateSingleHost(String deviceId) async {
+    await ensureLoaded();
+    final prefs = await SharedPreferences.getInstance();
+    var changed = false;
+    for (final entry in {
+      _kPinnedSessions: _pinnedSessions, _kHiddenSessions: _hiddenSessions,
+      _kWatchedSessions: _watchedSessions, _kUnwatched: _unwatched,
+      _kPinnedProjects: _pinnedProjects,
+    }.entries) {
+      final old = entry.value.where((id) => !id.startsWith('host:')).toList();
+      if (old.isEmpty) continue;
+      entry.value.removeAll(old);
+      entry.value.addAll(old.map(forDevice(deviceId).key));
+      await prefs.setStringList(entry.key, entry.value.toList());
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  HostWorkspacePrefs forDevice(String? id) => HostWorkspacePrefs(this, id);
+
+  Future<void> restoreHiddenFor(String prefix) async {
+    _hiddenSessions.removeWhere((key) => key.startsWith(prefix));
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kHiddenSessions, _hiddenSessions.toList());
+  }
+
   Future<void> restoreAllHidden() async {
     _hiddenSessions.clear();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kHiddenSessions);
   }
+}
+
+class HostWorkspacePrefs {
+  HostWorkspacePrefs(this._prefs, String? id)
+      : _prefix = id == null ? '' : 'host:${Uri.encodeComponent(id)}:';
+  final WorkspacePrefs _prefs;
+  final String _prefix;
+  String key(String id) => '$_prefix$id';
+  Set<String> _local(Set<String> values) => {
+    for (final id in values)
+      if (id.startsWith(_prefix)) id.substring(_prefix.length),
+  };
+  Set<String> get pinnedProjects => _local(_prefs.pinnedProjects);
+  Set<String> get pinnedSessions => _local(_prefs.pinnedSessions);
+  Set<String> get watchedSessions => _local(_prefs.watchedSessions);
+  Set<String> get hiddenSessions => _local(_prefs.hiddenSessions);
+  bool isSessionWatched(String id) => _prefs.isSessionWatched(key(id));
+  bool isSessionHidden(String id) => _prefs.isSessionHidden(key(id));
+  bool isSessionPinned(String id) => _prefs.isSessionPinned(key(id));
+  bool isProjectPinned(String name) => _prefs.isProjectPinned(key(name));
+  Future<void> togglePinProject(String name) => _prefs.togglePinProject(key(name));
+  Future<void> togglePinSession(String id) => _prefs.togglePinSession(key(id));
+  Future<void> toggleWatchSession(String id) => _prefs.toggleWatchSession(key(id));
+  Future<void> hideSession(String id) => _prefs.hideSession(key(id));
+  Future<void> mergeWatchedFromSync(Iterable<String> ids) =>
+      _prefs.mergeWatchedFromSync(ids.where((id) => id.isNotEmpty).map(key));
+  Future<void> restoreAllHidden() => _prefs.restoreHiddenFor(_prefix);
 }

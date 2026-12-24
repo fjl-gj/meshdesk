@@ -16,6 +16,7 @@ import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
 import '../services/session_snapshot_cache.dart';
 import '../services/session_stream_manager.dart';
+import '../services/session_watch_service.dart';
 import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
@@ -83,6 +84,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _voiceDraftReview = false;
   bool _showArtifacts = false;
   bool _loading = true;
+  int _viewVersion = 0;
+  int _historyVersion = 0;
+  bool _accessPending = false;
+  bool _accessDenied = false;
   bool _loadingOlder = false;
   bool _stickToBottom = true;
   bool _restoringDraft = false;
@@ -94,9 +99,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _liveFollowInFlight = false;
   late bool _remoteRunning = widget.session.running;
 
-  SessionStreamManager get _mgr => SessionStreamManager.instance;
+  late final _bus = BridgeEventBus.forDevice(widget.client.device.id);
+  late final _mgr = SessionStreamManager.forDevice(widget.client.device.id);
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
-  String get _draftKey => 'meshdesk_draft_${_session.id}';
+  String _storageId(String sessionId) =>
+      SessionLink(sessionId, widget.client.device.id).encode();
+  String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
 
   List<ModelOption> get _currentModels {
     for (final p in widget.providers) {
@@ -155,6 +163,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _accessDenied = !_session.canView;
+    _accessPending = _session.projectAccess.isNotEmpty && !_accessDenied;
     _applyModelString(widget.session.model);
     if (widget.initialReasoningEffort.trim().isNotEmpty) {
       _selectedEffort = widget.initialReasoningEffort.trim();
@@ -162,21 +172,51 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addObserver(this);
     _mgr.activeVisibleSessionId = _session.id;
-    DockAlertCenter.instance.markSessionRead(_session.id);
+    DockAlertCenter.instance.markSessionRead(_session.id, deviceId: widget.client.device.id);
     _bindSessionListener(_session.id);
     unawaited(PromptTemplateStore.instance.ensureLoaded());
-    BridgeEventBus.instance.connect(widget.client.device);
-    BridgeEventBus.instance.connectedNotifier.addListener(_syncLiveFollow);
-    _hubSub = BridgeEventBus.instance.events.listen(_onHubEvent);
+    _bus.connect(widget.client.device);
+    _bus.connectedNotifier.addListener(_syncLiveFollow);
+    _hubSub = _bus.events.listen(_onHubEvent);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
     _restoreDraft();
     _loadHistory();
   }
 
+  bool _voiceForeground = true;
+  String get _voiceTarget => _storageId(_session.id);
+
+  void _syncVoiceFocus() {
+    final voice = VoiceService.instance;
+    if (_voiceForeground && ModalRoute.of(context)?.isCurrent == true) {
+      voice.focus(_voiceTarget);
+    } else if (voice.target == _voiceTarget) {
+      voice.focus(null);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncVoiceFocus();
+  }
+
+  void _recheckAccess() {
+    _viewVersion++;
+    _restoringDraft = false;
+    setState(() => _accessPending = true);
+    unawaited(_loadHistory());
+    unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
+  }
+
   void _onHubEvent(BridgeHubEvent evt) {
     if (!mounted) return;
-    final rid = _session.remoteSessionId ?? '';
+    if (evt.type == 'project_access_changed') {
+      _recheckAccess();
+      return;
+    }
+    final rid = _session.projectAccess.isEmpty ? _session.remoteSessionId ?? '' : '';
     final match = evt.sessionId.isNotEmpty &&
         (evt.sessionId == _session.id || (rid.isNotEmpty && evt.sessionId == rid));
     if (!match) return;
@@ -201,7 +241,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
     if (!_st.streaming && !_mgr.appInBackground) {
-      final interval = BridgeEventBus.instance.connected
+      final interval = _bus.connected
           ? const Duration(seconds: 30)
           : (_remoteRunning
               ? const Duration(seconds: 3)
@@ -215,13 +255,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _pollLiveFollow() async {
     if (!mounted || _liveFollowInFlight || _st.streaming) return;
     _liveFollowInFlight = true;
+    final view = _viewVersion;
     final targetId = _session.id;
     try {
       final full = await widget.client.getSession(
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
-      if (!mounted || _session.id != targetId) return;
+      if (!mounted || view != _viewVersion || _session.id != targetId) return;
+      if (full.projectAccess != _session.projectAccess || full.id != targetId ||
+          full.providerId != _session.providerId || full.workdir != _session.workdir ||
+          _accessPending || _accessDenied) {
+        _recheckAccess();
+        return;
+      }
       _mgr.mergeTailHistory(
         targetId,
         full.messages,
@@ -242,6 +289,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           },
         );
       }
+    } on SessionAccessDenied {
+      if (mounted && view == _viewVersion && !_accessDenied) _recheckAccess();
     } catch (_) {
     } finally {
       _liveFollowInFlight = false;
@@ -250,11 +299,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    unawaited(VoiceService.instance.stopSpeaking());
+    if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.focus(null);
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _hubSub?.cancel();
-    BridgeEventBus.instance.connectedNotifier.removeListener(_syncLiveFollow);
+    _bus.connectedNotifier.removeListener(_syncLiveFollow);
     _flushDraftNow(_draftKey, _inputCtrl.text);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
@@ -271,19 +320,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _voiceForeground = state == AppLifecycleState.resumed;
+    _syncVoiceFocus();
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
+    if (_mgr.appInBackground) _flushDraftNow(_draftKey, _inputCtrl.text);
     if (_mgr.appInBackground && _st.messages.isNotEmpty) {
       unawaited(SessionSnapshotCache.instance.save(
-        _session.id,
+        _storageId(_session.id),
         _st.messages,
         startIndex: _st.startIndex,
         totalMessages: _st.totalMessages,
         hasMore: _st.hasMore,
       ));
     } else if (!_mgr.appInBackground) {
-      BridgeEventBus.instance.connect(widget.client.device);
-      unawaited(ApprovalCenter.instance.refresh());
+      _bus.connect(widget.client.device);
+      unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
       if (!_st.streaming) {
         unawaited(_pollLiveFollow());
       }
@@ -353,15 +405,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _switchSession(AgentSession next) async {
     if (next.id == _session.id) return;
+    final version = ++_viewVersion;
+    _historyVersion++;
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
     _flushDraftNow(_draftKey, _inputCtrl.text);
     AppPreferences.instance.hapticSelection();
-    DockAlertCenter.instance.markSessionRead(next.id);
+    DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
     _bindSessionListener(next.id);
+    _restoringDraft = true;
+    _inputCtrl.clear();
+    _restoringDraft = false;
     setState(() {
       _session = next;
+      _accessDenied = !next.canView;
+      _accessPending = next.projectAccess.isNotEmpty && !_accessDenied;
+      _voiceDraftReview = false;
+      _voiceInputMode = false;
       _userPickedModel = false;
       _userPickedEffort = false;
       _applyModelString(next.model);
@@ -373,9 +434,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _loading = !_mgr.stateOf(next.id).loadedOnce;
       _lastMsgCount = _mgr.stateOf(next.id).messages.length;
     });
+    _syncVoiceFocus();
     _mgr.activeVisibleSessionId = next.id;
     await _restoreDraft();
+    if (!mounted || version != _viewVersion) return;
     await _loadHistory();
+    if (!mounted || version != _viewVersion) return;
     _scrollToBottom(force: true);
   }
 
@@ -412,15 +476,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _restoreDraft() async {
     _restoringDraft = true;
+    final key = _draftKey;
+    final version = _viewVersion;
+    final before = _inputCtrl.text;
+    final legacy = 'meshdesk_draft_${_session.id}';
     try {
       final prefs = await SharedPreferences.getInstance();
-      final d = prefs.getString(_draftKey) ?? '';
-      if (mounted) {
+      if (!prefs.containsKey(key) && prefs.containsKey(legacy) &&
+          SessionWatchService.instance.singleHost == widget.client.device.id) {
+        final text = prefs.getString(legacy);
+        if (text != null && await prefs.setString(key, text)) await prefs.remove(legacy);
+      }
+      final d = prefs.getString(key) ?? '';
+      if (mounted && version == _viewVersion && key == _draftKey && _inputCtrl.text == before) {
         _inputCtrl.text = d;
         _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
       }
     } finally {
-      _restoringDraft = false;
+      if (version == _viewVersion) _restoringDraft = false;
     }
   }
 
@@ -445,8 +518,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _pickImage() async {
     try {
+      final view = _viewVersion;
       final img = await NativeBridge.pickImage();
-      if (img != null && mounted) {
+      if (img != null && mounted && view == _viewVersion) {
         AppPreferences.instance.hapticSelection();
         setState(() => _pendingImage = img);
       }
@@ -458,9 +532,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _stopStreaming() {
+  Future<void> _stopStreaming() async {
+    if (_st.cancelling) return;
     AppPreferences.instance.hapticSelection();
-    _mgr.stop(_session.id, client: widget.client);
+    final id = _session.id;
+    final ok = await _mgr.stop(id, client: widget.client);
+    if (!ok && mounted && _session.id == id) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(S.t('停止结果未确认，请核对任务状态', 'Stop unconfirmed. Check the task status.')),
+      ));
+      unawaited(_pollLiveFollow());
+    }
   }
 
   String _tailSig(List<ChatMessage> msgs) {
@@ -470,11 +552,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadHistory() async {
+    final version = ++_historyVersion;
     final targetId = _session.id;
     var snapSig = '';
-    if (!_st.loadedOnce) {
-      final snap = await SessionSnapshotCache.instance.load(targetId);
-      if (snap != null && mounted && _session.id == targetId && !_st.loadedOnce) {
+    if (!_st.loadedOnce && _session.projectAccess.isEmpty && !_accessPending && !_accessDenied) {
+      final snap = await SessionSnapshotCache.instance.load(_storageId(targetId));
+      if (snap != null && mounted && version == _historyVersion && _session.id == targetId && !_st.loadedOnce) {
         snapSig = _tailSig(snap.messages);
         _mgr.seedHistory(
           targetId,
@@ -496,6 +579,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
+      if (!mounted || version != _historyVersion || _session.id != targetId) return;
+      if (!full.canView || full.id != targetId || full.providerId != _session.providerId ||
+          (_session.workdir.isNotEmpty && full.workdir != _session.workdir)) {
+        throw SessionAccessDenied();
+      }
+      if (!full.canSend && _session.canSend) {
+        _mgr.revokeSession(targetId);
+        _pendingImage = null;
+      }
+      _session = full;
+      _accessPending = false;
+      _accessDenied = false;
       final nextSig = _tailSig(full.messages);
       final sameMessages = snapSig.isNotEmpty && snapSig == nextSig;
       _mgr.seedHistory(
@@ -508,7 +603,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       _mgr.syncServerQueue(targetId, full.serverQueue);
       unawaited(SessionSnapshotCache.instance.save(
-        targetId,
+        _storageId(targetId),
         full.messages,
         startIndex: full.startIndex,
         totalMessages: full.totalMessages,
@@ -537,8 +632,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!sameMessages) {
         _scrollToBottom(force: true, jump: true);
       }
-    } catch (_) {
-      if (mounted && _session.id == targetId) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted || version != _historyVersion || _session.id != targetId) return;
+      if (e is SessionAccessDenied) {
+        _accessDenied = true;
+        _accessPending = false;
+        _mgr.revokeSession(targetId);
+        _pendingImage = null;
+        if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
+      }
+      setState(() => _loading = false);
     }
   }
 
@@ -554,6 +657,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _send([String? overrideText]) async {
+    if (_accessPending || _accessDenied || !_session.canSend) return;
+    final version = _viewVersion;
     final rawText = (overrideText ?? _inputCtrl.text).trim();
     final img = _pendingImage;
     if (rawText.isEmpty && img == null) return;
@@ -570,6 +675,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         id: _session.id,
         providerId: _session.providerId,
         projectName: _session.projectName,
+        projectAccess: _session.projectAccess,
+        projectKey: _session.projectKey,
+        originForm: _session.originForm,
         title: nextTitle,
         workdir: _session.workdir,
         model: _selectedModel.isNotEmpty ? _selectedModel : _session.model,
@@ -593,16 +701,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
     final sendModel = (!hasRemote || _userPickedModel) ? _selectedModel : '';
     final sendEffort = (!hasRemote || _userPickedEffort) ? _selectedEffort : '';
-    final queued = await _mgr.enqueueOrSend(
-      client: widget.client,
-      session: _session,
-      rawText: rawText,
-      image: img,
-      model: sendModel,
-      reasoningEffort: sendEffort,
-    );
-    if (queued) {
-      AppPreferences.instance.hapticLight();
+    final id = _session.id;
+    try {
+      final queued = await _mgr.enqueueOrSend(
+        client: widget.client,
+        session: _session,
+        rawText: rawText,
+        image: img,
+        model: sendModel,
+        reasoningEffort: sendEffort,
+      );
+      if (queued) AppPreferences.instance.hapticLight();
+    } catch (e) {
+      if (!mounted || _session.id != id || version != _viewVersion) return;
+      if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
+      if (_inputCtrl.text.isEmpty) _inputCtrl.text = rawText;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+      ));
     }
   }
 
@@ -710,6 +826,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    if (_accessPending || _accessDenied) {
+      return Scaffold(
+        appBar: AppBar(title: Text(S.t('会话权限', 'Session access'))),
+        body: Center(child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(_accessDenied ? Icons.lock_outline : Icons.sync, size: 30),
+            const SizedBox(height: 12),
+            Text(_accessDenied ? AgentSession.accessHint : S.t('正在核对项目权限，请确认电脑在线。', 'Checking access. Make sure Studio is online.')),
+            TextButton(onPressed: _loadHistory, child: Text(S.t('重新检查', 'Check again'))),
+          ]),
+        )),
+      );
+    }
     final messages = _st.messages;
     final artifacts = _st.artifacts;
     final streaming = _st.streaming;
@@ -722,6 +852,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Scaffold(
       key: _scaffoldKey,
       drawer: SessionSwitcherDrawer(
+        deviceId: widget.client.device.id,
         currentSession: _session,
         allSessions: _allSessions,
         onSelect: _switchSession,
@@ -830,7 +961,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          IconButton(
+          if (_session.canControl) IconButton(
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             padding: EdgeInsets.zero,
@@ -838,7 +969,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             onPressed: _openGitDiff,
             icon: Icon(LucideIcons.gitBranch, size: 18, color: p.textPrimary),
           ),
-          IconButton(
+          if (_session.canControl) IconButton(
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             padding: EdgeInsets.zero,
@@ -863,13 +994,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
             onSelected: (action) async {
               if (action == 'watch') {
-                await WorkspacePrefs.instance.toggleWatchSession(_session.id);
+                await WorkspacePrefs.instance.forDevice(widget.client.device.id).toggleWatchSession(_session.id);
                 unawaited(widget.client.putWorkspaceSync({
-                  'watchedSessions': WorkspacePrefs.instance.watchedSessions.toList(),
+                  'watchedSessions': WorkspacePrefs.instance.forDevice(widget.client.device.id).watchedSessions.toList(),
                 }));
                 AppPreferences.instance.hapticLight();
                 if (!context.mounted) return;
-                final nowOn = WorkspacePrefs.instance.isSessionWatched(_session.id);
+                final nowOn = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
                 ScaffoldMessenger.of(context)
                   ..hideCurrentSnackBar()
                   ..showSnackBar(
@@ -899,7 +1030,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               }
             },
             itemBuilder: (_) {
-              final watched = WorkspacePrefs.instance.isSessionWatched(_session.id);
+              final watched = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
               return [
                 PopupMenuItem(
                   value: 'watch',
@@ -973,12 +1104,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       _searchHitCursor = 0;
                     }),
                   ),
-                ApprovalBanner(
+                if (_session.canControl) ApprovalBanner(
+                  deviceId: widget.client.device.id,
                   sessionId: _session.id,
-                  remoteSessionId: _session.remoteSessionId,
+                  remoteSessionId: _session.projectAccess.isEmpty ? _session.remoteSessionId : null,
                 ),
                 ValueListenableBuilder<bool>(
-                  valueListenable: BridgeEventBus.instance.disconnectedBannerNotifier,
+                  valueListenable: _bus.disconnectedBannerNotifier,
                   builder: (_, showDisconnected, _) {
                     if (!showDisconnected || _loading) return const SizedBox.shrink();
                     return Material(
@@ -986,7 +1118,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       child: InkWell(
                         onTap: () {
                           AppPreferences.instance.hapticLight();
-                          BridgeEventBus.instance.reconnectNow();
+                          _bus.reconnectNow();
                           unawaited(_pollLiveFollow());
                           _mgr.attachLiveStream(client: widget.client, session: _session);
                         },
@@ -1271,7 +1403,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               ],
                             ),
                 ),
-                _buildComposer(p, streaming),
+                if (_session.canSend)
+                  _buildComposer(p, streaming)
+                else
+                  SafeArea(child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(S.t('此项目仅可查看历史和进度', 'View-only project · history and progress')),
+                  )),
               ],
             ),
     );
@@ -1303,7 +1441,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ListenableBuilder(
                       listenable: VoiceService.instance,
                       builder: (_, _) {
-                        final on = VoiceService.instance.continuousLoop;
+                        final on = VoiceService.instance.loopEnabled;
                         return _composerChip(
                           p,
                           icon: LucideIcons.repeat,
@@ -1315,7 +1453,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           subtle: !on,
                           onTap: () {
                             AppPreferences.instance.hapticSelection();
-                            VoiceService.instance.saveConfig(continuousLoop: !on);
+                            final voice = VoiceService.instance;
+                            if (!on && (!voice.autoSend || !voice.ttsEnabled)) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+                                S.t('请先开启松手自动发送和回复播报', 'Enable auto-send and spoken replies first'),
+                              )));
+                              return;
+                            }
+                            voice.saveConfig(continuousLoop: !on);
                           },
                         );
                       },
@@ -1389,7 +1534,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            PromptQueueBanner(
+            if (_session.canControl) PromptQueueBanner(
               queue: _st.combinedQueue,
               streaming: streaming,
               onRemove: (qid) => _mgr.removeQueued(_session.id, qid, client: widget.client),
@@ -1504,9 +1649,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         icon: _voiceInputMode ? LucideIcons.keyboard : LucideIcons.mic,
                         active: _voiceInputMode,
                         onTap: () async {
-                          if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
-                            final ok = await showQuickVoiceKeySheet(context);
-                            if (!ok || !context.mounted) return;
+                          if (!_voiceInputMode) {
+                            final target = _voiceTarget;
+                            final ok = await prepareVoice(context);
+                            if (!ok || !context.mounted || _voiceTarget != target ||
+                                VoiceService.instance.target != target) {
+                              return;
+                            }
                           }
                           if (!_voiceInputMode) {
                             FocusScope.of(context).unfocus();
@@ -1530,14 +1679,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           switchOutCurve: Curves.easeInCubic,
                           child: _voiceInputMode
                               ? KeyedSubtree(
-                                  key: const ValueKey('voice_bar'),
+                                  key: ValueKey(('voice_bar', _voiceTarget)),
                                   child: ListenableBuilder(
                                     listenable: VoiceService.instance,
                                     builder: (_, _) => VoiceHoldToTalkBar(
                                       height: 44,
-                                      autoListen: VoiceService.instance.continuousLoop,
+                                      destination: _voiceTarget,
+                                      autoListen: VoiceService.instance.loopEnabled,
                                       disabled: false,
-                                      onTranscribed: (text) => _onVoiceTranscribed(text, forceSend: true),
+                                      onTranscribed: _onVoiceTranscribed,
                                       onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
                                       onError: (msg) {
                                         if (!mounted) return;
@@ -1603,7 +1753,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 key: ValueKey('stop_$hasDraft'),
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _composerActionBtn(
+                                  if (_session.canControl) _composerActionBtn(
                                     tooltip: S.t('停止生成', 'Stop'),
                                     bg: p.danger,
                                     fg: Colors.white,
@@ -1760,33 +1910,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
   void _onVoiceTranscribed(
     String text, {
-    bool forceSend = false,
     bool forceEdit = false,
   }) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    final shouldSend = !forceEdit &&
-        (forceSend ||
-            VoiceService.instance.autoSend ||
-            VoiceService.instance.continuousLoop);
-    if (shouldSend) {
-      if (mounted) {
-        final runes = clean.runes;
-        final preview = runes.length > 26
-            ? '${String.fromCharCodes(runes.take(26))}…'
-            : clean;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            duration: const Duration(milliseconds: 2200),
-            content: Text(S.t('🎙 已识别并发送：$preview', '🎙 Sent: $preview')),
-          ),
-        );
-      }
+    final voice = VoiceService.instance;
+    if (!_voiceForeground || voice.target != _voiceTarget || ModalRoute.of(context)?.isCurrent != true) return;
+    // An existing draft or attachment was not part of this utterance.
+    if (voice.shouldSend(
+      edit: forceEdit,
+      hasDraft: _inputCtrl.text.isNotEmpty,
+      hasAttachment: _pendingImage != null,
+    )) {
+      if (!_st.streaming && !_remoteRunning) voice.armLoop(_voiceTarget);
       unawaited(_send(clean));
       return;
     }
-    final existing = _inputCtrl.text.trim();
-    final combined = existing.isEmpty ? clean : '$existing $clean';
+    final existing = _inputCtrl.text;
+    final combined = existing.isEmpty || existing.endsWith('\n') ? '$existing$clean' : '$existing $clean';
     _inputCtrl.text = combined;
     _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
     setState(() {

@@ -36,6 +36,8 @@ You'll need an Android ARM64 phone and a Windows, macOS or Linux computer. Both 
 | Linux | [Desktop x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-linux-amd64) · [Headless x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-amd64) · [Headless ARM64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-arm64) |
 | Android | [ARM64 APK](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk) |
 
+**Windows x64** — Run `MeshDesk-windows-amd64.exe` directly for portable use. If the release also includes `MeshDesk-Setup-x64.exe`, use it for a per-user installation with a Start menu entry, an optional desktop shortcut and an uninstaller in **Installed apps**. Both editions share local settings and pairings. Exit Studio from the tray before switching or reinstalling.
+
 1. **Choose a project on your computer.** Open MeshDesk and check **Agents**. Install or sign in to an agent if needed. Under **Settings → Service & Workspaces → Add Folder**, select the project you want to access.
 2. **Pair your phone.** On the computer, choose **Devices → Pair Device → LAN**. Open the scanner in MeshDesk on Android and scan the QR code. It works once and expires after two minutes.
 3. **Open Sessions on Android.** Resume an existing conversation or start one in the folder you selected. Try asking *“How do I run this project's tests? Show me the command without running it.”* You should see the reply stream in on your phone.
@@ -126,4 +128,4 @@ Replace the example folder with your own. Use `-SkipApk` on the build script for
 
 If MeshDesk helped you finish a task away from your desk, **star this repository** so other developers can find it.
 
-[Website](https://meshdeskai.com/) · [Release notes](https://github.com/fjl-gj/meshdesk/releases) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Apache License 2.0](LICENSE)
+[Website](https://meshdeskai.com/) · [Release notes](https://github.com/fjl-gj/meshdesk/releases) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

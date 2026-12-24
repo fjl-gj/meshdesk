@@ -167,8 +167,12 @@ class AgentSession {
     required this.workdir,
     required this.updatedAt,
     this.projectName = '未分组',
+    this.projectKey = '',
+    this.projectAccess = '',
     this.model = '',
     this.running = false,
+    this.runId = '',
+    this.outcome = '',
     this.source = 'local',
     this.originForm = '',
     this.artifactCount = 0,
@@ -181,9 +185,27 @@ class AgentSession {
     this.hasMore = false,
   });
 
+  final String runId;
+  final String outcome;
   final String id;
   final String providerId;
   final String projectName;
+  final String projectKey;
+  // Empty is the legacy Bridge contract. Unknown levels fail closed.
+  final String projectAccess;
+  bool get canView => const {'', 'control', 'chat', 'view'}.contains(projectAccess);
+  bool get canSend => const {'', 'control', 'chat'}.contains(projectAccess);
+  bool get canControl => projectAccess.isEmpty || projectAccess == 'control';
+  String get accessLabel => switch (projectAccess) {
+    'view' => S.t('仅查看', 'View only'),
+    'chat' => S.t('可对话', 'Chat'),
+    'control' || '' => '',
+    _ => S.t('需授权', 'Access required'),
+  };
+  static String get accessHint => S.t(
+    '请在电脑端「设置 → 服务与目录 → 授权项目目录」授权后刷新。',
+    'Authorize this project in Studio settings, then refresh.',
+  );
   final String title;
   final String workdir;
   final String model;
@@ -254,10 +276,14 @@ class AgentSession {
       id: j['id'] as String? ?? '',
       providerId: j['providerId'] as String? ?? 'codex',
       projectName: proj.isEmpty ? S.t('未分组', 'Ungrouped') : proj,
+      projectKey: j['projectKey'] as String? ?? '',
+      projectAccess: j['projectAccess'] as String? ?? '',
       title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
       workdir: workdir,
       model: j['model'] as String? ?? '',
       running: (j['running'] as bool?) ?? false,
+      runId: j['runId'] as String? ?? '',
+      outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
@@ -281,11 +307,15 @@ class AgentSession {
         'id': id,
         'providerId': providerId,
         'projectName': projectName,
+        if (projectKey.isNotEmpty) 'projectKey': projectKey,
+        if (projectAccess.isNotEmpty) 'projectAccess': projectAccess,
         'title': title,
         'workdir': workdir,
         'model': model,
         'running': running,
         'source': source,
+        if (originForm.isNotEmpty) 'originForm': originForm,
+        if (remoteSessionId != null) 'remoteSessionId': remoteSessionId,
         'artifactCount': artifactCount,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };
@@ -313,10 +343,14 @@ class BridgeStreamEvent {
   const BridgeStreamEvent({
     required this.type,
     this.text,
+    this.runId = '',
+    this.outcome = '',
     this.toolName,
     this.remoteSessionId,
   });
 
+  final String runId;
+  final String outcome;
   final String type;
   final String? text;
   final String? toolName;
@@ -326,6 +360,8 @@ class BridgeStreamEvent {
       BridgeStreamEvent(
         type: j['type'] as String? ?? 'delta',
         text: j['text'] as String?,
+        runId: j['runId'] as String? ?? '',
+        outcome: j['outcome'] as String? ?? '',
         toolName: j['toolName'] as String?,
         remoteSessionId: j['remoteSessionId'] as String?,
       );
@@ -388,12 +424,16 @@ class BridgeHubEvent {
     this.seq = 0,
     this.sessionId = '',
     this.running = false,
+    this.runId = '',
+    this.outcome = '',
     this.queueCount = 0,
     this.source = '',
     this.title = '',
     this.timestamp = 0,
   });
 
+  final String runId;
+  final String outcome;
   final String type;
   final int seq;
   final String sessionId;
@@ -408,6 +448,8 @@ class BridgeHubEvent {
         seq: (j['seq'] as num?)?.toInt() ?? 0,
         sessionId: j['sessionId'] as String? ?? '',
         running: j['running'] == true,
+        runId: j['runId'] as String? ?? '',
+        outcome: j['outcome'] as String? ?? '',
         queueCount: (j['queueCount'] as num?)?.toInt() ?? 0,
         source: j['source'] as String? ?? '',
         title: j['title'] as String? ?? '',
@@ -423,6 +465,7 @@ class PendingApproval {
     required this.title,
     required this.reason,
     this.providerId = '',
+    this.projectName = '',
     this.command = '',
     this.riskLevel = 'high',
     this.createdAt,
@@ -432,6 +475,7 @@ class PendingApproval {
   final String id;
   final String sessionId;
   final String providerId;
+  final String projectName;
   final String title;
   final String reason;
   final String command;
@@ -444,6 +488,7 @@ class PendingApproval {
   factory PendingApproval.fromJson(Map<String, dynamic> j) => PendingApproval(
         id: j['id'] as String? ?? '',
         sessionId: j['sessionId'] as String? ?? '',
+        projectName: j['projectName'] as String? ?? '',
         providerId: j['providerId'] as String? ?? '',
         title: j['title'] as String? ?? '',
         reason: j['reason'] as String? ?? '',

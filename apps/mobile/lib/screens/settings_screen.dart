@@ -7,6 +7,7 @@ import '../services/app_updater.dart';
 import '../services/cloud_account_service.dart';
 import '../services/device_repository.dart';
 import '../services/dock_alert_center.dart';
+import '../services/official_connector.dart';
 import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
@@ -40,6 +41,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     PromptTemplateStore.instance.ensureLoaded();
+    CloudAccountService.instance.ensureLoaded();
   }
 
   void _openUpdateSheet(BuildContext context) {
@@ -82,8 +84,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  bool _accountOpen = false;
+
   Future<void> _openAccountSheet(BuildContext context) async {
+    if (_accountOpen) return;
+    _accountOpen = true;
+    try {
+      await _showAccount(context);
+    } finally {
+      _accountOpen = false;
+    }
+  }
+
+  Future<void> _showAccount(BuildContext context) async {
     final cloud = CloudAccountService.instance;
+    final recovering = cloud.restoring || cloud.retryPending;
+    await cloud.ensureLoaded();
+    if (!context.mounted) return;
+    if (!cloud.isLoggedIn && cloud.retryPending) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(S.t('暂时无法验证账号，联网后将重试', 'Cannot verify account. Will retry when online.')),
+      ));
+      return;
+    }
     if (!cloud.isLoggedIn) {
       final ok = await showCloudAuthSheet(context);
       if (ok && context.mounted) {
@@ -91,9 +114,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(S.t('账号登录成功', 'Signed in'))));
       }
-      return;
+      if (!ok || !context.mounted || !cloud.isLoggedIn ||
+          cloud.vaultVersion == 0 || widget.repo.exportVaultHosts().isNotEmpty) {
+        return;
+      }
+    } else if (!recovering) {
+      cloud.refresh();
     }
-    cloud.refresh();
     final p = context.palette;
     await showModalBottomSheet<void>(
       context: context,
@@ -124,7 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                CloudAccountCard(repo: widget.repo),
+                CloudAccountCard(repo: widget.repo, relayRepo: widget.relayRepo),
               ],
             ),
           ),
@@ -182,8 +209,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       p,
                       icon: LucideIcons.mic,
                       title: S.t('语音助手', 'Voice Assistant'),
-                      subtitle: S.t('语音识别 Key、播报与耳机策略', 'STT key, TTS playback & headset mode'),
-                      badge: voice.isConfigured ? S.t('已就绪', 'Ready') : S.t('未配置', 'Setup'),
+                      subtitle: S.t('云语音、额度与播报设置', 'Cloud voice, usage & playback'),
+                      badge: voice.custom ? S.t('自定义', 'Custom') : voice.loggedIn ? S.t('云语音', 'Cloud') : S.t('请登录', 'Sign in'),
                       badgeColor: voice.isConfigured ? p.onlineGreen : p.brandStart,
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const VoiceSettingsScreen()),
@@ -315,6 +342,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildBrandCard(BuildContext context, AppPalette p, String? updTag) {
     final cloud = CloudAccountService.instance;
     final loggedIn = cloud.isLoggedIn;
+    final hosts = widget.repo.exportVaultHosts();
+    final synced = cloud.matchesBackup(hosts);
     final email = (cloud.user?['email'] as String?) ?? '';
     return ShadCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -384,7 +413,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                loggedIn ? S.t('已同步', 'Synced') : S.t('登录', 'Sign in'),
+                cloud.retryPending
+                    ? S.t('待重试', 'Retry')
+                    : cloud.restoring
+                        ? S.t('验证中', 'Checking')
+                        : !loggedIn
+                            ? S.t('登录', 'Sign in')
+                            : cloud.vaultVersion == 0
+                                ? S.t('未备份', 'No backup')
+                                : hosts.isEmpty
+                                    ? S.t('待恢复', 'Restore')
+                                    : synced == true
+                                        ? S.t('已同步', 'Synced')
+                                        : synced == false
+                                            ? S.t('待同步', 'Pending')
+                                            : S.t('已登录', 'Signed in'),
                 style: TextStyle(
                   color: loggedIn ? p.onlineGreen : p.textPrimary,
                   fontSize: 11.5,
@@ -528,17 +571,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
 
+  Future<void> _openRepository() async {
+    const url = 'https://github.com/${AppUpdater.repoSlug}';
+    try {
+      await OfficialConnector.open(context, url);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: SelectableText(
+            S.t('请用浏览器打开 $url', 'Open $url in your browser'),
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildFooter(AppPalette p) => Column(
         children: [
-          Text(
-            'MeshDesk · github.com/fjl-gj/meshdesk',
-            style: TextStyle(
-              color: p.textSecondary.withValues(alpha: 0.72),
-              fontSize: 11.5,
-              fontFamily: AppTheme.monoFamily,
-            ),
+          TextButton.icon(
+            onPressed: _openRepository,
+            icon: const Icon(LucideIcons.externalLink, size: 14),
+            label: Text(S.t('访问 GitHub 仓库', 'View on GitHub')),
+            style: TextButton.styleFrom(foregroundColor: p.textSecondary),
           ),
-          const SizedBox(height: 3),
           Text(
             S.t('交流反馈 · 微信：VDAITOP', 'Contact · WeChat: VDAITOP'),
             style: TextStyle(

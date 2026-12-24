@@ -1,11 +1,11 @@
 import {
-  accountLogin, accountLogout, accountMe, accountRegister, accountResetPassword,
+  accountHosts, accountLogin, accountLogout, accountMe, accountRegister, accountResetPassword,
   accountStatus, fetchAccountTokens, fetchCloudVault, mergeHostLists,
   redeemEarlyCode, requestEmailCode, resetCloudVault, uploadCloudVault,
-} from './account.js?v=11';
+} from './account.js?v=12';
 import { decryptVault, encryptVault } from './crypto.js?v=7';
-import { getLang, getTheme, loadHosts, saveHosts, setActiveHostId, setLang } from './store.js?v=7';
-import { renderAccountCard } from './views.js?v=10';
+import { getLang, getTheme, loadHosts, saveHosts, setActiveHostId, setLang } from './store.js?v=8';
+import { renderAccountCard } from './views.js?v=11';
 
 const EYE_OPEN = '<svg class="ic" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg class="ic" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
@@ -48,18 +48,31 @@ export function createAccountController({ $, state, toast, openModal, closeModal
   async function refresh(force = false) {
     const now = Date.now();
     if (!force && lastRefreshAt && now - lastRefreshAt < 10000) return;
-    if (refreshInFlight) return refreshInFlight;
+    if (refreshInFlight) {
+      if (!force) return refreshInFlight;
+      await refreshInFlight;
+      return refresh(true);
+    }
     refreshInFlight = (async () => {
       try {
-        const [st, me] = await Promise.all([accountStatus().catch(() => ({})), accountMe().catch(() => ({ authenticated: false }))]);
+        const [st, me] = await Promise.all([accountStatus().catch(() => ({})), accountMe()]);
         state.account.smtpConfigured = Boolean(st?.smtpConfigured);
         state.account.relayUrl = st?.relayUrl || '';
         if (me?.authenticated && me.user) {
+          if (state.account.user?.id !== me.user.id) {
+            state.account.unlockedPassphrase = '';
+            state.account.hosts = [];
+            state.account.tokens = [];
+          }
           state.account.user = me.user;
           state.account.vaultVersion = me.vaultVersion || 0;
-          const tokRes = await fetchAccountTokens().catch(() => ({ tokens: [] }));
-          state.account.tokens = tokRes.tokens || [];
-        } else {
+          const [tokRes, directory] = await Promise.all([
+            fetchAccountTokens().catch(() => null), accountHosts().catch(() => null),
+          ]);
+          if (tokRes) state.account.tokens = tokRes.tokens || [];
+          if (Array.isArray(directory?.hosts)) state.account.hosts = directory.hosts;
+        } else if (me?.authenticated === false) {
+          state.account.hosts = [];
           state.account.user = null; state.account.vaultVersion = 0; state.account.tokens = []; state.account.unlockedPassphrase = '';
         }
         lastRefreshAt = Date.now();
@@ -210,6 +223,14 @@ export function createAccountController({ $, state, toast, openModal, closeModal
       try { await redeemEarlyCode(code); await refresh(true); toast('兑换成功，已签发 mdk1.* 凭证'); }
       catch (e) { toast(e.message || '兑换失败'); }
     },
-    async logout() { await accountLogout(false).catch(() => {}); await refresh(true); toast('已退出云端账号'); },
+    async logout() {
+      try {
+        await accountLogout(false);
+        if (refreshInFlight) await refreshInFlight;
+        Object.assign(state.account, { user: null, hosts: [], tokens: [], vaultVersion: 0, unlockedPassphrase: '' });
+        renderCard();
+        toast('已退出云端账号');
+      } catch (err) { toast(err.message || '退出失败，请重试'); }
+    },
   };
 }

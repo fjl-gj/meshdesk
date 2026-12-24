@@ -5,8 +5,8 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/device_repository.dart';
-import '../services/direct_bridge_client.dart';
-import '../services/dock_alert_center.dart';
+import '../services/cloud_account_service.dart';
+import '../services/session_watch_service.dart';
 import '../services/official_connector.dart';
 import '../services/relay_repository.dart';
 import '../widgets/add_device_sheet.dart';
@@ -38,20 +38,18 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  final Map<String, BridgeHealthResult> _healthMap = {};
+  final _cloud = CloudAccountService.instance;
+  final _watch = SessionWatchService.instance;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.repo.addListener(_probeAllDevices);
-    _probeAllDevices();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.repo.removeListener(_probeAllDevices);
     super.dispose();
   }
 
@@ -63,17 +61,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _probeAllDevices() async {
-    final targets = widget.repo.devices
-        .where((d) => d.mode == ConnectionMode.directBridge && d.hasE2ee)
-        .toList();
-    final offline = <String>{};
-    await Future.wait(targets.map((d) async {
-      final res = await DirectBridgeClient(d).checkHealth();
-      if (!res.reachable) offline.add(d.id);
-      if (!mounted) return;
-      setState(() => _healthMap[d.id] = res);
-    }));
-    DockAlertCenter.instance.reportHostOffline(offline);
+    await Future.wait([_cloud.refreshHosts(), _watch.pollNow()]);
+  }
+
+  Future<void> _unbind(String id, String name) async {
+    final generation = _cloud.generation;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(S.t('从账号解绑 $name？', 'Unbind $name?')),
+      content: Text(S.t('只移除账号目录记录。已配对设备仍可连接，请在电脑端撤销访问权限。',
+        'This removes the directory entry. Revoke paired devices separately on the PC.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('取消','Cancel'))),
+        TextButton(onPressed: () => Navigator.pop(ctx,true), child: Text(S.t('解绑','Unbind'))),
+      ],
+    ));
+    if (ok != true || !mounted || generation != _cloud.generation) return;
+    try {
+      await _cloud.unbindHost(id);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.t('解绑失败，请重试','Could not unbind this PC'))));
+    }
   }
 
   Future<void> _connect(RemoteDevice device) async {
@@ -100,23 +107,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openScanner() async {
+  Future<void> _openScanner({String? expectedHostId}) async {
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const ScannerScreen()),
     );
     if (raw == null || !mounted) return;
-    await _openAddSheet(initialRaw: raw, autoConnect: true);
+    await _openAddSheet(initialRaw: raw, autoConnect: true, expectedHostId: expectedHostId);
   }
 
   Future<void> _openAddSheet({
     String? initialRaw,
+    String? expectedHostId,
     bool autoConnect = false,
   }) async {
     final res = await showModalBottomSheet<AddDeviceResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => AddDeviceSheet(initialRaw: initialRaw),
+      builder: (_) => AddDeviceSheet(initialRaw: initialRaw, expectedHostId: expectedHostId),
     );
     if (res == null || !mounted) return;
     final device = await widget.repo.addOrUpdateFromParsed(
@@ -133,9 +141,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final p = context.palette;
     return ListenableBuilder(
-      listenable: widget.repo,
+      listenable: Listenable.merge([widget.repo, _watch, _cloud]),
       builder: (context, _) {
-        final all = widget.repo.devices;
+        final all = widget.repo.displayDevices;
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 16,
@@ -232,9 +240,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildDeviceBody(List<RemoteDevice> all) {
+    final paired = {for (final d in all) if (d.hasE2ee) d.instanceId};
+    final names = <String, int>{};
+    for (final host in _cloud.hosts) {
+      names.update(host.name, (n) => n + 1, ifAbsent: () => 1);
+    }
+    String hostLabel(String name, String id) => names[name] == 1
+        ? name : '$name · ${DeviceRepository.shortHostId(id)}';
     return Stack(
       children: [
-        if (all.isEmpty)
+        if (all.isEmpty && _cloud.hosts.isEmpty)
           EmptyDeviceView(
             onScan: _openScanner,
             onManualAdd: () => _openAddSheet(),
@@ -243,17 +258,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           RefreshIndicator(
             onRefresh: _probeAllDevices,
             child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
               children: [
+                if (_cloud.hosts.isNotEmpty) ...[
+                  ExpansionTile(
+                    initiallyExpanded: _cloud.hosts.any((h) => !paired.contains(h.id)),
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(S.t('账号主机 (${_cloud.hosts.length})','Account PCs (${_cloud.hosts.length})')),
+                    children: [
+                      for (final host in _cloud.hosts)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.computer_outlined),
+                          title: Text(hostLabel(host.name, host.id)),
+                          subtitle: Text(paired.contains(host.id)
+                            ? S.t('已配对','Paired') : S.t('扫码授权','Scan to authorize')),
+                          onTap: paired.contains(host.id)
+                              ? () => _connect(all.firstWhere((d) => d.hasE2ee && d.instanceId == host.id))
+                              : () => _openScanner(expectedHostId:host.id),
+                          trailing: IconButton(
+                            tooltip: S.t('从账号解绑','Unbind from account'),
+                            icon: const Icon(Icons.link_off),
+                            onPressed: () => _unbind(host.id, hostLabel(host.name, host.id)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 for (final device in all)
                   DeviceCard(
                     device: device,
-                    online: _healthMap[device.id]?.reachable,
-                    latencyMs: _healthMap[device.id]?.latencyMs,
+                    online: _watch.healthOf(device.id)?.reachable,
+                    connectionIssue: _watch.healthOf(device.id)?.failure?.label,
+                    latencyMs: _watch.healthOf(device.id)?.latencyMs,
                     onConnect: () => _connect(device),
                     onRetry: _probeAllDevices,
                     onTogglePin: () => widget.repo.togglePin(device.id),
-                    onEdit: () => _editDevice(device),
+                    onEdit: () => _editDevice(widget.repo.devices.firstWhere((d) => d.id == device.id)),
                     onCopyLink: () => _copyLink(device),
                     onQrRelay: device.mode == ConnectionMode.directBridge
                         ? () => showRemoteQrRelaySheet(context, device)

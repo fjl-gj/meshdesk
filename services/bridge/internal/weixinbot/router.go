@@ -8,36 +8,54 @@ import (
 )
 
 func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
-	if msg.MessageType != 1 {
-		return
-	}
-	if msg.MessageID != 0 && m.isDuplicate(msg.MessageID) {
+	m.routeMu.Lock()
+	if ctx.Err() != nil || msg.MessageType != 1 {
+		m.routeMu.Unlock()
 		return
 	}
 	st := m.store.Get()
 	from := strings.TrimSpace(msg.FromUserID)
-	if st.OwnerUserID != "" && from != st.OwnerUserID {
-		return
-	}
 	text := extractInboundText(msg)
-	if text == "" {
+	if st.BotToken == "" || st.OwnerUserID == "" || from != st.OwnerUserID || text == "" ||
+		(msg.MessageID != 0 && m.isDuplicate(msg.MessageID)) {
+		m.routeMu.Unlock()
 		return
 	}
 	ctxTok := strings.TrimSpace(msg.ContextToken)
-	if ctxTok != "" {
-		_ = m.store.Update(func(s *PersistedState) {
-			s.LastContextToken = ctxTok
-		})
-	}
 	m.mu.Lock()
 	m.lastMsgAt = time.Now()
+	recent := append([]int64(nil), m.seenOrder...)
 	m.mu.Unlock()
-
-	reply := m.routeCommand(ctx, st, from, ctxTok, text)
-	if strings.TrimSpace(reply) == "" {
+	err := m.store.Update(func(s *PersistedState) {
+		if ctxTok != "" {
+			s.LastContextToken = ctxTok
+		}
+		s.RecentIDs = recent
+	})
+	var reply string
+	if err != nil {
+		reply = "本机状态保存失败，指令未执行。"
+	} else {
+		reply = m.routeCommand(ctx, st, from, ctxTok, text)
+	}
+	m.routeMu.Unlock()
+	if strings.TrimSpace(reply) != "" {
+		m.send(ctx, st, ctxTok, reply)
+	}
+}
+func (m *Manager) send(ctx context.Context, st PersistedState, token, text string) {
+	m.sendMu.Lock()
+	defer m.sendMu.Unlock()
+	if ctx.Err() != nil || st.OwnerUserID == "" || st.BotToken == "" {
 		return
 	}
-	_ = m.client.SendTextSplit(ctx, st.BaseURL, st.BotToken, from, ctxTok, reply)
+	sendCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if err := m.currentClient().SendTextSplit(sendCtx, st.BaseURL, st.BotToken, st.OwnerUserID, token, text); err != nil && ctx.Err() == nil {
+		m.mu.Lock()
+		m.lastErr = "微信消息发送失败"
+		m.mu.Unlock()
+	}
 }
 
 func extractInboundText(msg InboundMsg) string {
@@ -79,27 +97,77 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	if lower == "help" || lower == "/help" || lower == "帮助" || lower == "菜单" {
 		return m.formatHelp()
 	}
-	if cmd == "/ls" || cmd == "ls" || cmd == "列表" || cmd == "会话" {
-		filter := ""
-		if len(fields) > 1 {
-			filter = strings.ToLower(fields[1])
+	if cmd == "/ls" || cmd == "ls" || cmd == "列表" || cmd == "会话" || cmd == "搜索" {
+		return m.handleListSessions(strings.Join(fields[1:], " "))
+	}
+	switch lower {
+	case "运行中", "正在运行":
+		return m.handleListSessions("运行中")
+	case "下一页", "/next":
+		if m.listMode {
+			return m.listPage(1)
 		}
-		return m.handleListSessions(filter)
+	case "上一页":
+		return m.listPage(-1)
+	case "进度", "当前进度", "查进度", "查看进度", "当前进度怎么样", "查看当前进度", "任务进度", "进度如何", "看看进度":
+		return m.progress(false)
+	case "全部进度", "所有进度", "整体进度", "查看全部进度":
+		return m.progress(true)
+	case "审批", "待审批":
+		return m.approvalStatus()
+	case "订阅", "开启通知", "取消订阅", "关闭通知":
+		return m.subscribeProject(lower == "订阅" || lower == "开启通知")
+	case "最近回复", "最近一次回复", "最后回复":
+		return m.history(1, true)
+	}
+	if cmd == "历史" {
+		n := 5
+		if len(fields) > 1 {
+			n, _ = strconv.Atoi(fields[1])
+		}
+		if n < 1 || n > 10 {
+			return "请输入「历史 1」到「历史 10」。"
+		}
+		return m.history(n, false)
 	}
 	if cmd == "/status" || cmd == "status" || cmd == "状态" {
 		return m.handleStatus()
 	}
 	if cmd == "/stop" || cmd == "stop" || cmd == "停止" {
-		return m.handleStop(st)
+		if len(fields) > 1 {
+			idx, _ := strconv.Atoi(fields[1])
+			r, ok := m.resolveShortIndex(idx)
+			if !ok {
+				return "请先发「列表」核对编号。"
+			}
+			return m.stop(r)
+		}
+		r, ok := m.active()
+		if !ok {
+			return "未选择会话，请先发「列表」。"
+		}
+		return m.stop(r)
 	}
-	if cmd == "/use" || cmd == "use" || cmd == "切换" || cmd == "切" {
-		if len(fields) < 2 {
-			return "请指定编号，例如：切 1 或 /use 1（先发「列表」查看编号）"
+	if cmd == "/use" || cmd == "use" || cmd == "切换" || cmd == "切" || cmd == "查看" {
+		if len(fields) != 2 {
+			m.clearTarget()
+			return "已暂停转发，请输入「切 编号」。"
 		}
 		return m.handleUseSession(fields[1])
 	}
+	if strings.HasPrefix(cmd, "切") && len(fields) == 1 && len([]rune(cmd)) > 1 {
+		if _, err := strconv.Atoi(strings.TrimPrefix(cmd, "切")); err == nil {
+			return m.handleUseSession(strings.TrimPrefix(cmd, "切"))
+		}
+	}
 	if cmd == "/new" || cmd == "new" || cmd == "新建" {
 		return m.handleNewSession(fields[1:])
+	}
+	if lower == "全文" || lower == "详情" || lower == "/full" || lower == "下一页" || lower == "继续" || lower == "/more" || lower == "/next" || cmd == "代码" || cmd == "/code" {
+		if !m.canReadReply() {
+			return "当前会话没有可展开的回复，请发送「最近回复」。"
+		}
+		m.listMode = false
 	}
 	if lower == "全文" || lower == "/full" || lower == "详情" {
 		return m.handleViewFull(true)
@@ -121,6 +189,12 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 			}
 			return m.handleSingleTargetPrompt(ctx, st, from, ctxTok, idx, prompt)
 		}
+	}
+	if strings.HasPrefix(cmd, "#") {
+		return "指定会话的格式为「#编号 内容」，本次未转发。"
+	}
+	if cmd == "发送" && len(fields) > 1 {
+		text = strings.TrimSpace(strings.TrimPrefix(text, "发送"))
 	}
 	return m.handleActivePrompt(ctx, st, from, ctxTok, text)
 }

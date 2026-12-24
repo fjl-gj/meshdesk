@@ -65,10 +65,20 @@ func (s *Server) handleLocalTerminalExec(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	runID := strings.TrimSpace(body.RunID)
-	s.registerTermRun(runID, cancel)
+	if runID == "" {
+		runID = fmt.Sprintf("terminal_%d", queueSeq.Add(1))
+	}
+	if !s.registerTermRun(runID, cancel, dir) {
+		send(terminalEvent{Type: "error", Text: "终端任务正在运行"})
+		return
+	}
 	defer s.unregisterTermRun(runID)
 
 	send(terminalEvent{Type: "cwd", Cwd: dir})
+	if _, err := s.projectDir(dir, control); err != nil {
+		send(terminalEvent{Type: "error", Text: err.Error()})
+		return
+	}
 	cmd := buildShellCommand(ctx, body.Command, dir)
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()

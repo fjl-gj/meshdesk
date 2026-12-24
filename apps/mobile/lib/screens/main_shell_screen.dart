@@ -14,9 +14,12 @@ import '../services/official_connector.dart';
 import '../services/relay_repository.dart';
 import '../services/session_stream_manager.dart';
 import '../services/session_watch_service.dart';
+import '../services/workspace_prefs.dart';
+import '../services/cloud_account_service.dart';
 import '../widgets/add_device_sheet.dart';
 import '../widgets/floating_dock_bar.dart';
 import 'chat_screen.dart';
+import 'direct_workspace_screen.dart';
 import 'home_screen.dart';
 import 'scanner_screen.dart';
 import 'sessions_hub_screen.dart';
@@ -37,25 +40,43 @@ class MainShellScreen extends StatefulWidget {
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
 
-class _MainShellScreenState extends State<MainShellScreen> {
+class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingObserver {
   int _tab = 0;
   final Set<int> _mountedTabs = {0};
   final ValueNotifier<int> _hostSection = ValueNotifier<int>(0);
   bool _initialTabResolved = false;
   Timer? _updateProbeTimer;
+  Timer? _directoryTimer;
+  Set<(String, String?, String?)> _paired = {};
+
+  void _syncDirectoryTimer() {
+    _directoryTimer?.cancel();
+    if (_tab != 1 || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _directoryTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      unawaited(CloudAccountService.instance.refreshHosts());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncDirectoryTimer();
+  }
 
   void _selectTab(int i) {
+    if (i == 1) unawaited(CloudAccountService.instance.refreshHosts());
     _initialTabResolved = true;
     setState(() {
       _tab = i;
       _mountedTabs.add(i);
     });
+    _syncDirectoryTimer();
     DockAlertCenter.instance.markTabVisited(i);
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final pref = AppPreferences.instance.startTab;
     if (pref == StartTabPref.hosts) {
       _tab = 1;
@@ -67,38 +88,76 @@ class _MainShellScreenState extends State<MainShellScreen> {
       _initialTabResolved = true;
     }
     widget.deviceRepo.addListener(_onDevicesChanged);
+    SessionWatchService.instance.onHostIdentified = widget.deviceRepo.rememberHostId;
     NativeBridge.pendingSessionIdNotifier.addListener(_onPendingSessionLink);
     unawaited(NativeBridge.initDeepLinkListener());
     _onDevicesChanged();
+    _syncDirectoryTimer();
     _scheduleSilentUpdateProbe();
   }
 
   @override
   void dispose() {
     _updateProbeTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _directoryTimer?.cancel();
     _hostSection.dispose();
     NativeBridge.pendingSessionIdNotifier.removeListener(_onPendingSessionLink);
     widget.deviceRepo.removeListener(_onDevicesChanged);
+    SessionWatchService.instance.onHostIdentified = null;
+    SessionWatchService.instance.watchDevices(const []);
     super.dispose();
   }
 
   bool _openingDeepLink = false;
+  String? _selectedHost;
+
+  void _selectHost(String? id) {
+    if (_selectedHost == id) return;
+    setState(() => _selectedHost = id);
+  }
 
   void _onPendingSessionLink() {
     if (!mounted || _openingDeepLink) return;
-    final sid = NativeBridge.pendingSessionIdNotifier.value;
-    if (sid == null || sid.isEmpty) return;
-    RemoteDevice? primary;
-    for (final d in widget.deviceRepo.devices) {
-      if (d.mode == ConnectionMode.directBridge && d.hasE2ee) {
-        primary = d;
-        break;
-      }
-    }
-    if (primary == null) return;
+    final raw = NativeBridge.pendingSessionIdNotifier.value;
+    if (raw == null || !widget.deviceRepo.isLoaded) return;
+    final link = SessionLink.parse(raw);
     NativeBridge.clearPendingSessionId();
-    if (SessionStreamManager.instance.activeVisibleSessionId == sid) return;
-    unawaited(_openDeepLinkedSession(primary, sid));
+    if (link == null) return;
+    final devices = widget.deviceRepo.displayDevices.where((d) =>
+        d.mode == ConnectionMode.directBridge && d.hasE2ee);
+    // A legacy notification without a host cannot disambiguate duplicate IDs.
+    final device = link.deviceId != null
+        ? devices.where((d) => d.id == link.deviceId).firstOrNull
+        : devices.length == 1 ? devices.first : null;
+    if (device == null) {
+      _linkFailure();
+      return;
+    }
+    // Some approval prompts apply to a PC without an associated chat.
+    if (link.sessionId.isEmpty) {
+      _selectHost(device.id);
+      if (_tab != 0) _selectTab(0);
+      if (Navigator.of(context).canPop()) {
+        unawaited(Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => DirectWorkspaceScreen(device: device)),
+        ));
+      }
+      return;
+    }
+    if (SessionStreamManager.forDevice(device.id).activeVisibleSessionId == link.sessionId &&
+        (_selectedHost ?? devices.first.id) == device.id) {
+      return;
+    }
+    _selectHost(device.id);
+    unawaited(_openDeepLinkedSession(device, link.sessionId));
+  }
+
+  void _linkFailure() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(S.t('无法打开通知对应的会话，请检查主机连接', 'Cannot open session. Check the host connection.')),
+    ));
   }
 
   Future<void> _openDeepLinkedSession(RemoteDevice device, String sessionId) async {
@@ -110,19 +169,22 @@ class _MainShellScreenState extends State<MainShellScreen> {
       final client = DirectBridgeClient(device);
       AgentSession? target;
       for (final s in cachedList) {
-        if (s.id == sessionId) {
+        if (s.id == sessionId || s.remoteSessionId == sessionId) {
           target = s;
           break;
         }
       }
       target ??= await client.getSession(sessionId, limit: 20);
-      if (!mounted) return;
+      if (!mounted || !widget.deviceRepo.devices.any((d) =>
+          d.id == device.id && d.sharedKey == device.sharedKey)) {
+        return;
+      }
       final providers = health?.providers ?? const <AgentProviderInfo>[];
       final models = providers
           .where((p) => p.id == target!.providerId)
           .expand((p) => p.models)
           .toList();
-      await Navigator.of(context).push(
+      unawaited(Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => ChatScreen(
             client: client,
@@ -133,10 +195,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
             defaultWorkdir: target.workdir,
           ),
         ),
-      );
+      ));
     } catch (_) {
+      _linkFailure();
     } finally {
       _openingDeepLink = false;
+      if (mounted && NativeBridge.pendingSessionIdNotifier.value != null) {
+        _onPendingSessionLink();
+      }
     }
   }
 
@@ -145,25 +211,31 @@ class _MainShellScreenState extends State<MainShellScreen> {
     if (devs.isNotEmpty) {
       widget.relayRepo.syncFromDevices(devs);
     }
-    RemoteDevice? primary;
-    for (final d in devs) {
-      if (d.mode == ConnectionMode.directBridge && d.hasE2ee) {
-        primary = d;
-        break;
-      }
+    if (_selectedHost != null && !devs.any((d) => d.id == _selectedHost)) _selectedHost = null;
+    final paired = widget.deviceRepo.displayDevices.where(
+        (d) => d.mode == ConnectionMode.directBridge && d.hasE2ee);
+    if (paired.length == 1 && widget.deviceRepo.isLoaded) {
+      unawaited(WorkspacePrefs.instance.migrateSingleHost(paired.single.id));
     }
-    SessionWatchService.instance.watchDevice(primary);
-    if (primary != null && NativeBridge.pendingSessionIdNotifier.value != null) {
-      _onPendingSessionLink();
+    SessionWatchService.instance.watchDevices(paired);
+    // Includes manual add, QR pairing, re-pairing and restoring a backup.
+    final bindings = {for (final d in paired) (d.id, d.clientDeviceId, d.instanceId)};
+    if (bindings.length != _paired.length || !_paired.containsAll(bindings)) {
+      _paired = bindings;
+      unawaited(CloudAccountService.instance.refreshHosts(afterPairing: true));
+    }
+    if (NativeBridge.pendingSessionIdNotifier.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onPendingSessionLink());
     }
     if (!_initialTabResolved && widget.deviceRepo.isLoaded) {
       _initialTabResolved = true;
-      final target = primary != null ? 0 : 1;
+      final target = paired.isNotEmpty ? 0 : 1;
       if (target != _tab && mounted) {
         setState(() {
           _tab = target;
           _mountedTabs.add(target);
         });
+        _syncDirectoryTimer();
       }
     }
   }
@@ -241,6 +313,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
                   _mountedTabs.contains(0)
                       ? SessionsHubScreen(
                           repo: widget.deviceRepo,
+                          selectedId: _selectedHost,
+                          onHostSelected: _selectHost,
                           onScanTap: _openScanner,
                         )
                       : const SizedBox.shrink(),

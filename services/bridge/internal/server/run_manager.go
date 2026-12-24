@@ -6,10 +6,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
+// Retain terminal metadata only, to reconcile a missed event after reconnect.
+type turnResult struct {
+	alias     string
+	SessionID string `json:"sessionId"`
+	RemoteID  string `json:"remoteSessionId,omitempty"`
+	RunID     string `json:"runId"`
+	Outcome   string `json:"outcome"`
+	cursor    int64
+}
+
 type detachedRun struct {
+	dir, provider, source string
+	required              accessLevel
+	started               time.Time
+	binding, notify       context.Context
+	answer                string
+	// assigned under s.mu after a newly created session gets a native ID
+	nativeID string
+
+	runID    string
+	outcome  string
 	id       string
 	remoteID string
 	prompt   string
@@ -23,6 +45,7 @@ type detachedRun struct {
 
 func newDetachedRun(id, remoteID, prompt string, cancel context.CancelFunc) *detachedRun {
 	r := &detachedRun{
+		runID: uuid.NewString(), started: time.Now(), nativeID: remoteID,
 		id:       id,
 		remoteID: remoteID,
 		prompt:   prompt,
@@ -70,6 +93,14 @@ func (r *detachedRun) finish(finalEvt provider.StreamEvent) {
 		r.mu.Unlock()
 		return
 	}
+	if finalEvt.Outcome == "" {
+		finalEvt.Outcome = "failed"
+		if finalEvt.Type == "done" {
+			finalEvt.Outcome = "succeeded"
+		}
+	}
+	finalEvt.RunID = r.runID
+	r.outcome = finalEvt.Outcome
 	r.events = append(r.events, finalEvt)
 	r.finished = true
 	for ch := range r.subs {
@@ -118,13 +149,32 @@ func (s *Server) registerRun(run *detachedRun) {
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})
 }
 
 func (s *Server) unregisterRun(run *detachedRun) {
+	run.mu.Lock()
+	outcome := run.outcome
+	run.mu.Unlock()
 	s.mu.Lock()
+	if outcome != "" {
+		if len(s.recentRuns) >= eventHistoryLimit {
+			s.recentRuns = s.recentRuns[1:]
+		}
+		// The cursor is host-local. Even rapid turns sharing a clock tick
+		// must have distinct positions in the completion log.
+		cursor := time.Now().UnixMicro()
+		if n := len(s.recentRuns); n > 0 && cursor <= s.recentRuns[n-1].cursor {
+			cursor = s.recentRuns[n-1].cursor + 1
+		}
+		s.recentRuns = append(s.recentRuns, turnResult{
+			SessionID: run.id, RemoteID: run.nativeID, alias: run.remoteID, RunID: run.runID, Outcome: outcome, cursor: cursor,
+		})
+	}
+	s.sessionsAt = time.Time{}
 	if s.runs[run.id] == run {
 		delete(s.runs, run.id)
 	}
@@ -134,6 +184,8 @@ func (s *Server) unregisterRun(run *detachedRun) {
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_finished",
+		RunID:     run.runID,
+		Outcome:   outcome,
 		SessionID: run.id,
 		Running:   false,
 	})
@@ -160,7 +212,14 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 // and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
 func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (registered bool, queueSnap []QueuedTurn) {
 	s.mu.Lock()
-	busy := s.runs[run.id] != nil || (run.remoteID != "" && s.runs[run.remoteID] != nil)
+	active := s.runs[run.id]
+	if active == nil && run.remoteID != "" {
+		active = s.runs[run.remoteID]
+	}
+	if active != nil {
+		run.id = active.id
+	}
+	busy := active != nil || len(s.queues[run.id]) > 0
 	if busy {
 		if qItem != nil {
 			item := *qItem
@@ -199,6 +258,7 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (r
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})
@@ -247,8 +307,51 @@ func (s *Server) tryPopQueueAndRegisterRun(
 	})
 	s.emitHubEvent(HubEvent{
 		Type:      "session_started",
+		RunID:     run.runID,
 		SessionID: run.id,
 		Running:   true,
 	})
 	return run, head, true
+}
+
+// Native IDs are only aliases within their provider and working directory.
+func runAlias(provider, dir, remote string) string {
+	if remote == "" || provider == "" {
+		return remote
+	}
+	return provider + "\x00" + pathKey(dir) + "\x00" + remote
+}
+func (s *Server) bindNativeRun(run *detachedRun, raw string) {
+	if raw == "" {
+		return
+	}
+	alias := runAlias(run.provider, run.dir, raw)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) {
+		return
+	}
+	if run.remoteID != "" && s.runs[run.remoteID] == run {
+		delete(s.runs, run.remoteID)
+	}
+	run.nativeID, run.remoteID = raw, alias
+	s.runs[alias] = run
+}
+func (s *Server) approvalRun(id, providerID string) (*detachedRun, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var chosen *detachedRun
+	for _, run := range s.runs {
+		if run.id != id && run.nativeID != id {
+			continue
+		}
+		if providerID != "" && run.provider != "" && run.provider != providerID {
+			continue
+		}
+		if chosen != nil && chosen != run {
+			return nil, false
+		}
+		chosen = run
+	}
+	return chosen, true
 }

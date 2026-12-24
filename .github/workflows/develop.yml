@@ -1,0 +1,138 @@
+name: Integration checks
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go / ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [bridge, relay]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      # TestWebPWAInterop skips its browser-client checks without Node.js.
+      - uses: actions/setup-node@v4
+        if: matrix.service == 'bridge'
+        with:
+          node-version: '22'
+      - run: go vet -mod=readonly ./...
+      - run: go test -mod=readonly -count=1 -timeout=5m ./...
+      - name: Check session isolation and Weixin routing for races
+        if: matrix.service == 'bridge'
+        run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Project|Weixin|RoutingOwnerLock)' ./internal/server ./internal/weixinbot ./internal/provider
+
+  windows:
+    name: Windows process lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/bridge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/bridge/go.sum
+      - run: go test -mod=readonly -count=1 -timeout=3m ./internal/procutil
+      - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
+      - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
+
+  windows-installer:
+    name: Windows installer lifecycle
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: services/bridge/go.sum
+      - name: Compile temporary Windows desktop executable
+        working-directory: services/bridge
+        run: |
+          $env:CGO_ENABLED = '0'
+          $version = (Get-Content -Raw ../../versions.json | ConvertFrom-Json).bridge
+          go build -mod=readonly -tags 'desktop,production' -ldflags "-H windowsgui -s -w -X main.bridgeVersion=$version" -o "$env:RUNNER_TEMP\MeshDesk-windows-amd64.exe" .
+      - name: Build and test per-user installer
+        env:
+          MESHDESK_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          $portable = "$env:RUNNER_TEMP\MeshDesk-windows-amd64.exe"
+          ./scripts/windows/build-installer.ps1 -PortablePath $portable -OutputDir $env:RUNNER_TEMP
+          ./scripts/windows/test-installer.ps1 -PortablePath $portable -SetupPath "$env:RUNNER_TEMP\MeshDesk-Setup-x64.exe"
+
+  mobile:
+    name: Flutter
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+
+  web:
+    name: PWA and desktop UI
+    # Playwright 1.57 provides WebKit binaries for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JavaScript syntax
+        run: git ls-files -z 'apps/web/*.js' 'services/bridge/internal/server/ui_assets/*.js' | xargs -0 -n1 node --check
+      - run: node --test scripts/*.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release eligibility offline
+        run: python -B scripts/test_release_guard.py
+      - name: Test the PWA in WebKit
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps webkit
+          python scripts/test_pwa_layout.py

@@ -25,6 +25,7 @@ class TtsSpeakResult {
   const TtsSpeakResult({
     required this.ok,
     this.muted = false,
+    this.speechId = '',
     this.engine = '',
     this.warning = '',
     this.error = '',
@@ -32,9 +33,32 @@ class TtsSpeakResult {
 
   final bool ok;
   final bool muted;
+  final String speechId;
   final String engine;
   final String warning;
   final String error;
+}
+
+// Android passes this string unchanged through both notification intent paths.
+// A legacy notification carries only the session ID.
+class SessionLink {
+  const SessionLink(this.sessionId, [this.deviceId]);
+  final String sessionId;
+  final String? deviceId;
+
+  String encode() => deviceId == null ? sessionId : 'md1:${Uri.encodeComponent(deviceId!)}:$sessionId';
+
+  static SessionLink? parse(String raw) {
+    if (raw.isEmpty) return null;
+    if (!raw.startsWith('md1:')) return SessionLink(raw);
+    final split = raw.indexOf(':', 4);
+    if (split <= 4) return null;
+    try {
+      return SessionLink(raw.substring(split + 1), Uri.decodeComponent(raw.substring(4, split)));
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 class NativeBridge {
@@ -43,6 +67,9 @@ class NativeBridge {
       ValueNotifier<String?>(null);
   static final ValueNotifier<String> networkTransportNotifier =
       ValueNotifier<String>('unknown');
+  // A different Wi-Fi network or restored validation can keep the same transport.
+  static final headsetDisconnected = ValueNotifier<int>(0);
+  static final networkPathNotifier = ValueNotifier<int>(0);
   static bool _deepLinkListening = false;
 
   static Future<void> initDeepLinkListener() async {
@@ -54,6 +81,10 @@ class NativeBridge {
         if (sid != null && sid.isNotEmpty) {
           pendingSessionIdNotifier.value = sid;
         }
+      } else if (call.method == 'headsetDisconnected') {
+        headsetDisconnected.value++;
+      } else if (call.method == 'networkPathChanged') {
+        networkPathNotifier.value++;
       } else if (call.method == 'networkChanged') {
         final kind = (call.arguments as String?)?.trim() ?? 'unknown';
         if (kind.isNotEmpty && networkTransportNotifier.value != kind) {
@@ -110,13 +141,32 @@ class NativeBridge {
     String body, {
     bool important = false,
     String? sessionId,
+    String? deviceId,
+    String? approvalId,
+    DateTime? expiresAt,
   }) async {
     try {
       await _ch.invokeMethod('showNotification', {
         'title': title,
         'body': body,
         'important': important,
-        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (approvalId != null && deviceId != null) ...{
+          'approvalId': approvalId,
+          'deviceId': deviceId,
+          if (expiresAt != null) 'expiresAt': expiresAt.millisecondsSinceEpoch,
+        },
+        if (sessionId?.isNotEmpty == true || deviceId?.isNotEmpty == true)
+          'sessionId': SessionLink(sessionId ?? '', deviceId).encode(),
+      });
+    } catch (_) {}
+  }
+
+  /// Only pass an authoritative snapshot. A failed poll leaves alerts intact.
+  static Future<void> syncApprovalNotifications(String deviceId, Iterable<String> pending) async {
+    try {
+      await _ch.invokeMethod('syncApprovalNotifications', {
+        'deviceId': deviceId,
+        'pending': pending.toList(),
       });
     } catch (_) {}
   }
@@ -125,12 +175,13 @@ class NativeBridge {
     required String title,
     required String body,
     String? sessionId,
+    String? deviceId,
   }) async {
     try {
       await _ch.invokeMethod('startWatchService', {
         'title': title,
         'body': body,
-        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': SessionLink(sessionId, deviceId).encode(),
       });
     } catch (_) {}
   }
@@ -148,6 +199,12 @@ class NativeBridge {
       return false;
     }
   }
+
+  static Future<String> readVoiceKey() async =>
+      await _ch.invokeMethod<String>('readVoiceKey') ?? '';
+
+  static Future<bool> writeVoiceKey(String value) async =>
+      await _ch.invokeMethod<bool>('writeVoiceKey', {'value': value}) == true;
 
   static Future<bool> startRecording() async {
     return (await _ch.invokeMethod<bool>('startRecording')) == true;
@@ -182,6 +239,15 @@ class NativeBridge {
     }
   }
 
+  static Future<bool> completedSpeech(String id) async {
+    if (id.isEmpty) return false;
+    try {
+      return await _ch.invokeMethod<String>('completedSpeechId') == id;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> cancelRecording() async {
     try {
       await _ch.invokeMethod('cancelRecording');
@@ -202,6 +268,7 @@ class NativeBridge {
         return TtsSpeakResult(
           ok: raw['ok'] == true,
           muted: raw['muted'] == true,
+          speechId: (raw['speechId'] as String?) ?? '',
           engine: (raw['engine'] as String?) ?? '',
           warning: (raw['warning'] as String?) ?? '',
           error: (raw['error'] as String?) ?? '',

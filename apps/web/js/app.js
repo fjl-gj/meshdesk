@@ -1,15 +1,15 @@
-import { createAccountController } from './account_ui.js?v=13';
-import { BridgeApi, pairHost } from './api.js?v=7';
+import { createAccountController } from './account_ui.js?v=14';
+import { BridgeApi, pairHost } from './api.js?v=10';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
   extractPairUri, getActiveHostId, getTheme, loadHosts, removeHost,
   setActiveHostId, setTheme, upsertHost,
-} from './store.js?v=7';
+} from './store.js?v=8';
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=10';
+} from './views.js?v=11';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -38,6 +38,7 @@ const state = {
   termAbort: null,
   termRunId: '',
   lastVisibleAt: 0,
+  qrEpoch: 0,
   qrStream: null,
   qrTimer: null,
   account: { smtpConfigured: false, user: null, vaultVersion: 0, tokens: [], relayUrl: '', unlockedPassphrase: '' },
@@ -149,14 +150,16 @@ async function pingHost(h) {
   renderTerminalHub($('termHubRoot'), state.hosts, state.statuses);
 }
 
+let approvalRequest = 0;
 async function refreshApprovals(signal = undefined) {
+  const request = ++approvalRequest;
   const h = activeHost();
   const epoch = state.hostEpoch;
   if (!h) { renderApprovals($('approvalBanner'), []); return; }
   try {
     const res = await BridgeApi.approvals(h, signal);
-    if (epoch !== state.hostEpoch) return;
-    renderApprovals($('approvalBanner'), res.approvals || []);
+    if (epoch !== state.hostEpoch || request !== approvalRequest) return;
+    renderApprovals($('approvalBanner'), res.items || []);
   } catch {}
 }
 
@@ -173,7 +176,7 @@ function startEventsLoop() {
         await BridgeApi.eventsStream(h, (evt) => {
           if (epoch !== state.hostEpoch || !evt || !evt.type) return;
           if (evt.type.startsWith('approval_')) refreshApprovals();
-          if (evt.type === 'session_created' || evt.type === 'session_deleted' || evt.type === 'session_updated') {
+          if (['session_created', 'session_deleted', 'session_updated', 'session_started', 'session_finished'].includes(evt.type)) {
             refreshSessions(true);
             if (state.activeSession && evt.sessionId === state.activeSession.id && !state.streaming) {
               reloadActiveSession();
@@ -417,6 +420,10 @@ async function openGitModal() {
 }
 
 function stopQrCamera() {
+  state.qrEpoch++;
+  const video = $('qrVideo');
+  video.pause();
+  video.srcObject = null;
   clearInterval(state.qrTimer);
   state.qrTimer = null;
   if (state.qrStream) {
@@ -474,6 +481,7 @@ function handleScannedQr(raw) {
 
 async function startQrCamera() {
   stopQrCamera();
+  const epoch = state.qrEpoch;
   showQrHint('');
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     showQrHint('当前浏览器环境不支持网页相机调用，请点击「拍照 / 相册识图」或直接粘贴配对链接。');
@@ -484,23 +492,42 @@ async function startQrCamera() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
     } catch (e) {
+      if (epoch !== state.qrEpoch) return;
       if (e?.name === 'OverconstrainedError' || e?.name === 'ConstraintNotSatisfiedError') {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       } else throw e;
     }
+    if (epoch !== state.qrEpoch) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     state.qrStream = stream;
     const vid = $('qrVideo');
     vid.muted = true; vid.playsInline = true; vid.setAttribute('playsinline', '');
-    vid.srcObject = stream;
     $('qrCamWrap').style.display = 'flex';
+    vid.srcObject = stream;
+    $('qrCamWrap').scrollIntoView({ block: 'nearest' });
     await vid.play();
+    if (epoch !== state.qrEpoch) return;
     const decode = await buildQrDecoder();
+    if (epoch !== state.qrEpoch) return;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let decoding = false;
     state.qrTimer = setInterval(async () => {
-      try { handleScannedQr(await decode(vid, canvas, ctx)); } catch {}
+      if (decoding || vid.readyState < 2 || epoch !== state.qrEpoch) return;
+      decoding = true;
+      try {
+        const result = await decode(vid, canvas, ctx);
+        if (epoch === state.qrEpoch) handleScannedQr(result);
+      } catch {
+        // A frame can disappear during rotation or camera shutdown.
+      } finally {
+        decoding = false;
+      }
     }, 260);
   } catch (err) {
+    if (epoch !== state.qrEpoch) return;
     stopQrCamera();
     const name = err?.name || '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -698,6 +725,7 @@ async function onDoPair() {
   try {
     const host = await pairHost($('pairUri').value, $('pairName').value);
     state.hosts = upsertHost(host);
+    if (state.account.user) void acct.refresh(true);
     switchActiveHost(host.id);
     $('pairUri').value = '';
     $('pairName').value = '';
@@ -806,7 +834,22 @@ async function onDelegatedClick(e) {
     await refreshAll();
     acct.renderCard();
   } else if ((act === 'approve-yes' || act === 'approve-no') && h) {
-    await BridgeApi.decideApproval(h, id, act === 'approve-yes').catch(() => {}); await refreshApprovals();
+    const epoch = state.hostEpoch;
+    const banner = $('approvalBanner');
+    const buttons = banner.querySelectorAll('button');
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const result = await BridgeApi.decideApproval(h, id, act === 'approve-yes');
+      if (result.ok && epoch === state.hostEpoch) {
+        ++approvalRequest;
+        if (banner.contains(el)) renderApprovals(banner, []);
+      }
+    } catch (err) {
+      if (epoch === state.hostEpoch) toast(err.message || '审批提交失败，请刷新重试');
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      if (epoch === state.hostEpoch) await refreshApprovals();
+    }
   } else if (act === 'open-diff-file' && h && state.activeSession) {
     const area = $('diffCodeArea'); area.innerHTML = '<div class="muted">加载差异中...</div>';
     try {
@@ -816,7 +859,29 @@ async function onDelegatedClick(e) {
   }
 }
 
+// Safari can move and shrink the visual viewport independently of the
+// layout viewport when the keyboard or browser chrome appears.
+function trackVisibleViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const style = document.documentElement.style;
+  let frame;
+  const update = () => {
+    frame = null;
+    if (viewport.height <= 0 || Math.abs(viewport.scale - 1) > 0.01) return;
+    style.setProperty('--visible-height', Math.floor(viewport.height) + 'px');
+    style.setProperty('--view-top', Math.max(0, Math.round(viewport.offsetTop)) + 'px');
+  };
+  const schedule = () => { frame ??= requestAnimationFrame(update); };
+  viewport.addEventListener('resize', schedule);
+  viewport.addEventListener('scroll', schedule);
+  window.addEventListener('resize', schedule);
+  window.addEventListener('pageshow', schedule);
+  update();
+}
+
 async function boot() {
+  trackVisibleViewport();
   applyThemeUI(getTheme());
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -825,6 +890,7 @@ async function boot() {
   state.activeHostId = getActiveHostId() || state.hosts[0]?.id || '';
   if (state.activeHostId) setActiveHostId(state.activeHostId);
   bindEvents();
+  window.addEventListener('pagehide', stopQrCamera);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     const now = Date.now();

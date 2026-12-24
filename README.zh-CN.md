@@ -36,6 +36,8 @@
 | Linux | [桌面版 x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-linux-amd64) · [无界面版 x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-amd64) · [无界面版 ARM64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-arm64) |
 | Android | [ARM64 安装包 .apk](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk) |
 
+**Windows x64** — 便携版直接运行 `MeshDesk-windows-amd64.exe`。如果该版本同时提供 `MeshDesk-Setup-x64.exe`，可用它安装到当前用户，从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」里卸载。两种版本共用本机配置和配对数据，切换或覆盖安装前请先从系统托盘退出 Studio。
+
 1. **电脑上选好项目**。打开 MeshDesk，在「智能体」中确认至少有一个工具可用，按需安装并登录。进入「设置 → 服务与目录 → 选择目录」，添加你想在手机上访问的项目。
 2. **手机扫码配对**。电脑端点击「设备连接 → 扫码绑定新设备 → 局域网」，再用 Android 版 MeshDesk 扫码。二维码仅能使用一次，两分钟后失效。
 3. **在手机上打开「会话」**。继续已有对话，或在刚才选好的项目里新建会话。可以先问一句「这个项目怎么跑测试？请告诉我命令，先别执行。」看到回复逐步出现，就说明连接成功了。
@@ -126,4 +128,4 @@ Bridge 还提供兼容 OpenAI 的本机 API，默认地址为 `http://127.0.0.1:
 
 如果 MeshDesk 帮你在离开电脑后完成了任务，欢迎给仓库点一个 **Star**，让更多开发者发现它。
 
-[官网](https://meshdeskai.com/) · [版本发布](https://github.com/fjl-gj/meshdesk/releases) · [路线图](ROADMAP.md) · [更新记录](CHANGELOG.md) · [Apache License 2.0](LICENSE)
+[官网](https://meshdeskai.com/) · [版本发布](https://github.com/fjl-gj/meshdesk/releases) · [路线图](ROADMAP.md) · [更新记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

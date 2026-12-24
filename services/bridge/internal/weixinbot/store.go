@@ -9,6 +9,8 @@ import (
 )
 
 type PersistedState struct {
+	Subscriptions    []string  `json:"subscriptions,omitempty"`
+	RecentIDs        []int64   `json:"recent_ids,omitempty"`
 	BotToken         string    `json:"bot_token"`
 	ILinkBotID       string    `json:"ilink_bot_id"`
 	OwnerUserID      string    `json:"owner_user_id"`
@@ -51,54 +53,54 @@ func (s *StateStore) load() {
 func (s *StateStore) Get() PersistedState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data
+	v := s.data
+	v.Subscriptions = append([]string(nil), v.Subscriptions...)
+	v.RecentIDs = append([]int64(nil), v.RecentIDs...)
+	return v
 }
 
 func (s *StateStore) Save(st PersistedState) error {
 	s.mu.Lock()
-	s.data = st
-	path := s.path
-	s.mu.Unlock()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, raw, 0600)
+	defer s.mu.Unlock()
+	return s.saveLocked(st)
 }
-
 func (s *StateStore) Update(fn func(*PersistedState)) error {
 	s.mu.Lock()
-	fn(&s.data)
+	defer s.mu.Unlock()
 	st := s.data
-	path := s.path
-	s.mu.Unlock()
-	if path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, raw, 0600)
+	fn(&st)
+	return s.saveLocked(st)
 }
-
+func (s *StateStore) saveLocked(st PersistedState) error {
+	if s.path != "" {
+		if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		tmp := s.path + ".tmp"
+		if err = os.WriteFile(tmp, raw, 0600); err != nil {
+			return err
+		}
+		if err = os.Rename(tmp, s.path); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+	}
+	s.data = st
+	return nil
+}
 func (s *StateStore) Clear() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.data = PersistedState{}
-	path := s.path
-	s.mu.Unlock()
-	if path == "" {
+	if s.path == "" {
 		return nil
 	}
-	_ = os.Remove(path)
+	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	return nil
 }

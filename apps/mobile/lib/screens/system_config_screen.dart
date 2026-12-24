@@ -3,9 +3,12 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
+import '../services/session_stream_manager.dart';
 import '../services/app_updater.dart';
 import '../services/device_info_service.dart';
 import '../services/workspace_prefs.dart';
+
+enum _WatchMode { starred, running, continuous }
 
 class SystemConfigScreen extends StatefulWidget {
   const SystemConfigScreen({super.key});
@@ -31,6 +34,32 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
     if (!mounted) return;
     setState(() => _statusMsg = msg);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _selectWatchMode(_WatchMode mode) async {
+    final prefs = AppPreferences.instance;
+    if (mode == _WatchMode.continuous) {
+      if (prefs.keepWatching) return;
+      final enable = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.t('常驻监听所有设备', 'Keep watching all PCs')),
+          content: Text(S.t(
+            '空闲时也监听所有已配对电脑的新任务和审批。后台会保留一条通知，可能增加耗电和流量。系统限制运行时长，超时后请重新打开应用。',
+            'Listen for tasks and approvals on all paired PCs, even when idle. A notification stays visible in the background. This may use more battery and data. Reopen the app if Android stops monitoring.',
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('取消', 'Cancel'))),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('开启', 'Enable'))),
+          ],
+        ),
+      );
+      if (!mounted || enable != true) return;
+    }
+    await prefs.update(
+      backgroundTasks: mode != _WatchMode.starred,
+      keepWatching: mode == _WatchMode.continuous,
+    );
   }
 
   @override
@@ -101,6 +130,39 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                       ),
                     ],
                   ),
+                  Divider(height: 10, color: p.border),
+                  if (prefs.supportsIdleWatch)
+                    _segRow<_WatchMode>(
+                      p,
+                      icon: LucideIcons.activity,
+                      title: S.t('后台任务监听', 'Task Watch'),
+                      value: !prefs.backgroundTasks
+                          ? _WatchMode.starred
+                          : prefs.keepWatching ? _WatchMode.continuous : _WatchMode.running,
+                      options: [
+                        (_WatchMode.starred, S.t('仅星标', 'Starred')),
+                        (_WatchMode.running, S.t('运行中', 'Running')),
+                        (_WatchMode.continuous, S.t('常驻', 'Always')),
+                      ],
+                      onSelect: _selectWatchMode,
+                    )
+                  else
+                    Row(
+                      children: [
+                        Icon(LucideIcons.activity, size: 17, color: p.textPrimary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            S.t('后台监听所有运行中任务', 'Watch All Running Tasks in Background'),
+                            style: TextStyle(color: p.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        ShadSwitch(
+                          value: prefs.backgroundTasks,
+                          onChanged: (v) => prefs.update(backgroundTasks: v),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -164,6 +226,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     subtitle: S.t('不影响已绑定主机、密钥和偏好设置', 'Keeps paired hosts, keys & settings intact'),
                     onTap: () async {
                       final n = await prefs.clearRuntimeCaches();
+                      SessionStreamManager.clearInactiveHistory();
                       _flash(S.t('已清理 $n 项本地缓存', 'Cleared $n cached entries'));
                     },
                   ),

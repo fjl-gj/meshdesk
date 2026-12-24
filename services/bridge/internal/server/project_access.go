@@ -1,0 +1,421 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+)
+
+type accessLevel int
+
+const (
+	hidden accessLevel = iota
+	locked
+	view
+	chat
+	control
+)
+
+var labels = [...]string{"hidden", "locked", "view", "chat", "control"}
+
+func (a accessLevel) String() string { return labels[a] }
+func parseAccess(v string) accessLevel {
+	for a, label := range labels {
+		if label == v {
+			return accessLevel(a)
+		}
+	}
+	return locked
+}
+
+const noProject = "项目目录未授权，请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目"
+
+func accessError(a accessLevel) error {
+	switch a {
+	case hidden:
+		return errors.New("会话不可用，请刷新列表")
+	case view:
+		return errors.New("该项目仅允许查看，无法发送或控制任务")
+	case chat:
+		return errors.New("该项目仅允许查看和对话，操作需要完全控制权限")
+	}
+	return errors.New(noProject)
+}
+func canonicalDir(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if path, err := security.CanonicalPath(dir); err == nil {
+		return path
+	}
+	return dir
+}
+
+func canonicalRows(rows []discovery.SessionSummary) {
+	paths := map[string]string{}
+	for i := range rows {
+		dir := rows[i].Workdir
+		v, ok := paths[dir]
+		if !ok {
+			v = canonicalDir(dir)
+			paths[dir] = v
+		}
+		rows[i].Workdir = v
+	}
+}
+
+func pathKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+type accessPolicy struct {
+	roots map[string]accessLevel
+	epoch uint64
+}
+
+func (s *Server) policy() accessPolicy {
+	s.mu.RLock()
+	dirs := append([]string(nil), s.allowedDirs...)
+	rules, failed, epoch := s.accessRules, s.accessFailed, s.policyEpoch
+	s.mu.RUnlock()
+	p := accessPolicy{roots: make(map[string]accessLevel), epoch: epoch}
+	for _, d := range dirs {
+		root, err := security.CanonicalPath(d)
+		if err != nil || strings.TrimSpace(d) == "" {
+			continue
+		}
+		a := control
+		if v, ok := rules[pathKey(d)]; ok {
+			a = parseAccess(v)
+		}
+		if failed {
+			a = hidden
+		}
+		key := pathKey(root)
+		if prev, ok := p.roots[key]; !ok || a < prev {
+			p.roots[key] = a
+		}
+	}
+	return p
+}
+func (p accessPolicy) resolve(dir string) (string, accessLevel) {
+	if strings.TrimSpace(dir) == "" {
+		return "", locked
+	}
+	path, err := security.CanonicalPath(dir)
+	if err != nil {
+		return "", locked
+	}
+	for root := pathKey(path); ; {
+		if level, ok := p.roots[root]; ok {
+			return path, level
+		}
+		next := filepath.Dir(root)
+		if next == root {
+			break
+		}
+		root = next
+	}
+	return path, locked
+}
+func (s *Server) projectDir(dir string, need accessLevel) (string, error) {
+	path, a := s.policy().resolve(dir)
+	if a < need {
+		return "", accessError(a)
+	}
+	return path, nil
+}
+func (s *Server) newProjectDir(dir string, need accessLevel) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		dirs := s.getAllowedDirs()
+		if len(dirs) != 1 {
+			return "", errors.New("请明确选择一个已授权项目目录")
+		}
+		dir = dirs[0]
+	}
+	return s.projectDir(dir, need)
+}
+func (s *Server) loadAccessLocked(path string) {
+	s.accessPath = path
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	var rules map[string]string
+	if err != nil || json.Unmarshal(raw, &rules) != nil || rules == nil {
+		s.accessFailed = true
+		return
+	}
+	s.accessRules = rules
+}
+func (s *Server) setAccess(dir, level string) error {
+	if parseAccess(level) == locked {
+		return errors.New("请选择有效权限")
+	}
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	found := false
+	for _, root := range s.getAllowedDirs() {
+		if pathKey(root) == pathKey(dir) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.New("授权目录已变化，请刷新设置")
+	}
+	s.mu.RLock()
+	path, broken := s.accessPath, s.accessFailed
+	rules := make(map[string]string, len(s.accessRules)+1)
+	for k, v := range s.accessRules {
+		rules[k] = v
+	}
+	s.mu.RUnlock()
+	if broken {
+		return errors.New("项目权限配置损坏，请先在电脑端恢复配置")
+	}
+	rules[pathKey(dir)] = level
+	if path != "" {
+		data, err := json.MarshalIndent(rules, "", "  ")
+		if err != nil {
+			return err
+		}
+		tmp := path + ".tmp"
+		if err = os.WriteFile(tmp, data, 0600); err != nil {
+			return err
+		}
+		if err = os.Rename(tmp, path); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.accessRules = rules
+	s.mu.Unlock()
+	s.accessChanged()
+	return nil
+}
+func (s *Server) handleProjectAccess(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir    string `json:"dir"`
+		Access string `json:"access"`
+	}
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Dir == "" {
+		writePlainJSON(w, 400, map[string]string{"error": "请选择项目"})
+		return
+	}
+	if err := s.setAccess(req.Dir, req.Access); err != nil {
+		writePlainJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	writePlainJSON(w, 200, map[string]bool{"ok": true})
+}
+func (s *Server) accessByDir() map[string]string {
+	levels := map[string]string{}
+	p := s.policy()
+	for _, dir := range s.getAllowedDirs() {
+		_, level := p.resolve(dir)
+		levels[dir] = level.String()
+	}
+	return levels
+}
+
+func (s *Server) accessChanged() {
+	p := s.policy()
+	s.mu.Lock()
+	s.policyEpoch++
+	mgr := s.wxBot
+	s.sessionsAt = time.Time{}
+	for id, dir := range s.termDirs {
+		if _, a := p.resolve(dir); a < control {
+			if cancel := s.termRuns[id]; cancel != nil {
+				cancel()
+			}
+		}
+	}
+	active := make(map[*detachedRun]bool)
+	for _, r := range s.runs {
+		active[r] = true
+	}
+	for id, q := range s.queues {
+		keep := q[:0]
+		for _, item := range q {
+			if _, a := p.resolve(item.dir); a >= chat {
+				keep = append(keep, item)
+			}
+		}
+		if len(keep) == 0 {
+			delete(s.queues, id)
+		} else {
+			s.queues[id] = keep
+		}
+	}
+	s.mu.Unlock()
+	for r := range active {
+		if _, a := p.resolve(r.dir); a < max(chat, r.required) && r.cancel != nil {
+			r.cancel()
+		}
+	}
+	for _, item := range s.listPendingApprovals() {
+		if !s.canApprove(item) {
+			s.decideApproval(item.ID, false)
+		}
+	}
+	s.emitHubEvent(HubEvent{Type: "project_access_changed"})
+	// A WeChat decision can hold the router lock while waiting for policyMu.
+	// Invalidate caches outside that lock order. Commands also recheck live access.
+	if mgr != nil {
+		go mgr.RefreshAccess(func(dir string) bool { _, a := p.resolve(dir); return a >= view })
+	}
+}
+
+// A running control turn cannot downgrade its provider sandbox in place.
+func (s *Server) turnAccess(dir string) accessLevel {
+	if _, a := s.policy().resolve(dir); a == control {
+		return control
+	}
+	return chat
+}
+
+func (s *Server) createdSession(sess *store.Session) any {
+	_, a := s.policy().resolve(sess.Workdir)
+	return struct {
+		*store.Session
+		ProjectAccess string `json:"projectAccess"`
+	}{sess, a.String()}
+}
+
+func (s *Server) sessionLevel(id string) accessLevel {
+	if id == "" {
+		return hidden
+	}
+	s.mu.RLock()
+	run := s.runs[id]
+	s.mu.RUnlock()
+	if run != nil && run.id == id && run.dir != "" {
+		_, a := s.policy().resolve(run.dir)
+		return a
+	}
+	if s.store == nil {
+		return hidden
+	}
+	if d, ok := s.loadAnySession(id); ok {
+		_, a := s.policy().resolve(d.Workdir)
+		return a
+	}
+	return hidden
+}
+func (s *Server) visibleSessions(rows []discovery.SessionSummary) []discovery.SessionSummary {
+	p := s.policy()
+	dirs := map[string]accessLevel{}
+	out := make([]discovery.SessionSummary, 0, len(rows))
+	for _, row := range rows {
+		a, ok := dirs[row.Workdir]
+		if !ok {
+			_, a = p.resolve(row.Workdir)
+			dirs[row.Workdir] = a
+		}
+		if a == hidden {
+			continue
+		}
+		if a == locked {
+			// A locked placeholder lets the owner identify which project to authorize.
+			row = discovery.SessionSummary{ID: row.ID, ProjectName: row.ProjectName, ProviderID: row.ProviderID, Source: row.Source, Title: "需授权项目目录"}
+		}
+		row.ProjectAccess = a.String()
+		if a < control {
+			row.HasPendingApproval = false
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func neededAccess(method, action string) accessLevel {
+	if (method == http.MethodGet && (action == "" || action == "stream")) || action == "artifact" {
+		return view
+	}
+	if action == "messages" || action == "upload" {
+		return chat
+	}
+	return control
+}
+func (s *Server) authorizeSession(w http.ResponseWriter, r *http.Request, id, action string, encrypted bool) bool {
+	need := neededAccess(r.Method, action)
+	sess, ok := s.loadAnySession(id)
+	code := http.StatusNotFound
+	msg := "会话不存在，请刷新列表"
+	if ok {
+		_, a := s.policy().resolve(sess.Workdir)
+		if a >= need {
+			return true
+		}
+		code = http.StatusForbidden
+		msg = accessError(a).Error()
+	} else if action == "stream" && s.getRun(id, "") == nil {
+		// Preserve the terminal idle event for an already deleted session.
+		return true
+	}
+	data := map[string]string{"error": msg}
+	if encrypted {
+		writeEncryptedJSON(w, r, code, data)
+	} else {
+		writePlainJSON(w, code, data)
+	}
+	return false
+}
+func (s *Server) sessionEndpoint(action string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.authorizeSession(w, r, r.PathValue("id"), action, true) {
+			h(w, r)
+		}
+	}
+}
+
+func (s *Server) visibleDirs(need accessLevel) []string {
+	p := s.policy()
+	out := []string{}
+	for _, dir := range s.getAllowedDirs() {
+		if _, a := p.resolve(dir); a >= need {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// Re-check active streams when policy changes without resolving directories on
+// every token. No previously buffered data should be released after revocation.
+func (s *Server) streamAccess(run *detachedRun) func() bool {
+	var epoch uint64
+	var checked, allowed bool
+	return func() bool {
+		if run == nil {
+			return true
+		}
+		s.mu.RLock()
+		current := s.policyEpoch
+		s.mu.RUnlock()
+		if !checked || epoch != current {
+			p := s.policy()
+			_, a := p.resolve(run.dir)
+			epoch, allowed, checked = p.epoch, a >= view, true
+		}
+		return allowed
+	}
+}

@@ -76,7 +76,7 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
       ..writeln('MeshDesk Bridge Diagnostics')
       ..writeln('Host: ${snap.deviceName} (v${snap.version})')
       ..writeln('Platform: ${snap.goos}/${snap.goarch} · Uptime: ${_formatUptime(snap.uptimeSec)}')
-      ..writeln('SSE Bus: ${BridgeEventBus.instance.connected ? "connected" : "fallback"}')
+      ..writeln('SSE Bus: ${BridgeEventBus.forDevice(widget.client.device.id).connected ? "connected" : "fallback"}')
       ..writeln('Runs: ${snap.activeRuns} · Queued: ${snap.queuedTurns} · Approvals: ${snap.pendingApprovals}')
       ..writeln('Recent Logs (${snap.logs.length}):');
     for (final l in snap.logs.reversed.take(30)) {
@@ -194,7 +194,7 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
   }
 
   Widget _buildOverviewCard(AppPalette p, BridgeDiagnosticsSnapshot snap) {
-    final sseOk = BridgeEventBus.instance.connected;
+    final sseOk = BridgeEventBus.forDevice(widget.client.device.id).connected;
     return ShadCard(
       padding: const EdgeInsets.all(14),
       radius: BorderRadius.circular(14),

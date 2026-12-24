@@ -17,6 +17,8 @@ type HubEvent struct {
 	Seq        int64  `json:"seq"`
 	Type       string `json:"type"`
 	SessionID  string `json:"sessionId,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
 	Running    bool   `json:"running,omitempty"`
 	QueueCount int    `json:"queueCount,omitempty"`
 	Source     string `json:"source,omitempty"`
@@ -68,11 +70,12 @@ func (b *eventBus) subscribe() (chan HubEvent, func()) {
 }
 
 func (b *eventBus) publish(evt HubEvent) {
+	// Assign the sequence in the same order subscribers and replay see it.
+	b.mu.Lock()
 	evt.Seq = b.seq.Add(1)
 	if evt.Timestamp == 0 {
 		evt.Timestamp = time.Now().UnixMilli()
 	}
-	b.mu.Lock()
 	if len(b.history) >= eventHistoryLimit {
 		copy(b.history, b.history[1:])
 		b.history[len(b.history)-1] = evt
@@ -115,6 +118,12 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, encryp
 
 	key, aad := reqCrypto(r)
 	writeEvt := func(evt HubEvent) bool {
+		if s.store != nil && evt.SessionID != "" && evt.Type != "session_deleted" {
+			a := s.sessionLevel(evt.SessionID)
+			if a < view || (strings.HasPrefix(evt.Type, "approval_") && a < control) {
+				return true
+			}
+		}
 		plain, err := json.Marshal(evt)
 		if err != nil {
 			return true

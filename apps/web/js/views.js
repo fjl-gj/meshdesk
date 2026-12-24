@@ -431,6 +431,7 @@ export function renderAccountCard(root, acct, hostCount) {
         <button type="button" class="btn ghost sm" data-action="account-logout">退出</button>
       </div>
     </div>
+    ${acct.hosts?.length ? `<div class="acct-meta">账号主机（${acct.hosts.length}）· ${acct.hosts.map((h) => escHtml(h.name)).join('、')}</div>` : ''}
     ${tokenHtml}
     <div class="code-row">
       <input id="redeemCodeIn" class="inp mono" placeholder="早鸟体验码 MDK-XXXX-XXXX" />

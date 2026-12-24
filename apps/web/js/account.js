@@ -17,11 +17,12 @@ async function reqAccount(path, method = 'GET', body) {
 
 export const accountStatus = () => reqAccount('/status');
 export const accountMe = () => reqAccount('/auth/me');
+export const accountHosts = () => reqAccount('/hosts');
 export const requestEmailCode = (email, purpose = 'register') => reqAccount('/auth/request-code', 'POST', { email, purpose });
 export const verifyEmailCode = (email, code) => reqAccount('/auth/verify-code', 'POST', { email, code, deviceLabel: 'Web PWA' });
 export const accountLogin = (email, password) => reqAccount('/auth/login', 'POST', { email, password, deviceLabel: 'Web PWA' });
 export const accountRegister = (email, code, password) => reqAccount('/auth/register', 'POST', { email, code, password, deviceLabel: 'Web PWA' });
-export const accountResetPassword = (email, code, password) => reqAccount('/auth/reset-password', 'POST', { email, code, password, deviceLabel: 'Web PWA' });
+export const accountResetPassword = (email, code, newPassword) => reqAccount('/auth/reset-password', 'POST', { email, code, newPassword, deviceLabel: 'Web PWA' });
 export const accountLogout = (all = false) => reqAccount(all ? '/auth/logout-all' : '/auth/logout', 'POST', {});
 export const fetchAccountTokens = () => reqAccount('/tokens');
 export const redeemEarlyCode = (code) => reqAccount('/tokens/redeem', 'POST', { code });

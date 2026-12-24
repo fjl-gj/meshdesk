@@ -2,17 +2,17 @@
 <html lang="zh-CN" class="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=contain" />
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="MeshDesk Go" />
   <title>MeshDesk Go · 移动随行端</title>
   <script src="/js/route.js?v=9"></script>
   <link rel="manifest" href="/manifest.json?v=md" />
   <link rel="icon" type="image/png" href="/icon.png?v=md" />
   <link rel="apple-touch-icon" href="/icon.png?v=md" />
-  <link rel="stylesheet" href="/css/app.css?v=13" />
+  <link rel="stylesheet" href="/css/app.css?v=15" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
@@ -110,13 +110,24 @@
             <div class="bar-title-wrap">
               <div class="bar-title-row">
                 <strong>MeshDesk Go</strong>
-                <span class="beta-pill live">Web</span>
+                <span class="beta-pill live">Web v0.12.36</span>
               </div>
               <div class="muted mono" style="font-size:12px">E2EE X25519 · 移动随行控制台</div>
             </div>
           </div>
           <div class="sec-lbl">云端账号与加密同步（可选）</div>
           <div id="accountCard" class="shad-card stack" style="padding:14px"></div>
+          <div class="sec-lbl">客户端下载</div>
+          <div class="shad-card set-group">
+            <div class="set-item">
+              <span>MeshDesk Go</span>
+              <a class="btn outline sm" href="https://dl.meshdeskai.com/latest/meshdesk-android-arm64.apk" target="_blank" rel="noopener">下载 Android 版 ↗</a>
+            </div>
+            <div class="set-item">
+              <span>MeshDesk Studio</span>
+              <a class="btn outline sm" href="https://meshdeskai.com/#download" target="_blank" rel="noopener">下载桌面端 ↗</a>
+            </div>
+          </div>
           <div class="sec-lbl">外观与主题</div>
           <div class="shad-card set-group">
             <div class="set-item">
@@ -364,6 +375,6 @@
   </div>
 
   <script src="/js/jsqr.min.js?v=7"></script>
-  <script type="module" src="/js/app.js?v=16"></script>
+  <script type="module" src="/js/app.js?v=21"></script>
 </body>
 </html>

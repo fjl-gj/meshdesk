@@ -302,7 +302,7 @@ class AppUpdater {
     final rawApkUrl =
         'https://github.com/$repoSlug/releases/download/$tag/$apkName';
     final cached =
-        await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
+        await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize, expectedSha256: expectedSha);
 
     final normPrefix = _normProxy(proxyPrefix);
     return AppReleaseInfo(
@@ -446,7 +446,7 @@ class AppUpdater {
       if (mSize > 0) expectedSize = mSize;
     }
 
-    final cached = await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize);
+    final cached = await findCachedUpdate(targetVersion: mobileVer, expectedSize: expectedSize, expectedSha256: expectedSha);
     final finalUrl = proxyPrefix.isNotEmpty ? '$proxyPrefix$rawApkUrl' : rawApkUrl;
     final result = AppReleaseInfo(
       tagName: tag,
@@ -470,6 +470,7 @@ class AppUpdater {
   static Future<CachedApkInfo?> findCachedUpdate({
     String? targetVersion,
     int expectedSize = 0,
+    String? expectedSha256,
   }) async {
     await resolveCurrentVersion();
     final cacheDir = await _getCacheDir();
@@ -497,6 +498,8 @@ class AppUpdater {
       if (size < _minApkBytes) continue;
       if (targetVersion != null && _normVer(targetVersion) != ver) continue;
       if (expectedSize > 0 && size != expectedSize) continue;
+      final digest = expectedSha256 ?? (_cachedInfo?.mobileVersion == ver ? _cachedInfo?.expectedSha256 : null);
+      if (digest != null && digest.isNotEmpty && await _sha256File(entity) != digest.toLowerCase()) continue;
       if (best == null || isNewer(ver, best.version)) {
         best = CachedApkInfo(version: ver, filePath: entity.path, sizeBytes: size);
       }
@@ -557,6 +560,29 @@ class AppUpdater {
     }
 
     final partFile = File('$cacheDir/meshdesk-$ver.apk.part');
+    final urls = [info.apkUrl];
+    // Switch only to the exact same release asset with a known digest.
+    const origin = 'https://github.com/$repoSlug/releases/download/';
+    final start = info.apkUrl.indexOf(origin);
+    if (start > 0 && (info.expectedSha256?.isNotEmpty ?? false)) {
+      urls.add(info.apkUrl.substring(start));
+    }
+    urls.add(urls.last);
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        return await _downloadAttempt(info, urls[i], finalFile, partFile, onProgress);
+      } catch (_) {
+        if (i == urls.length - 1) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 300 * (i + 1)));
+      }
+    }
+    throw StateError('No update source');
+  }
+
+  static Future<String> _downloadAttempt(
+    AppReleaseInfo info, String url, File finalFile, File partFile,
+    void Function(int, int) onProgress,
+  ) async {
     var resumeFrom = await partFile.exists() ? await partFile.length() : 0;
     if (info.expectedSize > 0 && resumeFrom >= info.expectedSize) {
       resumeFrom = 0;
@@ -566,7 +592,7 @@ class AppUpdater {
     final client = http.Client();
     try {
       Future<http.StreamedResponse> sendReq(int offset) {
-        final req = http.Request('GET', Uri.parse(info.apkUrl));
+        final req = http.Request('GET', Uri.parse(url));
         req.headers['User-Agent'] = 'meshdesk-android';
         if (offset > 0) req.headers['Range'] = 'bytes=$offset-';
         return client.send(req).timeout(const Duration(seconds: 25));
@@ -585,6 +611,11 @@ class AppUpdater {
         ));
       }
 
+      if (resp.statusCode == 206 &&
+          !(resp.headers['content-range'] ?? '').startsWith('bytes $resumeFrom-')) {
+        if (await partFile.exists()) await partFile.delete();
+        throw const FormatException('Invalid download range');
+      }
       final isAppend = resp.statusCode == 206 && resumeFrom > 0;
       final startBytes = isAppend ? resumeFrom : 0;
       final respLen = resp.contentLength ?? 0;
@@ -596,7 +627,7 @@ class AppUpdater {
 
       final sink = partFile.openWrite(mode: isAppend ? FileMode.append : FileMode.write);
       try {
-        await for (final chunk in resp.stream) {
+        await for (final chunk in resp.stream.timeout(const Duration(seconds: 25))) {
           sink.add(chunk);
           received += chunk.length;
           onProgress(received, total);
@@ -605,7 +636,8 @@ class AppUpdater {
         await sink.close();
       }
 
-      if (total > 0 && received < total) {
+      if ((total > 0 && received != total) ||
+          (info.expectedSize > 0 ? received != info.expectedSize : received < _minApkBytes)) {
         throw Exception(S.t(
           '下载中断，再次点击可继续断点续传',
           'Download interrupted. Tap again to resume.',

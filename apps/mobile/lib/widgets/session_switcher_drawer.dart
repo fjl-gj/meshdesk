@@ -11,11 +11,13 @@ class SessionSwitcherDrawer extends StatefulWidget {
   const SessionSwitcherDrawer({
     super.key,
     required this.currentSession,
+    this.deviceId,
     required this.allSessions,
     required this.onSelect,
     this.onCreateInProject,
   });
 
+  final String? deviceId;
   final AgentSession currentSession;
   final List<AgentSession> allSessions;
   final ValueChanged<AgentSession> onSelect;
@@ -39,10 +41,10 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       backgroundColor: p.bg,
       child: SafeArea(
         child: ListenableBuilder(
-          listenable: Listenable.merge([SessionStreamManager.instance, WorkspacePrefs.instance]),
+          listenable: Listenable.merge([SessionStreamManager.forDevice(widget.deviceId), WorkspacePrefs.instance]),
           builder: (context, _) {
-            final streamingIds = SessionStreamManager.instance.streamingSessionIds;
-            final prefs = WorkspacePrefs.instance;
+            final streamingIds = SessionStreamManager.forDevice(widget.deviceId).streamingSessionIds;
+          final prefs = WorkspacePrefs.instance.forDevice(widget.deviceId);
             final q = _query.trim().toLowerCase();
             final scoped = widget.allSessions.where((s) {
               if (prefs.isSessionHidden(s.id) && s.id != widget.currentSession.id) {
@@ -164,6 +166,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                           itemBuilder: (_, i) {
                             final s = list[i];
                             return SessionRowTile(
+                              deviceId: widget.deviceId,
                               session: s,
                               selected: s.id == widget.currentSession.id,
                               showProject: !_onlyCurrentProject,

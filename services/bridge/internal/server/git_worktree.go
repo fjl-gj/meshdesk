@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 )
 
 type GitWorktreeInfo struct {
@@ -173,7 +171,7 @@ func listWorkspaceFiles(dir, query string, limit int) []string {
 func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		dir, err := security.ValidateWorkdir(strings.TrimSpace(r.URL.Query().Get("workdir")), s.getAllowedDirs())
+		dir, err := s.newProjectDir(strings.TrimSpace(r.URL.Query().Get("workdir")), control)
 		if err != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "workdir 不在白名单内"})
 			return
@@ -193,7 +191,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "参数无效"})
 			return
 		}
-		safeDir, err := security.ValidateWorkdir(body.Workdir, s.getAllowedDirs())
+		safeDir, err := s.newProjectDir(body.Workdir, control)
 		if err != nil {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
@@ -214,7 +212,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "参数无效"})
 			return
 		}
-		safeDir, err := security.ValidateWorkdir(body.Workdir, s.getAllowedDirs())
+		safeDir, err := s.newProjectDir(body.Workdir, control)
 		if err != nil {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return

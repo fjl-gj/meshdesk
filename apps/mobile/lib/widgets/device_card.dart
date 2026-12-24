@@ -16,6 +16,7 @@ class DeviceCard extends StatelessWidget {
     this.onQrRelay,
     this.onRetry,
     this.online,
+    this.connectionIssue,
     this.latencyMs,
   });
 
@@ -28,6 +29,7 @@ class DeviceCard extends StatelessWidget {
   final VoidCallback? onQrRelay;
   final VoidCallback? onRetry;
   final bool? online;
+  final String? connectionIssue;
   final int? latencyMs;
 
   @override
@@ -46,7 +48,7 @@ class DeviceCard extends StatelessWidget {
             ? S.t('检测中', 'Checking')
             : (online!
                 ? S.t('在线 · ${latencyMs ?? 0}ms', 'Online · ${latencyMs ?? 0}ms')
-                : S.t('离线', 'Offline')));
+                : connectionIssue ?? S.t('离线', 'Offline')));
     final leadingIcon = !isOfficial
         ? LucideIcons.monitor
         : (provider == OfficialProvider.codex

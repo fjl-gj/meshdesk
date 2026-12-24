@@ -229,6 +229,7 @@ class LinkParser {
       suggestedName:
           (customName != null && customName.isNotEmpty) ? customName : uri.host,
       pairCode: code,
+      instanceId: pub,
       bridgePub: pub,
     );
   }

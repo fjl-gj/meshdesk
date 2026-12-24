@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -10,6 +11,7 @@ import '../services/app_preferences.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/session_stream_manager.dart';
+import '../services/session_summary_cache.dart';
 import '../services/session_watch_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
@@ -39,6 +41,7 @@ class DirectWorkspaceScreen extends StatefulWidget {
 
 class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   late DirectBridgeClient _client = DirectBridgeClient(widget.device);
+  HostWorkspacePrefs get _prefs => WorkspacePrefs.instance.forDevice(widget.device.id);
   final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
@@ -51,7 +54,6 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   bool _showAllRecent = false;
   static const int _recentLimit = 5;
 
-  String get _cacheKey => 'meshdesk_sessions_${widget.device.id}';
   String get _providersCacheKey => 'meshdesk_providers_${widget.device.id}';
 
   BridgeHealthResult _preserveCachedProviders(BridgeHealthResult incoming) {
@@ -60,6 +62,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     if (prev == null || prev.providers.isEmpty) return incoming;
     return BridgeHealthResult(
       reachable: incoming.reachable,
+      failure: incoming.failure,
       message: incoming.message,
       e2eeVerified: incoming.e2eeVerified,
       latencyMs: incoming.latencyMs,
@@ -88,6 +91,9 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         oldWidget.device.endpoint != widget.device.endpoint ||
         oldWidget.device.sharedKey != widget.device.sharedKey) {
       _client = DirectBridgeClient(widget.device);
+      _sessions = [];
+      _health = null;
+      _loading = true;
       SessionWatchService.instance.watchDevice(widget.device);
       _loadCacheThenRefresh();
     }
@@ -100,21 +106,30 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     super.dispose();
   }
 
-  String _sessionsSig(List<AgentSession> list) {
-    if (list.isEmpty) return '';
-    final buf = StringBuffer();
-    for (final s in list) {
-      buf
-        ..write(s.id)
-        ..write('|')
-        ..write(s.title)
-        ..write('|')
-        ..write(s.running ? '1' : '0')
-        ..write('|')
-        ..write(s.updatedAt.millisecondsSinceEpoch)
-        ..write(';');
+  bool _sameSessions(List<AgentSession> next) {
+    if (identical(_sessions, next)) return true;
+    if (_sessions.length != next.length) return false;
+    for (var i = 0; i < next.length; i++) {
+      final a = _sessions[i];
+      final b = next[i];
+      if (a.id != b.id ||
+          a.projectKey != b.projectKey ||
+          a.projectAccess != b.projectAccess ||
+          a.updatedAt != b.updatedAt ||
+          a.running != b.running ||
+          a.title != b.title ||
+          a.projectName != b.projectName ||
+          a.workdir != b.workdir ||
+          a.providerId != b.providerId ||
+          a.model != b.model ||
+          a.source != b.source ||
+          a.artifactCount != b.artifactCount ||
+          a.originForm != b.originForm ||
+          a.remoteSessionId != b.remoteSessionId) {
+        return false;
+      }
     }
-    return buf.toString();
+    return true;
   }
 
   bool _sameHealth(BridgeHealthResult? a, BridgeHealthResult? b) {
@@ -133,9 +148,11 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     if (wHealth == null && wSessions == null) return;
     final effHealth = wHealth != null ? _preserveCachedProviders(wHealth) : null;
     final healthChanged = effHealth != null && !_sameHealth(_health, effHealth);
-    final sessionsChanged =
-        wSessions != null && _sessionsSig(_sessions) != _sessionsSig(wSessions);
+    final sessionsChanged = wSessions != null && !_sameSessions(wSessions);
     if (!healthChanged && !sessionsChanged && !_loading) return;
+    if (sessionsChanged) {
+      unawaited(SessionSummaryCache.save(widget.device.id, wSessions));
+    }
     setState(() {
       if (effHealth != null) _health = effHealth;
       if (wSessions != null) _sessions = wSessions;
@@ -144,13 +161,14 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   Future<void> _loadCacheThenRefresh() async {
+    final client = _client;
     final wHealth = SessionWatchService.instance.healthOf(widget.device.id);
     final wSessions = SessionWatchService.instance.sessionsOf(widget.device.id);
-    if (wHealth != null || (wSessions != null && wSessions.isNotEmpty)) {
+    if (wSessions != null) {
       if (mounted) {
         setState(() {
           if (wHealth != null) _health = wHealth;
-          if (wSessions != null) _sessions = wSessions;
+          _sessions = wSessions;
           _loading = false;
         });
       }
@@ -160,6 +178,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     var seededCache = false;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!mounted || client != _client) return;
       final rawProv = prefs.getString(_providersCacheKey);
       BridgeHealthResult? cachedHealth;
       if (rawProv != null && rawProv.isNotEmpty) {
@@ -179,14 +198,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           );
         }
       }
-      final raw = prefs.getString(_cacheKey);
-      List<AgentSession> list = const [];
-      if (raw != null && raw.isNotEmpty) {
-        list = (jsonDecode(raw) as List<dynamic>)
-            .whereType<Map<String, dynamic>>()
-            .map(AgentSession.fromJson)
-            .toList();
-      }
+      final list = SessionWatchService.instance.sessionsOf(widget.device.id) ??
+          SessionSummaryCache.read(prefs, widget.device.id);
       if ((list.isNotEmpty || cachedHealth != null) && mounted) {
         seededCache = true;
         setState(() {
@@ -200,6 +213,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   Future<void> _refresh({bool silent = false}) async {
+    final client = _client;
     if (!silent && !_loading) setState(() => _loading = true);
     final healthFuture = _client.checkHealth();
     final sessionsFuture = _client.listSessions().then<List<AgentSession>?>(
@@ -207,12 +221,16 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           onError: (_) => null,
         );
     final rawHealth = await healthFuture;
-    final health = _preserveCachedProviders(rawHealth);
     final fetched = await sessionsFuture;
-    var sessions = _sessions;
+    if (!mounted || client != _client) return;
+    final health = _preserveCachedProviders(rawHealth);
+    if (fetched != null) {
+      unawaited(SessionSummaryCache.save(widget.device.id, fetched));
+    }
     if (rawHealth.reachable && rawHealth.providers.isNotEmpty) {
       try {
         final prefs = await SharedPreferences.getInstance();
+        if (!mounted || client != _client) return;
         await prefs.setString(
           _providersCacheKey,
           jsonEncode({
@@ -223,30 +241,19 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
           }),
         );
       } catch (_) {}
-      _client.getWorkspaceSync().then((syncData) {
+      if (!mounted || client != _client) return;
+      client.getWorkspaceSync().then((syncData) {
         if (syncData == null) return;
         final watched = ((syncData['watchedSessions'] as List<dynamic>?) ?? const [])
             .map((e) => e.toString())
             .toList();
         if (watched.isNotEmpty) {
-          WorkspacePrefs.instance.mergeWatchedFromSync(watched);
+          _prefs.mergeWatchedFromSync(watched);
         }
       });
     }
-    if (fetched != null) {
-      sessions = fetched;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(
-          _cacheKey,
-          jsonEncode(sessions.take(120).map((s) => s.toSummaryJson()).toList()),
-        );
-      } catch (_) {}
-    }
-    if (!mounted) return;
-    final changed = !_sameHealth(_health, health) ||
-        _sessionsSig(_sessions) != _sessionsSig(sessions) ||
-        _loading;
+    final sessions = fetched ?? _sessions;
+    final changed = !_sameHealth(_health, health) || !_sameSessions(sessions) || _loading;
     if (!changed) {
       _health = health;
       return;
@@ -271,7 +278,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final out = <CreateProjectOption>[];
     for (final s in sorted) {
       final wd = s.workdir.trim();
-      if (wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
+      if (!s.canSend || wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
       final key = wd.toLowerCase();
       if (!seen.add(key)) continue;
       out.add(CreateProjectOption(name: s.projectName, workdir: wd));
@@ -322,7 +329,11 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     AgentSession sess, {
     String initialReasoningEffort = '',
   }) async {
-    DockAlertCenter.instance.markSessionRead(sess.id);
+    if (!sess.canView) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AgentSession.accessHint)));
+      return;
+    }
+    DockAlertCenter.instance.markSessionRead(sess.id, deviceId: widget.device.id);
     await Navigator.of(context).push(
       buildSlidePageRoute(
         ChatScreen(
@@ -352,7 +363,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
 
   Future<void> _showProjectActions(String projectName) async {
     final p = context.palette;
-    final pinned = WorkspacePrefs.instance.isProjectPinned(projectName);
+    final pinned = _prefs.isProjectPinned(projectName);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: p.surface,
@@ -374,7 +385,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  WorkspacePrefs.instance.togglePinProject(projectName);
+                  _prefs.togglePinProject(projectName);
                 },
               ),
             ],
@@ -386,8 +397,8 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
 
   Future<void> _showSessionActions(AgentSession sess) async {
     final p = context.palette;
-    final pinned = WorkspacePrefs.instance.isSessionPinned(sess.id);
-    final watched = WorkspacePrefs.instance.isSessionWatched(sess.id);
+    final pinned = _prefs.isSessionPinned(sess.id);
+    final watched = _prefs.isSessionWatched(sess.id);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: p.surface,
@@ -415,9 +426,13 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                   S.t('任务结束后高优横幅提醒并支持后台监听', 'High-priority heads-up notification when done'),
                   style: TextStyle(color: p.textSecondary, fontSize: 11.5),
                 ),
-                onTap: () {
+                onTap: () async {
                   Navigator.of(ctx).pop();
-                  WorkspacePrefs.instance.toggleWatchSession(sess.id);
+                  final client = _client;
+                  await _prefs.toggleWatchSession(sess.id);
+                  unawaited(client.putWorkspaceSync({
+                    'watchedSessions': _prefs.watchedSessions.toList(),
+                  }));
                   AppPreferences.instance.hapticLight();
                 },
               ),
@@ -428,7 +443,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     style: TextStyle(color: p.textPrimary, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  WorkspacePrefs.instance.togglePinSession(sess.id);
+                  _prefs.togglePinSession(sess.id);
                 },
               ),
               ListTile(
@@ -437,7 +452,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                     style: TextStyle(color: p.danger, fontSize: 14.5)),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  WorkspacePrefs.instance.hideSession(sess.id);
+                  _prefs.hideSession(sess.id);
                 },
               ),
             ],
@@ -448,10 +463,16 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }
 
   List<MapEntry<String, List<AgentSession>>> _groupedByProject(List<AgentSession> list) {
-    final prefs = WorkspacePrefs.instance;
+    final prefs = _prefs;
     final map = <String, List<AgentSession>>{};
+    final paths = <String, Set<String>>{};
     for (final s in list) {
-      map.putIfAbsent(s.projectName, () => []).add(s);
+      paths.putIfAbsent(s.projectName, () => <String>{}).add(s.workdir);
+    }
+    for (final s in list) {
+      final distinct = paths[s.projectName]!.length > 1;
+      final label = distinct && s.workdir.isNotEmpty ? s.workdir : s.projectName;
+      map.putIfAbsent(label, () => []).add(s);
     }
     final entries = map.entries.toList();
     for (final e in entries) {
@@ -503,13 +524,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
 
     return ListenableBuilder(
       listenable: Listenable.merge([
-        SessionStreamManager.instance.streamingIdsNotifier,
+        SessionStreamManager.forDevice(widget.device.id).streamingIdsNotifier,
         WorkspacePrefs.instance,
         DockAlertCenter.instance,
       ]),
       builder: (context, _) {
-        final streamingIds = SessionStreamManager.instance.streamingIdsNotifier.value;
-        final prefs = WorkspacePrefs.instance;
+        final streamingIds = _health?.reachable == false
+            ? const <String>{}
+            : SessionStreamManager.forDevice(widget.device.id).streamingIdsNotifier.value;
+        final prefs = _prefs;
         final activeRunCount = _sessions
             .where((s) => s.running || streamingIds.contains(s.id))
             .length;
@@ -638,7 +661,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               key: PageStorageKey<String>('workspace_list_${widget.device.id}'),
               padding: EdgeInsets.fromLTRB(6, 4, 6, widget.embedded ? 108 : 28),
               children: [
-                const ApprovalBanner(),
+                ApprovalBanner(deviceId: widget.device.id),
                 _buildToolbar(
                   p,
                   filtered.length,
@@ -690,6 +713,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 ] else if (_providerFilter == null)
                   for (final sec in providerSections)
                     ProviderWorkspaceSection(
+                      deviceId: widget.device.id,
                       key: ValueKey('prov_sec_${sec.key}'),
                       providerId: sec.key,
                       projects: sec.value,
@@ -726,6 +750,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                         children: [
                           for (var i = 0; i < projects.length; i++)
                             ProjectSessionGroup(
+                              deviceId: widget.device.id,
                               key: ValueKey('proj_${_providerFilter}_${projects[i].key}'),
                               projectName: projects[i].key,
                               sessions: projects[i].value,
@@ -765,7 +790,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     int totalCount,
     Map<String, int> providerCounts,
   ) {
-    final hiddenCnt = WorkspacePrefs.instance.hiddenSessions.length;
+    final hiddenCnt = _prefs.hiddenSessions.length;
     final availIds = (_health?.providers ?? const <AgentProviderInfo>[])
         .where((pr) => pr.available)
         .map((pr) => pr.id)
@@ -821,7 +846,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
                 const SizedBox(width: 8),
                 ShadButton.outline(
                   size: ShadButtonSize.sm,
-                  onPressed: WorkspacePrefs.instance.restoreAllHidden,
+                  onPressed: _prefs.restoreAllHidden,
                   child: Icon(LucideIcons.eye, size: 15, color: p.textSecondary),
                 ),
               ],
@@ -899,7 +924,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     required Color accent,
     required List<AgentSession> items,
     required Set<String> streamingIds,
-    required WorkspacePrefs prefs,
+    required HostWorkspacePrefs prefs,
     int? totalCount,
     bool canToggleExpand = false,
   }) {
@@ -950,6 +975,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
               children: [
                 for (var i = 0; i < items.length; i++) ...[
                   SessionRowTile(
+                    deviceId: widget.device.id,
                     session: items[i],
                     showProvider: _providerFilter == null,
                     isStreaming: streamingIds.contains(items[i].id),

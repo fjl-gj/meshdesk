@@ -337,13 +337,19 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(png)
 	case p == "/local/devices/revoke" && r.Method == http.MethodPost:
-		var body struct{ DeviceID string `json:"deviceId"` }
+		var body struct {
+			DeviceID string `json:"deviceId"`
+		}
 		if json.NewDecoder(r.Body).Decode(&body) == nil && body.DeviceID != "" {
 			s.auth.Revoke(body.DeviceID)
 		}
 		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case p == "/local/project-access" && r.Method == http.MethodPost:
+		s.handleProjectAccess(w, r)
 	case p == "/local/allow-dirs" && r.Method == http.MethodPost:
-		var body struct{ Dir string `json:"dir"` }
+		var body struct {
+			Dir string `json:"dir"`
+		}
 		if json.NewDecoder(r.Body).Decode(&body) == nil && strings.TrimSpace(body.Dir) != "" {
 			if abs, err := filepath.Abs(strings.TrimSpace(body.Dir)); err == nil {
 				s.addAllowedDir(abs)
@@ -351,7 +357,9 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"allowedDirs": s.getAllowedDirs()})
 	case p == "/local/allow-dirs" && r.Method == http.MethodDelete:
-		var body struct{ Dir string `json:"dir"` }
+		var body struct {
+			Dir string `json:"dir"`
+		}
 		removed := false
 		if json.NewDecoder(r.Body).Decode(&body) == nil && strings.TrimSpace(body.Dir) != "" {
 			removed = s.removeAllowedDir(strings.TrimSpace(body.Dir))
@@ -463,7 +471,7 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		sessions = s.listMergedSessions()
+		sessions = s.visibleSessions(s.listMergedSessions())
 	}()
 	go func() {
 		defer wg.Done()
@@ -509,6 +517,7 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"portNotice":        pNotice,
 		"providers":         s.registry.ListInfo(),
 		"allowedDirs":       s.getAllowedDirs(),
+		"projectAccess":     s.accessByDir(),
 		"devices":           devs,
 		"adbDevices":        adbList,
 		"pairUri":           uri,

@@ -82,6 +82,8 @@ class SessionRowTile extends StatelessWidget {
   const SessionRowTile({
     super.key,
     required this.session,
+    this.deviceId,
+    this.hostLabel,
     required this.onTap,
     this.onLongPress,
     this.isStreaming = false,
@@ -94,6 +96,8 @@ class SessionRowTile extends StatelessWidget {
   });
 
   final AgentSession session;
+  final String? deviceId;
+  final String? hostLabel;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final bool isStreaming;
@@ -108,8 +112,10 @@ class SessionRowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final running = session.running || isStreaming;
-    final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id);
+    final unreadDone = !running && DockAlertCenter.instance.isSessionUnread(session.id, deviceId: deviceId);
     final subtitleParts = <String>[
+      ?hostLabel,
+      if (session.accessLabel.isNotEmpty) session.accessLabel,
       if (showProject && session.projectName.isNotEmpty) session.projectName,
       if (!showProject && session.model.isNotEmpty) session.model,
     ];
@@ -207,7 +213,7 @@ class SessionRowTile extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            S.t('刚完成', 'Done'),
+                            DockAlertCenter.instance.unreadOutcome(deviceId, session.id)?.badge ?? S.t('刚完成', 'Done'),
                             style: TextStyle(
                               color: p.brandStart,
                               fontSize: 11,

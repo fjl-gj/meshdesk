@@ -33,49 +33,57 @@ const (
 )
 
 type Server struct {
-	mu            sync.RWMutex
-	deviceName    string
-	allowedDirs   []string
-	version       string
-	auth          *security.AuthManager
-	replay        *security.ReplayGuard
-	limiter       *security.RateLimiter
-	registry      *provider.Registry
-	store         *store.SessionStore
-	brainDir        string
-	codexIdx        *discovery.CodexIndex
-	claudeIdx       *discovery.ClaudeIndex
-	dshIdx          *discovery.DshIndex
-	workbuddyIdx    *discovery.WorkBuddyIndex
-	customACPPath   string
-	gwKey           string
-	gwSessPath      string
-	gwSessions      map[string]gatewaySessionEntry
-	gwLocks         map[string]*sync.Mutex
-	activeRuns      map[string]int
-	runs            map[string]*detachedRun
-	queues          map[string][]QueuedTurn
-	events          *eventBus
-	approvalHub     *approvalBroker
-	termRuns        map[string]context.CancelFunc
-	pairBuilder     func(mode, relayURL, nodeID string) (string, time.Time)
-	pairMode      string
-	pairURI       string
-	pairExp       time.Time
-	relayURL      string
-	relaySecret   string
-	nodeID        string
-	listenPort    int
-	portNotice    string
-	launchCfgPath string
-	relayMgr      *relayclient.Manager
-	relayStore    *store.RelayStore
-	updatePrefix    string
-	onShowWindow    func()
-	onBeforeRestart func()
-	adbCache        []discovery.ADBDevice
-	adbCachedAt     time.Time
-	adbRefreshing   bool
+	termDirs          map[string]string
+	policyMu          sync.Mutex
+	accessPath        string
+	accessRules       map[string]string
+	accessFailed      bool
+	policyEpoch       uint64
+	configMu          sync.Mutex
+	mu                sync.RWMutex
+	deviceName        string
+	allowedDirs       []string
+	version           string
+	auth              *security.AuthManager
+	replay            *security.ReplayGuard
+	limiter           *security.RateLimiter
+	registry          *provider.Registry
+	store             *store.SessionStore
+	brainDir          string
+	codexIdx          *discovery.CodexIndex
+	claudeIdx         *discovery.ClaudeIndex
+	dshIdx            *discovery.DshIndex
+	workbuddyIdx      *discovery.WorkBuddyIndex
+	customACPPath     string
+	gwKey             string
+	gwSessPath        string
+	gwSessions        map[string]gatewaySessionEntry
+	gwLocks           map[string]*sync.Mutex
+	activeRuns        map[string]int
+	runs              map[string]*detachedRun
+	recentRuns        []turnResult
+	queues            map[string][]QueuedTurn
+	events            *eventBus
+	approvalHub       *approvalBroker
+	termRuns          map[string]context.CancelFunc
+	pairBuilder       func(mode, relayURL, nodeID string) (string, time.Time)
+	pairMode          string
+	pairURI           string
+	pairExp           time.Time
+	relayURL          string
+	relaySecret       string
+	nodeID            string
+	listenPort        int
+	portNotice        string
+	launchCfgPath     string
+	relayMgr          *relayclient.Manager
+	relayStore        *store.RelayStore
+	updatePrefix      string
+	onShowWindow      func()
+	onBeforeRestart   func()
+	adbCache          []discovery.ADBDevice
+	adbCachedAt       time.Time
+	adbRefreshing     bool
 	sessionsFetchMu   sync.Mutex
 	sessionsCache     []discovery.SessionSummary
 	sessionsAt        time.Time
@@ -97,28 +105,28 @@ func New(
 	st *store.SessionStore,
 ) *Server {
 	s := &Server{
-		deviceName:  deviceName,
-		allowedDirs: allowedDirs,
-		version:     version,
-		auth:        auth,
-		replay:      security.NewReplayGuard(),
-		limiter:     security.NewRateLimiter(),
-		registry:    reg,
-		store:       st,
-		brainDir:    discovery.DefaultAntigravityBrainDir(),
+		deviceName:   deviceName,
+		allowedDirs:  allowedDirs,
+		version:      version,
+		auth:         auth,
+		replay:       security.NewReplayGuard(),
+		limiter:      security.NewRateLimiter(),
+		registry:     reg,
+		store:        st,
+		brainDir:     discovery.DefaultAntigravityBrainDir(),
 		codexIdx:     discovery.NewCodexIndex(""),
 		claudeIdx:    discovery.NewClaudeIndex(""),
 		dshIdx:       discovery.NewDshIndex(""),
 		workbuddyIdx: discovery.NewWorkBuddyIndex(""),
 		gwSessions:   make(map[string]gatewaySessionEntry),
 		gwLocks:      make(map[string]*sync.Mutex),
-		activeRuns:  make(map[string]int),
-		runs:        make(map[string]*detachedRun),
-		queues:      make(map[string][]QueuedTurn),
-		events:      newEventBus(),
-		approvalHub: newApprovalBroker(),
-		localToken:  generateLocalToken(),
-		mux:         http.NewServeMux(),
+		activeRuns:   make(map[string]int),
+		runs:         make(map[string]*detachedRun),
+		queues:       make(map[string][]QueuedTurn),
+		events:       newEventBus(),
+		approvalHub:  newApprovalBroker(),
+		localToken:   generateLocalToken(),
+		mux:          http.NewServeMux(),
 	}
 	provider.SetACPApprovalHandler(s.requestApproval)
 	s.routes()
@@ -261,19 +269,19 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/providers", s.handleProviders)
 	s.mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	s.mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
-	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)
-	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.handleDeleteSession)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.handleSendMessage)
-	s.mux.HandleFunc("GET /api/v1/sessions/{id}/stream", s.handleStreamSession)
-	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/queue", s.handleDeleteQueue)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/queue/flush", s.handleFlushQueue)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/cancel", s.handleCancelSession)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.handleReadArtifact)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/upload", s.handleUploadAttachment)
-	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/status", s.handleSessionGitStatus)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/diff", s.handleSessionGitDiff)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/discard", s.handleSessionGitDiscard)
-	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.handleSessionGitCommit)
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}", s.sessionEndpoint("", s.handleGetSession))
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.sessionEndpoint("", s.handleDeleteSession))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/messages", s.sessionEndpoint("messages", s.handleSendMessage))
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/stream", s.sessionEndpoint("stream", s.handleStreamSession))
+	s.mux.HandleFunc("DELETE /api/v1/sessions/{id}/queue", s.sessionEndpoint("queue", s.handleDeleteQueue))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/queue/flush", s.sessionEndpoint("queue/flush", s.handleFlushQueue))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/cancel", s.sessionEndpoint("cancel", s.handleCancelSession))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/artifact", s.sessionEndpoint("artifact", s.handleReadArtifact))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/upload", s.sessionEndpoint("upload", s.handleUploadAttachment))
+	s.mux.HandleFunc("GET /api/v1/sessions/{id}/git/status", s.sessionEndpoint("git/status", s.handleSessionGitStatus))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/diff", s.sessionEndpoint("git/diff", s.handleSessionGitDiff))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/discard", s.sessionEndpoint("git/discard", s.handleSessionGitDiscard))
+	s.mux.HandleFunc("POST /api/v1/sessions/{id}/git/commit", s.sessionEndpoint("git/commit", s.handleSessionGitCommit))
 	s.mux.HandleFunc("GET /api/v1/relays", s.handleListRelaysE2EE)
 	s.mux.HandleFunc("POST /api/v1/device/meta", s.handleReportDeviceMeta)
 	s.mux.HandleFunc("GET /api/v1/sync", s.handleGetSyncE2EE)
@@ -420,7 +428,7 @@ func (s *Server) detectLANEndpoints() []string {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	dirs := s.getAllowedDirs()
+	dirs := s.visibleDirs(chat)
 	defDir := ""
 	if len(dirs) > 0 {
 		defDir = dirs[0]
@@ -433,6 +441,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"allowedDirs":    dirs,
 		"version":        s.version,
 		"providers":      s.registry.ListEnabledInfo(),
+	}
+	if s.auth != nil {
+		payload["hostId"] = s.auth.PublicKeyB64()
 	}
 	if lans := s.detectLANEndpoints(); len(lans) > 0 {
 		payload["lanEndpoints"] = lans
@@ -529,6 +540,8 @@ func (s *Server) getAllowedDirs() []string {
 }
 
 func (s *Server) addAllowedDir(dir string) bool {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
 	s.mu.Lock()
 	for _, existing := range s.allowedDirs {
 		if strings.EqualFold(existing, dir) {
@@ -539,10 +552,13 @@ func (s *Server) addAllowedDir(dir string) bool {
 	s.allowedDirs = append(s.allowedDirs, dir)
 	s.mu.Unlock()
 	s.persistLaunchConfig()
+	s.accessChanged()
 	return true
 }
 
 func (s *Server) removeAllowedDir(dir string) bool {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
 	s.mu.Lock()
 	if len(s.allowedDirs) <= 1 {
 		s.mu.Unlock()
@@ -564,10 +580,13 @@ func (s *Server) removeAllowedDir(dir string) bool {
 	s.allowedDirs = out
 	s.mu.Unlock()
 	s.persistLaunchConfig()
+	s.accessChanged()
 	return true
 }
 
 func (s *Server) persistLaunchConfig() {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	s.mu.RLock()
 	cfgPath := s.launchCfgPath
 	relayURL, relaySec, nodeID := s.relayURL, s.relaySecret, s.nodeID
@@ -577,12 +596,13 @@ func (s *Server) persistLaunchConfig() {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
-	cfg := map[string]string{
-		"relay":    relayURL,
-		"secret":   relaySec,
-		"allowDir": allowJoined,
-		"node":     nodeID,
+	cfg := map[string]any{}
+	if data, e := os.ReadFile(cfgPath); e == nil {
+		if json.Unmarshal(data, &cfg) != nil || cfg == nil {
+			return
+		}
 	}
+	cfg["relay"], cfg["secret"], cfg["allowDir"], cfg["node"] = relayURL, relaySec, allowJoined, nodeID
 	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 		_ = os.WriteFile(cfgPath, raw, 0o600)
 	}

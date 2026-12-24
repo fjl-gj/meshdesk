@@ -29,6 +29,7 @@ type acpRPCMsg struct {
 }
 
 type agyLoadedSession struct {
+	cwd           string
 	model         string
 	effort        string
 	modelValueMap map[string]string
@@ -64,8 +65,9 @@ type agyACPClient struct {
 	pending       map[int64]chan acpRPCMsg
 	pendingClosed bool
 
-	subMu sync.RWMutex
-	subs  map[string]func(acpRPCMsg)
+	nativeTurns sync.Map
+	subMu       sync.RWMutex
+	subs        map[string]func(acpRPCMsg)
 
 	loadedMu sync.Mutex
 	loaded   map[string]*agyLoadedSession
@@ -523,7 +525,7 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 		}
 
 		// Enforce session-level readonly sandbox (e.g. text/review apps): reject all writes & commands.
-		if c.getSessionPerm(p.SessionID) == "readonly" {
+		if _, active := c.nativeTurns.Load(p.SessionID); !active || c.getSessionPerm(p.SessionID) == "readonly" {
 			replyOutcome(false)
 			return
 		}
@@ -634,6 +636,10 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 	for {
 		c.loadedMu.Lock()
 		if cached := c.loaded[sessionID]; cached != nil {
+			if cached.cwd != "" && cached.cwd != cwd {
+				c.loadedMu.Unlock()
+				return nil, fmt.Errorf("该智能体会话已绑定其他项目，请重新选择会话")
+			}
 			if !c.isSessionDiskStale(sessionID, cached) {
 				cached.lastUsed = time.Now()
 				c.loadedMu.Unlock()
@@ -699,7 +705,7 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		var st *agyLoadedSession
 		if err == nil {
 			m, eff, mmap := parseACPConfigState(res)
-			st = &agyLoadedSession{
+			st = &agyLoadedSession{cwd: cwd,
 				model:         m,
 				effort:        eff,
 				modelValueMap: mmap,
@@ -752,12 +758,25 @@ func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string,
 		return "", nil, fmt.Errorf("acp session/new returned empty sessionId")
 	}
 	m, eff, mmap := parseACPConfigState(res)
-	st := &agyLoadedSession{model: m, effort: eff, modelValueMap: mmap, lastUsed: time.Now()}
+	st := &agyLoadedSession{cwd: cwd, model: m, effort: eff, modelValueMap: mmap, lastUsed: time.Now()}
 	c.loadedMu.Lock()
+	if c.loaded[created.SessionID] != nil {
+		c.loadedMu.Unlock()
+		return "", nil, fmt.Errorf("智能体返回已存在的会话编号，请重新创建会话")
+	}
 	c.loaded[created.SessionID] = st
 	c.loadedMu.Unlock()
 	emit(StreamEvent{Type: "session", RemoteSessionID: created.SessionID})
 	return created.SessionID, st, nil
+}
+
+// Provider callbacks carry only a native id. Never replace the owner of
+// a live subscription, even across multiple Bridge entry points.
+func reserveNativeTurn(turns *sync.Map, id string, mode string) (func(), error) {
+	if _, busy := turns.LoadOrStore(id, mode); busy {
+		return nil, fmt.Errorf("该智能体会话已在运行，请等待当前任务结束")
+	}
+	return func() { turns.Delete(id) }, nil
 }
 
 func (c *agyACPClient) runTurn(
@@ -771,9 +790,24 @@ func (c *agyACPClient) runTurn(
 	}
 
 	c.touch()
-	sessionID, loaded, err := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit)
+	requested := strings.TrimSpace(req.RemoteSessionID)
+	if requested != "" {
+		release, err := reserveNativeTurn(&c.nativeTurns, requested, req.PermissionMode)
+		if err != nil {
+			return TurnResult{}, err
+		}
+		defer release()
+	}
+	sessionID, loaded, err := c.ensureSession(ctx, requested, cwd, emit)
 	if err != nil {
 		return TurnResult{}, err
+	}
+	if sessionID != requested {
+		release, err := reserveNativeTurn(&c.nativeTurns, sessionID, req.PermissionMode)
+		if err != nil {
+			return TurnResult{}, err
+		}
+		defer release()
 	}
 	c.setSessionPerm(sessionID, req.PermissionMode)
 	defer func() {
@@ -840,18 +874,18 @@ func (c *agyACPClient) runTurn(
 	}()
 
 	emit(StreamEvent{Type: "status", Text: fmt.Sprintf("%s 正在思考...", c.displayName)})
-	turnDone := make(chan struct{})
-	defer close(turnDone)
-	go func() {
-		select {
-		case <-turnDone:
-			return
-		case <-ctx.Done():
-			_ = c.sendJSON(map[string]any{
-				"jsonrpc": "2.0",
-				"method":  "session/cancel",
-				"params":  map[string]any{"sessionId": sessionID},
-			})
+	// Do not let a delayed cancel from a prior turn target its successor.
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		defer close(cancelDone)
+		c.subMu.RLock()
+		sid := sessionID
+		c.subMu.RUnlock()
+		_ = c.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": sid}})
+	})
+	defer func() {
+		if !stopCancel() {
+			<-cancelDone
 		}
 	}()
 
@@ -884,6 +918,11 @@ func (c *agyACPClient) runTurn(
 			c.mu.Unlock()
 			if newSID, _, rerr := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit); rerr == nil {
 				if newSID != sessionID {
+					release, rerr := reserveNativeTurn(&c.nativeTurns, newSID, req.PermissionMode)
+					if rerr != nil {
+						return TurnResult{}, rerr
+					}
+					defer release()
 					c.subMu.Lock()
 					delete(c.subs, sessionID)
 					sessionID = newSID

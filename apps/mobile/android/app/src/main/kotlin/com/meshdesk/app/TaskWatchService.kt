@@ -11,10 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
-/**
- * Lightweight foreground service active ONLY while important watched sessions
- * are still running in the background, preventing OEM background kill / socket freeze.
- */
+/** One foreground notification for running tasks and opt-in idle monitoring. */
 class TaskWatchService : Service() {
     companion object {
         const val CHANNEL_ID = "meshdesk_watch"
@@ -23,6 +20,15 @@ class TaskWatchService : Service() {
         const val EXTRA_BODY = "body"
         const val EXTRA_SESSION_ID = "sessionId"
         const val ACTION_STOP = "com.meshdesk.app.STOP_WATCH"
+
+        // Android 15 limits dataSync time across the entire app. A change in
+        // task count or connectivity must not restart a timed-out service.
+        var timedOut = false
+            private set
+
+        fun onAppResumed() {
+            timedOut = false
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -33,7 +39,7 @@ class TaskWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (timedOut || intent?.action == ACTION_STOP) {
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
@@ -44,12 +50,29 @@ class TaskWatchService : Service() {
             ?: "完成后将第一时间强提醒，点击返回查看进度"
         val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID)
         val notif = buildNotification(title, body, sessionId)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (_: IllegalStateException) {
+            // Foreground eligibility can change between request and promotion.
+            stopSelf()
+        } catch (_: SecurityException) {
+            stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        timedOut = true
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -75,7 +98,7 @@ class TaskWatchService : Service() {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 setShowBadge(false)
-                description = "仅在您标记为重要关注的会话运行且切至后台时常驻，任务结束自动关闭"
+                description = "后台监听运行中的任务，开启常驻监听后也会等待新任务和审批"
             }
             nm?.createNotificationChannel(ch)
         }

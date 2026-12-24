@@ -39,24 +39,9 @@ func (s *Server) applyRelayTarget(newURL, newSec, newNode string) {
 	} else {
 		s.pairMode = "relay"
 	}
-	mgr, cfgPath := s.relayMgr, s.launchCfgPath
-	allowJoined := strings.Join(s.allowedDirs, ",")
+	mgr := s.relayMgr
 	s.mu.Unlock()
-
-	if cfgPath != "" {
-		_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
-		cfg := map[string]any{}
-		if prev, err := os.ReadFile(cfgPath); err == nil {
-			_ = json.Unmarshal(prev, &cfg)
-		}
-		cfg["relay"] = newURL
-		cfg["secret"] = newSec
-		cfg["allowDir"] = allowJoined
-		cfg["node"] = newNode
-		if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
-			_ = os.WriteFile(cfgPath, raw, 0o600)
-		}
-	}
+	s.persistLaunchConfig()
 	if mgr != nil {
 		mgr.Apply(newURL, newSec, newNode)
 	}
@@ -100,6 +85,8 @@ func (s *Server) handleLocalKeepAwake(w http.ResponseWriter, r *http.Request) {
 	cfgPath := s.launchCfgPath
 	s.mu.RUnlock()
 	if cfgPath != "" {
+		s.configMu.Lock()
+		defer s.configMu.Unlock()
 		_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
 		cfg := map[string]any{}
 		if prev, err := os.ReadFile(cfgPath); err == nil {
@@ -124,6 +111,8 @@ func (s *Server) savePreferredListenPort(port int) error {
 	if cfgPath == "" {
 		return nil
 	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(cfgPath), 0o700)
 	cfg := map[string]any{}
 	if prev, err := os.ReadFile(cfgPath); err == nil {
@@ -313,7 +302,9 @@ func (s *Server) handleLocalRelaysUpsert(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalRelaysDelete(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID string `json:"id"` }
+	var body struct {
+		ID string `json:"id"`
+	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	wasActive, err := s.relayStore.Delete(strings.TrimSpace(body.ID))
 	if err != nil {
@@ -327,7 +318,9 @@ func (s *Server) handleLocalRelaysDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalRelaysActivate(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID string `json:"id"` }
+	var body struct {
+		ID string `json:"id"`
+	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	prof, ok, err := s.relayStore.SetActive(strings.TrimSpace(body.ID))
 	if err != nil {

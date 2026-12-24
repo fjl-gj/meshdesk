@@ -131,6 +131,9 @@ func ValidateWorkdir(requested string, allowedDirs []string) (string, error) {
 	return "", errors.New("workdir is outside allowed whitelist")
 }
 
+// CanonicalPath uses the same path resolution as ValidateWorkdir.
+func CanonicalPath(p string) (string, error) { return canonicalPath(p) }
+
 func canonicalPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {

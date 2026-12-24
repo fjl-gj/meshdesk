@@ -14,6 +14,7 @@ bool isUngroupedProjectName(String name) {
 class ProjectSessionGroup extends StatefulWidget {
   const ProjectSessionGroup({
     super.key,
+    this.deviceId,
     required this.projectName,
     required this.sessions,
     required this.onOpenSession,
@@ -30,6 +31,7 @@ class ProjectSessionGroup extends StatefulWidget {
   });
 
   final String projectName;
+  final String? deviceId;
   final List<AgentSession> sessions;
   final ValueChanged<AgentSession> onOpenSession;
   final VoidCallback? onCreateInProject;
@@ -144,6 +146,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                       children: [
                         for (var i = 0; i < widget.sessions.length; i++) ...[
                           SessionRowTile(
+                        deviceId: widget.deviceId,
                             session: widget.sessions[i],
                             showProject: false,
                             showProvider: widget.showProviderBadge,
@@ -317,6 +320,7 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                     children: [
                       for (var i = 0; i < widget.sessions.length; i++) ...[
                         SessionRowTile(
+                          deviceId: widget.deviceId,
                           session: widget.sessions[i],
                           showProject: false,
                           showProvider: widget.showProviderBadge,

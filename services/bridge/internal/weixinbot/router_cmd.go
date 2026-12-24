@@ -2,125 +2,259 @@ package weixinbot
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 func (m *Manager) deviceTag() string {
 	if m.backend != nil && strings.TrimSpace(m.backend.DeviceName()) != "" {
-		return strings.TrimSpace(m.backend.DeviceName())
+		return m.backend.DeviceName()
 	}
 	return "MeshDesk Studio"
 }
-
 func (m *Manager) formatHelp() string {
-	return fmt.Sprintf("🤖 [%s] 微信直连指令说明\n"+
-		"• 列表 / /ls [软件名] — 查看最近会话与编号\n"+
-		"• 切 1 / /use 1 — 锁定要对话的会话\n"+
-		"• #2 内容 — 单条发给 2 号会话（不切换默认）\n"+
-		"• 新建 codex [目录] — 新建远程会话\n"+
-		"• 状态 / /status — 查看本机智能体与待审批\n"+
-		"• 停止 / /stop — 中断当前运行任务\n" +
-		"• 全文 / 下一页 / 代码 — 展开长回复或提取代码块\n" +
-		"• y [编号] / n [编号] — 放行或拒绝高危审批\n" +
-		"锁定会话后，直接发文字即可续聊。", m.deviceTag())
+	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] / 审批 / y 编号 / n 编号\n新建 codex [已授权目录]\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
 }
+func (r SessionRef) archiveKey() string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
 
+func (r SessionRef) project() string {
+	if r.ProjectName != "" {
+		return r.ProjectName
+	}
+	return "未分组"
+}
+func (r SessionRef) label() string {
+	if r.ProviderLbl != "" {
+		return strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
+	}
+	return r.ProviderID
+}
+func (r SessionRef) bucket() int {
+	switch {
+	case r.Access == "locked":
+		return 3
+	case !r.CanChat:
+		return 2
+	case r.Running:
+		return 0
+	default:
+		return 1
+	}
+}
+func (r SessionRef) stateLabel() string {
+	if r.Access == "locked" {
+		return "需授权"
+	}
+	if r.Pending {
+		return "等待审批"
+	}
+	if r.Running {
+		return "运行中"
+	}
+	switch r.Outcome {
+	case "failed":
+		return "执行失败"
+	case "succeeded":
+		return "已完成"
+	case "cancelled":
+		return "已停止"
+	case "rejected":
+		return "已拒绝"
+	}
+	return "空闲"
+}
 func (m *Manager) handleListSessions(filter string) string {
 	if m.backend == nil {
 		return "服务未就绪"
 	}
-	all := m.backend.ListSessions()
-	var filtered []SessionRef
-	for _, s := range all {
-		if filter != "" {
-			hay := strings.ToLower(s.ProviderID + " " + s.ProviderLbl + " " + s.ProjectName + " " + s.Title)
-			if !strings.Contains(hay, filter) {
+	var rows []SessionRef
+	filter = strings.ToLower(strings.TrimSpace(filter))
+	for _, s := range m.backend.ListSessions() {
+		if s.Access == "hidden" {
+			continue
+		}
+		if filter == "运行中" {
+			if !s.Running {
 				continue
 			}
+		} else if filter != "" && !strings.Contains(strings.ToLower(s.ProviderID+" "+s.ProviderLbl+" "+s.ProjectName+" "+s.Title), filter) {
+			continue
 		}
-		filtered = append(filtered, s)
-		if len(filtered) >= 10 {
-			break
-		}
+		rows = append(rows, s)
 	}
-	m.mu.Lock()
-	m.shortMap = filtered
-	m.mu.Unlock()
-	if len(filtered) == 0 {
-		return fmt.Sprintf("🖥️ [%s] 暂无匹配会话。\n可发送「新建 codex」开一条新会话。", m.deviceTag())
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].bucket() < rows[j].bucket() })
+	m.allRefs = rows
+	m.page = 0
+	m.listMode = true
+	m.shortMap = rows
+	return m.renderList()
+}
+
+const pageSize = 6
+
+func (m *Manager) renderList() string {
+	if len(m.allRefs) == 0 {
+		return "没有匹配的会话。发送「列表」查看全部。"
 	}
-	activeID := m.store.Get().ActiveSessionID
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "🖥️ [%s] 最近会话：\n", m.deviceTag())
-	for i, s := range filtered {
-		mark := "  "
-		if s.ID == activeID {
+	fmt.Fprintf(&sb, "🖥 %s · 会话 %d/%d\n", m.deviceTag(), m.page+1, (len(m.allRefs)+pageSize-1)/pageSize)
+	active := m.store.Get().ActiveSessionID
+	// Identically named projects should still be distinguishable on a phone.
+	names := map[string]string{}
+	for _, r := range m.allRefs {
+		if r.Workdir == "" {
+			continue
+		}
+		name := r.project()
+		if prev, ok := names[name]; ok && prev != r.Workdir {
+			names[name] = ""
+		} else {
+			names[name] = r.Workdir
+		}
+	}
+	prev := -1
+	for i := m.page * pageSize; i < min(len(m.allRefs), (m.page+1)*pageSize); i++ {
+		s := m.allRefs[i]
+		if s.bucket() != prev {
+			prev = s.bucket()
+			sb.WriteString("\n" + []string{"🟢 运行中", "💬 可继续", "📖 仅查看", "🔒 需授权"}[prev] + "\n")
+		}
+		mark := ""
+		if active == s.ID {
 			mark = "▶ "
 		}
-		prov := s.ProviderLbl
-		if prov == "" {
-			prov = s.ProviderID
+		name := s.project()
+		if s.Workdir != "" && names[name] == "" {
+			parts := strings.Split(strings.ReplaceAll(strings.TrimRight(s.Workdir, "/\\"), "\\", "/"), "/")
+			if len(parts) > 1 {
+				name = parts[len(parts)-2] + "/" + name
+			}
 		}
-		proj := s.ProjectName
-		if proj == "" {
-			proj = "未分组"
+		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, truncateRunes(name, 34), s.label())
+		if s.Pending {
+			sb.WriteString(" · 待审批")
 		}
-		flag := ""
-		if s.Running {
-			flag = " [运行中]"
-		} else if !s.CanChat {
-			flag = " [只读历史]"
+		if s.Running && !s.CanChat {
+			sb.WriteString(" · 运行中")
 		}
-		fmt.Fprintf(&sb, "%s[%d] %s · %s｜%s%s\n", mark, i+1, prov, proj, truncateRunes(s.Title, 28), flag)
+		if s.Access != "locked" {
+			fmt.Fprintf(&sb, "\n    %s", truncateRunes(strings.Join(strings.Fields(s.Title), " "), 36))
+		}
+		sb.WriteString("\n")
 	}
-	sb.WriteString("回复「切 编号」锁定会话，例如：切 1")
+	sb.WriteString("\n切 编号 · 搜索 项目名")
+	if m.page > 0 {
+		sb.WriteString(" · 上一页")
+	}
+	if (m.page+1)*pageSize < len(m.allRefs) {
+		sb.WriteString(" · 下一页")
+	}
 	return sb.String()
 }
-
-func (m *Manager) resolveShortIndex(idx int) (SessionRef, bool) {
-	m.mu.Lock()
-	list := m.shortMap
-	m.mu.Unlock()
-	if len(list) == 0 && m.backend != nil {
-		all := m.backend.ListSessions()
-		if len(all) > 10 {
-			all = all[:10]
-		}
-		m.mu.Lock()
-		m.shortMap = all
-		list = all
-		m.mu.Unlock()
+func (m *Manager) listPage(step int) string {
+	target := m.page + step
+	if target < 0 || target*pageSize >= len(m.allRefs) {
+		return "没有更多会话，发送「列表」刷新。"
 	}
-	if idx < 1 || idx > len(list) {
+	// Keep the original numbering while checking revocations on every page.
+	if _, ok := m.backend.(LiveBackend); ok {
+		refreshed := make(map[string]SessionRef)
+		for _, r := range m.backend.ListSessions() {
+			refreshed[r.ID] = r
+		}
+		for i, old := range m.allRefs {
+			r, ok := refreshed[old.ID]
+			if !ok || r.Access != old.Access || r.Workdir != old.Workdir || r.ProviderID != old.ProviderID {
+				m.shortMap = nil
+				m.allRefs = nil
+				return "会话或权限已变化，请重新发送「列表」。"
+			}
+			m.allRefs[i] = r
+		}
+	}
+	m.page = target
+	return m.renderList()
+}
+func (m *Manager) fresh(ref SessionRef) (SessionRef, bool) {
+	if live, ok := m.backend.(LiveBackend); ok {
+		cur, found := live.ResolveSession(ref.ID)
+		if !found || cur.Access == "hidden" || cur.ProviderID != ref.ProviderID || (ref.Workdir != "" && cur.Workdir != ref.Workdir && cur.Access != "locked") {
+			return SessionRef{}, false
+		}
+		return cur, true
+	}
+	if m.backend != nil {
+		for _, r := range m.backend.ListSessions() {
+			if r.ID == ref.ID {
+				return r, true
+			}
+		}
+	}
+	return SessionRef{}, false
+}
+func (m *Manager) resolveShortIndex(idx int) (SessionRef, bool) {
+	if idx < 1 || idx > len(m.shortMap) || idx > (m.page+1)*pageSize {
 		return SessionRef{}, false
 	}
-	return list[idx-1], true
+	return m.fresh(m.shortMap[idx-1])
 }
-
-func (m *Manager) handleUseSession(arg string) string {
-	idx, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(arg), "#"))
-	if err != nil || idx < 1 {
-		return "编号格式有误，请输入数字，例如：切 1"
+func (m *Manager) active() (SessionRef, bool) {
+	st := m.store.Get()
+	if st.ActiveSessionID == "" || m.suspended {
+		return SessionRef{}, false
 	}
-	ref, ok := m.resolveShortIndex(idx)
-	if !ok {
-		return "未找到该编号，请先发送「列表」刷新会话序号。"
-	}
+	return m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir})
+}
+func (m *Manager) clearTarget() {
+	m.suspended = true
+	m.listMode = false
+	m.mu.Lock()
+	m.lastReply = nil
+	m.replyID = ""
+	m.mu.Unlock()
 	_ = m.store.Update(func(s *PersistedState) {
+		s.ActiveSessionID = ""
+		s.ActiveProvider = ""
+		s.ActiveTitle = ""
+		s.ActiveWorkdir = ""
+	})
+}
+func (m *Manager) selectTarget(ref SessionRef) string {
+	if ref.Access == "locked" {
+		m.clearTarget()
+		return "🔒 " + ref.project() + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
+	}
+	if err := m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ref.ID
 		s.ActiveProvider = ref.ProviderID
 		s.ActiveTitle = ref.Title
 		s.ActiveWorkdir = ref.Workdir
-	})
-	proj := ref.ProjectName
-	if proj == "" {
-		proj = "未分组"
+	}); err != nil {
+		m.clearTarget()
+		return "保存会话失败，已暂停转发，请重新选择。"
 	}
-	warn := ""
+	m.suspended = false
+	m.listMode = false
+	m.mu.Lock()
+	m.lastReply = m.replies[ref.archiveKey()]
+	m.replyID = ref.ID
+	m.mu.Unlock()
+	label := "可直接发文字继续对话"
 	if !ref.CanChat {
-		warn = "\n⚠️ 注意：该会话为桌面只读历史，可能无法直接续聊，建议用「新建」开启 CLI 会话。"
+		label = "仅查看，可发送「历史 5」或「最近回复」"
+	} else if ref.Running {
+		label = "任务运行中，新消息将按顺序排队"
 	}
-	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n会话：%s%s\n现在直接发文字即可继续对话。",
-		m.deviceTag(), ref.ProviderID, proj, ref.Title, warn)
+	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), ref.label(), ref.project(), ref.Title, label)
+}
+func (m *Manager) handleUseSession(arg string) string {
+	idx, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(arg), "#"))
+	if err == nil {
+		if ref, ok := m.resolveShortIndex(idx); ok {
+			return m.selectTarget(ref)
+		}
+	}
+	m.clearTarget()
+	return "编号不可用，已暂停转发。请先发「列表」再选编号。"
 }

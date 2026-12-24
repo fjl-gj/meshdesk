@@ -9,6 +9,7 @@ import 'session_row_tile.dart';
 class ProviderWorkspaceSection extends StatefulWidget {
   const ProviderWorkspaceSection({
     super.key,
+    this.deviceId,
     required this.providerId,
     required this.projects,
     required this.pinnedProjectNames,
@@ -24,6 +25,7 @@ class ProviderWorkspaceSection extends StatefulWidget {
   });
 
   final String providerId;
+  final String? deviceId;
   final List<MapEntry<String, List<AgentSession>>> projects;
   final Set<String> pinnedProjectNames;
   final Set<String> pinnedSessionIds;
@@ -87,6 +89,7 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
                 children: [
                   for (var i = 0; i < widget.projects.length; i++)
                     ProjectSessionGroup(
+                      deviceId: widget.deviceId,
                       key: ValueKey(
                         'prov_${widget.providerId}_proj_${widget.projects[i].key}',
                       ),

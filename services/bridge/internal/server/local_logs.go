@@ -87,7 +87,7 @@ func (s *Server) collectDiagnostics() DiagnosticsSnapshot {
 		ActiveRuns:       len(uniqRuns),
 		QueuedTurns:      qTotal,
 		PendingApprovals: len(s.listPendingApprovals()),
-		AllowedDirs:      s.getAllowedDirs(),
+		AllowedDirs:      s.visibleDirs(view),
 		Logs:             snapshotDiagLogs(),
 	}
 }

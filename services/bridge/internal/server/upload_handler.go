@@ -60,6 +60,19 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	allowedDirs := s.getAllowedDirs()
 	baseDir := strings.TrimSpace(body.Workdir)
+	if id := r.PathValue("id"); id != "" {
+		sess, ok := s.loadAnySession(id)
+		if !ok {
+			writeEncryptedJSON(w, r, 404, map[string]string{"error": "会话不存在"})
+			return
+		}
+		safe, err := s.projectDir(sess.Workdir, chat)
+		if err != nil {
+			writeEncryptedJSON(w, r, 403, map[string]string{"error": err.Error()})
+			return
+		}
+		baseDir, allowedDirs = safe, []string{safe}
+	}
 	if baseDir != "" {
 		if safeDir, vErr := security.ValidateWorkdir(baseDir, allowedDirs); vErr == nil {
 			baseDir = safeDir
@@ -77,12 +90,22 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		baseDir = os.TempDir()
 	}
 	uploadDir := filepath.Join(baseDir, ".meshdesk_uploads")
+	if r.PathValue("id") != "" {
+		if _, err := security.ValidateWorkdir(uploadDir, allowedDirs); err != nil {
+			writeEncryptedJSON(w, r, 403, map[string]string{"error": "附件目录不属于当前项目"})
+			return
+		}
+	}
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
+		if r.PathValue("id") != "" {
+			writeEncryptedJSON(w, r, 500, map[string]string{"error": "无法创建项目附件目录"})
+			return
+		}
 		uploadDir = filepath.Join(os.TempDir(), "meshdesk_uploads")
 		_ = os.MkdirAll(uploadDir, 0o755)
 	}
 	go pruneOldUploads(uploadDir)
-	fileName := fmt.Sprintf("img_%d%s", time.Now().UnixMilli(), ext)
+	fileName := fmt.Sprintf("img_%d_%d%s", time.Now().UnixNano(), queueSeq.Add(1), ext)
 	fullPath := filepath.Join(uploadDir, fileName)
 	if err := os.WriteFile(fullPath, raw, 0o600); err != nil {
 		writePlainJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存图片失败"})

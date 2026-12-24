@@ -38,12 +38,26 @@ class MainActivity : FlutterActivity() {
     private var pendingSessionId: String? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var lastTransport: String = ""
-    private val voice by lazy { VoiceController(this) }
+    private var lastNetwork: Network? = null
+    private var lastValidated = false
+    // MethodChannel calls run on the main thread. Replayed turns of one
+    // session may all arrive in the same millisecond.
+    private var nextNotificationId = System.currentTimeMillis().toInt()
+    private val voiceKeys by lazy { VoiceKeyStore(applicationContext) }
+    private val voiceDelegate = lazy { VoiceController(this) {
+        deviceChannel?.invokeMethod("headsetDisconnected", null)
+    } }
+    private val voice by voiceDelegate
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         captureDeepLinkIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        TaskWatchService.onAppResumed()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -100,10 +114,36 @@ class MainActivity : FlutterActivity() {
                         val body = call.argument<String>("body") ?: ""
                         val important = call.argument<Boolean>("important") ?: false
                         val sessionId = call.argument<String>("sessionId")
-                        showTaskNotification(title, body, important, sessionId)
+                        val deviceId = call.argument<String>("deviceId")
+                        val approvalId = call.argument<String>("approvalId")
+                        val tag = if (!deviceId.isNullOrBlank() && !approvalId.isNullOrBlank()) {
+                            approvalPrefix(deviceId) + approvalId
+                        } else null
+                        showTaskNotification(title, body, important, sessionId, tag,
+                            call.argument<Number>("expiresAt")?.toLong())
+                        result.success(true)
+                    }
+                    "syncApprovalNotifications" -> {
+                        val deviceId = call.argument<String>("deviceId")
+                        val pending = call.argument<List<String>>("pending")
+                        if (!deviceId.isNullOrBlank() && pending != null) {
+                            val prefix = approvalPrefix(deviceId)
+                            val manager = getSystemService(NotificationManager::class.java)
+                            val keep = pending.toHashSet()
+                            manager?.activeNotifications?.forEach { alert ->
+                                val tag = alert.tag ?: return@forEach
+                                if (tag.startsWith(prefix) && tag.substring(prefix.length) !in keep) {
+                                    manager.cancel(tag, alert.id)
+                                }
+                            }
+                        }
                         result.success(true)
                     }
                     "startWatchService" -> {
+                        if (TaskWatchService.timedOut) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         val title = call.argument<String>("title") ?: ""
                         val body = call.argument<String>("body") ?: ""
                         val sessionId = call.argument<String>("sessionId")
@@ -135,6 +175,19 @@ class MainActivity : FlutterActivity() {
                         result.success(sid)
                     }
                     "getNetworkTransport" -> result.success(currentNetworkTransport())
+                    "readVoiceKey", "writeVoiceKey" -> {
+                        audioExecutor.execute {
+                            try {
+                                val value = if (call.method == "readVoiceKey") voiceKeys.read() else {
+                                    voiceKeys.write(call.argument<String>("value") ?: "")
+                                    true
+                                }
+                                runOnUiThread { result.success(value) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.error("VOICE_KEY", "Secure storage unavailable", null) }
+                            }
+                        }
+                    }
                     "requestAudioPermission" -> requestAudioPermission(result)
                     "startRecording" -> {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -168,6 +221,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "getRecordingLevel" -> result.success(voice.getRecordingLevel())
                     "isSpeaking" -> result.success(voice.isSpeaking())
+                    "completedSpeechId" -> result.success(voice.completedSpeechId())
                     "speakText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val lang = call.argument<String>("lang") ?: "zh"
@@ -224,7 +278,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         unregisterNetworkWatcher()
         audioExecutor.shutdownNow()
-        voice.dispose()
+        if (voiceDelegate.isInitialized()) voice.dispose()
         super.onDestroy()
     }
 
@@ -248,6 +302,9 @@ class MainActivity : FlutterActivity() {
         try {
             val cm = getSystemService(ConnectivityManager::class.java) ?: return
             lastTransport = currentNetworkTransport()
+            lastNetwork = cm.activeNetwork
+            lastValidated = cm.getNetworkCapabilities(lastNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = notifyTransportChange()
                 override fun onLost(network: Network) = notifyTransportChange()
@@ -260,11 +317,22 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun notifyTransportChange() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val network = cm.activeNetwork
+        val validated = cm.getNetworkCapabilities(network)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         val next = currentNetworkTransport()
-        if (next == lastTransport) return
+        val transportChanged = next != lastTransport
+        val recovered = network != lastNetwork || (validated && !lastValidated)
+        lastNetwork = network
+        lastValidated = validated
         lastTransport = next
         runOnUiThread {
-            deviceChannel?.invokeMethod("networkChanged", next)
+            if (transportChanged) {
+                deviceChannel?.invokeMethod("networkChanged", next)
+            } else if (recovered && network != null) {
+                deviceChannel?.invokeMethod("networkPathChanged", null)
+            }
         }
     }
 
@@ -352,11 +420,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Multiple approvals and completion messages can share the same deep link.
+    private fun approvalPrefix(deviceId: String) = "approval:${android.net.Uri.encode(deviceId)}:"
+
     private fun showTaskNotification(
         title: String,
         body: String,
         important: Boolean = false,
         sessionId: String? = null,
+        approvalTag: String? = null,
+        expiresAt: Long? = null,
     ) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -364,6 +437,8 @@ class MainActivity : FlutterActivity() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             if (!sessionId.isNullOrBlank()) {
+                // Extras alone do not distinguish PendingIntents with equal request codes.
+                action = "$packageName.OPEN_SESSION.$sessionId"
                 putExtra(TaskWatchService.EXTRA_SESSION_ID, sessionId)
             }
         }
@@ -385,7 +460,17 @@ class MainActivity : FlutterActivity() {
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
         }
-        getSystemService(NotificationManager::class.java)?.notify((System.currentTimeMillis() % 100000).toInt(), builder.build())
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (approvalTag != null) {
+            if (expiresAt != null) {
+                val remaining = expiresAt - System.currentTimeMillis()
+                if (remaining <= 0) return
+                builder.setTimeoutAfter(remaining)
+            }
+            manager.notify(approvalTag, 0, builder.setOnlyAlertOnce(true).build())
+        } else {
+            manager.notify(sessionId, nextNotificationId++, builder.build())
+        }
     }
 
     private fun saveFileToDownloads(rawName: String, mimeType: String, bytes: ByteArray): String {

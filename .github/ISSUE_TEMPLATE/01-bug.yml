@@ -1,0 +1,44 @@
+name: 缺陷报告 / Bug report
+description: 报告可复现的异常行为、崩溃或显示问题。Report unexpected behavior.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有问题](https://github.com/fjl-gj/meshdesk/issues)。这里的内容公开可见，请遮盖令牌、配对码、私有路径和聊天内容。
+        Search existing issues first. Remove secrets, QR codes, private paths and messages from all attachments.
+  - type: input
+    id: environment
+    attributes:
+      label: 设备与版本 / Environment and versions
+      description: 填写相关设备、系统、浏览器及应用版本。Include the versions on both ends if paired.
+      placeholder: "Windows 11 x64, MeshDesk Studio v… / iPhone, iOS …, Safari …"
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: 智能体与连接方式 / Agent and connection
+      placeholder: "Codex, LAN / self-hosted relay / MeshDesk Cloud / Weixin"
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果 / Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 可附脱敏后的报错、日志或截图。Attach redacted evidence if available.
+    validations:
+      required: true

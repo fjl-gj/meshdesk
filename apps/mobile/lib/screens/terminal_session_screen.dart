@@ -279,13 +279,15 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
     );
   }
 
-  void _interrupt() {
+  Future<void> _interrupt() async {
     AppPreferences.instance.hapticMedium();
     if (_isBridge) {
       final rid = _activeRunId;
       if (rid != null) {
-        unawaited(widget.bridgeClient!.cancelTerminalRun(rid));
-        _append(_TermLineKind.status, '^C');
+        final ok = await widget.bridgeClient!.cancelTerminalRun(rid);
+        if (!mounted || _activeRunId != rid) return;
+        _append(_TermLineKind.status, ok ? '^C' :
+            S.t('未确认命令已停止，请检查主机', 'Stop unconfirmed. Check the host.'));
       }
       return;
     }
@@ -373,7 +375,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
       ),
       body: Column(
         children: [
-          if (_isBridge) const ApprovalBanner(),
+          if (_isBridge) ApprovalBanner(deviceId: widget.bridgeClient!.device.id),
           Expanded(
             child: SelectionArea(
               child: ListView.builder(

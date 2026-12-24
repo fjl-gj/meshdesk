@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -15,15 +16,17 @@ import (
 )
 
 type PendingApproval struct {
-	ID         string    `json:"id"`
-	SessionID  string    `json:"sessionId"`
-	ProviderID string    `json:"providerId,omitempty"`
-	Title      string    `json:"title"`
-	Reason     string    `json:"reason"`
-	Command    string    `json:"command,omitempty"`
-	RiskLevel  string    `json:"riskLevel"` // high | critical
-	CreatedAt  time.Time `json:"createdAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	dir         string
+	ProjectName string    `json:"projectName,omitempty"`
+	ID          string    `json:"id"`
+	SessionID   string    `json:"sessionId"`
+	ProviderID  string    `json:"providerId,omitempty"`
+	Title       string    `json:"title"`
+	Reason      string    `json:"reason"`
+	Command     string    `json:"command,omitempty"`
+	RiskLevel   string    `json:"riskLevel"` // high | critical
+	CreatedAt   time.Time `json:"createdAt"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 type approvalWaiter struct {
@@ -116,6 +119,9 @@ func (s *Server) approvals() *approvalBroker {
 }
 
 func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPrompt) (bool, error) {
+	return s.requestProjectApproval(ctx, "", req)
+}
+func (s *Server) requestProjectApproval(ctx context.Context, dir string, req provider.ApprovalPrompt) (bool, error) {
 	b := s.approvals()
 	id := fmt.Sprintf("apr_%d_%d", time.Now().UnixMilli(), b.seq.Add(1))
 	now := time.Now()
@@ -134,8 +140,24 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 	}
 	sessID := strings.TrimSpace(req.SessionID)
 	if sessID != "" {
-		if active := s.getRun(sessID, sessID); active != nil && active.id != "" {
+		active, unambiguous := s.approvalRun(sessID, req.ProviderID)
+		if !unambiguous {
+			return false, fmt.Errorf("无法唯一识别审批会话")
+		}
+		if active != nil && active.id != "" {
 			sessID = active.id
+		}
+	}
+	if s.store != nil && sessID != "" {
+		d, ok := s.loadAnySession(sessID)
+		if !ok || (req.ProviderID != "" && req.ProviderID != d.ProviderID) {
+			return false, fmt.Errorf("审批与当前会话不匹配")
+		}
+		dir = d.Workdir
+	}
+	if s.store != nil {
+		if _, err := s.projectDir(dir, control); err != nil {
+			return false, err
 		}
 	}
 	mode := s.GetSessionPermissionMode(sessID)
@@ -145,7 +167,7 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 	if mode == "auto_edits" && strings.ToLower(risk) != "critical" {
 		return true, nil
 	}
-	item := PendingApproval{
+	item := PendingApproval{dir: dir, ProjectName: filepath.Base(dir),
 		ID:         id,
 		SessionID:  sessID,
 		ProviderID: req.ProviderID,
@@ -166,7 +188,9 @@ func (s *Server) requestApproval(ctx context.Context, req provider.ApprovalPromp
 		SessionID: item.SessionID,
 		Title:     item.Reason,
 	})
-	s.notifyWeixinApproval(item)
+	if item.SessionID != "" {
+		s.notifyWeixinApproval(item)
+	}
 
 	defer func() {
 		b.mu.Lock()
@@ -234,7 +258,7 @@ func (s *Server) decideApproval(id string, approve bool) (PendingApproval, bool)
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
-		"items": s.listPendingApprovals(),
+		"items": s.authorizedApprovals(),
 	})
 }
 
@@ -248,7 +272,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	approve := strings.EqualFold(strings.TrimSpace(body.Decision), "approve")
-	item, ok := s.decideApproval(id, approve)
+	item, ok := s.authorizedDecision(id, approve)
 	if !ok {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "approval not found or already resolved"})
 		return
@@ -262,7 +286,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLocalListApprovals(w http.ResponseWriter) {
 	writePlainJSON(w, http.StatusOK, map[string]any{
-		"items": s.listPendingApprovals(),
+		"items": s.authorizedApprovals(),
 	})
 }
 
@@ -275,7 +299,7 @@ func (s *Server) handleLocalDecideApproval(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	approve := strings.EqualFold(strings.TrimSpace(body.Decision), "approve")
-	item, ok := s.decideApproval(id, approve)
+	item, ok := s.authorizedDecision(id, approve)
 	if !ok {
 		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "approval not found or already resolved"})
 		return
@@ -285,4 +309,38 @@ func (s *Server) handleLocalDecideApproval(w http.ResponseWriter, r *http.Reques
 		"approved": approve,
 		"item":     item,
 	})
+}
+
+func (s *Server) canApprove(item PendingApproval) bool {
+	if item.dir != "" {
+		if _, err := s.projectDir(item.dir, control); err != nil {
+			return false
+		}
+		if item.SessionID == "" {
+			return item.ProviderID == "terminal"
+		}
+		d, ok := s.loadAnySession(item.SessionID)
+		return ok && (item.ProviderID == "" || item.ProviderID == d.ProviderID) && pathKey(d.Workdir) == pathKey(item.dir)
+	}
+	return item.SessionID != "" && s.sessionLevel(item.SessionID) >= control
+}
+func (s *Server) authorizedApprovals() []PendingApproval {
+	items := s.listPendingApprovals()
+	out := items[:0]
+	for _, a := range items {
+		if s.canApprove(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+func (s *Server) authorizedDecision(id string, approve bool) (PendingApproval, bool) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	for _, a := range s.authorizedApprovals() {
+		if a.ID == id && time.Now().Before(a.ExpiresAt) {
+			return s.decideApproval(id, approve)
+		}
+	}
+	return PendingApproval{}, false
 }

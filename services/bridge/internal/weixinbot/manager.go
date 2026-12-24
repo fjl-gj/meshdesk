@@ -2,7 +2,6 @@ package weixinbot
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -17,6 +16,16 @@ const (
 )
 
 type Manager struct {
+	routeMu     sync.Mutex // serializes commands, binding transitions and cursor commits
+	sendMu      sync.Mutex
+	binding     context.Context
+	qrSeq       uint64
+	page        int
+	listMode    bool
+	allRefs     []SessionRef
+	replies     map[string]*replyArchive
+	replyID     string
+	suspended   bool
 	mu          sync.Mutex
 	client      *Client
 	store       *StateStore
@@ -41,6 +50,7 @@ type Manager struct {
 
 func NewManager(storePath string, backend Backend) *Manager {
 	return &Manager{
+		replies:  make(map[string]*replyArchive),
 		client:   NewClient(DefaultBaseURL),
 		store:    NewStateStore(storePath),
 		backend:  backend,
@@ -58,15 +68,57 @@ func (m *Manager) SetClient(c *Client) {
 	}
 }
 
+func (m *Manager) currentClient() *Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.client
+}
+
+// RefreshAccess discards old number mappings and archives. A previously
+// revoked subscription must not silently resume when a project is re-added.
+func (m *Manager) RefreshAccess(canRead func(string) bool) {
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
+	m.mu.Lock()
+	m.shortMap, m.allRefs = nil, nil
+	m.page, m.listMode = 0, false
+	m.lastReply, m.replyID = nil, ""
+	clear(m.replies)
+	clear(m.aprCodes)
+	m.mu.Unlock()
+	st := m.store.Get()
+	if st.ActiveSessionID != "" && !canRead(st.ActiveWorkdir) {
+		m.clearTarget()
+	}
+	var keep []string
+	for _, dir := range st.Subscriptions {
+		if canRead(dir) {
+			keep = append(keep, dir)
+		}
+	}
+	if len(keep) != len(st.Subscriptions) {
+		_ = m.store.Update(func(st *PersistedState) { st.Subscriptions = keep })
+	}
+}
+
 func (m *Manager) StartIfPaired() {
 	st := m.store.Get()
-	if strings.TrimSpace(st.BotToken) == "" {
+	if strings.TrimSpace(st.BotToken) == "" || strings.TrimSpace(st.OwnerUserID) == "" {
 		return
 	}
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
 	m.startPollLoop()
 }
 
 func (m *Manager) Stop() {
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
+	m.stopLocked()
+}
+func (m *Manager) stopLocked() {
+	m.qrSeq++
+
 	m.mu.Lock()
 	if m.pollCancel != nil {
 		m.pollCancel()
@@ -76,10 +128,38 @@ func (m *Manager) Stop() {
 		m.qrCancel()
 		m.qrCancel = nil
 	}
+	m.binding = nil
+	m.resetLocked()
 	m.mu.Unlock()
+}
+func (m *Manager) resetLocked() {
+	m.state = "idle"
+	m.qrStatus = ""
+	m.qrCode = ""
+	m.qrURL = ""
+	m.qrPNG = nil
+	m.qrExpiresAt = time.Time{}
+	m.lastMsgAt = time.Time{}
+	m.lastErr = ""
+	m.shortMap = nil
+	m.allRefs = nil
+	m.listMode = false
+	m.page = 0
+	m.lastReply = nil
+	m.replyID = ""
+	m.replies = make(map[string]*replyArchive)
+	m.aprCodes = make(map[string]string)
+	m.seenOrder = nil
+	m.seenSet = make(map[int64]struct{})
+	m.suspended = false
 }
 
 func (m *Manager) Status() StatusSnapshot {
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
+	return m.statusLocked()
+}
+func (m *Manager) statusLocked() StatusSnapshot {
 	st := m.store.Get()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,98 +197,118 @@ func (m *Manager) QRPNG() ([]byte, bool) {
 }
 
 func (m *Manager) StartQRLogin() (StatusSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	qr, err := m.client.FetchQRCode(ctx)
-	if err != nil {
-		m.mu.Lock()
-		m.lastErr = err.Error()
-		m.mu.Unlock()
-		return m.Status(), err
-	}
-	pngBytes, err := qrcode.Encode(qr.QRCodeImgContent, qrcode.Medium, 280)
-	if err != nil {
-		return m.Status(), err
-	}
+	m.routeMu.Lock()
+	m.qrSeq++
+	seq := m.qrSeq
 	m.mu.Lock()
 	if m.qrCancel != nil {
 		m.qrCancel()
 	}
-	qctx, qcancel := context.WithCancel(context.Background())
-	m.qrCancel = qcancel
-	m.qrCode = qr.QRCode
-	m.qrURL = qr.QRCodeImgContent
-	m.qrPNG = pngBytes
-	m.qrExpiresAt = time.Now().Add(qrTTL)
-	m.qrStatus = "wait"
-	m.state = "qr_waiting"
-	m.lastErr = ""
+	ctx, cancel := context.WithTimeout(context.Background(), qrTTL)
+	m.qrCancel = cancel
+	m.qrPNG = nil
+	m.qrURL = ""
+	client := m.client
 	m.mu.Unlock()
-
-	go m.qrPollLoop(qctx, qr.QRCode)
-	return m.Status(), nil
+	m.routeMu.Unlock()
+	fetch, done := context.WithTimeout(ctx, 15*time.Second)
+	qr, err := client.FetchQRCode(fetch)
+	done()
+	var png []byte
+	if err == nil {
+		png, err = qrcode.Encode(qr.QRCodeImgContent, qrcode.Medium, 280)
+	}
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
+	if seq != m.qrSeq {
+		cancel()
+		return m.statusLocked(), context.Canceled
+	}
+	if err != nil {
+		cancel()
+		m.qrFailed("error", "无法获取二维码，请重试")
+		return m.statusLocked(), err
+	}
+	m.mu.Lock()
+	m.qrCode, m.qrURL, m.qrPNG = qr.QRCode, qr.QRCodeImgContent, png
+	m.qrExpiresAt, _ = ctx.Deadline()
+	m.qrStatus, m.state, m.lastErr = "wait", "qr_waiting", ""
+	m.mu.Unlock()
+	go m.qrPollLoop(ctx, seq, qr.QRCode, client)
+	return m.statusLocked(), nil
 }
-
-func (m *Manager) qrPollLoop(ctx context.Context, code string) {
-	for ctx.Err() == nil {
-		st, err := m.client.PollQRStatus(ctx, code)
-		if err != nil {
-			if ctx.Err() != nil {
+func (m *Manager) qrFailed(status, msg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state = "idle"
+	if m.binding != nil {
+		m.state = "connected"
+	}
+	m.qrStatus = status
+	m.lastErr = msg
+	m.qrPNG = nil
+	m.qrURL = ""
+}
+func (m *Manager) qrPollLoop(ctx context.Context, seq uint64, code string, c *Client) {
+	for {
+		st, err := c.PollQRStatus(ctx, code)
+		m.routeMu.Lock()
+		if seq != m.qrSeq {
+			m.routeMu.Unlock()
+			return
+		}
+		if ctx.Err() != nil || st.Status == "expired" {
+			m.qrFailed("expired", "二维码已过期")
+			m.routeMu.Unlock()
+			return
+		}
+		if err == nil {
+			switch st.Status {
+			case "scaned", "scanned":
+				m.mu.Lock()
+				m.qrStatus = "scaned"
+				m.state = "qr_scanned"
+				m.mu.Unlock()
+			case "confirmed":
+				if strings.TrimSpace(st.BotToken) == "" || strings.TrimSpace(st.ILinkUserID) == "" {
+					m.qrFailed("error", "未确认微信身份，请重新扫码")
+					m.routeMu.Unlock()
+					return
+				}
+				err = m.store.Save(PersistedState{BotToken: st.BotToken, ILinkBotID: st.ILinkBotID, OwnerUserID: strings.TrimSpace(st.ILinkUserID), BaseURL: normalizeBaseURL(st.BaseURL), ConnectedAt: time.Now()})
+				if err != nil {
+					m.qrFailed("error", "保存授权失败")
+					m.routeMu.Unlock()
+					return
+				}
+				m.stopLocked()
+				m.startPollLoop()
+				m.routeMu.Unlock()
+				if m.backend != nil {
+					m.backend.EmitEvent("weixin_connected", "", maskID(st.ILinkUserID))
+				}
 				return
 			}
-			time.Sleep(1500 * time.Millisecond)
-			continue
 		}
-		switch st.Status {
-		case "wait":
-			m.mu.Lock()
-			m.qrStatus = "wait"
-			m.mu.Unlock()
-		case "scaned":
-			m.mu.Lock()
-			m.qrStatus = "scaned"
-			m.state = "qr_scanned"
-			m.mu.Unlock()
-		case "expired":
-			m.mu.Lock()
-			m.qrStatus = "expired"
-			m.state = "idle"
-			m.qrPNG = nil
-			m.mu.Unlock()
-			return
-		case "confirmed":
-			if strings.TrimSpace(st.BotToken) == "" {
-				time.Sleep(time.Second)
-				continue
-			}
-			_ = m.store.Save(PersistedState{
-				BotToken:    st.BotToken,
-				ILinkBotID:  st.ILinkBotID,
-				OwnerUserID: st.ILinkUserID,
-				BaseURL:     normalizeBaseURL(st.BaseURL),
-				ConnectedAt: time.Now(),
-			})
-			m.mu.Lock()
-			m.qrStatus = "confirmed"
-			m.qrPNG = nil
-			m.lastErr = ""
-			m.mu.Unlock()
-			m.startPollLoop()
-			if m.backend != nil {
-				m.backend.EmitEvent("weixin_connected", "", maskID(st.ILinkUserID))
-			}
-			return
+		m.routeMu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
 		}
-		time.Sleep(time.Second)
 	}
 }
-
 func (m *Manager) startPollLoop() {
 	m.mu.Lock()
 	if m.pollCancel != nil {
 		m.pollCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	m.binding = ctx
+	st := m.store.Get()
+	for _, id := range st.RecentIDs {
+		m.seenSet[id] = struct{}{}
+	}
+	m.seenOrder = append([]int64(nil), st.RecentIDs...)
 	m.pollCancel = cancel
 	m.state = "connected"
 	m.lastErr = ""
@@ -223,13 +323,17 @@ func (m *Manager) pollLoop(ctx context.Context) {
 		if strings.TrimSpace(st.BotToken) == "" {
 			return
 		}
-		up, err := m.client.GetUpdates(ctx, st.BaseURL, st.BotToken, st.UpdatesBuf)
+		up, err := m.currentClient().GetUpdates(ctx, st.BaseURL, st.BotToken, st.UpdatesBuf)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			log.Printf("[weixinbot] getupdates error: %v", err)
 			m.mu.Lock()
+			if ctx.Err() != nil {
+				m.mu.Unlock()
+				return
+			}
 			m.lastErr = err.Error()
 			m.mu.Unlock()
 			select {
@@ -243,47 +347,32 @@ func (m *Manager) pollLoop(ctx context.Context) {
 			continue
 		}
 		backoff = time.Second
-		m.mu.Lock()
-		m.state = "connected"
-		m.lastErr = ""
-		m.mu.Unlock()
-		if up.GetUpdatesBuf != "" && up.GetUpdatesBuf != st.UpdatesBuf {
-			_ = m.store.Update(func(s *PersistedState) { s.UpdatesBuf = up.GetUpdatesBuf })
-		}
 		for _, msg := range up.Msgs {
-			go m.handleInboundMessage(ctx, msg)
+			if ctx.Err() != nil {
+				return
+			}
+			m.handleInboundMessage(ctx, msg)
 		}
+		m.routeMu.Lock()
+		if ctx.Err() != nil {
+			m.routeMu.Unlock()
+			return
+		}
+		if up.GetUpdatesBuf != "" && up.GetUpdatesBuf != st.UpdatesBuf {
+			if err := m.store.Update(func(s *PersistedState) { s.UpdatesBuf = up.GetUpdatesBuf }); err != nil {
+				log.Print("[weixinbot] cursor save failed")
+			}
+		}
+		m.routeMu.Unlock()
 	}
 }
-
 func (m *Manager) Disconnect() error {
-	m.Stop()
-	_ = m.store.Clear()
-	m.mu.Lock()
-	m.state = "idle"
-	m.qrStatus = ""
-	m.qrCode = ""
-	m.qrURL = ""
-	m.qrPNG = nil
-	m.lastErr = ""
-	m.shortMap = nil
-	m.mu.Unlock()
+	m.routeMu.Lock()
+	m.stopLocked()
+	err := m.store.Clear()
+	m.routeMu.Unlock()
 	if m.backend != nil {
 		m.backend.EmitEvent("weixin_disconnected", "", "")
 	}
-	return nil
-}
-
-// NotifyApproval pushes a pending approval alert to WeChat using the latest context_token.
-func (m *Manager) NotifyApproval(a ApprovalRef) {
-	st := m.store.Get()
-	if st.BotToken == "" || st.OwnerUserID == "" || st.LastContextToken == "" {
-		return
-	}
-	code := m.assignApprovalCode(a.ID)
-	msg := fmt.Sprintf("⚠️ [审批 #%s] %s · %s\n原因：%s\n指令：%s\n回复「y %s」放行 或「n %s」拒绝（仅 1 条待批时可直接回 y / n）",
-		code, m.deviceTag(), a.ProviderID, a.Reason, truncateRunes(a.Command, 220), code, code)
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	_ = m.client.SendTextSplit(ctx, st.BaseURL, st.BotToken, st.OwnerUserID, st.LastContextToken, msg)
+	return err
 }

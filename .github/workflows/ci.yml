@@ -9,13 +9,29 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  policy:
+    name: Verify release eligibility
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.source.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/test_release_guard.py
+      - id: source
+        run: python3 -B scripts/release_guard.py
+
   go-test-and-build:
+    needs: policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
@@ -62,11 +78,40 @@ jobs:
           name: go-binaries
           path: artifacts/*
 
-  macos-desktop-build:
-    runs-on: macos-latest
-    continue-on-error: true
+  windows-installer:
+    needs: go-test-and-build
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-binaries
+          path: portable
+      - name: Build and test per-user installer
+        env:
+          MESHDESK_TEST_RUNNER: ${{ runner.environment }}
+        run: |
+          $portable = "portable\MeshDesk-windows-amd64.exe"
+          ./scripts/windows/build-installer.ps1 -PortablePath $portable -OutputDir $env:RUNNER_TEMP
+          ./scripts/windows/test-installer.ps1 -PortablePath $portable -SetupPath "$env:RUNNER_TEMP\MeshDesk-Setup-x64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/MeshDesk-Setup-x64.exe
+          if-no-files-found: error
+
+  macos-desktop-build:
+    needs: policy
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
@@ -95,6 +140,7 @@ jobs:
             rm -rf "/tmp/meshdesk-${arch}"
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "artifacts/MeshDesk-darwin-${arch}" "${APP_DIR}/Contents/MacOS/MeshDesk"
+            test "$(lipo -archs "$APP_DIR/Contents/MacOS/MeshDesk")" = "$CLANG_ARCH"
             cp "/tmp/MeshDesk.icns" "${APP_DIR}/Contents/Resources/MeshDesk.icns"
             chmod +x "${APP_DIR}/Contents/MacOS/MeshDesk"
             python3 -c 'import os, plistlib; plistlib.dump({"CFBundlePackageType":"APPL","CFBundleName":"MeshDesk","CFBundleDisplayName":"MeshDesk","CFBundleIdentifier":"com.meshdesk.desktop","CFBundleExecutable":"MeshDesk","CFBundleIconFile":"MeshDesk","CFBundleVersion":os.environ["VER"],"CFBundleShortVersionString":os.environ["VER"],"NSHighResolutionCapable":True}, open(os.environ["APP_DIR"]+"/Contents/Info.plist","wb"))'
@@ -107,9 +153,12 @@ jobs:
           path: artifacts/*
 
   android-test-and-build:
+    needs: policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -125,22 +174,23 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.1'
           cache: true
 
       - name: Analyze & Test Flutter
         working-directory: apps/mobile
         run: |
-          flutter pub get
-          flutter analyze
-          flutter test
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub
 
       - name: Build Android arm64 APK
         working-directory: apps/mobile
         env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          MESHDESK_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
-          MESHDESK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          MESHDESK_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+          ANDROID_KEYSTORE_B64: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEYSTORE_B64 || '' }}
+          MESHDESK_STORE_PASS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_STORE_PASS || '' }}
+          MESHDESK_KEY_ALIAS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          MESHDESK_KEY_PASS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEY_PASS || '' }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > /tmp/meshdesk-release.keystore
@@ -180,18 +230,22 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/meshdesk-android-arm64.apk
 
       - uses: actions/upload-artifact@v4
+        if: needs.policy.outputs.publish == 'true'
         with:
           name: android-apk
           path: artifacts/*.apk
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.go-test-and-build.result == 'success' && needs.android-test-and-build.result == 'success'
-    needs: [go-test-and-build, macos-desktop-build, android-test-and-build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.policy.outputs.publish == 'true'
+    needs: [policy, go-test-and-build, windows-installer, macos-desktop-build, android-test-and-build]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: release-assets

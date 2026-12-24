@@ -5,6 +5,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('idle monitoring is opt-in, persists, and resets with background tasks', () async {
+    final prefs = AppPreferences.instance;
+    SharedPreferences.setMockInitialValues({'meshdesk_pref_background_tasks_v1': true});
+    await prefs.load();
+    expect(prefs.keepWatching, isFalse);
+    await prefs.update(keepWatching: true);
+    await prefs.load();
+    expect(prefs.keepWatching, isTrue);
+    await prefs.update(backgroundTasks: false);
+    await prefs.load();
+    expect(prefs.keepWatching, isFalse);
+    await prefs.update(backgroundTasks: true);
+    expect(prefs.keepWatching, isFalse);
+  });
+
   test('AppPreferences defaults to projects-first view and persists updates', () async {
     SharedPreferences.setMockInitialValues({
       'meshdesk_sessions_d1': '[]',

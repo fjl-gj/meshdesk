@@ -1,7 +1,9 @@
 import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 
@@ -9,12 +11,14 @@ enum VoiceReleaseAction { send, cancel, editText }
 
 class VoiceOverlayState {
   const VoiceOverlayState({
+    this.autoSend = false,
     this.seconds = 0,
     this.level = 0.0,
     this.waveTick = 0,
     this.action = VoiceReleaseAction.send,
   });
 
+  final bool autoSend;
   final int seconds;
   final double level;
   final int waveTick;
@@ -38,10 +42,7 @@ VoiceReleaseAction resolveVoiceDragAction(
 }
 
 class VoiceRecordingOverlay extends StatelessWidget {
-  const VoiceRecordingOverlay({
-    super.key,
-    required this.stateListenable,
-  });
+  const VoiceRecordingOverlay({super.key, required this.stateListenable});
 
   final ValueListenable<VoiceOverlayState> stateListenable;
 
@@ -70,16 +71,19 @@ class VoiceRecordingOverlay extends StatelessWidget {
             final hint = isCancel
                 ? S.t('松开手指，取消发送', 'Release to cancel')
                 : isEdit
-                    ? S.t('松开转文字，可编辑后再发', 'Release to edit text')
-                    : (remain <= 10
-                        ? S.t('还可继续说 $remain 秒', '$remain s remaining')
-                        : S.t('松开 发送', 'Release to send'));
+                ? S.t('松开转文字，可编辑后再发', 'Release to edit text')
+                : (remain <= 10
+                      ? S.t('还可继续说 $remain 秒', '$remain s remaining')
+                      : st.autoSend
+                      ? S.t('松开 发送', 'Release to send')
+                      : S.t('松开 转文字', 'Release to transcribe'));
 
             return TweenAnimationBuilder<double>(
               tween: Tween(begin: 0.0, end: 1.0),
               duration: const Duration(milliseconds: 130),
               curve: Curves.easeOutCubic,
-              builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
+              builder: (_, opacity, child) =>
+                  Opacity(opacity: opacity, child: child),
               child: Container(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -99,7 +103,11 @@ class VoiceRecordingOverlay extends StatelessWidget {
                       const Spacer(flex: 5),
                       _buildWaveBubble(st, bubbleColor, isCancel: isCancel),
                       const Spacer(flex: 4),
-                      _buildTargetRow(isCancel: isCancel, isEdit: isEdit, brand: p.brandStart),
+                      _buildTargetRow(
+                        isCancel: isCancel,
+                        isEdit: isEdit,
+                        brand: p.brandStart,
+                      ),
                       const SizedBox(height: 16),
                       Text(
                         hint,
@@ -157,7 +165,11 @@ class VoiceRecordingOverlay extends StatelessWidget {
             height: 36,
             child: isCancel
                 ? const Center(
-                    child: Icon(LucideIcons.undo2, size: 30, color: Colors.white),
+                    child: Icon(
+                      LucideIcons.undo2,
+                      size: 30,
+                      color: Colors.white,
+                    ),
                   )
                 : Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -168,8 +180,11 @@ class VoiceRecordingOverlay extends StatelessWidget {
                           builder: (_) {
                             final dist = (i - center).abs() / center;
                             final env = 1.0 - dist * 0.58;
-                            final phase = math.sin((st.waveTick * 0.75) + i * 0.65).abs();
-                            final amp = (0.18 + st.level * (0.45 + 0.55 * phase)) * env;
+                            final phase = math
+                                .sin((st.waveTick * 0.75) + i * 0.65)
+                                .abs();
+                            final amp =
+                                (0.18 + st.level * (0.45 + 0.55 * phase)) * env;
                             final h = (6 + 26 * amp.clamp(0.12, 1.0));
                             return AnimatedContainer(
                               duration: const Duration(milliseconds: 55),
@@ -220,7 +235,9 @@ class VoiceRecordingOverlay extends StatelessWidget {
             child: Icon(
               LucideIcons.x,
               size: isCancel ? 28 : 22,
-              color: isCancel ? Colors.white : Colors.white.withValues(alpha: 0.78),
+              color: isCancel
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.78),
             ),
           ),
           _targetCircle(
@@ -262,7 +279,9 @@ class VoiceRecordingOverlay extends StatelessWidget {
             color: active ? activeBg : Colors.white.withValues(alpha: 0.14),
             shape: BoxShape.circle,
             border: Border.all(
-              color: active ? activeFg.withValues(alpha: 0.35) : Colors.white.withValues(alpha: 0.18),
+              color: active
+                  ? activeFg.withValues(alpha: 0.35)
+                  : Colors.white.withValues(alpha: 0.18),
               width: active ? 2 : 1,
             ),
           ),
@@ -299,7 +318,9 @@ class VoiceRecordingOverlay extends StatelessWidget {
       child: Icon(
         LucideIcons.audioLines,
         size: 30,
-        color: active ? const Color(0xFF18181B) : Colors.white.withValues(alpha: 0.55),
+        color: active
+            ? const Color(0xFF18181B)
+            : Colors.white.withValues(alpha: 0.55),
       ),
     );
   }

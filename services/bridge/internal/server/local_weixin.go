@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/weixinbot"
+	"time"
 )
 
 type serverWeixinBackend struct {
@@ -23,33 +24,55 @@ func (b *serverWeixinBackend) DeviceName() string {
 }
 
 func (b *serverWeixinBackend) ListSessions() []weixinbot.SessionRef {
-	sums := b.s.listMergedSessions()
+	sums := b.s.visibleSessions(b.s.listMergedSessions())
 	out := make([]weixinbot.SessionRef, 0, len(sums))
+	infos := make(map[string]provider.ProviderInfo)
 	for _, sum := range sums {
-		provLbl := sum.ProviderID
-		canChat := false
-		if b.s.registry != nil {
+		if _, ok := infos[sum.ProviderID]; !ok && b.s.registry != nil {
 			if p, ok := b.s.registry.Get(sum.ProviderID); ok {
-				info := p.Info()
-				if lbl := strings.TrimSpace(info.Name); lbl != "" {
-					provLbl = lbl
-				}
-				canChat = info.Available
+				infos[sum.ProviderID] = p.Info()
 			}
 		}
-		out = append(out, weixinbot.SessionRef{
-			ID:          sum.ID,
-			ProviderID:  sum.ProviderID,
-			ProviderLbl: provLbl,
-			ProjectName: sum.ProjectName,
-			Workdir:     sum.Workdir,
-			Title:       sum.Title,
-			OriginForm:  sum.OriginForm,
-			CanChat:     canChat,
-			Running:     sum.Running,
-		})
+		out = append(out, b.project(sum, infos[sum.ProviderID]))
 	}
 	return out
+}
+func (b *serverWeixinBackend) project(sum discovery.SessionSummary, info provider.ProviderInfo) weixinbot.SessionRef {
+	queue := 0
+	if sum.ProjectAccess != "locked" {
+		queue = len(b.s.listQueue(sum.ID))
+	}
+	return weixinbot.SessionRef{ID: sum.ID, ProviderID: sum.ProviderID, ProviderLbl: info.Name, ProjectName: sum.ProjectName, Workdir: sum.Workdir, Title: sum.Title,
+		OriginForm: sum.OriginForm, CanChat: info.Available && parseAccess(sum.ProjectAccess) >= chat, Access: sum.ProjectAccess,
+		Running: sum.Running, Queue: queue, Pending: sum.HasPendingApproval, Outcome: sum.Outcome, UpdatedAt: sum.UpdatedAt}
+}
+func (b *serverWeixinBackend) ResolveSession(id string) (weixinbot.SessionRef, bool) {
+	d, ok := b.s.loadAnySession(id)
+	if !ok {
+		return weixinbot.SessionRef{}, false
+	}
+	rows := b.s.visibleSessions([]discovery.SessionSummary{d.SessionSummary})
+	if len(rows) == 0 {
+		return weixinbot.SessionRef{}, false
+	}
+	row := rows[0]
+	var info provider.ProviderInfo
+	if p, ok := b.s.registry.Get(row.ProviderID); ok {
+		info = p.Info()
+	}
+	if row.ProjectAccess != "locked" {
+		b.s.mu.RLock()
+		for i := len(b.s.recentRuns) - 1; i >= 0; i-- {
+			t := b.s.recentRuns[i]
+			if t.SessionID == row.ID {
+				row.Outcome = t.Outcome
+				break
+			}
+		}
+		b.s.mu.RUnlock()
+		row.HasPendingApproval = row.ProjectAccess == "control" && b.s.PendingApprovalSessionSet()[row.ID]
+	}
+	return b.project(row, info), true
 }
 
 func (b *serverWeixinBackend) ListProviders() []string {
@@ -77,11 +100,7 @@ func (b *serverWeixinBackend) CreateSession(providerID, workdir, title string) (
 	if !info.Available {
 		return weixinbot.SessionRef{}, fmt.Errorf("智能体 %s 尚未在本机就绪", info.Name)
 	}
-	dir := strings.TrimSpace(workdir)
-	if dir == "" && len(b.s.allowedDirs) > 0 {
-		dir = b.s.allowedDirs[0]
-	}
-	safeDir, err := security.ValidateWorkdir(dir, b.s.allowedDirs)
+	safeDir, err := b.s.newProjectDir(workdir, chat)
 	if err != nil {
 		return weixinbot.SessionRef{}, err
 	}
@@ -95,84 +114,88 @@ func (b *serverWeixinBackend) CreateSession(providerID, workdir, title string) (
 		ProjectName: filepath.Base(safeDir),
 		Workdir:     safeDir,
 		Title:       sess.Title,
-		CanChat:     true,
+		CanChat:     true, Access: b.s.sessionLevel(sess.ID).String(),
 	}, nil
 }
 
-func (b *serverWeixinBackend) RunTurn(ctx context.Context, sessionID, prompt string) (string, bool, error) {
-	sess, ok := b.s.loadAnySession(sessionID)
-	if !ok {
-		return "", false, fmt.Errorf("未找到会话 %s", sessionID)
+func (b *serverWeixinBackend) StartTurn(ctx context.Context, ref weixinbot.SessionRef, prompt string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	sess, ok := b.s.loadAnySession(ref.ID)
+	if !ok || sess.ProviderID != ref.ProviderID || pathKey(sess.Workdir) != pathKey(ref.Workdir) {
+		return false, fmt.Errorf("会话目标已变化，请重新选择")
 	}
 	prov, ok := b.s.registry.Get(sess.ProviderID)
-	if !ok {
-		return "", false, fmt.Errorf("未注册智能体 %s", sess.ProviderID)
+	if !ok || !prov.Info().Available {
+		return false, fmt.Errorf("智能体当前不可用")
 	}
-	workdir := sess.Workdir
-	if strings.TrimSpace(workdir) == "" && len(b.s.allowedDirs) > 0 {
-		workdir = b.s.allowedDirs[0]
-	}
-	safeDir, err := security.ValidateWorkdir(workdir, b.s.allowedDirs)
+	dir, err := b.s.projectDir(sess.Workdir, chat)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
-	run, queued, _ := b.s.dispatchOrEnqueueTurn(sessionID, sess, prov, safeDir, prompt, sess.Model, "", "weixin")
-	if queued || run == nil {
-		return "", true, nil
+	_, queued, _ := b.s.dispatchOrEnqueueTurn(ref.ID, sess, prov, dir, prompt, sess.Model, "", "weixin", ctx)
+	return queued, nil
+}
+func (b *serverWeixinBackend) History(ref weixinbot.SessionRef, n int, last bool) (string, error) {
+	d, ok := b.s.loadAnySession(ref.ID)
+	if !ok || d.ProviderID != ref.ProviderID || pathKey(d.Workdir) != pathKey(ref.Workdir) {
+		return "", fmt.Errorf("会话已变化，请重新选择")
 	}
-	replay, ch, done := run.subscribe()
-	defer run.unsubscribe(ch)
-
+	if _, err := b.s.projectDir(d.Workdir, view); err != nil {
+		return "", err
+	}
+	start := 0
+	for i := len(d.Messages) - 1; i >= 0; i-- {
+		m := d.Messages[i]
+		if last && m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
+			return m.Content, nil
+		}
+		if !last && m.Role == "user" {
+			n--
+			if n == 0 {
+				start = i
+				break
+			}
+		}
+	}
+	if last {
+		return "", nil
+	}
 	var sb strings.Builder
-	var lastErr string
-	consume := func(ev provider.StreamEvent) bool {
-		switch ev.Type {
-		case "delta", "text":
-			sb.WriteString(ev.Text)
-		case "error":
-			lastErr = strings.TrimSpace(ev.Text)
-			return true
-		case "done":
-			if sb.Len() == 0 && strings.TrimSpace(ev.Text) != "" {
-				sb.WriteString(ev.Text)
-			}
-			return true
+	for _, m := range d.Messages[start:] {
+		if m.Role == "user" {
+			sb.WriteString("我 · ")
+		} else if m.Role == "assistant" {
+			sb.WriteString("助手 · ")
+		} else {
+			continue
 		}
-		return false
+		sb.WriteString(m.Content + "\n")
 	}
-	for _, ev := range replay {
-		if consume(ev) {
-			if lastErr != "" && sb.Len() == 0 {
-				return "", false, fmt.Errorf("%s", lastErr)
-			}
-			return sb.String(), false, nil
-		}
+	return strings.TrimSpace(sb.String()), nil
+}
+func (s *Server) notifyWeixinResult(run *detachedRun, sess *discovery.SessionDetail) {
+	s.mu.RLock()
+	mgr := s.wxBot
+	s.mu.RUnlock()
+	if mgr == nil || run.notify == nil {
+		return
 	}
-	if done {
-		if lastErr != "" && sb.Len() == 0 {
-			return "", false, fmt.Errorf("%s", lastErr)
-		}
-		return sb.String(), false, nil
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return sb.String(), false, ctx.Err()
-		case ev, ok := <-ch:
-			if !ok || consume(ev) {
-				if lastErr != "" && sb.Len() == 0 {
-					return "", false, fmt.Errorf("%s", lastErr)
-				}
-				return sb.String(), false, nil
-			}
-		}
-	}
+	run.mu.Lock()
+	reply, outcome := run.answer, run.outcome
+	run.mu.Unlock()
+	ref := weixinbot.SessionRef{ID: run.id, Workdir: sess.Workdir, ProviderID: sess.ProviderID}
+	go mgr.NotifyResult(run.notify, ref, run.source == "weixin", outcome, reply, time.Since(run.started))
 }
 
 func (b *serverWeixinBackend) StopSession(sessionID string) bool {
+	if b.s.sessionLevel(sessionID) < control {
+		return false
+	}
 	remoteID := ""
 	if sess, ok := b.s.loadAnySession(sessionID); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	if run := b.s.getRun(sessionID, remoteID); run != nil && run.cancel != nil {
 		run.cancel()
@@ -182,9 +205,12 @@ func (b *serverWeixinBackend) StopSession(sessionID string) bool {
 }
 
 func (b *serverWeixinBackend) ListApprovals() []weixinbot.ApprovalRef {
-	items := b.s.listPendingApprovals()
+	items := b.s.authorizedApprovals()
 	out := make([]weixinbot.ApprovalRef, 0, len(items))
 	for _, a := range items {
+		if a.SessionID == "" {
+			continue
+		}
 		out = append(out, weixinbot.ApprovalRef{
 			ID:         a.ID,
 			SessionID:  a.SessionID,
@@ -199,7 +225,7 @@ func (b *serverWeixinBackend) ListApprovals() []weixinbot.ApprovalRef {
 }
 
 func (b *serverWeixinBackend) DecideApproval(id string, approve bool) (weixinbot.ApprovalRef, bool) {
-	item, ok := b.s.decideApproval(id, approve)
+	item, ok := b.s.authorizedDecision(id, approve)
 	if !ok {
 		return weixinbot.ApprovalRef{}, false
 	}
@@ -291,7 +317,10 @@ func (s *Server) handleLocalWeixinRoute(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(pngBytes)
 	case r.URL.Path == "/local/weixin/disconnect" && r.Method == http.MethodPost:
-		_ = mgr.Disconnect()
+		if err := mgr.Disconnect(); err != nil {
+			writePlainJSON(w, 500, map[string]string{"error": "本机授权文件清理失败"})
+			return
+		}
 		writePlainJSON(w, http.StatusOK, mgr.Status())
 	default:
 		http.NotFound(w, r)
