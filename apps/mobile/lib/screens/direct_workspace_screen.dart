@@ -62,6 +62,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     if (prev == null || prev.providers.isEmpty) return incoming;
     return BridgeHealthResult(
       reachable: incoming.reachable,
+      failure: incoming.failure,
       message: incoming.message,
       e2eeVerified: incoming.e2eeVerified,
       latencyMs: incoming.latencyMs,

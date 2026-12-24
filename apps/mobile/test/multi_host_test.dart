@@ -20,12 +20,14 @@ import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 import 'package:meshdesk_mobile/services/dock_alert_center.dart';
 import 'package:meshdesk_mobile/services/e2ee_service.dart';
+import 'package:meshdesk_mobile/services/endpoint_router.dart';
 import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:meshdesk_mobile/services/native_bridge.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/session_summary_cache.dart';
 import 'package:meshdesk_mobile/services/session_watch_service.dart';
 import 'package:meshdesk_mobile/services/workspace_prefs.dart';
+import 'package:meshdesk_mobile/widgets/approval_banner.dart';
 import 'package:meshdesk_mobile/widgets/session_row_tile.dart';
 
 RemoteDevice host(String id) => RemoteDevice(
@@ -832,6 +834,293 @@ void main() {
     },
   );
 
+  Future<void> until(bool Function() ready) async {
+    final timer = Stopwatch()..start();
+    while (!ready() && timer.elapsed < const Duration(seconds: 5)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(ready(), isTrue);
+  }
+
+  test('a slow PC starts its catalog immediately and retains its own cache until verified', () async {
+    final a = host('fast'), b = host('delayed');
+    await SessionSummaryCache.save(b.id, [task('cached')]);
+    final slow = Completer<void>();
+    var early = false;
+    await http.runWithClient(() async {
+      watch.watchDevices([a, b]);
+      await watch.pollNow(overrideDevice: a);
+      await until(() => early);
+      expect(watch.syncing(a.id), isFalse);
+      expect(watch.syncing(b.id), isTrue);
+      expect(watch.sessionsOf(a.id)?.single.title, 'task-fast');
+      expect(watch.sessionsOf(b.id)?.single.title, 'task-cached');
+      slow.complete();
+      await watch.pollNow();
+      expect(watch.syncing(b.id), isFalse);
+      expect(watch.sessionsOf(b.id)?.single.title, 'task-delayed');
+    }, () => MockClient((r) async {
+      final pc = r.url.host.split('.').first;
+      if (pc == b.id && r.url.path == '/health') await slow.future;
+      if (pc == b.id && r.url.path == '/api/v1/sessions') early = true;
+      return http.Response(jsonEncode({
+        'items': [],
+        'sessions': [task(pc).toSummaryJson()],
+      }), 200);
+    }));
+  });
+
+  test('a stale LAN read cannot delay or overwrite a healthy relay snapshot', () async {
+    final d = host('route-change');
+    final oldRead = Completer<void>();
+    final router = EndpointRouter.instance;
+    const lan = 'http://192.168.4.2:7890';
+    router.markActive(d.id, lan);
+    var started = false;
+    await http.runWithClient(() async {
+      watch.watchDevices([d]);
+      await watch.pollNow().timeout(const Duration(seconds: 3));
+      expect(started, isTrue);
+      expect(watch.sessionsOf(d.id)?.single.title, 'task-relay');
+      oldRead.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(watch.sessionsOf(d.id)?.single.title, 'task-relay');
+    }, () => MockClient((r) async {
+      final old = r.url.host == '192.168.4.2';
+      if (r.url.path == '/api/v1/sessions' && old) {
+        started = true;
+        await oldRead.future;
+      }
+      return http.Response(jsonEncode({
+        'items': [],
+        'sessions': [task(old ? 'old' : 'relay').toSummaryJson()],
+      }), 200);
+    }));
+  });
+
+  test('transient transport failure recovers without a network callback or foregrounding', () async {
+    final d = host('auto-retry');
+    var checks = 0;
+    await http.runWithClient(() async {
+      watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+      watch.watchDevices([d]);
+      await watch.pollNow();
+      expect(watch.healthOf(d.id)?.failure, BridgeFailure.transport);
+      await until(() => watch.healthOf(d.id)?.reachable == true);
+      expect(checks, 2);
+      expect(watch.sessionsOf(d.id)?.single.title, 'task-new');
+    }, () => MockClient((r) async {
+      if (r.url.path == '/health' && ++checks == 1) throw TimeoutException('TLS');
+      return http.Response(jsonEncode({
+        'items': [],
+        'sessions': [task('new').toSummaryJson()],
+      }), 200);
+    }));
+  });
+
+  test('only an explicit relay node failure means PC offline', () async {
+    final down = http.Response(jsonEncode({'error': "bridge node 'test' is offline"}), 502);
+    expect(BridgeFailure.response(down, relay: true), BridgeFailure.offline);
+    expect(BridgeFailure.response(down, relay: false), BridgeFailure.transport);
+    expect(BridgeFailure.response(http.Response('bad gateway', 502), relay: true), BridgeFailure.relay);
+    expect(BridgeFailure.response(http.Response('', 403), relay: true), BridgeFailure.auth);
+    var reachable = false;
+    final probes = <http.Request>[];
+    await http.runWithClient(() async {
+      final diagnosis = RelayReachability();
+      final results = await Future.wait(List.generate(5, (_) => diagnosis.diagnose()));
+      expect(results, everyElement(BridgeFailure.connectivity));
+      expect(await diagnosis.diagnose(), BridgeFailure.connectivity);
+      expect(probes, hasLength(2));
+      expect(probes.every((r) => r.method == 'HEAD' && r.url.scheme == 'https' &&
+          r.url.query.isEmpty && !r.followRedirects && r.headers.isEmpty), isTrue);
+      reachable = true;
+      diagnosis.reset();
+      expect(await diagnosis.diagnose(), BridgeFailure.relay);
+      expect(probes, hasLength(4));
+    }, () => MockClient((r) async {
+      probes.add(r);
+      if (reachable && r.url.host.startsWith('dl.')) return http.Response('', 404);
+      throw TimeoutException('TLS');
+    }));
+  });
+
+  test('background recovery supersedes stale reads on both PCs and deduplicates approvals per PC', () async {
+    final pcs = [host('recover-a'), host('recover-b')];
+    final prefs = AppPreferences.instance;
+    final transport = NativeBridge.networkTransportNotifier;
+    final initial = transport.value;
+    await prefs.update(keepWatching: true);
+    addTearDown(() async {
+      watch.watchDevices(const []);
+      transport.value = initial;
+      await prefs.update(keepWatching: false);
+    });
+    final blocked = Completer<void>();
+    final waiting = <String>{};
+    final streams = <String, int>{};
+    var online = false;
+    var decisions = 0;
+    final notices = calls.where((c) => c.method == 'showNotification' && c.arguments['approvalId'] != null);
+    await http.runWithClient(() async {
+      transport.value = 'wifi';
+      watch.didChangeAppLifecycleState(AppLifecycleState.paused);
+      watch.watchDevices(pcs);
+      await until(() => waiting.length == 4);
+      transport.value = 'none';
+      expect(watch.commonFailure(pcs.map((d) => d.id)), BridgeFailure.network);
+      expect(notices, isEmpty);
+      online = true;
+      transport.value = 'wifi';
+      await until(() => notices.length == 2 && pcs.every((d) => watch.healthOf(d.id)?.reachable == true));
+      final before = Map.of(streams);
+      NativeBridge.networkPathNotifier.value++;
+      await until(() => pcs.every((d) => (streams[d.id] ?? 0) > (before[d.id] ?? 0)));
+      await watch.pollNow();
+      blocked.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(notices.map((c) => c.arguments['deviceId']), unorderedEquals(pcs.map((d) => d.id)));
+      for (final d in pcs) {
+        expect(watch.sessionsOf(d.id)?.single.title, 'task-current');
+        expect(ApprovalCenter.forDevice(d.id).items.single.id, 'same');
+      }
+      expect(decisions, 0);
+    }, () => MockClient((r) async {
+      final pc = r.url.host.split('.').first;
+      if (r.method == 'POST' && r.url.path.endsWith('/decide')) decisions++;
+      if (r.url.path == '/api/v1/events') streams[pc] = (streams[pc] ?? 0) + 1;
+      final fresh = online;
+      if (!fresh && ['/api/v1/sessions', '/api/v1/approvals'].contains(r.url.path)) {
+        waiting.add(r.url.toString());
+        await blocked.future;
+      }
+      return http.Response(jsonEncode({
+        'sessions': [task(fresh ? 'current' : 'stale').toSummaryJson()],
+        'items': [
+          {'id': fresh ? 'same' : 'stale'},
+          {'id': 'same'},
+          {'id': 'expired', 'expiresAt': '2000-01-01T00:00:00Z'},
+        ],
+      }), 200);
+    }));
+  });
+
+  test('resolution during a stale read suppresses the old approval and waits for a new snapshot', () async {
+    final d = host('resolved');
+    final center = ApprovalCenter.forDevice(d.id);
+    addTearDown(() {
+      ApprovalCenter.release(d.id);
+      BridgeEventBus.release(d.id);
+    });
+    final old = Completer<void>();
+    final latest = Completer<void>();
+    var count = 0;
+    await http.runWithClient(() async {
+      center.attachDevice(d);
+      await until(() => count == 1);
+      BridgeEventBus.forDevice(d.id).emitForTest(const BridgeHubEvent(type: 'approval_resolved'));
+      await Future<void>.delayed(Duration.zero);
+      var finished = false;
+      final refresh = center.refresh().then((_) => finished = true);
+      old.complete();
+      await until(() => count == 2);
+      expect(finished, isFalse);
+      latest.complete();
+      await refresh;
+      expect(center.items, isEmpty);
+      expect(calls.where((c) => c.method == 'showNotification'), isEmpty);
+      expect(count, 2);
+    }, () => MockClient((r) async {
+      if (++count == 1) {
+        await old.future;
+        return http.Response('{"items":[{"id":"old"}]}', 200);
+      }
+      await latest.future;
+      return http.Response('{"items":[]}', 200);
+    }));
+  });
+
+  test('missed approvals retry independently, survive bad reads and expire even offline', () async {
+    final d = host('retry-approval');
+    final center = ApprovalCenter.forDevice(d.id);
+    addTearDown(() {
+      ApprovalCenter.release(d.id);
+      BridgeEventBus.release(d.id);
+    });
+    var gets = 0, posts = 0;
+    final notices = calls.where((c) => c.method == 'showNotification');
+    await http.runWithClient(() async {
+      center.attachDevice(d);
+      await until(() => center.items.isNotEmpty);
+      expect(gets, 2);
+      expect(notices, hasLength(1));
+      await center.refresh();
+      expect(center.items.single.id, 'once');
+      expect(await center.decide('once', approve: true), isFalse);
+      await until(() => gets >= 4);
+      center.setPaused(true);
+      await until(() => center.items.isEmpty);
+      expect(posts, 1);
+      expect(notices, hasLength(1));
+      expect(calls.lastWhere((c) => c.method == 'syncApprovalNotifications').arguments['pending'], isEmpty);
+    }, () => MockClient((r) async {
+      if (r.method == 'POST') {
+        posts++;
+        throw TimeoutException('lost response');
+      }
+      gets++;
+      if (gets == 1) throw TimeoutException('unreachable');
+      if (gets > 2) return http.Response('{"items":[{}]}', 200);
+      return http.Response(jsonEncode({
+        'items': [
+          {'id': 'once', 'expiresAt': DateTime.now().add(const Duration(milliseconds: 700)).toIso8601String()},
+        ],
+      }), 200);
+    }));
+  });
+
+  testWidgets('two restored approval cards route taps by PC even with the same approval ID', (tester) async {
+    final pcs = [host('top'), host('bottom')];
+    final decisions = <String>[];
+    addTearDown(() {
+      for (final d in pcs) {
+        ApprovalCenter.release(d.id);
+        BridgeEventBus.release(d.id);
+      }
+    });
+    await http.runWithClient(() async {
+      for (final d in pcs) {
+        ApprovalCenter.forDevice(d.id).attachDevice(d);
+      }
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Column(children: [
+            for (final pc in pcs) ApprovalBanner(deviceId: pc.id, showHost: true),
+          ]),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byType(OutlinedButton), findsNWidgets(2));
+      await tester.tap(find.byType(OutlinedButton).last);
+      await tester.pumpAndSettle();
+      expect(decisions, ['bottom']);
+      expect(ApprovalCenter.forDevice('bottom').items, isEmpty);
+      expect(ApprovalCenter.forDevice('top').items.single.id, 'same-approval');
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(decisions, ['bottom', 'top']);
+      expect(find.byType(FilledButton), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, () => MockClient((r) async {
+      if (r.method == 'POST') {
+        decisions.add(r.url.host.split('.').first);
+        return http.Response('{"ok":true}', 200);
+      }
+      return http.Response('{"items":[{"id":"same-approval","reason":"review"}]}', 200);
+    }));
+  });
+
   testWidgets('all hosts shows both copies of a session, filters by PC and retains routing', (
     tester,
   ) async {
@@ -850,6 +1139,7 @@ void main() {
       await SessionSummaryCache.save(d.id, [task(id)]);
     }
     expect(repo.devices.map((d) => d.id).toSet(), hasLength(2));
+    final slow = Completer<void>();
     await http.runWithClient(() async {
       watch.watchDevices(repo.devices);
       await tester.pumpWidget(
@@ -868,6 +1158,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(AllHostsWorkspace), findsOneWidget);
       expect(find.byType(SessionRowTile), findsNWidgets(2));
+      expect(find.textContaining(RegExp(r'(Syncing|正在同步).*1/2')), findsOneWidget);
+      slow.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining(RegExp(r'Syncing|正在同步')), findsNothing);
+      expect(find.textContaining(RegExp(r'Re-pair required|配对失效')), findsWidgets);
       expect(
         tester.widgetList<SessionRowTile>(find.byType(SessionRowTile)).map((t) => t.session.title),
         unorderedEquals(['task-home', 'task-office']),
@@ -881,6 +1177,9 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       watch.watchDevices(const []);
       await tester.pump(const Duration(seconds: 1));
-    }, () => MockClient((r) async => http.Response('{}', 401)));
+    }, () => MockClient((r) async {
+      if (r.url.host == 'office.example.invalid' && r.url.path == '/health') await slow.future;
+      return http.Response('{}', 401);
+    }));
   });
 }

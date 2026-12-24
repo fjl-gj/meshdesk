@@ -65,6 +65,8 @@ class NativeBridge {
       ValueNotifier<String?>(null);
   static final ValueNotifier<String> networkTransportNotifier =
       ValueNotifier<String>('unknown');
+  // A different Wi-Fi network or restored validation can keep the same transport.
+  static final networkPathNotifier = ValueNotifier<int>(0);
   static bool _deepLinkListening = false;
 
   static Future<void> initDeepLinkListener() async {
@@ -76,6 +78,8 @@ class NativeBridge {
         if (sid != null && sid.isNotEmpty) {
           pendingSessionIdNotifier.value = sid;
         }
+      } else if (call.method == 'networkPathChanged') {
+        networkPathNotifier.value++;
       } else if (call.method == 'networkChanged') {
         final kind = (call.arguments as String?)?.trim() ?? 'unknown';
         if (kind.isNotEmpty && networkTransportNotifier.value != kind) {

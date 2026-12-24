@@ -38,6 +38,8 @@ class MainActivity : FlutterActivity() {
     private var pendingSessionId: String? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var lastTransport: String = ""
+    private var lastNetwork: Network? = null
+    private var lastValidated = false
     // MethodChannel calls run on the main thread. Replayed turns of one
     // session may all arrive in the same millisecond.
     private var nextNotificationId = System.currentTimeMillis().toInt()
@@ -282,6 +284,9 @@ class MainActivity : FlutterActivity() {
         try {
             val cm = getSystemService(ConnectivityManager::class.java) ?: return
             lastTransport = currentNetworkTransport()
+            lastNetwork = cm.activeNetwork
+            lastValidated = cm.getNetworkCapabilities(lastNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = notifyTransportChange()
                 override fun onLost(network: Network) = notifyTransportChange()
@@ -294,11 +299,22 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun notifyTransportChange() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val network = cm.activeNetwork
+        val validated = cm.getNetworkCapabilities(network)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         val next = currentNetworkTransport()
-        if (next == lastTransport) return
+        val transportChanged = next != lastTransport
+        val recovered = network != lastNetwork || (validated && !lastValidated)
+        lastNetwork = network
+        lastValidated = validated
         lastTransport = next
         runOnUiThread {
-            deviceChannel?.invokeMethod("networkChanged", next)
+            if (transportChanged) {
+                deviceChannel?.invokeMethod("networkChanged", next)
+            } else if (recovered && network != null) {
+                deviceChannel?.invokeMethod("networkPathChanged", null)
+            }
         }
     }
 

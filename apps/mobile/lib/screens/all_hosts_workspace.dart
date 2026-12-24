@@ -125,12 +125,13 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
   Widget _row(HostedSession item) {
     final d = item.host;
     final s = item.session;
-    final offline = _watch.healthOf(d.id)?.reachable == false;
+    final health = _watch.healthOf(d.id);
+    final offline = health?.reachable == false;
     return SessionRowTile(
       key: ValueKey((d.id, s.id)),
       session: s,
       deviceId: d.id,
-      hostLabel: offline ? '${d.name} · ${S.t("离线", "Offline")}' : d.name,
+      hostLabel: offline ? '${d.name} · ${health?.failure?.label ?? S.t("离线", "Offline")}' : d.name,
       isStreaming: !offline && (SessionStreamManager.forDevice(d.id).isStreaming(s.id) ||
           _watch.isRemoteRunning(s.id, deviceId: d.id)),
       isPinned: item.prefs.isSessionPinned(s.id),
@@ -149,6 +150,11 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
       builder: (context, _) {
         final query = _search.text.trim().toLowerCase();
         final online = devices.where((d) => _watch.healthOf(d.id)?.reachable == true).length;
+        final loading = devices.where((d) => _watch.syncing(d.id)).length;
+        final unavailable = _watch.commonFailure(devices.map((d) => d.id));
+        final progress = loading > 0
+            ? S.t('正在同步 · ${devices.length - loading}/${devices.length} 台', 'Syncing · ${devices.length - loading}/${devices.length} PCs')
+            : unavailable?.label;
         final counts = <String, int>{};
         final running = <HostedSession>[];
         final recent = <HostedSession>[];
@@ -205,7 +211,7 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
                       children: [
                         Expanded(
                           child: Text(
-                            S.t(
+                            progress ?? S.t(
                               '$online/${devices.length} 台在线 · ${running.length} 运行中',
                               '$online/${devices.length} online · ${running.length} running',
                             ),
@@ -244,7 +250,7 @@ class _AllHostsWorkspaceState extends State<AllHostsWorkspace> {
                     ),
                     for (final d in devices)
                       ApprovalBanner(key: ValueKey(d.id), deviceId: d.id, showHost: true),
-                    if (running.isEmpty && recent.isEmpty)
+                    if (running.isEmpty && recent.isEmpty && progress == null)
                       heading(S.t('暂无匹配的会话', 'No matching sessions')),
                     if (!_projects && running.isNotEmpty) heading(S.t('运行中', 'Running')),
                   ],

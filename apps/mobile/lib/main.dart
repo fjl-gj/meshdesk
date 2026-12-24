@@ -93,6 +93,7 @@ class _MeshDeskAppState extends State<MeshDeskApp>
     WidgetsBinding.instance.addObserver(this);
     _cloud.addListener(_scheduleRetry);
     NativeBridge.networkTransportNotifier.addListener(_networkChanged);
+    NativeBridge.networkPathNotifier.addListener(_networkChanged);
     unawaited(_cloud.ensureLoaded());
   }
 
@@ -101,6 +102,7 @@ class _MeshDeskAppState extends State<MeshDeskApp>
     _retry?.cancel();
     _cloud.removeListener(_scheduleRetry);
     NativeBridge.networkTransportNotifier.removeListener(_networkChanged);
+    NativeBridge.networkPathNotifier.removeListener(_networkChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

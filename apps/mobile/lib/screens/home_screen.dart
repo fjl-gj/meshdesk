@@ -290,6 +290,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   DeviceCard(
                     device: device,
                     online: _watch.healthOf(device.id)?.reachable,
+                    connectionIssue: _watch.healthOf(device.id)?.failure?.label,
                     latencyMs: _watch.healthOf(device.id)?.latencyMs,
                     onConnect: () => _connect(device),
                     onRetry: _probeAllDevices,

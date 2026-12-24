@@ -55,6 +55,17 @@ class _HostWatch {
   Timer? retry;
   Timer? expiry;
   bool get offline => health?.reachable == false;
+  bool get syncing => !initialized && health?.failure == null;
+  Completer<void>? interrupted;
+  void interrupt() {
+    interrupted?.complete();
+    interrupted = null;
+    revision++;
+    poll = null;
+    pending = false;
+    retry?.cancel();
+    retry = null;
+  }
   int revision = 0;
   bool pending = false;
   bool syncLoaded = false;
@@ -80,10 +91,13 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     AppPreferences.instance.addListener(_onPrefsChanged);
     WorkspacePrefs.instance.addListener(_onPrefsChanged);
     NativeBridge.networkTransportNotifier.addListener(_networkChanged);
+    NativeBridge.networkPathNotifier.addListener(_networkChanged);
+    EndpointRouter.instance.setNetworkTransport(NativeBridge.networkTransportNotifier.value);
   }
 
   static final SessionWatchService instance = SessionWatchService._();
   final _hosts = <String, _HostWatch>{};
+  final _reachability = RelayReachability();
   final _waiting = Queue<Completer<void>>();
   int _inUse = 0;
   bool _foreground = true;
@@ -92,6 +106,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   String? get singleHost => _hosts.length == 1 ? _hosts.keys.single : null;
 
   BridgeHealthResult? healthOf(String id) => _hosts[id]?.health;
+  bool syncing(String id) => _hosts[id]?.syncing ?? true;
+  bool get _noNetwork => NativeBridge.networkTransportNotifier.value == 'none';
+
+  // Unknown reachability is not proof that the paired computers went offline.
+  BridgeFailure? commonFailure(Iterable<String> ids) {
+    final causes = <BridgeFailure?>{for (final id in ids) healthOf(id)?.failure};
+    if (causes.isEmpty || causes.contains(null)) return null;
+    if (causes.length == 1) return causes.single;
+    if (causes.contains(BridgeFailure.connectivity)) return BridgeFailure.connectivity;
+    return BridgeFailure.transport;
+  }
   List<AgentSession>? sessionsOf(String id) => _hosts[id]?.sessions;
   bool isRemoteRunning(String sessionId, {String? deviceId}) => deviceId == null
       ? _hosts.values.any((h) => h.running.contains(sessionId))
@@ -100,7 +125,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   bool _current(_HostWatch h) => identical(_hosts[h.id], h);
   // The foreground service counts tasks, not subscriptions. Idle paired
   // hosts must still be able to report the first event of a new turn.
-  bool _enabled(_HostWatch h) => _current(h) && (_foreground ||
+  bool _enabled(_HostWatch h) => !_noNetwork && _current(h) && (_foreground ||
       AppPreferences.instance.backgroundTasks ||
       WorkspacePrefs.instance.forDevice(h.id).watchedSessions.isNotEmpty);
 
@@ -113,6 +138,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       final d = next[h.id];
       if (d == null || !h.same(d)) {
         _hosts.remove(h.id);
+        h.interrupt();
         h.timer?.cancel();
         h.retry?.cancel();
         h.expiry?.cancel();
@@ -129,6 +155,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     for (final d in next.values) {
       watchDevice(d);
     }
+    if (_hosts.isEmpty) _reachability.reset();
     _syncStatus();
   }
 
@@ -151,13 +178,17 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       if (!_enabled(h)) return;
       _schedule(h, connect: false);
       if (h.bus.connected || h.active.isNotEmpty) {
+        if (h.bus.connected) unawaited(h.approvals.refresh());
         unawaited(_poll(h, followUp: true));
       }
     };
     h.bus.connectedNotifier.addListener(h.connectionChanged);
     h.restored = _restore(h);
-    if (_enabled(h)) {
-      h.approvals.attachDevice(device);
+    if (!_enabled(h)) h.approvals.networkChanged(available: false);
+    h.approvals.attachDevice(device);
+    if (_noNetwork) {
+      _markUnavailable(h, BridgeFailure.network);
+    } else if (_enabled(h)) {
       _schedule(h);
       unawaited(_poll(h));
     }
@@ -205,7 +236,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     alerts.updateRunningCount(_hosts.values.fold<int>(0, (count, h) => count + h.active.length));
     alerts.reportHostOffline({
       for (final h in _hosts.values)
-        if (h.health?.reachable == false) h.id,
+        if (h.health?.failure == BridgeFailure.offline || h.health?.failure == BridgeFailure.auth) h.id,
     });
     final watched = [
       if (!_foreground)
@@ -221,7 +252,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         h.expiry ??= Timer(const Duration(seconds: 65), () {
           h.expiry = null;
           if (!_enabled(h) || h.active.isEmpty) return;
-          _markOffline(h);
+          _markUnavailable(h, BridgeFailure.transport);
           _syncStatus();
           notifyListeners();
           unawaited(_poll(h, followUp: true));
@@ -238,12 +269,12 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     // between the last task ending and the next PC sending its first event.
     if (watched.isEmpty) {
       final total = _hosts.length;
-      final offline = _hosts.values.where((h) => h.offline).length;
+      final cause = commonFailure(_hosts.keys);
       _showWatchNotification(
         title: S.t('正在监听已配对设备', 'Watching paired PCs'),
-        body: offline == total
+        body: cause == BridgeFailure.offline
             ? S.t('所有设备均离线，等待重新连接', 'All PCs offline · Waiting to reconnect')
-            : S.t('等待新任务和审批 · 已配对 $total 台', 'Waiting for tasks and approvals · $total paired'),
+            : cause?.label ?? S.t('等待新任务和审批 · 已配对 $total 台', 'Waiting for tasks and approvals · $total paired'),
       );
       return;
     }
@@ -290,7 +321,6 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     }.contains(evt.type)) {
       return;
     }
-    h.revision++;
     final session = h.sessions
         ?.where(
           (s) =>
@@ -318,6 +348,7 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
         h.localTurns.remove(id);
       }
     }
+    h.revision++;
     _syncStatus();
     notifyListeners();
     _schedule(h);
@@ -356,9 +387,11 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     if (!_enabled(h)) {
       h.retry?.cancel();
       h.retry = null;
-      h.bus.disconnect();
+      h.bus.disconnect(preserveCursor: true);
+      h.approvals.setPaused(true);
       return;
     }
+    h.approvals.setPaused(false);
     if (connect) h.bus.connect(h.device);
     final base = AppPreferences.instance.syncIntervalSeconds;
     final interval = h.active.isNotEmpty
@@ -378,19 +411,28 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _networkChanged() {
+    _reachability.reset();
     final kind = NativeBridge.networkTransportNotifier.value;
     EndpointRouter.instance.setNetworkTransport(kind);
-    if (kind == 'none') {
-      for (final h in _hosts.values.where(_enabled)) {
-        if (h.active.isNotEmpty) unawaited(_poll(h, followUp: true));
-      }
-      return;
-    }
     DirectBridgeClient.resetConnectionPool();
-    for (final h in _hosts.values.where(_enabled)) {
-      h.bus.reconnectNow();
-      unawaited(_poll(h, followUp: true));
+    for (final h in _hosts.values) {
+      h.interrupt();
+      h.failed = 0;
+      h.approvals.networkChanged(available: _enabled(h));
+      if (_noNetwork) {
+        _markUnavailable(h, BridgeFailure.network);
+      } else {
+        if (h.health?.failure == BridgeFailure.network) {
+          _markUnavailable(h, BridgeFailure.transport);
+        } else {
+          if (_enabled(h)) h.bus.reconnectNow();
+          _schedule(h);
+        }
+        unawaited(_poll(h));
+      }
     }
+    _syncStatus();
+    notifyListeners();
   }
 
   @override
@@ -418,7 +460,10 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       h.pending |= followUp;
       return h.poll!;
     }
-    return h.poll = _fetch(h).whenComplete(() {
+    final epoch = h.interrupted = Completer<void>();
+    return h.poll = _fetch(h, epoch).whenComplete(() {
+      if (epoch.isCompleted) return;
+      h.interrupted = null;
       h.poll = null;
       if (h.pending && _enabled(h)) {
         h.pending = false;
@@ -427,18 +472,19 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  void _markOffline(_HostWatch h, [BridgeHealthResult? failure]) {
-    if (h.offline) return;
+  void _markUnavailable(_HostWatch h, BridgeFailure cause) {
+    if (h.health?.failure == cause) return;
     final prev = h.health;
     h.health = BridgeHealthResult(
       reachable: false,
-      message: failure?.message ?? '',
+      failure: cause,
+      message: cause.label,
       remoteDeviceName: prev?.remoteDeviceName,
       providers: prev?.providers ?? const [],
       defaultWorkdir: prev?.defaultWorkdir,
       version: prev?.version,
       activeEndpoint: prev?.activeEndpoint ?? '',
-      routeKind: prev?.routeKind ?? failure?.routeKind ?? '',
+      routeKind: prev?.routeKind ?? '',
     );
     h.turns.suspend();
     h.sessions = h.sessions?.map((s) => s.running
@@ -447,19 +493,20 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
     _schedule(h);
   }
 
-  void _failed(_HostWatch h, [BridgeHealthResult? failure]) {
+  void _failed(_HostWatch h, BridgeFailure cause) {
     if (!_enabled(h)) return;
     if (++h.failed >= 2 || (h.health == null && h.active.isEmpty)) {
-      _markOffline(h, failure);
-      return;
+      _markUnavailable(h, cause);
+      if (cause == BridgeFailure.auth) return;
     }
-    h.retry ??= Timer(const Duration(seconds: 4), () {
+    final delay = min(2 << min(h.failed - 1, 4), cause == BridgeFailure.offline ? 30 : 15);
+    h.retry ??= Timer(Duration(seconds: delay), () {
       h.retry = null;
       if (_enabled(h)) unawaited(_poll(h));
     });
   }
 
-  Future<void> _fetch(_HostWatch h) async {
+  Future<void> _fetch(_HostWatch h, Completer<void> epoch) async {
     if (_inUse >= 4) {
       final ready = Completer<void>();
       _waiting.add(ready);
@@ -468,44 +515,76 @@ class SessionWatchService extends ChangeNotifier with WidgetsBindingObserver {
       _inUse++;
     }
     try {
-      if (!_enabled(h)) return;
+      if (epoch.isCompleted || !_enabled(h)) return;
       await h.restored;
-      if (!_enabled(h)) return;
-      final revision = h.revision;
-      final client = DirectBridgeClient(h.device);
-      final health = await client.checkHealth();
-      if (!_current(h)) return;
-      final prev = h.health;
-      if (!health.reachable) {
-        _failed(h, health);
-      } else {
-        if (health.e2eeVerified && health.hostId != null && h.device.instanceId == null) {
-          onHostIdentified?.call(h.device, health.hostId!);
-        }
-        if (prev != null &&
-            prev.activeEndpoint.isNotEmpty &&
-            prev.activeEndpoint != health.activeEndpoint) {
-          h.bus.reconnectNow();
-        }
-        unawaited(h.approvals.refresh());
-        if (!h.syncLoaded) unawaited(_syncPrefs(h, client));
-        final snapshot = await client.listSessionSnapshot(afterTurn: h.cursor);
-        if (!_enabled(h) || revision != h.revision) return;
-        _applySnapshot(h, health, snapshot);
-      }
-    } catch (_) {
-      _failed(h);
+      if (epoch.isCompleted || !_enabled(h)) return;
+      await Future.any([_refreshHost(h, epoch), epoch.future]);
     } finally {
       if (_waiting.isNotEmpty) {
         _waiting.removeFirst().complete();
       } else {
         _inUse--;
       }
-      if (_current(h)) {
+      if (_current(h) && !epoch.isCompleted) {
         _syncStatus();
         if (!_foreground && !_enabled(h)) _schedule(h);
         notifyListeners();
       }
+    }
+  }
+
+  Future<void> _refreshHost(_HostWatch h, Completer<void> epoch) async {
+    try {
+      final revision = h.revision;
+      final client = DirectBridgeClient(h.device);
+      final initialRoute = EndpointRouter.instance.activeBaseFor(h.device);
+      final healthFuture = client.checkHealth(retry: false, current: () => !epoch.isCompleted && _current(h));
+      // First load and recovery should cost one round trip, not two. The
+      // per-host slot still limits catalog fetches to four concurrently.
+      final parallel = h.failed == 0 && (!h.initialized || h.offline);
+      final early = parallel
+          ? client.listSessionSnapshot(afterTurn: h.cursor, watcher: true)
+              .then<SessionSnapshot?>((s) => s, onError: (_) => null)
+          : null;
+      final health = await healthFuture;
+      if (epoch.isCompleted || !_enabled(h)) return;
+      final prev = h.health;
+      if (!health.reachable) {
+        var cause = health.failure ?? BridgeFailure.transport;
+        if (cause == BridgeFailure.transport &&
+            Uri.tryParse(health.activeEndpoint)?.host == 'relay.meshdeskai.com') {
+          cause = await _reachability.diagnose();
+          if (epoch.isCompleted || !_enabled(h)) return;
+        }
+        _failed(h, cause);
+        // Keep the slot until the parallel read has also finished.
+        await early;
+      } else {
+        if (health.e2eeVerified && health.hostId != null && h.device.instanceId == null) {
+          onHostIdentified?.call(h.device, health.hostId!);
+        }
+        final switched = initialRoute != health.activeEndpoint;
+        if (switched || (h.offline && !h.bus.connected) || (prev != null &&
+            prev.activeEndpoint.isNotEmpty &&
+            prev.activeEndpoint != health.activeEndpoint)) {
+          h.bus.reconnectNow();
+        }
+        unawaited(h.approvals.refresh());
+        if (!h.syncLoaded) unawaited(_syncPrefs(h, client));
+        // A previous Wi-Fi route can still be timing out when the relay wins.
+        // Read on the verified route without waiting for that old socket.
+        final snapshot = early != null && !switched
+            ? await early
+            : await client.listSessionSnapshot(afterTurn: h.cursor, watcher: true);
+        if (epoch.isCompleted || !_enabled(h) || revision != h.revision) return;
+        if (snapshot == null) {
+          _failed(h, BridgeFailure.catalog);
+          return;
+        }
+        _applySnapshot(h, health, snapshot);
+      }
+    } catch (_) {
+      if (!epoch.isCompleted) _failed(h, BridgeFailure.catalog);
     }
   }
 
