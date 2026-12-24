@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,8 @@ type detachedRun struct {
 
 	mu       sync.Mutex
 	events   []provider.StreamEvent
-	subs     map[chan provider.StreamEvent]struct{}
+	subs     map[chan provider.StreamEvent]*runReader
+	seq      uint64
 	finished bool
 }
 
@@ -52,10 +54,11 @@ func newDetachedRun(id, remoteID, prompt string, cancel context.CancelFunc) *det
 		remoteID: remoteID,
 		prompt:   prompt,
 		cancel:   cancel,
-		subs:     make(map[chan provider.StreamEvent]struct{}),
+		subs:     make(map[chan provider.StreamEvent]*runReader),
 	}
 	if prompt != "" {
-		r.events = append(r.events, provider.StreamEvent{Type: "user_prompt", Text: prompt})
+		r.seq++
+		r.events = append(r.events, provider.StreamEvent{Type: "user_prompt", Text: prompt, Seq: r.seq, RunID: r.runID})
 	}
 	return r
 }
@@ -66,25 +69,44 @@ func (r *detachedRun) publish(evt provider.StreamEvent) {
 		r.mu.Unlock()
 		return
 	}
-	// Coalesce consecutive delta and thought events in replay buffer to keep memory small
-	// and prevent long reasoning streams from exhausting the 256-slot replay buffer.
-	if evt.Type == "delta" && len(r.events) > 0 && r.events[len(r.events)-1].Type == "delta" {
-		r.events[len(r.events)-1].Text += evt.Text
-	} else if evt.Type == "thought" && len(r.events) > 0 && r.events[len(r.events)-1].Type == "thought" {
-		if len(r.events[len(r.events)-1].Text) < 16*1024 {
-			r.events[len(r.events)-1].Text += evt.Text
+	r.seq++
+	evt.Seq, evt.RunID = r.seq, r.runID
+	// Coalesce text first. If a long tool-heavy run fills the replay
+	// buffer, summarize older progress while retaining the full answer,
+	// the initial prompt, and a contiguous sequence range.
+	n := len(r.events)
+	if n > 0 && (evt.Type == "delta" || evt.Type == "thought") && r.events[n-1].Type == evt.Type {
+		last := &r.events[n-1]
+		if evt.Type == "delta" || len(last.Text) < 16*1024 {
+			last.Text += evt.Text
 		}
-	} else if len(r.events) < 256 {
+		last.Through = evt.Seq
+	} else {
+		if n >= 256 {
+			first := 0
+			if r.events[0].Type == "user_prompt" {
+				first = 1
+			}
+			part := r.events[first:128]
+			var answer strings.Builder
+			for _, e := range part {
+				if e.Type == "delta" || e.Type == "text" {
+					answer.WriteString(e.Text)
+				}
+			}
+			tail := part[len(part)-1]
+			summary := provider.StreamEvent{Type: "delta", Text: answer.String(), Seq: part[0].Seq, Through: max(tail.Through, tail.Seq), RunID: r.runID}
+			if answer.Len() == 0 {
+				summary.Type = "status"
+				summary.Text = "正在同步执行进度"
+			}
+			r.events[first] = summary
+			r.events = append(r.events[:first+1], r.events[128:]...)
+		}
 		r.events = append(r.events, evt)
-	} else if evt.Type == "delta" || evt.Type == "tool" || evt.Type == "session" {
-		// Preserve critical tail events even if replay buffer reached capacity.
-		r.events = append(r.events[1:], evt)
 	}
-	for ch := range r.subs {
-		select {
-		case ch <- evt:
-		default:
-		}
+	for _, reader := range r.subs {
+		reader.push(evt, false)
 	}
 	r.mu.Unlock()
 }
@@ -101,17 +123,14 @@ func (r *detachedRun) finish(finalEvt provider.StreamEvent) {
 			finalEvt.Outcome = "succeeded"
 		}
 	}
+	r.seq++
+	finalEvt.Seq = r.seq
 	finalEvt.RunID = r.runID
 	r.outcome = finalEvt.Outcome
 	r.events = append(r.events, finalEvt)
 	r.finished = true
-	for ch := range r.subs {
-		select {
-		case ch <- finalEvt:
-		default:
-		}
-		close(ch)
-		delete(r.subs, ch)
+	for _, reader := range r.subs {
+		reader.push(finalEvt, true)
 	}
 	r.mu.Unlock()
 }
@@ -124,7 +143,7 @@ func (r *detachedRun) subscribe() (replay []provider.StreamEvent, ch chan provid
 		return replay, nil, true
 	}
 	ch = make(chan provider.StreamEvent, 64)
-	r.subs[ch] = struct{}{}
+	r.subs[ch] = &runReader{ch: ch, stop: make(chan struct{})}
 	return replay, ch, false
 }
 
@@ -133,7 +152,10 @@ func (r *detachedRun) unsubscribe(ch chan provider.StreamEvent) {
 		return
 	}
 	r.mu.Lock()
-	delete(r.subs, ch)
+	if reader := r.subs[ch]; reader != nil {
+		close(reader.stop)
+		delete(r.subs, ch)
+	}
 	r.mu.Unlock()
 }
 
@@ -214,6 +236,10 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 // and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
 func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (registered bool, queueSnap []QueuedTurn) {
 	s.mu.Lock()
+	if s.restoringLocked(run.dir) {
+		s.mu.Unlock()
+		return false, nil
+	}
 	active := s.runs[run.id]
 	if active == nil && run.remoteID != "" {
 		active = s.runs[run.remoteID]

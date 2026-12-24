@@ -35,6 +35,7 @@ const (
 )
 
 type Server struct {
+	sessionGate       sync.Mutex // serialize deletion with admission of bridge-owned sessions
 	termDirs          map[string]string
 	policyMu          sync.Mutex
 	accessPath        string
@@ -67,6 +68,7 @@ type Server struct {
 	runs              map[string]*detachedRun
 	recentRuns        []turnResult
 	queues            map[string][]QueuedTurn
+	restoring         map[string]string // session -> canonical project during Git restore, protected by mu
 	events            *eventBus
 	approvalHub       *approvalBroker
 	termRuns          map[string]context.CancelFunc

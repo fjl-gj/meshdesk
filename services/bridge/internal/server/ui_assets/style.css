@@ -1520,3 +1520,9 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 #tgPanel .tg-guide, #tgPanel .wx-qr-info { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 #tgPanel .tg-guide a { color:inherit; text-decoration:underline; }
 #tgPanel button { justify-self:start; }
+
+.wb-restore { width:min(600px,88vw); max-height:80vh; padding:22px; overflow:auto; color:inherit; background:var(--bg,#fff); border:1px solid var(--border); border-radius:16px; font-size:13px; }
+.wb-restore::backdrop { background:rgba(0,0,0,.3); }
+.wb-restore strong { display:block; margin:16px 0 6px; }
+.wb-restore label { display:flex; gap:8px; overflow-wrap:anywhere; white-space:pre-wrap; padding:4px 0; }
+.wb-restore .row { margin-top:20px; flex-wrap:wrap; gap:8px; }

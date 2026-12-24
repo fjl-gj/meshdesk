@@ -67,11 +67,11 @@ func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
 	}
 	b := s.approvals()
 	b.mu.Lock()
-	b.modes[id] = norm
-	b.mu.Unlock()
-	if s.store != nil {
-		s.store.SetPermissionMode(id, norm)
+	defer b.mu.Unlock()
+	if s.store != nil && s.store.Has(id) && !s.store.SetPermissionMode(id, norm) {
+		return ""
 	}
+	b.modes[id] = norm
 	return norm
 }
 

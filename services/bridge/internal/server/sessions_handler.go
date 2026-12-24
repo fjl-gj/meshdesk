@@ -67,14 +67,15 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
-	sess := s.store.Create(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
+
 	origin := provider.NormalizePreferredRuntime(body.OriginForm)
 	if origin == "" {
 		origin = provider.GetProviderPref(body.ProviderID).PreferredRuntime
 	}
-	if origin != "" {
-		_ = s.store.SetOriginForm(sess.ID, origin)
-		sess.OriginForm = origin
+	sess, err := s.store.CreateSession(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model), store.SessionOptions{OriginForm: origin})
+	if err != nil {
+		writeEncryptedJSON(w, r, 500, map[string]string{"error": "会话未保存，请检查电脑端存储"})
+		return
 	}
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{
@@ -126,10 +127,52 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.store.Delete(id)
+	if status, msg := s.deleteIdleSession(id); status != 200 {
+		writeEncryptedJSON(w, r, status, map[string]string{"error": msg})
+		return
+	}
+	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) deleteIdleSession(id string) (int, string) {
+	s.sessionGate.Lock()
+	defer s.sessionGate.Unlock()
+	sess, ok := s.store.Get(id)
+	if !ok {
+		return 404, "只能删除由 Bridge 创建的会话"
+	}
+	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID)
+	s.mu.RLock()
+	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.activeRuns[id] > 0
+	queued := len(s.queues[id])
+	restoring := s.restoring[id] != ""
+	s.mu.RUnlock()
+	if restoring {
+		return 409, "正在恢复快照，请稍后再删除"
+	}
+	pending := 0
+	for _, a := range s.listPendingApprovals() {
+		if a.SessionID == id {
+			pending++
+		}
+	}
+	if running || queued > 0 || pending > 0 {
+		active := 0
+		if running {
+			active = 1
+		}
+		return 409, fmt.Sprintf("会话忙碌，运行 %d、排队 %d、待审批 %d，请先处理任务再删除", active, queued, pending)
+	}
+	if err := s.store.Delete(id); err != nil {
+		return 500, "删除未保存，请检查电脑端存储"
+	}
+	b := s.approvals()
+	b.mu.Lock()
+	delete(b.modes, id)
+	b.mu.Unlock()
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{Type: "session_deleted", SessionID: id})
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
+	return 200, ""
 }
 
 func (s *Server) dispatchOrEnqueueTurn(
@@ -148,6 +191,13 @@ func (s *Server) dispatchOrEnqueueTurn(
 // Snapshot each notification channel independently before the queue lock.
 // Only the originating channel owns cancellation and may receive the answer.
 func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov provider.AgentProvider, workdir, prompt, model, effort, source string, binding context.Context, job *telegrambot.Job) (*detachedRun, bool, []QueuedTurn) {
+	if sess.Source == "bridge" {
+		s.sessionGate.Lock()
+		defer s.sessionGate.Unlock()
+		if !s.store.Has(id) {
+			return nil, false, nil
+		}
+	}
 	workdir = canonicalDir(workdir)
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	if job == nil {
@@ -179,7 +229,7 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 	})
 	if !registered {
 		cancel()
-		return nil, true, qSnap
+		return nil, len(qSnap) > 0, qSnap
 	}
 	s.launchDetachedTurn(runCtx, cancel, run, id, sess, prov, workdir, prompt, model, effort)
 	return run, false, nil
@@ -228,7 +278,10 @@ func (s *Server) launchDetachedTurn(
 			return
 		}
 		if sess.Source == "bridge" {
-			_ = s.store.AppendMessage(id, "user", prompt, "")
+			if err := s.store.AppendMessage(id, "user", prompt, ""); err != nil {
+				run.finish(provider.StreamEvent{Type: "error", Text: "消息未保存，任务未启动，请检查电脑端存储"})
+				return
+			}
 		}
 		if matched, level, reason := provider.EvaluateHighRisk(prompt); matched {
 			run.publish(provider.StreamEvent{
@@ -286,7 +339,9 @@ func (s *Server) launchDetachedTurn(
 		}, func(evt provider.StreamEvent) {
 			if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
 				s.bindNativeRun(run, evt.RemoteSessionID)
-				_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
+				if s.store.SetRemoteSessionID(id, evt.RemoteSessionID) != nil {
+					run.publish(provider.StreamEvent{Type: "status", Text: "会话关联尚未保存，请检查电脑端存储"})
+				}
 			}
 			if evt.Type == "thought" && evt.Text != "" {
 				traceMu.Lock()
@@ -312,7 +367,10 @@ func (s *Server) launchDetachedTurn(
 		})
 		if sess.Source == "bridge" && res.RemoteSessionID != "" {
 			s.bindNativeRun(run, res.RemoteSessionID)
-			_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
+			if saveErr := s.store.SetRemoteSessionID(id, res.RemoteSessionID); saveErr != nil && err == nil {
+				run.finish(provider.StreamEvent{Type: "error", Text: "任务已执行，但会话关联未保存，请核对结果，勿重复执行"})
+				return
+			}
 		}
 		if err == nil {
 			err = runCtx.Err()
@@ -330,18 +388,21 @@ func (s *Server) launchDetachedTurn(
 			run.finish(provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: outcome})
 			return
 		}
-		recordDiagLog(diagLogEntry{
-			Action: "send_message", SessionID: id, Provider: sess.ProviderID,
-			Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
-			OK: true,
-		})
 		if sess.Source == "bridge" && res.AssistantText != "" {
 			traceMu.Lock()
 			savedThought := strings.TrimSpace(thoughtBuf.String())
 			savedSteps := append([]store.ToolStep(nil), toolSteps...)
 			traceMu.Unlock()
-			_ = s.store.AppendAssistantMessage(id, res.AssistantText, res.RemoteSessionID, savedThought, savedSteps)
+			if s.store.AppendAssistantMessage(id, res.AssistantText, res.RemoteSessionID, savedThought, savedSteps) != nil {
+				run.finish(provider.StreamEvent{Type: "error", Text: "任务已执行，但回复未保存，请核对结果，勿重复执行"})
+				return
+			}
 		}
+		recordDiagLog(diagLogEntry{
+			Action: "send_message", SessionID: id, Provider: sess.ProviderID,
+			Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
+			OK: true,
+		})
 		run.mu.Lock()
 		run.answer = res.AssistantText
 		if run.answer == "" && (run.source == "weixin" || run.tg.Own()) {
@@ -362,6 +423,7 @@ func (s *Server) tryAdvanceQueue(id string) {
 	}
 	sess, ok := s.loadAnySession(id)
 	if !ok {
+		s.removeQueuedTurn(id, "")
 		return
 	}
 	prov, ok := s.registry.Get(sess.ProviderID)
@@ -521,6 +583,10 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		model = sess.Model
 	}
 	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, effort, "mobile")
+	if run == nil && !queued {
+		writeEncryptedJSON(w, r, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
+		return
+	}
 	if queued {
 		s.writeSingleEncryptedSSE(w, r, provider.StreamEvent{Type: "queued", Text: "已加入电脑端发送队列"})
 		return

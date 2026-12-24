@@ -51,6 +51,8 @@ type ProviderInfo struct {
 
 // StreamEvent is emitted over SSE while an agent executes a turn.
 type StreamEvent struct {
+	Seq             uint64 `json:"seq,omitempty"`
+	Through         uint64 `json:"through,omitempty"` // inclusive end when adjacent chunks are combined
 	RunID           string `json:"runId,omitempty"`
 	Outcome         string `json:"outcome,omitempty"`
 	Type            string `json:"type"` // status | thought | delta | tool | session | done | error

@@ -9,6 +9,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 type chatBackend struct {
@@ -102,7 +103,10 @@ func (b *chatBackend) CreateSession(providerID, workdir, title string) (messagin
 	if err != nil {
 		return messaging.Session{}, err
 	}
-	sess := b.s.store.Create(providerID, strings.TrimSpace(title), safeDir, "")
+	sess, err := b.s.store.CreateSession(providerID, strings.TrimSpace(title), safeDir, "", store.SessionOptions{})
+	if err != nil {
+		return messaging.Session{}, fmt.Errorf("会话未保存，请检查电脑端存储")
+	}
 	b.s.invalidateSessionsCache()
 	b.s.emitHubEvent(HubEvent{Type: "session_created", SessionID: sess.ID, Title: sess.Title})
 	return messaging.Session{

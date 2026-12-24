@@ -477,7 +477,21 @@
     return true;
   }
 
-  function attachDesktopStream(id) {
+  // A replay can merge consecutive deltas into one inclusive range.
+  // Old Bridges may omit both fields for the entire stream.
+  function sessionSequence() {
+    let next = 1;
+    return evt => {
+      if (evt.seq === undefined && evt.through === undefined && next === 1) return;
+      const through = evt.through ?? evt.seq;
+      if (evt.seq !== next || !Number.isSafeInteger(through) || through < next) {
+        throw new Error('输出不完整，正在重新核对会话');
+      }
+      next = through + 1;
+    };
+  }
+
+  function attachDesktopStream(id, retry = true) {
     closeLiveES();
     const assistantMsg = { role: 'assistant', content: '', tools: [] };
     let started = false;
@@ -485,12 +499,25 @@
       ? window.meshdeskStreamURL('/local/sessions/' + encodeURIComponent(id) + '/stream')
       : ('/local/sessions/' + encodeURIComponent(id) + '/stream' + (window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : ''));
     liveES = new EventSource(esUrl);
-    const owner = liveES, view = viewVersion;
+    const owner = liveES, view = viewVersion, check = sessionSequence();
+    const recover = () => {
+      if (liveES !== owner || view !== viewVersion || id !== activeSessId) return;
+      closeLiveES();
+      setLiveState(false, retry ? '输出中断，正在核对会话…' : '连接已中断，等待刷新');
+      if (!retry) return;
+      const version = fetchVersion;
+      setTimeout(() => {
+        if (view === viewVersion && version === fetchVersion && id === activeSessId && !liveES && !liveStreaming) {
+          window.openDesktopSession(id, true, false);
+        }
+      }, 500);
+    };
     liveES.onmessage = (e) => {
       if (view !== viewVersion || liveES !== owner || activeSessId !== id) return;
       try {
         const evt = JSON.parse(e.data);
-        if (evt.type === 'idle') { closeLiveES(); return; }
+        check(evt);
+        if (evt.type === 'idle') { recover(); return; }
         if (!started) {
           started = true;
           deskMsgs.push(assistantMsg);
@@ -501,12 +528,12 @@
           closeLiveES();
           setTimeout(() => { if(view === viewVersion && id === activeSessId) window.openDesktopSession(id,true); },350);
         }
-      } catch (_) {}
+      } catch (_) { recover(); }
     };
-    liveES.onerror = () => { if(liveES !== owner) return; closeLiveES(); if (started) setLiveState(false, ''); };
+    liveES.onerror = recover;
   }
 
-  window.openDesktopSession = async function (id, silent = false) {
+  window.openDesktopSession = async function (id, silent = false, retry = true) {
     if (silent && id !== activeSessId) return;
     const version = ++fetchVersion;
     const input = document.getElementById('deskChatInput');
@@ -565,7 +592,7 @@
       renderMsgs();
       renderQueue();
       setLiveState(Boolean(s.running || d.hasLiveRun));
-      if (d.hasLiveRun && !liveES) attachDesktopStream(id);
+      if (d.hasLiveRun && !liveES) attachDesktopStream(id, retry);
       if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange(s);
     } catch (err) {
       if (version !== fetchVersion || activeSessId !== id) return;
@@ -629,17 +656,30 @@
       deskMsgs.push({role:'user',content:prompt},assistantMsg);
       renderMsgs(); setLiveState(true,'正在执行…');
       const reader=resp.body.getReader(), dec=new TextDecoder();
-      let buf='';
+      let buf='', terminal=false;
+      const check = sessionSequence();
       while (current()) {
         const {value,done}=await reader.read();
         if (!current()) {await reader.cancel(); break;}
-        if (done) break;
+        if (done) {
+          if (!terminal) throw new Error('输出中断，正在核对会话');
+          break;
+        }
         buf+=dec.decode(value,{stream:true});
         const lines=buf.split('\n');
         buf=lines.pop();
         for (const line of lines) {
           if (!line.startsWith('data:')) continue;
-          try {applyLiveEvent(JSON.parse(line.slice(5).trim()),assistantMsg);} catch (_) {}
+          try {
+            const evt=JSON.parse(line.slice(5).trim());
+            check(evt);
+            terminal=evt.type==='done' || evt.type==='error';
+            applyLiveEvent(evt,assistantMsg);
+            if (evt.type==='error') window.toast?.(evt.text || '执行失败');
+          } catch (_) {
+            await reader.cancel().catch(() => {});
+            throw new Error('输出不完整，正在重新核对会话');
+          }
         }
       }
     } catch(err) {

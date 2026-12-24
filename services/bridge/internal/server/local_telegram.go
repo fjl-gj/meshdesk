@@ -64,7 +64,10 @@ func (b *chatBackend) StartTelegram(job *telegrambot.Job, prompt string) (bool, 
 	if err != nil || pathKey(dir) != pathKey(t.Dir) {
 		return false, errors.New("denied")
 	}
-	_, queued, _ := s.dispatchChatTurn(t.ID, sess, prov, dir, prompt, sess.Model, "", "telegram", ctx, job)
+	run, queued, _ := s.dispatchChatTurn(t.ID, sess, prov, dir, prompt, sess.Model, "", "telegram", ctx, job)
+	if run == nil && !queued {
+		return false, errors.New("changed")
+	}
 	return queued, nil
 }
 

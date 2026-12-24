@@ -220,14 +220,59 @@
   };
 
   window.wbRevertCheckpoint = async function (ref) {
-    if (!canControl() || !confirm('确认将当前工作区文件还原到此快照？未保存修改将被覆盖。')) return;
-    const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints/revert`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref }),
+    if (!canControl()) return;
+    const view = panelVersion, id = curSess.id;
+    const current = () => view === panelVersion && curSess?.id === id && canControl();
+    const call = async (action, data) => {
+      const res = await fetch(`/local/sessions/${encodeURIComponent(id)}/checkpoints/${action}`, {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, ...data}),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error((result.error || '操作未完成') + (result.backup ? '。备份 ' + result.backup : ''));
+      return result;
+    };
+    let plan;
+    try { plan = await call('preview', {}); }
+    catch (err) { if (current()) window.showToast?.(err.message); return; }
+    if (!current()) return;
+    const changed = plan.changed || [], added = plan.added || [], staged = plan.staged || [];
+    if (!changed.length && !added.length) { window.showToast?.('工作区与快照一致'); return; }
+    const modal = document.createElement('dialog');
+    modal.className = 'wb-restore';
+    const list = (files, select) => files.map((file,i) => `<label>${select ? '<input type="checkbox" value="'+i+'">' : ''}${esc(file)}</label>`).join('') || '无';
+    modal.innerHTML = `<h3>恢复快照</h3>
+      <p>恢复前会备份工作区和暂存区。当前分支和暂存内容保持不变。</p>
+      <strong>勾选要覆盖或补回的文件 · ${changed.length}</strong>${list(changed,true)}
+      <strong>快照后新增，默认保留 · ${added.length}</strong>${list(added,false)}
+      <strong>当前已暂存，恢复后请复核差异 · ${staged.length}</strong>${list(staged,false)}
+      <div class="row"><button class="btn sm" value="cancel">取消</button>
+      <button class="btn sm" value="full">完整恢复</button>
+      <button class="btn sm" value="overlay">覆盖全部并保留新增</button>
+      <button class="btn primary sm" value="selected">仅恢复所选</button></div>`;
+    document.body.append(modal);
+    modal.onclose = () => modal.remove();
+    modal.addEventListener('click', async e => {
+      const mode = e.target.closest('button')?.value;
+      if (!mode || modal.dataset.busy) return;
+      if (mode === 'cancel' || !current()) { modal.close(); return; }
+      const paths = [...modal.querySelectorAll('input:checked')].map(el => changed[Number(el.value)]);
+      if (mode === 'selected' && !paths.length) { window.showToast?.('请先勾选文件'); return; }
+      const count = mode === 'selected' ? paths.length : changed.length;
+      const effect = mode === 'full' ? `从工作区移除 ${added.length} 个新增文件，其内容保留在备份快照中` : '保留新增文件';
+      if (!confirm(`确认覆盖或补回 ${count} 个文件，${effect}？暂存区不变。`) || !current()) return;
+      modal.dataset.busy = '1';
+      modal.close();
+      try {
+        const result = await call('revert', {mode, paths, version:plan.version});
+        if (!result.ok || !result.backup) throw new Error('恢复状态未确认，请检查工作区');
+        if (current()) {
+          window.showToast?.('已恢复并核对文件，暂存区未变。恢复前的备份可在快照列表查看。');
+          window.wbRefreshGitPanel(false);
+          window.wbLoadCheckpoints();
+        }
+      } catch (err) { window.showToast?.(err.message); }
     });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { if (window.showToast) window.showToast(d.error || '回滚失败'); return; }
-    if (window.showToast) window.showToast('已安全还原到指定快照');
-    window.wbRefreshGitPanel(false);
+    modal.showModal();
   };
 
   window.wbCleanupWorktree = async function () {

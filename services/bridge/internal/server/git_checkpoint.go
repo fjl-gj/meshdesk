@@ -58,37 +58,19 @@ func runGitEnvCmd(ctx context.Context, dir string, extraEnv []string, args ...st
 // captureGitCheckpoint snapshots tracked + untracked workspace files into a hidden Git ref
 // (refs/meshdesk/checkpoints/<session>/<ts>) without touching the user's branch or index.
 func captureGitCheckpoint(ctx context.Context, dir, sessionID, summary string) (*GitCheckpoint, error) {
-	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
-		return nil, err
-	}
-	tmpIdx, err := os.CreateTemp("", "meshdesk-idx-*")
+	treeHash, _, err := checkpointTrees(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	idxPath := tmpIdx.Name()
-	_ = tmpIdx.Close()
-	_ = os.Remove(idxPath)
-	defer os.Remove(idxPath)
+	return saveCheckpointTree(ctx, dir, sessionID, summary, treeHash)
+}
 
+func saveCheckpointTree(ctx context.Context, dir, sessionID, summary, treeHash string) (*GitCheckpoint, error) {
 	env := []string{
-		"GIT_INDEX_FILE=" + idxPath,
 		"GIT_AUTHOR_NAME=MeshDesk Checkpoint",
 		"GIT_AUTHOR_EMAIL=checkpoint@meshdeskai.local",
 		"GIT_COMMITTER_NAME=MeshDesk Checkpoint",
 		"GIT_COMMITTER_EMAIL=checkpoint@meshdeskai.local",
-	}
-	// Seed temporary index from HEAD if repo has commits, then add all working tree files.
-	_, _ = runGitEnvCmd(ctx, dir, env, "read-tree", "HEAD")
-	if _, err := runGitEnvCmd(ctx, dir, env, "add", "-A"); err != nil {
-		return nil, err
-	}
-	treeOut, err := runGitEnvCmd(ctx, dir, env, "write-tree")
-	if err != nil {
-		return nil, err
-	}
-	treeHash := strings.TrimSpace(treeOut)
-	if treeHash == "" {
-		return nil, fmt.Errorf("empty tree")
 	}
 	msg := strings.TrimSpace(summary)
 	if msg == "" {
@@ -104,8 +86,8 @@ func captureGitCheckpoint(ctx context.Context, dir, sessionID, summary string) (
 	}
 	commitHash := strings.TrimSpace(commitOut)
 	now := time.Now().UTC()
-	ref := fmt.Sprintf("refs/meshdesk/checkpoints/%s/%d", safeCheckpointSessionKey(sessionID), now.UnixMilli())
-	if _, err := runGitCmd(ctx, dir, "update-ref", ref, commitHash); err != nil {
+	ref := fmt.Sprintf("refs/meshdesk/checkpoints/%s/%d", safeCheckpointSessionKey(sessionID), now.UnixNano())
+	if _, err := runGitCmd(ctx, dir, "update-ref", ref, commitHash, ""); err != nil {
 		return nil, err
 	}
 	shortHash := commitHash
@@ -146,23 +128,6 @@ func listGitCheckpoints(ctx context.Context, dir, sessionID string) []GitCheckpo
 	return res
 }
 
-func revertToGitCheckpoint(ctx context.Context, dir, ref string) error {
-	clean := strings.TrimSpace(ref)
-	if !strings.HasPrefix(clean, "refs/meshdesk/checkpoints/") || strings.Contains(clean, "..") || strings.ContainsAny(clean, " \t\r\n") {
-		return fmt.Errorf("无效的 Checkpoint 引用")
-	}
-	if _, err := runGitCmd(ctx, dir, "rev-parse", "--verify", clean); err != nil {
-		return fmt.Errorf("Checkpoint 不存在")
-	}
-	// Restore tracked & snapshotted files from checkpoint tree without moving HEAD branch.
-	if _, err := runGitCmd(ctx, dir, "checkout", clean, "--", "."); err != nil {
-		return err
-	}
-	// Reset index back to HEAD so restored diffs remain cleanly reviewable in working tree.
-	_, _ = runGitCmd(ctx, dir, "reset", "HEAD", "--", ".")
-	return nil
-}
-
 func (s *Server) captureSessionCheckpointAsync(sessionID, summary string) {
 	if s == nil || s.store == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -185,7 +150,7 @@ func (s *Server) captureSessionCheckpointAsync(sessionID, summary string) {
 }
 
 func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Request, id, sub string) bool {
-	if !strings.HasPrefix(sub, "/git/") && sub != "/checkpoints" && sub != "/checkpoints/revert" && sub != "/files" {
+	if !strings.HasPrefix(sub, "/git/") && sub != "/checkpoints" && sub != "/checkpoints/preview" && sub != "/checkpoints/revert" && sub != "/files" {
 		return false
 	}
 	dir, err := s.resolveSessionGitDir(id)
@@ -256,19 +221,33 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "checkpoint": cp})
-	case sub == "/checkpoints/revert" && r.Method == http.MethodPost:
-		var body struct {
-			Ref string `json:"ref"`
-		}
-		if json.NewDecoder(r.Body).Decode(&body) != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+	case (sub == "/checkpoints/revert" || sub == "/checkpoints/preview") && r.Method == http.MethodPost:
+		var req restoreRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || !strings.HasPrefix(req.Ref, "refs/meshdesk/checkpoints/"+safeCheckpointSessionKey(id)+"/") {
+			writePlainJSON(w, 400, map[string]string{"error": "请选择本会话的快照"})
 			return true
 		}
-		if rerr := revertToGitCheckpoint(r.Context(), dir, body.Ref); rerr != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": rerr.Error()})
+		if sub == "/checkpoints/preview" {
+			plan, err := previewCheckpoint(r.Context(), dir, req.Ref)
+			if err != nil {
+				writePlainJSON(w, 400, map[string]string{"error": err.Error()})
+				return true
+			}
+			writePlainJSON(w, 200, plan)
 			return true
 		}
-		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "status": collectGitStatus(r.Context(), dir)})
+		release, err := s.reserveRestore(id, dir)
+		if err != nil {
+			writePlainJSON(w, 409, map[string]string{"error": err.Error()})
+			return true
+		}
+		defer release()
+		backup, err := applyCheckpoint(r.Context(), dir, id, req)
+		if err != nil {
+			writePlainJSON(w, 409, map[string]string{"error": err.Error(), "backup": backup})
+			return true
+		}
+		writePlainJSON(w, 200, map[string]any{"ok": true, "backup": backup})
 	case sub == "/files" && r.Method == http.MethodGet:
 		q := r.URL.Query().Get("q")
 		writePlainJSON(w, http.StatusOK, map[string]any{"files": listWorkspaceFiles(dir, q, 30)})

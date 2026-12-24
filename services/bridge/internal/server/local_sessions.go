@@ -128,13 +128,19 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		}
 		wtBranch = wt.Branch
 	}
-	sess := s.store.Create(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
-	if wtBranch != "" {
-		s.store.SetWorktreeBranch(sess.ID, wtBranch)
-		sess.WorktreeBranch = wtBranch
-	}
+	var opts store.SessionOptions
+	opts.WorktreeBranch = wtBranch
 	if strings.TrimSpace(body.PermissionMode) != "" {
-		sess.PermissionMode = s.SetSessionPermissionMode(sess.ID, body.PermissionMode)
+		opts.PermissionMode = NormalizePermissionMode(body.PermissionMode)
+	}
+	sess, err := s.store.CreateSession(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model), opts)
+	if err != nil {
+		msg := "会话未保存，请检查存储空间和文件权限"
+		if wtBranch != "" {
+			msg += "。已创建的工作树仍然保留"
+		}
+		writePlainJSON(w, 500, map[string]string{"error": msg})
+		return
 	}
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{
@@ -208,6 +214,10 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 		model = sess.Model
 	}
 	run, queued, q := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
+	if run == nil && !queued {
+		writePlainJSON(w, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
+		return
+	}
 	if queued {
 		writePlainJSON(w, http.StatusAccepted, map[string]any{"queued": true, "queue": q})
 		return
@@ -232,6 +242,10 @@ func (s *Server) handleLocalSetPermission(w http.ResponseWriter, r *http.Request
 		return
 	}
 	mode := s.SetSessionPermissionMode(id, body.Mode)
+	if mode == "" {
+		writePlainJSON(w, 500, map[string]string{"error": "会话权限未保存"})
+		return
+	}
 	s.emitHubEvent(HubEvent{Type: "permission_changed", SessionID: id, Title: mode})
 	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "permissionMode": mode})
 }
