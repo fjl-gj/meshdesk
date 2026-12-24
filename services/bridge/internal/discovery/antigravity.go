@@ -183,7 +183,7 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 			ID:              "agy_" + c.id,
 			ProviderID:      "antigravity",
 			Title:           title,
-			Workdir:         c.dir,
+			ProjectName:     "未分组",
 			Running:         time.Since(c.mtime) < 12*time.Second,
 			RemoteSessionID: c.id,
 			OriginForm:      antigravityOriginFromBrainDir(brainDir),
@@ -274,44 +274,50 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 	}
 	agyTranscriptCache[trPath] = agyTranscriptCacheEntry{
 		mtime: mtime, size: size, offset: newOffset, nextIdx: newIdx,
-		msgs: append([]store.Message(nil), msgs...),
+		msgs:  append([]store.Message(nil), msgs...),
 		title: title, model: model, savedAt: time.Now(),
 	}
 	agyTranscriptMu.Unlock()
 	return msgs, title, model
 }
 
-func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
-	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
-		return nil, errors.New("invalid session id")
+// Artifacts and transcript must always resolve to the same native session.
+func AntigravitySessionDir(brainDir, rawID string) (string, error) {
+	if brainDir == "" || rawID == "" || rawID == "." || !filepath.IsLocal(rawID) || strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
+		return "", errors.New("invalid session id")
 	}
 	dir := filepath.Join(brainDir, rawID)
-	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-	info, err := os.Stat(tr)
-	if err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")); os.IsNotExist(err) {
 		if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
-			altDir := filepath.Join(cliDir, rawID)
-			altTr := filepath.Join(altDir, ".system_generated", "logs", "transcript.jsonl")
-			if altInfo, altErr := os.Stat(altTr); altErr == nil {
-				brainDir, dir, tr, info, err = cliDir, altDir, altTr, altInfo, nil
-			}
+			dir = filepath.Join(cliDir, rawID)
 		}
 	}
+	return dir, nil
+}
+
+func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
+	dir, err := AntigravitySessionDir(brainDir, rawID)
+	if err != nil {
+		return nil, err
+	}
+	brainDir = filepath.Dir(dir)
+	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+	info, err := os.Stat(tr)
 	if err != nil {
 		return nil, err
 	}
 	msgs, title, model := parseAntigravityTranscriptCached(tr, info.ModTime(), info.Size())
 	proj := "未分组"
-	workdir := dir
+	// The transcript lives in the agent's private brain, never a fallback
+	// project grant. Only a known workspace can make this session editable.
+	workdir := ""
 	running := false
 	if r, ok := queryAntigravitySummaryByID(brainDir, rawID); ok {
 		if r.Title != "" {
 			title = r.Title
 		}
 		proj = r.ProjectName
-		if r.Workdir != "" {
-			workdir = r.Workdir
-		}
+		workdir = r.Workdir
 		running = r.Running
 	}
 	running = running || time.Since(info.ModTime()) < 12*time.Second

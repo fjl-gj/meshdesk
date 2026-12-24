@@ -21,12 +21,22 @@ type agySummaryRow struct {
 	UpdatedAt   time.Time
 }
 
+func antigravityDBURL(path string) string {
+	// A literal # or ? in a local path must not truncate SQLite's URI.
+	local := filepath.ToSlash(path)
+	if filepath.IsAbs(path) && !strings.HasPrefix(local, "/") {
+		local = "/" + local
+	}
+	u := url.URL{Scheme: "file", Path: local, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
+	return u.String()
+}
+
 func queryAntigravitySummaries(brainDir string, limit int) []agySummaryRow {
 	dbPath := filepath.Join(filepath.Dir(brainDir), "conversation_summaries.db")
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil
 	}
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_pragma=busy_timeout(2000)"
+	dsn := antigravityDBURL(dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil
@@ -34,7 +44,7 @@ func queryAntigravitySummaries(brainDir string, limit int) []agySummaryRow {
 	defer db.Close()
 
 	if limit <= 0 {
-		limit = 40
+		limit = -1 // SQLite: no limit, matching the file-based discovery indexes.
 	}
 	rows, err := db.Query(`
 		SELECT conversation_id, title, workspace_uris, status, last_modified_time
@@ -72,7 +82,7 @@ func queryAntigravitySummaryByID(brainDir, rawID string) (agySummaryRow, bool) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return agySummaryRow{}, false
 	}
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_pragma=busy_timeout(2000)"
+	dsn := antigravityDBURL(dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return agySummaryRow{}, false
@@ -106,18 +116,18 @@ func parseWorkspaceURIs(raw string) (workdir, projectName string) {
 		return "", "未分组"
 	}
 	u, err := url.Parse(uris[0])
-	if err != nil {
+	if err != nil || u.Scheme != "file" || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
 		return "", "未分组"
 	}
-	decoded, err := url.PathUnescape(u.Path)
-	if err != nil {
-		decoded = u.Path
-	}
+	decoded := u.Path // url.Parse has already unescaped the local path once.
 	// Windows file:///e:/apps/... -> e:/apps/...
 	if len(decoded) >= 3 && decoded[0] == '/' && decoded[2] == ':' {
 		decoded = decoded[1:]
 	}
 	workdir = filepath.FromSlash(decoded)
+	if !filepath.IsAbs(workdir) {
+		return "", "未分组"
+	}
 	return workdir, projectNameFromPath(workdir)
 }
 
