@@ -42,7 +42,7 @@ jobs:
       - run: go test -mod=readonly -count=1 -timeout=5m ./...
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
-        run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Project|Weixin|Telegram|RoutingOwnerLock)' ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot
+        run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Project|SessionStore|Weixin|Telegram|RoutingOwnerLock)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot
 
   windows:
     name: Windows process lifecycle
@@ -137,3 +137,4 @@ jobs:
           python -m playwright install --with-deps webkit
           python scripts/test_pwa_layout.py
           python scripts/test_telegram_ui.py
+          python scripts/test_workbench_ui.py
