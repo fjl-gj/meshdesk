@@ -122,6 +122,99 @@ class PWALayout(unittest.TestCase):
                 [row.querySelector('.proj-name').textContent, row.querySelector('.proj-add-btn').dataset.dir])""")
             self.assertEqual(dict(pairs), {i+'/demo':'/fixture/'+i+'/demo' for i in order})
 
+    def test_project_selection_and_read_only_chat(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""() => {
+            const {state, BridgeApi, switchActiveHost, renderSessionsList} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            state.projects = [{dir:'/empty/demo', name:'demo', access:'chat'}];
+            state.sessions = ['view', 'chat', 'locked'].map(access => ({
+              id:access, title:access, projectAccess:access, providerId:'codex',
+              workdir: access === 'locked' ? '' : '/'+access+'/demo'
+            }));
+            renderSessionsList();
+            BridgeApi.sessionDetail = async (h, id) => ({session: state.sessions.find(s => s.id === id)});
+            window.created = [];
+            BridgeApi.createSession = async (h, body) => { created.push(body); throw Error('offline'); };
+            document.querySelector('#nsProv').add(new Option('Codex','codex'));
+        }""")
+        self.assertEqual(p.locator('.proj-add-btn').count(), 1)
+        p.locator('.proj-add-btn').evaluate('b => b.click()')
+        self.assertEqual(p.locator('#nsDir').input_value(), '/chat/demo')
+        self.assertTrue(p.locator('#nsDir').evaluate('el => el.readOnly'))
+        p.locator('[data-close=newSessModal]').evaluate('b => b.click()')
+        p.locator('#btnNewSess').evaluate('b => b.click()')
+        self.assertEqual(p.locator('#nsDir').input_value(), '')
+        p.locator('#btnDoNewSess').evaluate('b => b.click()')
+        self.assertEqual(p.evaluate('created'), [])
+        self.assertEqual(p.locator('#nsProject option').count(), 3)
+        p.locator('#nsProject').select_option('/empty/demo')
+        p.locator('#btnDoNewSess').evaluate('b => b.click()')
+        self.assertEqual(p.evaluate('created.map(x=>x.workdir)'), ['/empty/demo'])
+        p.locator('[data-close=newSessModal]').evaluate('b => b.click()')
+        p.evaluate('testChat.openChat("view")')
+        self.assertTrue(p.locator('#chatInput').is_disabled())
+        for button in ['#btnChatGit', '#btnChatStop', '#btnChatSend']:
+            self.assertFalse(p.locator(button).is_visible())
+
+    def test_chat_owned_controls_and_failed_draft(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            window.owned = false;
+            window.stops = [];
+            window.removed = [];
+            window.aborted = false;
+            window.running = true;
+            BridgeApi.sessionDetail = async (h,id) => ({
+              session:{id, title:id, projectAccess:'chat', providerId:'codex', workdir:'/demo'},
+              canonicalSessionId:'canonical', hasLiveRun:running, canCancel:owned, runId:'run +1',
+              queue: [{id:'mine', prompt:'pending', canRemove:true, interrupted:true},
+                      {id:'other', prompt:'shared', canRemove:false}]
+            });
+            BridgeApi.attachStream = (h,id,cb,signal) => new Promise(done => {
+              signal.addEventListener('abort', () => {window.aborted=true; done()});
+            });
+            BridgeApi.removeQueued = async (h,id,qid) => {removed.push(qid); return {queue:[]}};
+            BridgeApi.cancelSession = async (h,id,run) => {stops.push([id,run]);return {cancelled:false}};
+            BridgeApi.sendMessageStream = () => new Promise((resolve,reject) => {
+              window.failSend = () => reject(Error('offline'));
+            });
+            BridgeApi.sessions = async () => ({sessions:[]});
+            BridgeApi.providers = async () => ({providers:[]});
+            await openChat('alias');
+        }""")
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        self.assertEqual(p.locator('#chatQueue [data-qid]').count(), 1)
+        p.locator('#chatQueue [data-qid]').click()
+        self.assertEqual(p.evaluate('removed'), ['mine'])
+        p.evaluate('window.owned=true; document.querySelector("#btnChatRefresh").click()')
+        p.locator('#btnChatStop').click()
+        self.assertEqual(p.evaluate('stops'), [['alias', 'run +1']])
+        self.assertFalse(p.evaluate('aborted'))
+        self.assertTrue(p.evaluate('!!testChat.state.streaming'))
+        p.evaluate('window.running=false; testChat.openChat("alias")')
+        field = p.locator('#chatInput')
+        field.fill('unfinished')
+        p.locator('#btnChatSend').click()
+        p.evaluate('failSend()')
+        self.assertEqual(field.input_value(), 'unfinished')
+        p.locator('#btnChatSend').click()
+        field.fill('new draft')
+        p.evaluate('failSend()')
+        self.assertEqual(field.input_value(), 'new draft')
+        p.locator('#recoverPrompt').click()
+        self.assertEqual(field.input_value(), 'unfinished')
+        p.locator('#recoverPrompt').click()
+        self.assertEqual(field.input_value(), 'new draft')
+        p.evaluate('testChat.openChat("canonical")')
+        self.assertEqual(field.input_value(), 'new draft')
+
     def test_stream_gaps_and_truncation(self):
         page = self.page
         page.wait_for_function('!!window.testChat')

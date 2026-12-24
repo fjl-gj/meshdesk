@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json?v=md" />
   <link rel="icon" type="image/png" href="/icon.png?v=md" />
   <link rel="apple-touch-icon" href="/icon.png?v=md" />
-  <link rel="stylesheet" href="/css/app.css?v=15" />
+  <link rel="stylesheet" href="/css/app.css?v=16" />
 </head>
 <body>
   <div id="toast" class="toast"></div>
@@ -206,6 +206,8 @@
     </header>
     <div id="chatMessages" class="chat-list"></div>
     <form id="chatForm" class="composer">
+      <div id="chatQueue" hidden></div>
+      <button type="button" id="recoverPrompt" class="link-btn" hidden>切换至保留的草稿</button>
       <div class="composer-opts">
         <select id="chatModel" class="chip-sel mono"></select>
         <select id="chatEffort" class="chip-sel mono" style="display:none"></select>
@@ -283,7 +285,8 @@
       <div class="sheet-body stack">
         <label class="fld"><span>智能体</span><select id="nsProv" class="inp"></select></label>
         <label class="fld"><span>模型（可选）</span><select id="nsModel" class="inp mono"></select></label>
-        <label class="fld"><span>项目路径（留空使用默认目录）</span><input id="nsDir" class="inp mono" placeholder="例如 E:\projects\demo" /></label>
+        <label class="fld" id="nsProjectField"><span>可用项目</span><select id="nsProject" class="inp mono"></select></label>
+        <label class="fld"><span>项目路径</span><input id="nsDir" class="inp mono" placeholder="例如 E:\projects\demo" required /></label>
         <label class="fld"><span>会话标题（可选）</span><input id="nsTitle" class="inp" placeholder="输入简短标题" /></label>
         <button type="button" class="btn btn-grad full" id="btnDoNewSess">创建并进入对话</button>
       </div>
@@ -375,6 +378,6 @@
   </div>
 
   <script src="/js/jsqr.min.js?v=7"></script>
-  <script type="module" src="/js/app.js?v=23"></script>
+  <script type="module" src="/js/app.js?v=24"></script>
 </body>
 </html>

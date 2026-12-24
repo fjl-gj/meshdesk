@@ -134,7 +134,7 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
       const parsed = JSON.parse(errText);
       dec = parsed?.v === 1 ? await decryptJson(host.sharedKey, parsed, ctx.aad) : parsed;
     } catch {}
-    throw new Error(formatHttpError(resp.status, dec));
+    throw Object.assign(new Error(formatHttpError(resp.status, dec)), { status: resp.status });
   }
   if (!resp.body) throw new Error('浏览器不支持流式读取');
   const reader = resp.body.getReader();
@@ -193,7 +193,10 @@ export const BridgeApi = {
   sessionDetail: (host, id, limit = 60, signal) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}?limit=${limit}`, null, signal),
   createSession: (host, body) => signedJson(host, 'POST', '/api/v1/sessions', body),
   deleteSession: (host, id) => signedJson(host, 'DELETE', `/api/v1/sessions/${encodeURIComponent(id)}`),
-  cancelSession: (host, id) => signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/cancel`, {}),
+  cancelSession: (host, id, runId) => signedJson(host, 'POST',
+    `/api/v1/sessions/${encodeURIComponent(id)}/cancel` + (runId ? '?runId=' + encodeURIComponent(runId) : ''), {}),
+  removeQueued: (host, id, qid) => signedJson(host, 'DELETE',
+    `/api/v1/sessions/${encodeURIComponent(id)}/queue` + (qid ? '?qid=' + encodeURIComponent(qid) : '')),
   sendMessageStream: (host, id, body, onEvent, signal) =>
     openEncryptedSSE(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/messages`, body, onEvent, signal),
   attachStream: (host, id, onEvent, signal) =>

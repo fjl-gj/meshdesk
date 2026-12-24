@@ -117,14 +117,22 @@ export function renderTerminalHub(root, hosts, statuses) {
   </div>`;
 }
 
+export const canControl = s => !!s && ['', 'control'].includes(s.projectAccess ?? '');
+export const canSend = s => canControl(s) || s?.projectAccess === 'chat';
+export const canView = s => canSend(s) || s?.projectAccess === 'view';
+
 function renderSessionTile(s, showProject) {
   const title = s.title || s.firstPrompt || '未命名会话';
   const rel = formatRelTime(s.updatedAt || s.createdAt);
   const subParts = [];
+  if (!canView(s)) subParts.push('需在电脑端调整项目权限');
+  else if (!canSend(s)) subParts.push('仅查看');
+  else if (!canControl(s)) subParts.push('可对话');
+  if (!s.workdir && s.projectName) subParts.push(s.projectName);
   if (showProject && s.workdir) subParts.push(projectNameOf(s.workdir));
   if (!showProject && s.model) subParts.push(s.model);
   subParts.push(providerLabel(s.providerId));
-  return `<div class="sess-row" data-action="open-sess" data-id="${escHtml(s.id)}">
+  return `<div class="sess-row" data-action="${canView(s) ? 'open-sess' : 'locked-sess'}" data-id="${escHtml(s.id)}">
     ${agentLogoHtml(s.providerId, 28)}
     <div class="sess-info">
       <div class="sess-title">${escHtml(title)}</div>
@@ -159,7 +167,7 @@ function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, pr
     const icSvg = isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG;
     const workdir = items[0].workdir || '';
     const tray = isOpen ? `<div class="proj-tray">${items.map((s) => renderSessionTile(s, false)).join('<div class="sess-divider"></div>')}</div>` : '';
-    const addBtn = workdir
+    const addBtn = workdir.trim() && items.every(s => canSend(s) && s.workdir === workdir)
       ? `<button type="button" class="proj-add-btn" data-action="new-in-proj" data-dir="${escHtml(workdir)}" data-prov="${escHtml(provId || items[0].providerId || '')}" title="在此项目新建会话">${PLUS_SVG}</button>` : '';
     const nextIsUngrouped = idx + 1 < itemsByProj.length && isUngrouped(itemsByProj[idx + 1][0]);
     const div = (idx < itemsByProj.length - 1 && !nextIsUngrouped) ? '<div class="proj-divider"></div>' : '';
