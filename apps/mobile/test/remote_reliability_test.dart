@@ -10,6 +10,7 @@ import 'package:meshdesk_mobile/services/approval_center.dart';
 import 'package:meshdesk_mobile/services/app_updater.dart';
 import 'package:meshdesk_mobile/services/native_bridge.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
+import 'package:meshdesk_mobile/services/e2ee_service.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
@@ -185,6 +186,40 @@ void main() {
       expect((await client.attachSessionStream('id').toList()).single.type, 'transport_lost');
     }, () => MockClient((r) async => http.Response('', r.method == 'POST' ? 200 : 502))),
   );
+  test('encrypted prompt and attachment require an uninterrupted event sequence', () async {
+    final device = host('stream');
+    var end = 4;
+    var corrupt = false;
+    await http.runWithClient(() async {
+      DirectBridgeClient.resetConnectionPool();
+      final client = DirectBridgeClient(device);
+      for (final stream in [() => client.streamPrompt('id', 'fixture'), () => client.attachSessionStream('id')]) {
+        Future<List<String>> types() => stream().map((e) => e.type).toList();
+        corrupt = false;
+        end = 4;
+        expect(await types(), ['delta', 'done']);
+        end = 5;
+        expect(await types(), ['delta', 'transport_lost']);
+        end = 0;
+        expect(await types(), ['delta', 'transport_lost']);
+        end = 4;
+        corrupt = true;
+        expect(await types(), ['transport_lost']);
+      }
+    }, () => MockClient((r) async {
+      final h = r.headers;
+      final aad = "${h['X-MeshDesk-Device']}|${h['X-MeshDesk-Ts']}|${r.method}|${r.url.path}";
+      Future<String> frame(Map<String, dynamic> payload) async {
+        final envelope = await E2eeService.encryptJson(
+          sharedKeyB64: device.sharedKey!, payload: payload, aad: aad,
+        );
+        return 'data: ${jsonEncode(envelope)}\n\n';
+      }
+      final first = await frame({'type': 'delta', 'seq': 1, 'through': 3, 'text': 'ABC'});
+      final last = await frame({'type': 'done', if (end > 0) 'seq': end});
+      return http.Response((corrupt ? 'data: invalid\n\n' : first) + last, 200);
+    }));
+  });
   test('download switches source, validates ranges and resumes interrupted transfer', () async {
     final cache = await Directory.systemTemp.createTemp('meshdesk-updater-test-');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

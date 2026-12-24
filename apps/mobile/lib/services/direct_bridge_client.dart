@@ -689,6 +689,38 @@ class DirectBridgeClient {
     throw lastErr ?? Exception('Stream connection failed');
   }
 
+  // Both POST and reattach GET must reconcile missing or unreadable frames.
+  // Older Bridges omit sequence numbers. Never silently downgrade mid-stream.
+  Stream<BridgeStreamEvent> _sessionEvents(http.StreamedResponse response, String aad) async* {
+    var next = 1;
+    await for (final line in response.stream
+        .timeout(const Duration(seconds: 45))
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final payload = line.substring(5).trim();
+      if (payload.isEmpty) continue;
+      final plain = await E2eeService.decryptJson(
+        sharedKeyB64: device.sharedKey!,
+        envelope: jsonDecode(payload) as Map<String, dynamic>,
+        aad: aad,
+      );
+      final seq = plain['seq'];
+      if (seq != null || next > 1 || plain.containsKey('through')) {
+        final through = plain['through'] ?? seq;
+        if (seq is! int || seq != next || through is! int || through < seq) {
+          yield const BridgeStreamEvent(type: 'transport_lost');
+          return;
+        }
+        next = through + 1;
+      }
+      final event = BridgeStreamEvent.fromJson(plain);
+      yield event;
+      if (const {'done', 'error', 'idle', 'queued'}.contains(event.type)) return;
+    }
+    yield const BridgeStreamEvent(type: 'transport_lost');
+  }
+
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
@@ -732,33 +764,9 @@ class DirectBridgeClient {
         return;
       }
 
-      var terminal = false;
-      await for (final line in streamed.stream
-          .timeout(const Duration(seconds: 45))
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())) {
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty) continue;
-        try {
-          final outer = jsonDecode(payload) as Map<String, dynamic>;
-          final plain = await E2eeService.decryptJson(
-            sharedKeyB64: device.sharedKey!,
-            envelope: outer,
-            aad: ctx.aad,
-          );
-          final event = BridgeStreamEvent.fromJson(plain);
-          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
-          yield event;
-          if (terminal) return;
-        } catch (e) {
-          yield BridgeStreamEvent(
-            type: 'error',
-            text: S.t('流事件解密失败：$e', 'Stream decryption failed: $e'),
-          );
-        }
+      await for (final event in _sessionEvents(streamed, ctx.aad)) {
+        yield event;
       }
-      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
@@ -784,28 +792,9 @@ class DirectBridgeClient {
         yield BridgeStreamEvent(type: 'transport_lost', text: 'HTTP ${streamed.statusCode}');
         return;
       }
-      var terminal = false;
-      await for (final line in streamed.stream
-          .timeout(const Duration(seconds: 45))
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())) {
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty) continue;
-        try {
-          final outer = jsonDecode(payload) as Map<String, dynamic>;
-          final plain = await E2eeService.decryptJson(
-            sharedKeyB64: device.sharedKey!,
-            envelope: outer,
-            aad: ctx.aad,
-          );
-          final event = BridgeStreamEvent.fromJson(plain);
-          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
-          yield event;
-          if (terminal) return;
-        } catch (_) {}
+      await for (final event in _sessionEvents(streamed, ctx.aad)) {
+        yield event;
       }
-      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {

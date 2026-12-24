@@ -329,6 +329,7 @@ class SessionStreamManager extends ChangeNotifier {
   Future<bool> stop(String sessionId, {DirectBridgeClient? client}) async {
     final st = _states[sessionId];
     if (st == null || st.cancelling) return false;
+    final epoch = st.recoveryEpoch;
     final subscription = st._sub;
     if (client != null) {
       st.cancelling = true;
@@ -338,7 +339,7 @@ class SessionStreamManager extends ChangeNotifier {
         st.cancelling = false;
       }
     }
-    if (st._sub != subscription) return true;
+    if (_released || st.recoveryEpoch != epoch || st._sub != subscription) return true;
     st.recoveryEpoch++;
     unawaited(st._sub?.cancel());
     st._sub = null;
@@ -367,6 +368,9 @@ class SessionStreamManager extends ChangeNotifier {
     st.queue.clear();
     st.serverQueue.clear();
     st.loadedOnce = false;
+    st.totalMessages = 0;
+    st.hasMore = false;
+    st.startIndex = 0;
     _syncStreamingIds();
     _emitSession(id);
   }
@@ -390,15 +394,17 @@ class SessionStreamManager extends ChangeNotifier {
   }) async {
     final st = _states[sessionId];
     if (st == null) return;
+    final epoch = st.recoveryEpoch;
     if (queueId.startsWith('srv:')) {
       final rawId = queueId.substring(4);
       final c = client ?? st._lastClient;
       if (c != null) {
         try {
           final updated = await c.deleteServerQueue(sessionId, qid: rawId);
+          if (_released || st.recoveryEpoch != epoch) return;
           syncServerQueue(sessionId, updated);
         } catch (_) {
-          _queueUnconfirmed(sessionId);
+          if (!_released && st.recoveryEpoch == epoch) _queueUnconfirmed(sessionId);
         }
       }
       return;
@@ -413,11 +419,13 @@ class SessionStreamManager extends ChangeNotifier {
     st.queue.clear();
     _emitSession(sessionId, immediate: true);
     final c = client ?? st._lastClient;
+    final epoch = st.recoveryEpoch;
     if (st.serverQueue.isNotEmpty && c != null) {
       try {
-        syncServerQueue(sessionId, await c.deleteServerQueue(sessionId));
+        final updated = await c.deleteServerQueue(sessionId);
+        if (!_released && st.recoveryEpoch == epoch) syncServerQueue(sessionId, updated);
       } catch (_) {
-        _queueUnconfirmed(sessionId);
+        if (!_released && st.recoveryEpoch == epoch) _queueUnconfirmed(sessionId);
       }
     }
   }
@@ -432,8 +440,11 @@ class SessionStreamManager extends ChangeNotifier {
     final st = _states[sessionId];
     if (st == null || st.streaming) return;
     final c = client ?? st._lastClient;
+    final epoch = st.recoveryEpoch;
     if (st.serverQueue.isNotEmpty && c != null) {
-      if (!await c.flushServerQueue(sessionId)) _queueUnconfirmed(sessionId);
+      if (!await c.flushServerQueue(sessionId) && !_released && st.recoveryEpoch == epoch) {
+        _queueUnconfirmed(sessionId);
+      }
       return;
     }
     if (st.queue.isEmpty) return;
@@ -466,6 +477,8 @@ class SessionStreamManager extends ChangeNotifier {
     final st = stateOf(session.id);
     st._lastClient = client;
     st._lastSession = session;
+    final epoch = st.recoveryEpoch;
+    bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
     if (st.streaming) {
       if (image == null &&
           rawText.trim().isNotEmpty &&
@@ -475,14 +488,17 @@ class SessionStreamManager extends ChangeNotifier {
         await for (final evt in client.streamPrompt(
           session.id, rawText, model: model, reasoningEffort: reasoningEffort,
         )) {
+          if (stale()) return false;
           if (evt.type == 'error' || evt.type == 'transport_lost') {
             throw Exception(evt.type == 'error' ? evt.text : '发送结果未确认，请先核对会话');
           }
           if (evt.type == 'queued') {
             try {
               final full = await client.getSession(session.id, limit: 1);
+              if (stale()) return false;
               syncServerQueue(session.id, full.serverQueue);
             } catch (_) {
+              if (stale()) return false;
               _queueUnconfirmed(session.id);
             }
             return true;
@@ -786,12 +802,14 @@ class SessionStreamManager extends ChangeNotifier {
     String? lastError,
     VoidCallback? onSettled,
   }) {
-    if (_released) return;
+    if (_released || !session.canView) return;
     final st = stateOf(session.id);
     st._lastClient = client;
     st._lastSession = session;
     if (st.streaming || st._sub != null) return;
 
+    final epoch = ++st.recoveryEpoch;
+    bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
     final now = DateTime.now();
     final assistantId = reuseAssistantId ?? 'opt_a_live_${now.microsecondsSinceEpoch}';
     final buf = StringBuffer();
@@ -816,6 +834,7 @@ class SessionStreamManager extends ChangeNotifier {
 
     st._sub = client.attachSessionStream(session.id).listen(
       (evt) {
+        if (stale()) return;
         if (evt.type == 'idle') return;
         if (evt.type == 'transport_lost') {
           transportLost = true;
@@ -894,6 +913,7 @@ class SessionStreamManager extends ChangeNotifier {
         _emitSession(session.id, immediate: immediate);
       },
       onDone: () {
+        if (stale()) return;
         st._sub = null;
         if (transportLost && !hadError) {
           st.streaming = false;
@@ -921,7 +941,7 @@ class SessionStreamManager extends ChangeNotifier {
               );
             }
             _emitSession(session.id, immediate: true);
-            onSettled?.call();
+            if (!stale()) onSettled?.call();
             return;
           }
         }
@@ -935,6 +955,13 @@ class SessionStreamManager extends ChangeNotifier {
                 session.id,
                 limit: AppPreferences.instance.initialMessageLimit,
               );
+              if (stale()) return;
+              if (full.id != session.id || !full.canView ||
+                  full.providerId != session.providerId ||
+                  (session.workdir.isNotEmpty && full.workdir != session.workdir)) {
+                revokeSession(session.id);
+                return;
+              }
               seedHistory(
                 session.id,
                 full.messages,
@@ -945,10 +972,11 @@ class SessionStreamManager extends ChangeNotifier {
               );
               syncServerQueue(session.id, full.serverQueue);
             } catch (_) {
+              if (stale()) return;
               st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
               _emitSession(session.id);
             }
-            onSettled?.call();
+            if (!stale()) onSettled?.call();
           }());
           return;
         }
@@ -966,6 +994,7 @@ class SessionStreamManager extends ChangeNotifier {
           _emitSession(session.id, immediate: true);
           if (!hadError && st.serverQueue.isNotEmpty) {
             Future.delayed(const Duration(milliseconds: 350), () {
+              if (stale()) return;
               attachLiveStream(
                 client: client,
                 session: session,
@@ -974,6 +1003,7 @@ class SessionStreamManager extends ChangeNotifier {
             });
           } else if (!hadError && st.queue.isNotEmpty) {
             Future.delayed(const Duration(milliseconds: 180), () {
+              if (stale()) return;
               unawaited(flushNextQueued(session.id));
             });
           }
@@ -981,6 +1011,7 @@ class SessionStreamManager extends ChangeNotifier {
         onSettled?.call();
       },
       onError: (_) {
+        if (stale()) return;
         st._sub = null;
         if (attachedLive) {
           st.streaming = false;
