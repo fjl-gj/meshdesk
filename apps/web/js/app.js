@@ -38,6 +38,7 @@ const state = {
   termAbort: null,
   termRunId: '',
   lastVisibleAt: 0,
+  qrEpoch: 0,
   qrStream: null,
   qrTimer: null,
   account: { smtpConfigured: false, user: null, vaultVersion: 0, tokens: [], relayUrl: '', unlockedPassphrase: '' },
@@ -419,6 +420,10 @@ async function openGitModal() {
 }
 
 function stopQrCamera() {
+  state.qrEpoch++;
+  const video = $('qrVideo');
+  video.pause();
+  video.srcObject = null;
   clearInterval(state.qrTimer);
   state.qrTimer = null;
   if (state.qrStream) {
@@ -476,6 +481,7 @@ function handleScannedQr(raw) {
 
 async function startQrCamera() {
   stopQrCamera();
+  const epoch = state.qrEpoch;
   showQrHint('');
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     showQrHint('当前浏览器环境不支持网页相机调用，请点击「拍照 / 相册识图」或直接粘贴配对链接。');
@@ -486,23 +492,42 @@ async function startQrCamera() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
     } catch (e) {
+      if (epoch !== state.qrEpoch) return;
       if (e?.name === 'OverconstrainedError' || e?.name === 'ConstraintNotSatisfiedError') {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       } else throw e;
     }
+    if (epoch !== state.qrEpoch) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     state.qrStream = stream;
     const vid = $('qrVideo');
     vid.muted = true; vid.playsInline = true; vid.setAttribute('playsinline', '');
-    vid.srcObject = stream;
     $('qrCamWrap').style.display = 'flex';
+    vid.srcObject = stream;
+    $('qrCamWrap').scrollIntoView({ block: 'nearest' });
     await vid.play();
+    if (epoch !== state.qrEpoch) return;
     const decode = await buildQrDecoder();
+    if (epoch !== state.qrEpoch) return;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let decoding = false;
     state.qrTimer = setInterval(async () => {
-      try { handleScannedQr(await decode(vid, canvas, ctx)); } catch {}
+      if (decoding || vid.readyState < 2 || epoch !== state.qrEpoch) return;
+      decoding = true;
+      try {
+        const result = await decode(vid, canvas, ctx);
+        if (epoch === state.qrEpoch) handleScannedQr(result);
+      } catch {
+        // A frame can disappear during rotation or camera shutdown.
+      } finally {
+        decoding = false;
+      }
     }, 260);
   } catch (err) {
+    if (epoch !== state.qrEpoch) return;
     stopQrCamera();
     const name = err?.name || '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -843,6 +868,7 @@ async function boot() {
   state.activeHostId = getActiveHostId() || state.hosts[0]?.id || '';
   if (state.activeHostId) setActiveHostId(state.activeHostId);
   bindEvents();
+  window.addEventListener('pagehide', stopQrCamera);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     const now = Date.now();

@@ -97,3 +97,11 @@ jobs:
       - name: Check JavaScript syntax
         run: git ls-files -z 'apps/web/*.js' 'services/bridge/internal/server/ui_assets/*.js' | xargs -0 -n1 node --check
       - run: node --test scripts/*.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the PWA in WebKit
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps webkit
+          python scripts/test_pwa_layout.py
