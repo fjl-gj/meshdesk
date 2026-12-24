@@ -7,6 +7,7 @@ import '../services/app_updater.dart';
 import '../services/cloud_account_service.dart';
 import '../services/device_repository.dart';
 import '../services/dock_alert_center.dart';
+import '../services/official_connector.dart';
 import '../services/prompt_template_store.dart';
 import '../services/relay_repository.dart';
 import '../services/voice_service.dart';
@@ -570,17 +571,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
 
+  Future<void> _openRepository() async {
+    const url = 'https://github.com/${AppUpdater.repoSlug}';
+    try {
+      await OfficialConnector.open(context, url);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: SelectableText(
+            S.t('请用浏览器打开 $url', 'Open $url in your browser'),
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildFooter(AppPalette p) => Column(
         children: [
-          Text(
-            'MeshDesk · github.com/fjl-gj/meshdesk',
-            style: TextStyle(
-              color: p.textSecondary.withValues(alpha: 0.72),
-              fontSize: 11.5,
-              fontFamily: AppTheme.monoFamily,
-            ),
+          TextButton.icon(
+            onPressed: _openRepository,
+            icon: const Icon(LucideIcons.externalLink, size: 14),
+            label: Text(S.t('访问 GitHub 仓库', 'View on GitHub')),
+            style: TextButton.styleFrom(foregroundColor: p.textSecondary),
           ),
-          const SizedBox(height: 3),
           Text(
             S.t('交流反馈 · 微信：VDAITOP', 'Contact · WeChat: VDAITOP'),
             style: TextStyle(

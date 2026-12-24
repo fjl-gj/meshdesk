@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/main.dart';
@@ -113,6 +114,49 @@ void main() {
     expect(find.text('官方远控'), findsNothing);
 
     await AppStrings.instance.setLanguage(AppLanguage.system);
+  });
+
+  testWidgets('Settings opens the repository only on tap and offers a fallback', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await AppStrings.instance.load();
+    await AppStrings.instance.setLanguage(AppLanguage.en);
+    addTearDown(() => AppStrings.instance.setLanguage(AppLanguage.system));
+    final repo = DeviceRepository();
+    await repo.load();
+
+    const channel = MethodChannel('plugins.flutter.droibit.github.io/custom_tabs');
+    const url = 'https://github.com/fjl-gj/meshdesk';
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'launch');
+      opened.add(call.arguments['url'] as String);
+      if (opened.length == 2) throw PlatformException(code: 'no_browser');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(MeshDeskApp(repo: repo));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final link = find.text('View on GitHub');
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(opened, [url]);
+
+    await AppStrings.instance.setLanguage(AppLanguage.zh);
+    await tester.pumpAndSettle();
+    final zhLink = find.text('访问 GitHub 仓库');
+    await tester.ensureVisible(zhLink);
+    await tester.pumpAndSettle();
+    await tester.tap(zhLink);
+    await tester.pumpAndSettle();
+    expect(opened, [url, url]);
+    expect(find.text('请用浏览器打开 $url'), findsOneWidget);
   });
 
   testWidgets('Settings and SystemConfig fit on a single phone screen without scrolling', (tester) async {
