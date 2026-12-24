@@ -72,7 +72,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 	for _, result := range s.recentRuns {
 		last[result.SessionID] = result
 		if result.RemoteID != "" {
-			last[result.RemoteID] = result
+			last[result.alias] = result
 		}
 		cursor = result.cursor
 		if after >= 0 && cursor > after {
@@ -83,7 +83,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		row := &rows[i]
 		run := s.runs[row.ID]
 		if run == nil && row.RemoteSessionID != "" {
-			run = s.runs[row.RemoteSessionID]
+			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
 		}
 		if run != nil {
 			row.Running, row.RunID, row.Outcome = true, run.runID, ""
@@ -91,7 +91,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		}
 		result, ok := last[row.ID]
 		if !ok && row.RemoteSessionID != "" {
-			result, ok = last[row.RemoteSessionID]
+			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
 		}
 		if ok && !row.Running {
 			row.RunID, row.Outcome = result.RunID, result.Outcome
@@ -107,7 +107,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		s.mu.RUnlock()
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
-			cached[i].HasPendingApproval = pendingSet[cached[i].ID] || (cached[i].RemoteSessionID != "" && pendingSet[cached[i].RemoteSessionID])
+			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
 			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
 		}
 		return cached
@@ -124,7 +124,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		s.mu.RUnlock()
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
-			cached[i].HasPendingApproval = pendingSet[cached[i].ID] || (cached[i].RemoteSessionID != "" && pendingSet[cached[i].RemoteSessionID])
+			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
 			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
 		}
 		return cached
@@ -184,18 +184,20 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	local = append(local, dshList...)
 	local = append(local, wbList...)
 
+	canonicalRows(local)
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
 		if local[i].RemoteSessionID != "" {
-			localByRemote[local[i].ProviderID+":"+local[i].RemoteSessionID] = i
+			localByRemote[runAlias(local[i].ProviderID, local[i].Workdir, local[i].RemoteSessionID)] = i
 		}
 	}
 
 	all := make([]discovery.SessionSummary, 0, len(local)+16)
 	all = append(all, local...)
 	for _, b := range s.store.List() {
+		b.Workdir = canonicalDir(b.Workdir)
 		if b.RemoteSessionID != "" {
-			if idx, ok := localByRemote[b.ProviderID+":"+b.RemoteSessionID]; ok {
+			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID)]; ok {
 				if b.UpdatedAt.After(all[idx].UpdatedAt) {
 					all[idx].UpdatedAt = b.UpdatedAt
 				}
@@ -225,7 +227,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	projects := make(map[string]string)
 	for i := range all {
 		all[i].ProjectKey = projectKey(all[i].Workdir, projects)
-		all[i].HasPendingApproval = pendingSet[all[i].ID] || (all[i].RemoteSessionID != "" && pendingSet[all[i].RemoteSessionID])
+		all[i].HasPendingApproval = pendingSet[all[i].ID]
 		if all[i].PermissionMode == "" {
 			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)
 		}
@@ -240,13 +242,22 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 }
 
 func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
+	d, ok := s.readSession(id)
+	if !ok {
+		return nil, false
+	}
+	copy := *d
+	copy.Workdir = canonicalDir(d.Workdir)
+	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID)) {
+		copy.Running = true
+	}
+	return &copy, true
+}
+func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 	if strings.HasPrefix(id, "agy_") {
 		det, err := discovery.LoadAntigravitySession(s.brainDir, strings.TrimPrefix(id, "agy_"))
 		if err != nil {
 			return nil, false
-		}
-		if s.isSessionActive(det.ID, det.RemoteSessionID) {
-			det.Running = true
 		}
 		return det, true
 	}
@@ -255,18 +266,12 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 		if err != nil {
 			return nil, false
 		}
-		if s.isSessionActive(det.ID, det.RemoteSessionID) {
-			det.Running = true
-		}
 		return det, true
 	}
 	if strings.HasPrefix(id, "cld_") && s.claudeIdx != nil {
 		det, err := s.claudeIdx.Load(strings.TrimPrefix(id, "cld_"))
 		if err != nil {
 			return nil, false
-		}
-		if s.isSessionActive(det.ID, det.RemoteSessionID) {
-			det.Running = true
 		}
 		return det, true
 	}
@@ -275,18 +280,12 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 		if err != nil {
 			return nil, false
 		}
-		if s.isSessionActive(det.ID, det.RemoteSessionID) {
-			det.Running = true
-		}
 		return det, true
 	}
 	if strings.HasPrefix(id, "wb_") && s.workbuddyIdx != nil {
 		det, err := s.workbuddyIdx.Load(strings.TrimPrefix(id, "wb_"))
 		if err != nil {
 			return nil, false
-		}
-		if s.isSessionActive(det.ID, det.RemoteSessionID) {
-			det.Running = true
 		}
 		return det, true
 	}
@@ -300,13 +299,13 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	}
 	return &discovery.SessionDetail{
 		SessionSummary: discovery.SessionSummary{
-			ID:              sess.ID,
-			ProviderID:      sess.ProviderID,
-			ProjectName:     proj,
-			Title:           sess.Title,
-			Workdir:         sess.Workdir,
-			Model:           sess.Model,
-			Running:         s.isSessionActive(sess.ID, sess.RemoteSessionID),
+			ID:          sess.ID,
+			ProviderID:  sess.ProviderID,
+			ProjectName: proj,
+			Title:       sess.Title,
+			Workdir:     sess.Workdir,
+			Model:       sess.Model,
+
 			RemoteSessionID: sess.RemoteSessionID,
 			OriginForm:      sess.OriginForm,
 			Source:          "bridge",

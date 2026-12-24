@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/google/uuid"
 )
 
@@ -189,28 +188,33 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 	if rawDir == "" {
 		rawDir = strings.TrimSpace(r.Header.Get("X-MeshDesk-Workdir"))
 	}
-	dirs := s.getAllowedDirs()
-	if rawDir == "" && len(dirs) > 0 {
-		rawDir = dirs[0]
-	}
-	workdir, dirErr := security.ValidateWorkdir(rawDir, dirs)
+	// Check after acquiring the per-key lock. A delayed request may have
+	// lost access while waiting for the previous turn to finish.
+	unlockKey := s.lockGatewaySession(sessionKey)
+	defer unlockKey()
+	workdir, dirErr := s.newProjectDir(rawDir, chat)
 	if dirErr != nil {
 		writePlainJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": dirErr.Error()}})
 		return
 	}
 
-	unlockKey := s.lockGatewaySession(sessionKey)
-	defer unlockKey()
-
+	if _, a := s.policy().resolve(workdir); a < control {
+		permMode = "readonly"
+	}
 	var remoteSID string
 	reused := false
 	if sessionKey != "" {
 		s.mu.RLock()
-		if entry, ok := s.gwSessions[sessionKey]; ok && entry.ProviderID == provID {
+		entry, exists := s.gwSessions[sessionKey]
+		s.mu.RUnlock()
+		if exists {
+			if entry.ProviderID != provID || pathKey(canonicalDir(entry.Workdir)) != pathKey(workdir) {
+				writePlainJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": "该会话键已绑定其他项目或智能体，请为当前项目使用独立会话键"}})
+				return
+			}
 			remoteSID = entry.RemoteSessionID
 			reused = remoteSID != ""
 		}
-		s.mu.RUnlock()
 	}
 	prompt := buildGatewayPrompt(body.Messages, reused)
 	if prompt == "" {

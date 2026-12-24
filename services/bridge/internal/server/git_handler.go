@@ -133,17 +133,14 @@ func collectGitStatus(ctx context.Context, dir string) GitStatusResult {
 	return res
 }
 
-
 func (s *Server) resolveSessionGitDir(id string) (string, error) {
 	sess, ok := s.loadAnySession(id)
 	if !ok {
 		return "", fmt.Errorf("session not found")
 	}
-	dir := strings.TrimSpace(sess.Workdir)
-	if dir == "" {
-		if dirs := s.getAllowedDirs(); len(dirs) > 0 {
-			dir = dirs[0]
-		}
+	dir, err := s.projectDir(sess.Workdir, view)
+	if err != nil {
+		return "", err
 	}
 	fi, err := os.Stat(dir)
 	if err != nil || !fi.IsDir() {

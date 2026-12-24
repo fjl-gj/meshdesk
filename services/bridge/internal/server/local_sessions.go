@@ -9,23 +9,23 @@ import (
 	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
 // handleLocalSessionsRoute serves loopback-only desktop UI session mirror endpoints:
-//   GET  /local/sessions
-//   POST /local/sessions
-//   GET  /local/sessions/{id}
-//   POST /local/sessions/{id}/messages
-//   GET  /local/sessions/{id}/stream
-//   POST /local/sessions/{id}/cancel
+//
+//	GET  /local/sessions
+//	POST /local/sessions
+//	GET  /local/sessions/{id}
+//	POST /local/sessions/{id}/messages
+//	GET  /local/sessions/{id}/stream
+//	POST /local/sessions/{id}/cancel
 func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimPrefix(r.URL.Path, "/local/sessions")
 	rel = strings.TrimPrefix(rel, "/")
 	if rel == "" && r.Method == http.MethodGet {
 		writePlainJSON(w, http.StatusOK, map[string]any{
-			"sessions": s.listMergedSessions(),
+			"sessions": s.visibleSessions(s.listMergedSessions()),
 		})
 		return
 	}
@@ -37,6 +37,9 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 	id := parts[0]
 	if id == "" {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "missing session id"})
+		return
+	}
+	if !s.authorizeSession(w, r, id, strings.Join(parts[1:], "/"), false) {
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodGet {
@@ -98,13 +101,11 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
 		return
 	}
-	dir := strings.TrimSpace(body.Workdir)
-	if dir == "" {
-		if dirs := s.getAllowedDirs(); len(dirs) > 0 {
-			dir = dirs[0]
-		}
+	level := chat
+	if body.WorktreeBranch != "" || NormalizePermissionMode(body.PermissionMode) != "supervised" {
+		level = control
 	}
-	safeDir, err := security.ValidateWorkdir(dir, s.getAllowedDirs())
+	safeDir, err := s.newProjectDir(body.Workdir, level)
 	if err != nil {
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
@@ -116,7 +117,11 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "创建隔离 Worktree 失败: " + werr.Error()})
 			return
 		}
-		safeDir = wt.Path
+		safeDir, err = s.projectDir(wt.Path, control)
+		if err != nil {
+			writePlainJSON(w, 403, map[string]string{"error": err.Error()})
+			return
+		}
 		wtBranch = wt.Branch
 	}
 	sess := s.store.Create(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
@@ -133,7 +138,7 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		SessionID: sess.ID,
 		Title:     sess.Title,
 	})
-	writePlainJSON(w, http.StatusCreated, map[string]any{"session": sess})
+	writePlainJSON(w, http.StatusCreated, map[string]any{"session": s.createdSession(sess)})
 }
 
 func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, id string) {
@@ -148,13 +153,19 @@ func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, i
 	if lim, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit"))); err == nil && lim > 0 && end-lim > 0 {
 		start = end - lim
 	}
+	_, access := s.policy().resolve(sess.Workdir)
+	if access < view {
+		writePlainJSON(w, 403, map[string]string{"error": accessError(access).Error()})
+		return
+	}
 	sliced := *sess
+	sliced.ProjectAccess = access.String()
 	sliced.Messages = append([]store.Message(nil), sess.Messages[start:end]...)
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
 	sliced.PermissionMode = s.GetSessionPermissionMode(id)
-	hasLiveRun := s.getRun(id, sess.RemoteSessionID) != nil
+	hasLiveRun := s.getRun(id, runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)) != nil
 	writePlainJSON(w, http.StatusOK, map[string]any{
 		"session":    sliced,
 		"hasLiveRun": hasLiveRun,
@@ -173,14 +184,10 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
 		return
 	}
-	workdir := sess.Workdir
-	if sess.Source == "bridge" {
-		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
-		if err != nil {
-			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-			return
-		}
-		workdir = safeDir
+	workdir, err := s.projectDir(sess.Workdir, chat)
+	if err != nil {
+		writePlainJSON(w, 403, map[string]string{"error": err.Error()})
+		return
 	}
 	var body struct {
 		Prompt          string `json:"prompt"`
@@ -207,7 +214,7 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleLocalStreamSession(w http.ResponseWriter, r *http.Request, id string) {
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	s.pipeRunToPlainSSE(w, r, s.getRun(id, remoteID))
 }
@@ -228,7 +235,7 @@ func (s *Server) handleLocalSetPermission(w http.ResponseWriter, r *http.Request
 func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request, id string) {
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	if run := s.getRun(id, remoteID); run != nil {
 		run.cancel()
@@ -246,7 +253,7 @@ func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request,
 func (s *Server) handleLocalCancelSession(w http.ResponseWriter, id string) {
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	if run := s.getRun(id, remoteID); run != nil {
 		run.cancel()
@@ -279,9 +286,13 @@ func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *
 		writeEvt(provider.StreamEvent{Type: "idle"})
 		return
 	}
+	allowed := s.streamAccess(run)
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {
+		if !allowed() {
+			return
+		}
 		writeEvt(evt)
 	}
 	if done {
@@ -293,6 +304,9 @@ func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *
 			return
 		case evt, ok := <-ch:
 			if !ok {
+				return
+			}
+			if !allowed() {
 				return
 			}
 			writeEvt(evt)

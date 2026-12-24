@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"time"
 )
 
 type QueuedTurn struct {
+	dir, provider   string
+	binding, notify context.Context
 	ID              string    `json:"id"`
 	Prompt          string    `json:"prompt"`
 	Model           string    `json:"model,omitempty"`

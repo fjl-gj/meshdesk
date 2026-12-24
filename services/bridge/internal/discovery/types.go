@@ -18,24 +18,25 @@ type ArtifactItem struct {
 }
 
 type SessionSummary struct {
-	ID              string    `json:"id"`
-	ProviderID      string    `json:"providerId"`
-	ProjectName     string    `json:"projectName"`
-	ProjectKey      string    `json:"projectKey,omitempty"`
-	Title           string    `json:"title"`
-	Workdir         string    `json:"workdir"`
+	ProjectAccess      string    `json:"projectAccess,omitempty"`
+	ID                 string    `json:"id"`
+	ProviderID         string    `json:"providerId"`
+	ProjectName        string    `json:"projectName"`
+	ProjectKey         string    `json:"projectKey,omitempty"`
+	Title              string    `json:"title"`
+	Workdir            string    `json:"workdir"`
 	Model              string    `json:"model,omitempty"`
 	PermissionMode     string    `json:"permissionMode,omitempty"`
 	WorktreeBranch     string    `json:"worktreeBranch,omitempty"`
-	RunID string `json:"runId,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
+	RunID              string    `json:"runId,omitempty"`
+	Outcome            string    `json:"outcome,omitempty"`
 	Running            bool      `json:"running,omitempty"`
 	HasPendingApproval bool      `json:"hasPendingApproval,omitempty"`
 	RemoteSessionID    string    `json:"remoteSessionId,omitempty"`
 	OriginForm         string    `json:"originForm,omitempty"` // "" | "desktop" | "cli"
-	Source          string    `json:"source"` // local | bridge
-	ArtifactCount   int       `json:"artifactCount"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	Source             string    `json:"source"`               // local | bridge
+	ArtifactCount      int       `json:"artifactCount"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 type SessionDetail struct {

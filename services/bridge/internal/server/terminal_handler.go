@@ -17,7 +17,6 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/procutil"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 )
 
 type terminalEvent struct {
@@ -28,12 +27,7 @@ type terminalEvent struct {
 }
 
 func (s *Server) resolveTerminalDir(cwd string) (string, error) {
-	dirs := s.getAllowedDirs()
-	target := strings.TrimSpace(cwd)
-	if target == "" && len(dirs) > 0 {
-		target = dirs[0]
-	}
-	return security.ValidateWorkdir(target, dirs)
+	return s.newProjectDir(cwd, control)
 }
 
 // parseStandaloneCD detects simple "cd <dir>" commands so the stateless exec
@@ -54,16 +48,26 @@ func parseStandaloneCD(cmd string) (string, bool) {
 	return rest, true
 }
 
-func (s *Server) registerTermRun(runID string, cancel context.CancelFunc) {
+func (s *Server) registerTermRun(runID string, cancel context.CancelFunc, dirs ...string) bool {
 	if runID == "" {
-		return
+		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.termRuns == nil {
-		s.termRuns = make(map[string]context.CancelFunc)
+		s.termRuns = map[string]context.CancelFunc{}
+	}
+	if s.termRuns[runID] != nil {
+		return false
+	}
+	if len(dirs) > 0 {
+		if s.termDirs == nil {
+			s.termDirs = map[string]string{}
+		}
+		s.termDirs[runID] = dirs[0]
 	}
 	s.termRuns[runID] = cancel
-	s.mu.Unlock()
+	return true
 }
 
 func (s *Server) unregisterTermRun(runID string) {
@@ -72,6 +76,7 @@ func (s *Server) unregisterTermRun(runID string) {
 	}
 	s.mu.Lock()
 	delete(s.termRuns, runID)
+	delete(s.termDirs, runID)
 	s.mu.Unlock()
 }
 
@@ -195,15 +200,13 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 	if target, isCD := parseStandaloneCD(command); isCD {
 		nextDir := workdir
 		if target == "" {
-			if dirs := s.getAllowedDirs(); len(dirs) > 0 {
-				nextDir = dirs[0]
-			}
+			nextDir = workdir
 		} else if filepath.IsAbs(target) {
 			nextDir = target
 		} else {
 			nextDir = filepath.Join(workdir, target)
 		}
-		safeNext, cdErr := security.ValidateWorkdir(nextDir, s.getAllowedDirs())
+		safeNext, cdErr := s.projectDir(nextDir, control)
 		if cdErr != nil {
 			sendEvt(terminalEvent{Type: "stderr", Text: cdErr.Error() + "\n"})
 			sendEvt(terminalEvent{Type: "exit", Code: 1, Cwd: workdir})
@@ -217,12 +220,18 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 	runCtx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	runID := strings.TrimSpace(body.RunID)
-	s.registerTermRun(runID, cancel)
+	if runID == "" {
+		runID = fmt.Sprintf("terminal_%d", queueSeq.Add(1))
+	}
+	if !s.registerTermRun(runID, cancel, workdir) {
+		sendEvt(terminalEvent{Type: "error", Text: "终端任务正在运行"})
+		return
+	}
 	defer s.unregisterTermRun(runID)
 
 	if matched, level, reason := provider.EvaluateHighRisk(command); matched {
 		sendEvt(terminalEvent{Type: "status", Text: "⚠️ 检测到高风险终端命令，等待审批：" + reason})
-		approved, aprErr := s.requestApproval(runCtx, provider.ApprovalPrompt{
+		approved, aprErr := s.requestProjectApproval(runCtx, workdir, provider.ApprovalPrompt{
 			SessionID:  "",
 			ProviderID: "terminal",
 			Title:      "远程终端高危命令",
@@ -242,6 +251,10 @@ func (s *Server) handleTerminalExec(w http.ResponseWriter, r *http.Request) {
 		sendEvt(terminalEvent{Type: "status", Text: "✅ 审批已通过，开始执行..."})
 	}
 
+	if _, err := s.projectDir(workdir, control); err != nil {
+		sendEvt(terminalEvent{Type: "error", Text: err.Error()})
+		return
+	}
 	cmd := buildShellCommand(runCtx, command, workdir)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

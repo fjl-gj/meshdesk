@@ -118,6 +118,12 @@ func (s *Server) serveEventStream(w http.ResponseWriter, r *http.Request, encryp
 
 	key, aad := reqCrypto(r)
 	writeEvt := func(evt HubEvent) bool {
+		if s.store != nil && evt.SessionID != "" && evt.Type != "session_deleted" {
+			a := s.sessionLevel(evt.SessionID)
+			if a < view || (strings.HasPrefix(evt.Type, "approval_") && a < control) {
+				return true
+			}
+		}
 		plain, err := json.Marshal(evt)
 		if err != nil {
 			return true

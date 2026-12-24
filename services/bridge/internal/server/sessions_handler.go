@@ -13,7 +13,6 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/e2ee"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
-	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
 
@@ -23,11 +22,24 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		after = -1
 	}
 	rows, turns, cursor := s.sessionSnapshot(after)
+	rows = s.visibleSessions(rows)
 	result := map[string]any{"sessions": rows}
 	if err == nil {
 		result["turnCursor"] = cursor
 		if len(turns) > 0 {
-			result["completedTurns"] = turns
+			allowed := map[string]bool{}
+			for _, row := range rows {
+				if parseAccess(row.ProjectAccess) >= view {
+					allowed[row.ID] = true
+				}
+			}
+			filtered := turns[:0]
+			for _, t := range turns {
+				if allowed[t.SessionID] {
+					filtered = append(filtered, t)
+				}
+			}
+			result["completedTurns"] = filtered
 		}
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, result)
@@ -49,7 +61,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
 		return
 	}
-	safeDir, err := security.ValidateWorkdir(body.Workdir, s.allowedDirs)
+	safeDir, err := s.newProjectDir(body.Workdir, chat)
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
@@ -69,7 +81,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		SessionID: sess.ID,
 		Title:     sess.Title,
 	})
-	writeEncryptedJSON(w, r, http.StatusCreated, map[string]any{"session": sess})
+	writeEncryptedJSON(w, r, http.StatusCreated, map[string]any{"session": s.createdSession(sess)})
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
@@ -91,12 +103,18 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 			start = end - lim
 		}
 	}
+	_, access := s.policy().resolve(sess.Workdir)
+	if access < view {
+		writeEncryptedJSON(w, r, 403, map[string]string{"error": accessError(access).Error()})
+		return
+	}
 	sliced := *sess
+	sliced.ProjectAccess = access.String()
 	sliced.Messages = append([]store.Message(nil), sess.Messages[start:end]...)
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
-	if sess.RemoteSessionID != "" {
+	if access == control && sess.RemoteSessionID != "" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir, sess.OriginForm)
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
@@ -117,11 +135,28 @@ func (s *Server) dispatchOrEnqueueTurn(
 	id string,
 	sess *discovery.SessionDetail,
 	prov provider.AgentProvider,
-	workdir, prompt, model, effort, source string,
+	workdir, prompt, model, effort, source string, bindings ...context.Context,
 ) (*detachedRun, bool, []QueuedTurn) {
+	workdir = canonicalDir(workdir)
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	run := newDetachedRun(id, sess.RemoteSessionID, prompt, cancel)
+	var binding context.Context
+	if len(bindings) > 0 {
+		binding = bindings[0]
+	}
+	run := newDetachedRun(id, runAlias(sess.ProviderID, workdir, sess.RemoteSessionID), prompt, cancel)
+	run.dir, run.provider, run.source, run.nativeID, run.binding = workdir, sess.ProviderID, source, sess.RemoteSessionID, binding
+	run.required = s.turnAccess(workdir)
+	run.notify = binding
+	if binding == nil {
+		s.mu.RLock()
+		mgr := s.wxBot
+		s.mu.RUnlock()
+		if mgr != nil {
+			run.notify = mgr.Binding()
+		}
+	}
 	registered, qSnap := s.tryRegisterRunOrEnqueue(run, &QueuedTurn{
+		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify,
 		Prompt:          prompt,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -144,19 +179,39 @@ func (s *Server) launchDetachedTurn(
 	prov provider.AgentProvider,
 	workdir, prompt, model, effort string,
 ) {
-	if sess.Source == "bridge" {
-		_ = s.store.AppendMessage(id, "user", prompt, "")
-	}
-	s.markRunStart(id, sess.RemoteSessionID)
+
+	alias := run.remoteID
+	s.markRunStart(id, alias)
 	s.invalidateSessionsCache()
 
 	startedAt := time.Now()
 	go func() {
 		defer func() {
 			cancel()
-			s.markRunEnd(id, sess.RemoteSessionID)
+			s.markRunEnd(id, alias)
 			s.unregisterRun(run)
+			if len(s.listQueue(id)) > 0 {
+				go s.tryAdvanceQueue(id)
+			}
+			s.notifyWeixinResult(run, sess)
 		}()
+		if run.binding != nil {
+			stop := context.AfterFunc(run.binding, cancel)
+			defer stop()
+		}
+		valid := func() bool {
+			if _, a := s.policy().resolve(workdir); a < run.required || runCtx.Err() != nil || (run.binding != nil && run.binding.Err() != nil) {
+				run.finish(provider.StreamEvent{Type: "error", Text: "授权或连接已变化，任务已取消", Outcome: "cancelled"})
+				return false
+			}
+			return true
+		}
+		if !valid() {
+			return
+		}
+		if sess.Source == "bridge" {
+			_ = s.store.AppendMessage(id, "user", prompt, "")
+		}
 		if matched, level, reason := provider.EvaluateHighRisk(prompt); matched {
 			run.publish(provider.StreamEvent{
 				Type: "status",
@@ -195,7 +250,15 @@ func (s *Server) launchDetachedTurn(
 			thoughtBuf strings.Builder
 			toolSteps  []store.ToolStep
 		)
+		if !valid() {
+			return
+		}
+		mode := ""
+		if run.required == chat {
+			mode = "readonly"
+		}
 		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
+			PermissionMode:  mode,
 			Prompt:          prompt,
 			Workdir:         workdir,
 			RemoteSessionID: sess.RemoteSessionID,
@@ -204,6 +267,7 @@ func (s *Server) launchDetachedTurn(
 			ReasoningEffort: effort,
 		}, func(evt provider.StreamEvent) {
 			if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
+				s.bindNativeRun(run, evt.RemoteSessionID)
 				_ = s.store.SetRemoteSessionID(id, evt.RemoteSessionID)
 			}
 			if evt.Type == "thought" && evt.Text != "" {
@@ -229,6 +293,7 @@ func (s *Server) launchDetachedTurn(
 			run.publish(evt)
 		})
 		if sess.Source == "bridge" && res.RemoteSessionID != "" {
+			s.bindNativeRun(run, res.RemoteSessionID)
 			_ = s.store.SetRemoteSessionID(id, res.RemoteSessionID)
 		}
 		if err == nil {
@@ -259,13 +324,24 @@ func (s *Server) launchDetachedTurn(
 			traceMu.Unlock()
 			_ = s.store.AppendAssistantMessage(id, res.AssistantText, res.RemoteSessionID, savedThought, savedSteps)
 		}
+		run.mu.Lock()
+		run.answer = res.AssistantText
+		if run.answer == "" && run.source == "weixin" {
+			for _, evt := range run.events {
+				if evt.Type == "delta" || evt.Type == "text" {
+					run.answer += evt.Text
+				}
+			}
+		}
+		run.mu.Unlock()
 		run.finish(provider.StreamEvent{Type: "done", RemoteSessionID: res.RemoteSessionID})
-		go s.tryAdvanceQueue(id)
 	}()
 }
 
 func (s *Server) tryAdvanceQueue(id string) {
-	time.Sleep(180 * time.Millisecond)
+	if len(s.listQueue(id)) == 0 {
+		return
+	}
 	sess, ok := s.loadAnySession(id)
 	if !ok {
 		return
@@ -274,21 +350,30 @@ func (s *Server) tryAdvanceQueue(id string) {
 	if !ok {
 		return
 	}
-	workdir := sess.Workdir
-	if sess.Source == "bridge" {
-		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
-		if err != nil {
-			return
-		}
-		workdir = safeDir
+	workdir, err := s.projectDir(sess.Workdir, chat)
+	if err != nil {
+		s.removeQueuedTurn(id, "")
+		return
 	}
+	required := s.turnAccess(workdir)
+	alias := runAlias(sess.ProviderID, workdir, sess.RemoteSessionID)
 	var runCtx context.Context
 	var cancel context.CancelFunc
-	run, next, acquired := s.tryPopQueueAndRegisterRun(id, sess.RemoteSessionID, func(q QueuedTurn) *detachedRun {
+	run, next, acquired := s.tryPopQueueAndRegisterRun(id, alias, func(q QueuedTurn) *detachedRun {
 		runCtx, cancel = context.WithTimeout(context.Background(), 30*time.Minute)
-		return newDetachedRun(id, sess.RemoteSessionID, q.Prompt, cancel)
+		run := newDetachedRun(id, alias, q.Prompt, cancel)
+		run.required = required
+		run.dir, run.provider, run.source, run.nativeID, run.binding, run.notify = workdir, sess.ProviderID, q.Source, sess.RemoteSessionID, q.binding, q.notify
+		return run
 	})
 	if !acquired {
+		return
+	}
+	if pathKey(next.dir) != pathKey(workdir) || next.provider != sess.ProviderID || (next.binding != nil && next.binding.Err() != nil) {
+		cancel()
+		run.finish(provider.StreamEvent{Type: "error", Text: "会话目标已变化，已取消排队消息", Outcome: "cancelled"})
+		s.unregisterRun(run)
+		go s.tryAdvanceQueue(id)
 		return
 	}
 	model := next.Model
@@ -341,9 +426,13 @@ func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, r
 		sendSSE(provider.StreamEvent{Type: "idle"})
 		return
 	}
+	allowed := s.streamAccess(run)
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {
+		if !allowed() {
+			return
+		}
 		sendSSE(evt)
 	}
 	if done {
@@ -368,6 +457,9 @@ func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, r
 			if !ok {
 				return
 			}
+			if !allowed() {
+				return
+			}
 			sendSSE(evt)
 		}
 	}
@@ -385,16 +477,11 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "provider unavailable"})
 		return
 	}
-	workdir := sess.Workdir
-	if sess.Source == "bridge" {
-		safeDir, err := security.ValidateWorkdir(workdir, s.allowedDirs)
-		if err != nil {
-			writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
-			return
-		}
-		workdir = safeDir
+	workdir, err := s.projectDir(sess.Workdir, chat)
+	if err != nil {
+		writeEncryptedJSON(w, r, 403, map[string]string{"error": err.Error()})
+		return
 	}
-
 	var body struct {
 		Prompt          string `json:"prompt"`
 		Model           string `json:"model"`
@@ -452,7 +539,7 @@ func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	run := s.getRun(id, remoteID)
 	s.pipeRunToEncryptedSSE(w, r, run)
@@ -462,7 +549,7 @@ func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = sess.RemoteSessionID
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
 	}
 	if run := s.getRun(id, remoteID); run != nil {
 		run.cancel()
