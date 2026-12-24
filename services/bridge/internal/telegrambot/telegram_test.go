@@ -68,7 +68,10 @@ type wire struct {
 		Rows keyboard `json:"inline_keyboard"`
 	} `json:"reply_markup"`
 }
+type sendBarrier struct{ entered, release chan struct{} }
 type harness struct {
+	stall          atomic.Pointer[sendBarrier]
+	failSend       atomic.Bool
 	mu             sync.Mutex
 	messages       []wire
 	next           int64
@@ -120,6 +123,15 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 		case res = <-h.updates:
 		}
 	case "createForumTopic", "sendMessage", "editMessageText":
+		if h.failSend.Swap(false) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(params{"ok": false, "error_code": 503})
+			return
+		}
+		if gate := h.stall.Swap(nil); gate != nil {
+			close(gate.entered)
+			<-gate.release
+		}
 		h.mu.Lock()
 		h.next++
 		h.messages = append(h.messages, in)
@@ -551,5 +563,89 @@ func TestTelegramMenuToAnswer(t *testing.T) {
 	m.Notify(j, "run-id", "telegram", "approval", "stale")
 	if len(h.log()) != len(logs) {
 		t.Fatal("late approval after terminal state")
+	}
+}
+
+func TestTelegramFailedReceiptSurvivesRestartWithoutReplayingPrompt(t *testing.T) {
+	h := paired(t, true)
+	th := h.open(t, 4, h.b.rows[0])
+	h.failSend.Store(true)
+	if err := h.m.process(h.c, incoming(10, th, "sensitive fixture prompt")); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.b.jobs) != 0 {
+		t.Fatal("executed without an acknowledgement")
+	}
+	h.m.Stop()
+	raw, err := os.ReadFile(h.m.file)
+	if err != nil || strings.Contains(string(raw), "sensitive fixture prompt") {
+		t.Fatal("bad receipt data")
+	}
+	m := New(h.m.file, "host", h.b)
+	defer m.Stop()
+	c := m.active.Load()
+	if c == nil || len(m.state.Receipts) != 1 || m.state.Receipts[0].Uncertain || m.state.Offset != 11 {
+		t.Fatal("receipt and cursor not committed together")
+	}
+	c.api = h.c.api
+	m.retryReceipts(c)
+	n := len(h.log())
+	if n == 0 || !strings.Contains(h.log()[n-1].Text, "Not started") || h.log()[n-1].Thread != th {
+		t.Fatal("outcome missing")
+	}
+	m.retryReceipts(c)
+	if err := m.process(c, incoming(10, th, "duplicate")); err != nil || len(h.log()) != n || len(h.b.jobs) != 0 {
+		t.Fatal("replayed user task or notice")
+	}
+	m.state.Receipts = []*receipt{{ID: "unknown", Uncertain: true, Thread: th}}
+	m.retryReceipts(c)
+	if !strings.Contains(h.log()[n].Text, "unconfirmed") || len(h.b.jobs) != 0 {
+		t.Fatal("uncertain result was retried")
+	}
+}
+
+func TestTelegramBlockedSendDoesNotBlockLocalDisconnect(t *testing.T) {
+	for _, cmd := range []string{"/menu", "task"} {
+		h := paired(t, false)
+		h.open(t, 4, h.b.rows[0])
+		grant := h.m.Capture("a")
+		revision := h.m.Status().Revision
+		gate := &sendBarrier{make(chan struct{}), make(chan struct{})}
+		defer close(gate.release)
+		h.stall.Store(gate)
+		done := make(chan error, 1)
+		go func() { done <- h.m.process(h.c, incoming(10, 0, cmd)) }()
+		select {
+		case <-gate.entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("no send")
+		}
+		local := make(chan error, 1)
+		go func() {
+			if err := h.m.SetStudioLanguage("zh"); err != nil {
+				local <- err
+				return
+			}
+			local <- h.m.Disconnect(revision)
+		}()
+		select {
+		case err := <-local:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("network blocked local revocation")
+		}
+		if grant.Context.Err() == nil || h.m.Status().State != "idle" {
+			t.Fatal("old grant still live")
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("send did not cancel")
+		}
+		if len(h.b.jobs) != 0 {
+			t.Fatal("disconnected task started")
+		}
 	}
 }

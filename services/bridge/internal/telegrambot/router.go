@@ -47,6 +47,33 @@ func (m *Manager) nav(thread int64) []button {
 	return []button{m.button(thread, m.tr("控制中心", "Home"), action{kind: "home"}), m.button(thread, m.tr("项目", "Projects"), action{kind: "projects"})}
 }
 
+// Called with mu held. The per-connection wire lock keeps an older progress
+// edit from overtaking a completion while allowing Studio to revoke immediately.
+func (m *Manager) callLocked(c *connection, method string, p params, out any) error {
+	if !m.live(c) {
+		return errUnavailable
+	}
+	revision := m.revision
+	m.mu.Unlock()
+	c.wire.Lock()
+	m.mu.Lock()
+	if !m.live(c) || m.revision != revision {
+		c.wire.Unlock()
+		return errUnavailable
+	}
+	m.mu.Unlock()
+	err := c.api.call(c.ctx, method, p, out)
+	c.wire.Unlock()
+	m.mu.Lock()
+	if !m.live(c) || m.revision != revision {
+		return errUnavailable
+	}
+	if err != nil {
+		m.problem = err.Error()
+	}
+	return err
+}
+
 func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k keyboard) (int64, error) {
 	if !m.live(c) {
 		return 0, errUnavailable
@@ -64,9 +91,8 @@ func (m *Manager) sendTo(c *connection, chat, thread, edit int64, text string, k
 		p["reply_markup"] = params{"inline_keyboard": k}
 	}
 	var msg message
-	err := c.api.call(c.ctx, method, p, &msg)
+	err := m.callLocked(c, method, p, &msg)
 	if err != nil {
-		m.problem = err.Error()
 		return 0, err
 	}
 	if edit > 0 {
@@ -161,62 +187,63 @@ func (m *Manager) home(c *connection, thread int64) {
 	}
 	m.send(c, thread, 0, text, k)
 }
-func (m *Manager) route(c *connection, msg *message, text string) {
+
+// Build a route without sending anything. A task receipt and the consumed
+// update cursor must reach disk together before any external side effect.
+func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *receipt) {
 	thread := msg.Thread
 	if thread != 0 && m.selected(thread).ID == "" {
-		m.invalid(c, thread)
-		return
+		return func() { m.invalid(c, thread) }, nil
 	}
 	fields := strings.Fields(text)
 	cmd := strings.ToLower(fields[0])
 	if strings.HasPrefix(cmd, "/") {
 		name, to, ok := strings.Cut(cmd, "@")
 		if ok && !strings.EqualFold(to, m.state.Bot.Username) {
-			return
+			return nil, nil
 		}
 		cmd = name
 	}
 	t := m.selected(thread)
 	switch cmd {
 	case "/start", "/menu", "菜单":
-		m.home(c, thread)
+		return func() { m.home(c, thread) }, nil
 	case "/help", "帮助":
-		m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nApprove only in Studio or Go.")+"\n"+m.chatHint(), keyboard{m.nav(thread)})
+		return func() {
+			m.send(c, thread, 0, m.tr("/projects 项目 · /list 最近会话\n/search 关键词 · /running 运行任务\n/history 历史 · /pending 待审批\n/new 新建 · /subscribe 订阅 · /unsubscribe 取消订阅\n审批请使用 Studio 或 Go。", "/projects · /list · /search query · /running · /history · /pending · /new · /subscribe · /unsubscribe\nApprove only in Studio or Go.")+"\n"+m.chatHint(), keyboard{m.nav(thread)})
+		}, nil
 	case "/projects", "项目":
-		m.list(c, thread, action{kind: "projects"})
+		return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 	case "/list", "列表":
-		m.list(c, thread, action{kind: "list"})
+		return func() { m.list(c, thread, action{kind: "list"}) }, nil
 	case "/search", "搜索":
-		m.list(c, thread, action{kind: "list", arg: strings.Join(fields[1:], " ")})
+		return func() { m.list(c, thread, action{kind: "list", arg: strings.Join(fields[1:], " ")}) }, nil
 	case "/running", "进度", "全部进度":
-		m.list(c, thread, action{kind: "running"})
+		return func() { m.list(c, thread, action{kind: "running"}) }, nil
 	case "/pending", "待审批":
-		m.list(c, thread, action{kind: "pending"})
+		return func() { m.list(c, thread, action{kind: "pending"}) }, nil
 	case "/history", "历史":
-		m.history(c, thread, t)
+		return func() { m.history(c, thread, t) }, nil
 	case "/new", "新建":
 		if t.ID == "" {
-			m.list(c, thread, action{kind: "projects"})
-			return
+			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
-		m.providers(c, thread, t.Dir)
+		return func() { m.providers(c, thread, t.Dir) }, nil
 	case "/subscribe", "订阅", "/unsubscribe", "取消订阅":
 		if t.ID == "" {
-			m.list(c, thread, action{kind: "projects"})
-			return
+			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
-		m.subscribe(c, thread, t.Dir, cmd == "/subscribe" || cmd == "订阅")
+		return func() { m.subscribe(c, thread, t.Dir, cmd == "/subscribe" || cmd == "订阅") }, nil
 	default:
 		if strings.HasPrefix(cmd, "/") || t.ID == "" {
-			m.home(c, thread)
-			return
+			return func() { m.home(c, thread) }, nil
 		}
 		// A reply to an older task must never fall through to the current selection.
 		if msg.Reply != nil && msg.Reply.ID != thread && m.replies[msg.Reply.ID] != t {
-			m.invalid(c, thread)
-			return
+			return func() { m.invalid(c, thread) }, nil
 		}
-		m.submit(c, thread, t, text)
+		r := &receipt{ID: nonce(), Thread: thread, Message: msg.ID}
+		return func() { m.submit(c, thread, t, text, r) }, r
 	}
 }
 func (m *Manager) ownerCallback(q *callback) bool {
@@ -235,12 +262,13 @@ func (m *Manager) click(c *connection, q *callback) {
 		if msg.Thread == 0 {
 			m.current = Target{}
 		}
-		_ = c.api.call(c.ctx, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
+		_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
 		return
 	}
 	delete(m.actions, q.Data)
-	_ = c.api.call(c.ctx, "answerCallbackQuery", params{"callback_query_id": q.ID}, nil)
-	if !m.live(c) {
+	revision := m.revision
+	_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID}, nil)
+	if !m.live(c) || revision != m.revision {
 		return
 	}
 	th := a.thread
@@ -409,7 +437,11 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 			ID int64 `json:"message_thread_id"`
 		}
 		title := fmt.Sprintf("P%d · %s · %s · %s", slices.Index(m.state.Settings.Dirs, t.Dir)+1, short(filepath.Base(t.Dir), 22), short(t.ID, 8), short(s.Title, 28))
-		err := c.api.call(c.ctx, "createForumTopic", params{"chat_id": m.state.Owner, "name": title}, &topic)
+		revision := m.revision
+		err := m.callLocked(c, "createForumTopic", params{"chat_id": m.state.Owner, "name": title}, &topic)
+		if !m.live(c) || revision != m.revision {
+			return
+		}
 		if err != nil || topic.ID <= 0 || m.state.Threads[topic.ID].ID != "" {
 			m.send(c, th, 0, m.tr("未能创建独立话题。请检查 BotFather 的 Topics 设置，或在 Studio 关闭话题模式。", "Topic creation failed. Check BotFather or disable topics in Studio."), nil)
 			return

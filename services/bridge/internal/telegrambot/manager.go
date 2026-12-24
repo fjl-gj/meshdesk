@@ -51,6 +51,7 @@ type Target struct{ ID, Provider, Dir string }
 func target(s messaging.Session) Target { return Target{s.ID, s.ProviderID, s.Workdir} }
 
 type persisted struct {
+	Receipts           []*receipt `json:",omitempty"`
 	Key, Device, Proxy string
 	Bot                user
 	Owner              int64
@@ -99,10 +100,11 @@ func (g *Grant) Control() bool { return g != nil && g.level == "control" && g.Co
 
 type grants map[string]*Grant
 type connection struct {
-	once   sync.Once
-	ctx    context.Context
-	cancel context.CancelFunc
-	api    *client
+	route, wire sync.Mutex
+	once        sync.Once
+	ctx         context.Context
+	cancel      context.CancelFunc
+	api         *client
 }
 type Manager struct {
 	makeClient func(string, string) (*client, error)
@@ -618,11 +620,23 @@ func (m *Manager) Revoke(allowed func(string) bool) {
 func (m *Manager) Stop()                            { _ = m.stop(false, "") }
 func (m *Manager) Disconnect(revision string) error { return m.stop(true, revision) }
 func (m *Manager) stop(clear bool, revision string) error {
+	// Cancel before waiting for a potentially slow settings probe. A stale
+	// disconnect request cannot interrupt a subsequent binding.
+	m.mu.Lock()
+	if clear && revision != m.revision {
+		m.mu.Unlock()
+		return errors.New("expired")
+	}
+	old := m.active.Load()
+	if old != nil {
+		old.cancel()
+	}
+	m.mu.Unlock()
 	m.ops.Lock()
 	defer m.ops.Unlock()
 	if clear {
 		m.mu.Lock()
-		stale := revision != m.revision
+		stale := old != m.active.Load() || (old == nil && revision != m.revision)
 		m.mu.Unlock()
 		if stale {
 			return errors.New("expired")
@@ -665,7 +679,11 @@ func (m *Manager) Test(ctx context.Context) error {
 	if !m.live(c) {
 		return errors.New("expired")
 	}
-	me, err := c.api.probe(ctx)
+	probeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	me, err := c.api.probe(probeCtx)
 	if err != nil {
 		return err
 	}
@@ -695,6 +713,7 @@ func (m *Manager) Test(ctx context.Context) error {
 }
 
 func (m *Manager) poll(c *connection) {
+	m.retryReceipts(c)
 	delay := time.Second
 	for m.live(c) {
 		m.mu.Lock()
@@ -761,6 +780,7 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 		m.problem = ""
 	}
 	m.mu.Unlock()
+	m.retryReceipts(c)
 	for _, u := range batch {
 		if err := m.process(c, u); err != nil {
 			return err
@@ -769,6 +789,8 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 	return nil
 }
 func (m *Manager) process(c *connection, u update) error {
+	c.route.Lock()
+	defer c.route.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.live(c) {
@@ -797,10 +819,24 @@ func (m *Manager) process(c *connection, u update) error {
 	} else if validMessage && msg.From.ID == st.Owner {
 		st.OwnerName = msg.From.displayName()
 	}
+	var deliver func()
+	var rec *receipt
+	if u.Callback == nil && validMessage && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
+		deliver, rec = m.planRoute(c, msg, strings.TrimSpace(msg.Text))
+	}
+	if rec != nil {
+		if len(st.Receipts) >= 64 {
+			return errUnavailable
+		}
+		st.Receipts = append(st.Receipts, rec)
+	}
 	st.Offset, st.LastUpdate = u.ID+1, now.Unix()
 	// Commit the deduplication cursor before any side effects. Do not replay
 	// uncertain executions after a crash.
 	if m.save() != nil {
+		if rec != nil {
+			st.Receipts = st.Receipts[:len(st.Receipts)-1]
+		}
 		st.Offset, st.LastUpdate, st.OwnerName = off, last, name
 		return errors.New("storage")
 	}
@@ -831,8 +867,8 @@ func (m *Manager) process(c *connection, u update) error {
 		}
 		return nil
 	}
-	if text != "" {
-		m.route(c, msg, text)
+	if deliver != nil {
+		deliver()
 	}
 	return nil
 }

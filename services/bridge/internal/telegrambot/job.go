@@ -27,30 +27,51 @@ func (m *Manager) Observe(t Target) *Job {
 	return nil
 }
 
-func (m *Manager) submit(c *connection, th int64, t Target, prompt string) {
+func (m *Manager) submit(c *connection, th int64, t Target, prompt string, rec *receipt) {
 	s, ok := m.resolve(t)
 	if !ok || !s.CanChat || !m.permitted(t.Dir, true) {
-		m.invalid(c, th)
+		m.sendReceiptLocked(c, rec)
 		return
 	}
 	job := m.Observe(t)
 	if job == nil {
+		m.sendReceiptLocked(c, rec)
 		return
 	}
-	job.Thread, job.RequestID = th, nonce()
+	job.Thread, job.RequestID = th, rec.ID
 	header := m.header(s) + "\n#" + short(job.RequestID, 8) + " · "
 	id, err := m.send(c, th, 0, header+m.tr("正在提交", "Submitting"), nil)
 	if err != nil || !m.live(c) {
+		return
+	}
+	if job.Grant != m.Capture(t.Dir) || m.selected(th) != t || !m.permitted(t.Dir, true) {
+		m.sendReceiptLocked(c, rec)
+		return
+	}
+	// A crash from here until the result is saved has an unknown outcome.
+	rec.Uncertain = true
+	if m.save() != nil {
+		rec.Uncertain = false
+		m.problem = "storage"
 		return
 	}
 	job.Message = id
 	m.remember(id, t)
 	queued, err := m.backend.StartTelegram(job, prompt)
 	if err != nil {
-		m.send(c, th, id, m.tr("未执行。请检查权限、会话和智能体状态。", "Not started. Check permissions, session and agent."), nil)
-	} else if queued {
-		m.send(c, th, id, header+m.tr("已排队", "Queued"), nil)
+		rec.Uncertain = false
+		if m.save() != nil {
+			m.problem = "storage"
+		}
+		m.sendReceiptLocked(c, rec)
+		return
 	}
+	if queued {
+		if _, err = m.send(c, th, id, header+m.tr("已排队", "Queued"), nil); err != nil {
+			return
+		}
+	}
+	m.clearReceiptLocked(c, rec)
 }
 func (m *Manager) eligible(j *Job) (messaging.Session, int64, bool) {
 	if j == nil || j.Grant == nil || j.Grant.owner != m.state.Owner || j.Grant.binding != m.state.Key || j.Grant.device != m.device || j.Grant != m.Capture(j.Target.Dir) {
@@ -142,6 +163,9 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 		header += " · " + short(j.RequestID, 8)
 		if outcome != "approval" && deliver {
 			m.send(c, th, j.Message, header, nil)
+			if !m.live(c) || j.Grant != m.Capture(j.Target.Dir) {
+				return
+			}
 		}
 	}
 	if !deliver && !j.Own() {
