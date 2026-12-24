@@ -69,7 +69,8 @@ type TurnRequest struct {
 	OriginForm      string // "" | "desktop" | "cli"
 	Model           string
 	ReasoningEffort string
-	PermissionMode  string // "" | "coding" | "readonly"
+	PermissionMode  string          // readonly | supervised | auto_edits | full_access
+	Approve         ApprovalHandler // belongs to this turn, never another thread or host
 }
 
 // TurnResult summarizes the completed turn.

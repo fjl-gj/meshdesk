@@ -165,8 +165,8 @@ func (p *CodexProvider) RunTurn(
 		return res, err
 	}
 
-	if req.PermissionMode == "readonly" {
-		return TurnResult{}, fmt.Errorf("此版本的 Codex 无法保证只读对话，请升级 CLI")
+	if req.PermissionMode != "full_access" {
+		return TurnResult{}, fmt.Errorf("此版本的 Codex 无法保证所选审批或只读模式，请升级 CLI")
 	}
 	return p.runExecFallback(ctx, bin, req, emit)
 }

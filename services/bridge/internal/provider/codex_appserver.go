@@ -41,6 +41,7 @@ type codexAppServerClient struct {
 	pendingClosed bool
 
 	nativeTurns sync.Map
+	approvals   sync.Map // thread id -> *codexApprovalTurn, only while turn/start is active
 	subMu       sync.RWMutex
 	subs        map[string]func(method string, params json.RawMessage)
 
@@ -302,7 +303,9 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			return
 		}
 		if len(msg.ID) > 0 && msg.Method != "" {
-			go c.handleServerRequest(msg)
+			active, _ := c.approvals.Load(extractThreadID(msg.Params))
+			turn, _ := active.(*codexApprovalTurn)
+			go c.handleServerRequest(msg, turn)
 			return
 		}
 		if len(msg.ID) > 0 && msg.Method == "" {
@@ -364,11 +367,11 @@ func (c *codexAppServerClient) routeThreadEvent(method string, params json.RawMe
 	}
 }
 
-func (c *codexAppServerClient) handleServerRequest(msg codexRPCMsg) {
+func (c *codexAppServerClient) handleServerRequest(msg codexRPCMsg, turn *codexApprovalTurn) {
 	switch msg.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
-		if mode, ok := c.nativeTurns.Load(extractThreadID(msg.Params)); ok && mode != "readonly" {
+		if turn != nil && turn.allow(msg) {
 			decision = "accept"
 		}
 		_ = c.sendJSON(map[string]any{
@@ -463,10 +466,8 @@ func (c *codexAppServerClient) ensureThread(
 			"threadId":       threadID,
 			"cwd":            cwd,
 			"excludeTurns":   true,
-			"approvalPolicy": "never",
-		}
-		if strings.EqualFold(strings.TrimSpace(permissionMode), "readonly") {
-			params["sandbox"] = "read-only"
+			"approvalPolicy": codexApprovalPolicy(permissionMode),
+			"sandbox":        sandbox,
 		}
 		if model != "" {
 			params["model"] = model
@@ -492,7 +493,7 @@ func (c *codexAppServerClient) ensureThread(
 	emit(StreamEvent{Type: "status", Text: "正在创建 Codex 会话..."})
 	params := map[string]any{
 		"cwd":            cwd,
-		"approvalPolicy": "never",
+		"approvalPolicy": codexApprovalPolicy(permissionMode),
 		"sandbox":        sandbox,
 	}
 	if model != "" {
@@ -560,7 +561,7 @@ func (c *codexAppServerClient) runTurn(
 	}
 	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, req.PermissionMode, emit)
 	if err != nil {
-		if reqThreadID != "" && req.PermissionMode != "readonly" && strings.Contains(err.Error(), "占用写入锁") {
+		if reqThreadID != "" && req.PermissionMode == "full_access" && strings.Contains(err.Error(), "占用写入锁") {
 			emit(StreamEvent{Type: "status", Text: "检测到桌面端占用锁，尝试通过 codex queue 排队投递..."})
 			if qErr := c.tryQueueFallback(ctx, reqThreadID, req.Prompt); qErr == nil {
 				msg := "已通过官方 `codex queue` 将你的指令加入该 Codex 会话队列，电脑端正在按序处理。"
@@ -719,8 +720,14 @@ func (c *codexAppServerClient) runTurn(
 		c.subMu.Unlock()
 	}()
 
+	approvalCtx, endApprovals := context.WithCancel(ctx)
+	turn := &codexApprovalTurn{ctx: approvalCtx, mode: req.PermissionMode, approve: req.Approve, thread: threadID, ready: make(chan struct{})}
+	c.approvals.Store(threadID, turn)
+	defer func() { endApprovals(); c.approvals.CompareAndDelete(threadID, turn) }()
 	turnParams := map[string]any{
-		"threadId": threadID,
+		"threadId":       threadID,
+		"approvalPolicy": codexApprovalPolicy(req.PermissionMode),
+		"cwd":            cwd,
 		"input": []map[string]any{
 			{"type": "text", "text": req.Prompt},
 		},
@@ -759,6 +766,8 @@ func (c *codexAppServerClient) runTurn(
 	if turnID == "" {
 		turnID = started.TurnID
 	}
+	turn.id = turnID
+	close(turn.ready)
 
 	select {
 	case <-doneCh:
