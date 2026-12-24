@@ -66,6 +66,56 @@ class PWALayout(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def test_safe_areas_keep_navigation_out_of_the_scroll_pane(self):
+        page = self.page
+        page.click('.dock-btn[data-tab="sessions"]')
+        for size, top, bottom, side in [(PORTRAIT, 59, 34, 0), (LANDSCAPE, 0, 21, 59),
+                                        ({"width": 320, "height": 568}, 20, 0, 0)]:
+            page.set_viewport_size(size)
+            page.evaluate("""([top,bottom,side]) => {
+              const style = document.documentElement.style;
+              style.setProperty('--safe-top', top + 'px');
+              style.setProperty('--safe-bottom', bottom + 'px');
+              style.setProperty('--safe-side', side + 'px');
+            }""", [top, bottom, side])
+            page.wait_for_function("h => Math.abs(document.querySelector('#mainShell').clientHeight - h) < 2",
+                                   arg=size["height"])
+            header = page.locator("#tab-sessions .apk-bar").bounding_box()
+            pane = page.locator("#sessionsRoot").bounding_box()
+            dock = page.locator("#bottomDock").bounding_box()
+            self.assertAlmostEqual(header["y"], top, delta=1)
+            self.assertGreaterEqual(header["x"], side)
+            self.assertLessEqual(pane["y"] + pane["height"], dock["y"])
+            self.assertLessEqual(dock["y"] + dock["height"], size["height"] - bottom)
+        page.evaluate("document.querySelector('#a2hsBanner').style.display = 'flex'")
+        banner = page.locator("#a2hsBanner").bounding_box()
+        self.assertAlmostEqual(banner["y"] + banner["height"],
+                               page.locator("#tab-sessions .apk-bar").bounding_box()["y"], delta=1)
+
+    def test_keyboard_keeps_composer_and_terminal_inside_visual_viewport(self):
+        page = self.page
+        page.evaluate("""() => {
+          const vv = window.visualViewport;
+          Object.defineProperty(vv, 'height', {value: 395, configurable:true});
+          Object.defineProperty(vv, 'offsetTop', {value: 52, configurable:true});
+          vv.dispatchEvent(new Event('resize'));
+          vv.dispatchEvent(new Event('scroll'));
+        }""")
+        page.wait_for_function("document.getElementById('mainShell').clientHeight === 395")
+        for view, control in [("#chatView", "#chatInput"), ("#termView", "#termForm")]:
+            page.eval_on_selector(view, "el => el.classList.add('open')")
+            rect = page.locator(control).bounding_box()
+            self.assertGreaterEqual(rect["y"], 52)
+            self.assertLessEqual(rect["y"] + rect["height"], 447)
+            self.assertEqual(page.locator(view).bounding_box()["y"], 52)
+            page.eval_on_selector(view, "el => el.classList.remove('open')")
+        page.evaluate("""() => {
+          delete visualViewport.height;
+          delete visualViewport.offsetTop;
+          visualViewport.dispatchEvent(new Event('resize'));
+        }""")
+        page.wait_for_function("document.getElementById('mainShell').clientHeight === 932")
+
     def test_camera_and_guide_have_the_same_center(self):
         page = self.page
         page.click("#btnScanOrb")

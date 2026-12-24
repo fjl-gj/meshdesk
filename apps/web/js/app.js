@@ -859,7 +859,29 @@ async function onDelegatedClick(e) {
   }
 }
 
+// Safari can move and shrink the visual viewport independently of the
+// layout viewport when the keyboard or browser chrome appears.
+function trackVisibleViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const style = document.documentElement.style;
+  let frame;
+  const update = () => {
+    frame = null;
+    if (viewport.height <= 0 || Math.abs(viewport.scale - 1) > 0.01) return;
+    style.setProperty('--visible-height', Math.floor(viewport.height) + 'px');
+    style.setProperty('--view-top', Math.max(0, Math.round(viewport.offsetTop)) + 'px');
+  };
+  const schedule = () => { frame ??= requestAnimationFrame(update); };
+  viewport.addEventListener('resize', schedule);
+  viewport.addEventListener('scroll', schedule);
+  window.addEventListener('resize', schedule);
+  window.addEventListener('pageshow', schedule);
+  update();
+}
+
 async function boot() {
+  trackVisibleViewport();
   applyThemeUI(getTheme());
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
