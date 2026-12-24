@@ -148,17 +148,30 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 		}
 		return m.stop(r)
 	}
-	if cmd == "/use" || cmd == "use" || cmd == "切换" || cmd == "切" || cmd == "查看" {
-		if len(fields) != 2 {
-			m.clearTarget()
-			return "已暂停转发，请输入「切 编号」。"
+	// Parse compact and spaced switches before falling through to the agent.
+	// A failed switch must not leave the previous recipient armed.
+	for _, prefix := range []string{"切换", "切", "查看", "/use", "use"} {
+		if !strings.HasPrefix(lower, prefix) {
+			continue
 		}
-		return m.handleUseSession(fields[1])
-	}
-	if strings.HasPrefix(cmd, "切") && len(fields) == 1 && len([]rune(cmd)) > 1 {
-		if _, err := strconv.Atoi(strings.TrimPrefix(cmd, "切")); err == nil {
-			return m.handleUseSession(strings.TrimPrefix(cmd, "切"))
+		arg := strings.TrimSpace(strings.TrimPrefix(lower, prefix))
+		arg = strings.Map(func(r rune) rune {
+			if r >= '０' && r <= '９' {
+				return '0' + r - '０'
+			}
+			if r == '＃' {
+				return '#'
+			}
+			return r
+		}, arg)
+		numberLike := strings.IndexAny(arg, "#0123456789") == 0
+		if arg != "" && strings.Trim(arg, "零〇一二三四五六七八九十百两") == "" {
+			numberLike = true
 		}
+		if cmd == prefix || prefix == "切换" || numberLike {
+			return m.handleUseSession(arg)
+		}
+		break
 	}
 	if cmd == "/new" || cmd == "new" || cmd == "新建" {
 		return m.handleNewSession(fields[1:])

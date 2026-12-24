@@ -1,6 +1,7 @@
 package weixinbot
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strconv"
@@ -20,6 +21,12 @@ func archiveKey(r SessionRef) string { return r.ProviderID + "\x00" + r.Workdir 
 
 func sessionProject(r SessionRef) string {
 	if r.ProjectName != "" {
+		if r.Workdir != "" {
+			// Same short reference in lists, receipts and completion notices,
+			// even when page order changes or a filter hides the other project.
+			sum := sha256.Sum256([]byte(archiveKey(r)))
+			return fmt.Sprintf("%s · %x", truncateRunes(r.ProjectName, 22), sum[:4])
+		}
 		return r.ProjectName
 	}
 	return "未分组"
@@ -106,7 +113,7 @@ func (m *Manager) renderList() string {
 		if r.Workdir == "" {
 			continue
 		}
-		name := sessionProject(r)
+		name := r.ProjectName
 		if prev, ok := names[name]; ok && prev != r.Workdir {
 			names[name] = ""
 		} else {
@@ -125,13 +132,13 @@ func (m *Manager) renderList() string {
 			mark = "▶ "
 		}
 		name := sessionProject(s)
-		if s.Workdir != "" && names[name] == "" {
+		if s.Workdir != "" && names[s.ProjectName] == "" {
 			parts := strings.Split(strings.ReplaceAll(strings.TrimRight(s.Workdir, "/\\"), "\\", "/"), "/")
 			if len(parts) > 1 {
-				name = parts[len(parts)-2] + "/" + name
+				name = truncateRunes(parts[len(parts)-2], 10) + "/" + name
 			}
 		}
-		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, truncateRunes(name, 34), sessionLabel(s))
+		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, name, sessionLabel(s))
 		if s.Pending {
 			sb.WriteString(" · 待审批")
 		}
@@ -249,8 +256,9 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), sessionLabel(ref), sessionProject(ref), ref.Title, label)
 }
 func (m *Manager) handleUseSession(arg string) string {
-	idx, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(arg), "#"))
-	if err == nil {
+	arg = strings.TrimSpace(strings.TrimPrefix(arg, "#"))
+	idx, err := strconv.Atoi(arg)
+	if err == nil && strings.Trim(arg, "0123456789") == "" {
 		if ref, ok := m.resolveShortIndex(idx); ok {
 			return m.selectTarget(ref)
 		}
