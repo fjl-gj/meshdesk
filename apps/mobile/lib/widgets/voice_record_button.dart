@@ -1,7 +1,18 @@
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../services/cloud_account_service.dart';
+import '../services/e2ee_service.dart';
+import '../screens/voice_settings_screen.dart';
+import 'cloud_auth_sheet.dart';
+
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_preferences.dart';
@@ -13,6 +24,7 @@ class VoiceHoldToTalkBar extends StatefulWidget {
   const VoiceHoldToTalkBar({
     super.key,
     required this.disabled,
+    required this.destination,
     required this.onTranscribed,
     this.onTranscribedForEdit,
     required this.onError,
@@ -20,6 +32,7 @@ class VoiceHoldToTalkBar extends StatefulWidget {
     this.autoListen = false,
   });
 
+  final String destination;
   final bool disabled;
   final ValueChanged<String> onTranscribed;
   final ValueChanged<String>? onTranscribedForEdit;
@@ -32,7 +45,57 @@ class VoiceHoldToTalkBar extends StatefulWidget {
 }
 
 class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
-  static bool _permGrantedCache = false;
+  static Object? _micOwner;
+  String _scope = '';
+  http.Client? _client;
+  Uint8List? _retryBytes;
+  Timer? _retryExpiry;
+  String _requestId = '';
+  bool _visible() =>
+      mounted &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      VoiceService.instance.target == widget.destination;
+  bool _current(int seq) =>
+      mounted &&
+      seq == _sessionSeq &&
+      _scope == VoiceService.instance.scope &&
+      _visible();
+
+  void _clearRetry() {
+    _retryExpiry?.cancel();
+    _retryBytes = null;
+  }
+
+  void _releaseMic() {
+    if (identical(_micOwner, this)) {
+      _micOwner = null;
+      VoiceService.instance.recording = false;
+    }
+  }
+
+  void _interrupt() {
+    _sessionSeq++;
+    _autoListenTimer?.cancel();
+    _removeOverlay();
+    _stopTimers();
+    _clearRetry();
+    _client?.close();
+    _client = null;
+    _activePointerId = null;
+    _pendingFinishAction = null;
+    if (identical(_micOwner, this)) {
+      unawaited(NativeBridge.cancelRecording());
+      _releaseMic();
+    }
+    final rebuild = _recording || _starting || _transcribing;
+    _recording = _starting = _handsFree = _transcribing = false;
+    if (mounted && rebuild) {
+      scheduleMicrotask(() {
+        if (mounted) setState(() {});
+      });
+    }
+  }
 
   bool _recording = false;
   bool _starting = false;
@@ -57,11 +120,12 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   @override
   void initState() {
     super.initState();
+    VoiceService.instance.interruptions.addListener(_interrupt);
     VoiceService.instance.loopListenTick.addListener(_onLoopListenTick);
   }
 
   void _onLoopListenTick() {
-    if (!mounted ||
+    if (!_visible() ||
         !widget.autoListen ||
         widget.disabled ||
         _recording ||
@@ -70,8 +134,19 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       return;
     }
     _autoListenTimer?.cancel();
-    _autoListenTimer = Timer(const Duration(milliseconds: 380), () {
-      if (!mounted ||
+    final voice = VoiceService.instance;
+    final generation = voice.interruptions.value;
+    _autoListenTimer = Timer(const Duration(milliseconds: 380), () async {
+      if (!_visible() || !voice.loopEnabled) return;
+      if (voice.ttsHeadsetOnly &&
+          !await NativeBridge.isHeadsetAudioConnected()) {
+        return;
+      }
+      if (!_visible() ||
+          generation != voice.interruptions.value ||
+          !voice.loopEnabled ||
+          !voice.canRecord ||
+          voice.speakingMessageId != null ||
           !widget.autoListen ||
           widget.disabled ||
           _recording ||
@@ -86,13 +161,9 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   @override
   void dispose() {
     VoiceService.instance.loopListenTick.removeListener(_onLoopListenTick);
-    _autoListenTimer?.cancel();
-    _removeOverlay();
-    _stopTimers();
+    VoiceService.instance.interruptions.removeListener(_interrupt);
+    _interrupt();
     _overlayState.dispose();
-    if (_recording || _starting) {
-      unawaited(NativeBridge.cancelRecording());
-    }
     super.dispose();
   }
 
@@ -105,6 +176,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       level: _level,
       waveTick: _waveTick,
       action: _dragAction,
+      autoSend: VoiceService.instance.autoSend,
     );
     _overlayEntry = OverlayEntry(
       builder: (_) => VoiceRecordingOverlay(stateListenable: _overlayState),
@@ -119,6 +191,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
       level: _level,
       waveTick: _waveTick,
       action: _dragAction,
+      autoSend: VoiceService.instance.autoSend,
     );
   }
 
@@ -135,74 +208,66 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   }
 
   Future<bool> _beginRecording({required bool handsFree}) async {
-    if (widget.disabled || _transcribing || _recording || _starting) return false;
-    if (!VoiceService.instance.isConfigured) {
-      _removeOverlay();
-      final ok = await showQuickVoiceKeySheet(context);
-      if (!ok || !mounted) return false;
+    if (!_visible() ||
+        widget.disabled ||
+        _transcribing ||
+        _recording ||
+        _starting ||
+        _micOwner != null) {
+      return false;
     }
-
+    final voice = VoiceService.instance;
+    if (!voice.canRecord) {
+      await prepareVoice(context);
+      return false;
+    }
+    _clearRetry();
+    _scope = voice.scope;
     final seq = ++_sessionSeq;
+    _micOwner = this;
+    voice.recording = true;
     _starting = true;
     _pendingFinishAction = null;
     _handsFree = handsFree;
     _seconds = 0;
-    _level = 0.0;
+    _level = 0;
     _waveTick = 0;
     _dragAction = VoiceReleaseAction.send;
-
     AppPreferences.instance.hapticMedium();
-    if (!handsFree && mounted) {
-      _showOverlay();
-      setState(() {});
-    }
-
-    unawaited(VoiceService.instance.stopSpeaking());
-
-    if (!_permGrantedCache) {
-      final granted = await NativeBridge.requestAudioPermission();
-      if (!mounted || seq != _sessionSeq) {
-        _starting = false;
-        _removeOverlay();
-        return false;
-      }
-      if (!granted) {
-        _starting = false;
-        _removeOverlay();
-        if (mounted) setState(() {});
-        widget.onError(S.t('需要麦克风权限才能语音输入', 'Microphone permission is required'));
-        return false;
-      }
-      _permGrantedCache = true;
-    }
-
+    if (!handsFree) _showOverlay();
+    setState(() {});
     try {
-      await NativeBridge.startRecording();
-      if (!mounted || seq != _sessionSeq) {
-        unawaited(NativeBridge.cancelRecording());
-        _starting = false;
-        _removeOverlay();
+      await voice.stopSpeaking();
+      if (!_current(seq)) return false;
+      final granted = await NativeBridge.requestAudioPermission();
+      if (!_current(seq)) return false;
+      if (!granted) {
+        widget.onError(
+          S.t('需要麦克风权限才能语音输入', 'Microphone permission is required'),
+        );
         return false;
       }
+      if (_pendingFinishAction != null && !handsFree) return false;
+      if (!await NativeBridge.startRecording()) throw StateError('recording');
+      if (!_current(seq)) return false;
       _starting = false;
       _recording = true;
+      unawaited(voice.warmDuringRecording());
       _startTimers();
-      if (mounted) setState(() {});
-
-      // User already released while AudioRecord was warming up.
+      setState(() {});
       final pending = _pendingFinishAction;
       if (pending != null) {
         _pendingFinishAction = null;
         unawaited(_finishRecording(action: pending));
       }
       return true;
-    } catch (e) {
-      _starting = false;
-      _recording = false;
-      _removeOverlay();
-      if (mounted) setState(() {});
-      widget.onError(S.t('启动录音失败：$e', 'Failed to start recording: $e'));
+    } catch (_) {
+      if (_current(seq)) {
+        widget.onError(S.t('启动录音失败，请检查麦克风', 'Could not start microphone'));
+      }
       return false;
+    } finally {
+      if (seq == _sessionSeq && _starting) _interrupt();
     }
   }
 
@@ -217,7 +282,13 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
         _syncOverlay();
       }
       if (_seconds >= 118) {
-        unawaited(_finishRecording(action: _dragAction));
+        unawaited(
+          _finishRecording(
+            action: _dragAction == VoiceReleaseAction.cancel
+                ? _dragAction
+                : VoiceReleaseAction.editText,
+          ),
+        );
       }
     });
     _levelTimer = Timer.periodic(const Duration(milliseconds: 55), (_) async {
@@ -266,23 +337,7 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     final action = cancelled ? VoiceReleaseAction.cancel : _dragAction;
     _removeOverlay();
     if (action == VoiceReleaseAction.cancel) {
-      // Immediate zero-latency WeChat-style cancel, even while AudioRecord is warming up.
-      _sessionSeq++;
-      _pendingFinishAction = null;
-      _starting = false;
-      _stopTimers();
-      final wasRec = _recording;
-      setState(() {
-        _recording = false;
-        _handsFree = false;
-        _dragAction = VoiceReleaseAction.send;
-        _level = 0.0;
-      });
-      if (wasRec || cancelled) {
-        unawaited(NativeBridge.cancelRecording());
-      } else {
-        unawaited(NativeBridge.cancelRecording());
-      }
+      _interrupt();
       return;
     }
     if (_starting) {
@@ -296,47 +351,128 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
 
   Future<void> _finishRecording({required VoiceReleaseAction action}) async {
     if (!_recording) return;
+    if (action == VoiceReleaseAction.cancel) {
+      _interrupt();
+      return;
+    }
+    final seq = _sessionSeq;
     _stopTimers();
     _removeOverlay();
-    final isCancel = action == VoiceReleaseAction.cancel;
     setState(() {
       _recording = false;
       _handsFree = false;
+      _transcribing = true;
       _dragAction = VoiceReleaseAction.send;
-      _level = 0.0;
+      _level = 0;
     });
-    if (isCancel) {
-      await NativeBridge.cancelRecording();
-      return;
-    }
     try {
       final rec = await NativeBridge.stopRecording();
-      if (rec == null || rec.durationMs < 320) {
-        widget.onError(S.t('说话时间太短', 'Recording too short'));
+      if (seq == _sessionSeq) _releaseMic();
+      if (rec == null) {
+        if (_current(seq)) widget.onError(S.t('说话时间太短', 'Recording too short'));
         return;
       }
-      if (rec.peakLevel < 0.012) {
-        widget.onError(S.t('未检测到人声，请靠近麦克风', 'No voice detected'));
+      if (!_current(seq) || rec.durationMs < 320 || rec.peakLevel < 0.012) {
+        await VoiceService.discardRecording(rec.path);
+        if (_current(seq)) {
+          widget.onError(
+            rec.durationMs < 320
+                ? S.t('说话时间太短', 'Recording too short')
+                : S.t('未检测到人声，请靠近麦克风', 'No voice detected'),
+          );
+        }
         return;
       }
-      if (mounted) setState(() => _transcribing = true);
-      final text = await VoiceService.instance.transcribeFile(rec.path);
-      if (!mounted) return;
+      final bytes = await VoiceService.takeRecording(rec.path);
+      if (!_current(seq)) return;
+      _retryBytes = bytes;
+      _requestId = E2eeService.randomHex(16);
+      await _recognize(seq, action);
+    } catch (_) {
+      if (_current(seq)) {
+        widget.onError(
+          S.t('录音处理失败，请重试', 'Recording failed. Please try again.'),
+        );
+      }
+    } finally {
+      if (seq == _sessionSeq) {
+        _releaseMic();
+        if (mounted && _transcribing) setState(() => _transcribing = false);
+      }
+    }
+  }
+
+  Future<void> _recognize(int seq, VoiceReleaseAction action) async {
+    if (!_current(seq) || _retryBytes == null || _client != null) return;
+    _retryExpiry?.cancel();
+    final voice = VoiceService.instance;
+    var review = action == VoiceReleaseAction.editText;
+    var reuse = false;
+    final client = _client = voice.takeClient();
+    setState(() => _transcribing = true);
+    try {
+      final text = await voice.transcribe(
+        _retryBytes!,
+        requestId: _requestId,
+        httpClient: client,
+        onReview: () => review = true,
+        stillActive: () => _current(seq),
+      );
+      if (!_current(seq)) return;
+      _clearRetry();
+      reuse = true;
       if (text.isEmpty) {
         widget.onError(S.t('未识别到有效语音', 'No speech detected'));
       } else {
         AppPreferences.instance.hapticLight();
-        if (action == VoiceReleaseAction.editText &&
-            widget.onTranscribedForEdit != null) {
+        if (review && widget.onTranscribedForEdit != null) {
           widget.onTranscribedForEdit!(text);
         } else {
           widget.onTranscribed(text);
         }
       }
-    } catch (e) {
-      if (mounted) widget.onError('$e');
+    } on VoiceError catch (e) {
+      if (!mounted || !_current(seq)) return;
+      if (!e.retry) {
+        _clearRetry();
+        widget.onError(e.message);
+        return;
+      }
+      _retryExpiry = Timer(const Duration(seconds: 90), _clearRetry);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 12),
+              content: Text(e.message),
+              action: SnackBarAction(
+                label: S.t('重试', 'Retry'),
+                onPressed: () {
+                  // A delayed retry always opens a draft, never executes a command.
+                  if (_current(seq)) {
+                    unawaited(_recognize(seq, VoiceReleaseAction.editText));
+                  }
+                },
+              ),
+            ),
+          )
+          .closed
+          .then((reason) {
+            if (reason != SnackBarClosedReason.action &&
+                seq == _sessionSeq &&
+                _client == null) {
+              _clearRetry();
+            }
+          });
     } finally {
-      if (mounted) setState(() => _transcribing = false);
+      if (identical(_client, client)) {
+        _client = null;
+        if (reuse && _current(seq)) {
+          voice.releaseClient(client);
+        } else {
+          client.close();
+        }
+      }
+      if (mounted && seq == _sessionSeq) setState(() => _transcribing = false);
     }
   }
 
@@ -356,12 +492,15 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
           AnimatedContainer(
             duration: const Duration(milliseconds: 55),
             width: 3,
-            height: 6 +
+            height:
+                6 +
                 14 *
                     (_level *
                             (0.55 +
                                 0.45 *
-                                    math.sin((_waveTick * 0.8) + i * 0.9).abs()))
+                                    math
+                                        .sin((_waveTick * 0.8) + i * 0.9)
+                                        .abs()))
                         .clamp(0.10, 1.0),
             decoration: BoxDecoration(
               color: color,
@@ -400,7 +539,11 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
                 ),
                 child: Text(
                   S.t('取消', 'Cancel'),
-                  style: TextStyle(color: p.danger, fontSize: 11.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: p.danger,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
@@ -437,7 +580,11 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
                 ),
                 child: Text(
                   S.t('完成', 'Done'),
-                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -450,8 +597,10 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
     final label = _transcribing
         ? S.t('正在转写语音...', 'Transcribing...')
         : pressed
-            ? S.t('松开 发送', 'Release to send')
-            : S.t('按住 说话', 'Hold to Talk');
+        ? (VoiceService.instance.autoSend
+              ? S.t('松开 发送', 'Release to send')
+              : S.t('松开 转文字', 'Release to transcribe'))
+        : S.t('按住 说话', 'Hold to Talk');
 
     return Row(
       children: [
@@ -477,7 +626,9 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
                       : p.surface.withValues(alpha: 0.90),
                   borderRadius: BorderRadius.circular(widget.height / 2),
                   border: Border.all(
-                    color: pressed ? p.brandStart : p.border.withValues(alpha: 0.78),
+                    color: pressed
+                        ? p.brandStart
+                        : p.border.withValues(alpha: 0.78),
                     width: pressed ? 1.25 : 1,
                   ),
                 ),
@@ -543,91 +694,83 @@ class _VoiceHoldToTalkBarState extends State<VoiceHoldToTalkBar> {
   }
 }
 
-Future<bool> showQuickVoiceKeySheet(BuildContext context) async {
-  final ctrl = TextEditingController(text: VoiceService.instance.apiKey);
-  final saved = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: context.palette.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-    ),
-    builder: (ctx) {
-      final p = ctx.palette;
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          12,
-          20,
-          MediaQuery.of(ctx).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 14),
-                decoration: BoxDecoration(
-                  color: p.border,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            Text(
-              S.t('启用语音输入 (SenseVoiceSmall)', 'Enable Voice Input'),
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              S.t(
-                '填入硅基流动 API Key 即可免费无限速语音转写，密钥仅保存在本机。',
-                'Enter your SiliconFlow API Key for free low-latency STT. Stored locally only.',
-              ),
-              style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.4),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'SiliconFlow API Key',
-                hintText: 'sk-...',
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                ShadButton.outline(
-                  size: ShadButtonSize.sm,
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(S.t('稍后', 'Later')),
-                ),
-                const SizedBox(width: 8),
-                ShadButton(
-                  size: ShadButtonSize.sm,
-                  onPressed: () async {
-                    final key = ctrl.text.trim();
-                    if (key.isEmpty) return;
-                    await VoiceService.instance.saveConfig(apiKey: key);
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  },
-                  child: Text(S.t('保存并开始', 'Save')),
-                ),
-              ],
-            ),
-          ],
-        ),
+Future<bool> prepareVoice(BuildContext context) async {
+  final svc = VoiceService.instance;
+  if (svc.custom) {
+    if (svc.isConfigured) return true;
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const VoiceSettingsScreen()));
+    return false;
+  }
+  final account = CloudAccountService.instance;
+  await account.ensureLoaded();
+  if (!context.mounted) return false;
+  if (!account.isLoggedIn) {
+    if (account.retryPending && account.hasSession) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.t('请恢复网络后重试', 'Reconnect and try again'))),
       );
-    },
-  );
-  ctrl.dispose();
-  return saved == true;
+      return false;
+    }
+    if (!await showCloudAuthSheet(context) ||
+        !context.mounted ||
+        !account.isLoggedIn) {
+      return false;
+    }
+  }
+  final scope = svc.scope;
+  if (!await svc.hasConsent()) {
+    if (!context.mounted || svc.scope != scope) return false;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.t('使用 MeshDesk 云语音', 'Use MeshDesk cloud voice')),
+        content: Text(
+          S.t(
+            '录音将通过 HTTPS 发送至 MeshDesk 账号服务，并由硅基流动转写。按成功转写的时长计入账号额度，每次向上取整到秒。录音不存入 MeshDesk 数据库，结果在内存保留最多 2 分钟用于重试。',
+            'Audio is sent over HTTPS to MeshDesk and processed by SiliconFlow. Successful clips count against your allowance, rounded up to whole seconds. MeshDesk does not store audio in its database. Results are cached in memory for up to two minutes for retries.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(S.t('取消', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(S.t('同意并继续', 'Agree and continue')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !context.mounted || svc.scope != scope) {
+      return false;
+    }
+    await svc.consent();
+  }
+  if (!context.mounted || svc.scope != scope || svc.needsConsent) return false;
+  await svc.refreshQuota(prepare: true);
+  if (!context.mounted || svc.scope != scope) return false;
+  final q = svc.quota;
+  if (q == null || !q.enabled || q.remaining == 0) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          q == null
+              ? S.t(
+                  '暂时无法确认语音额度，请重试',
+                  'Could not check your voice allowance. Try again.',
+                )
+              : !q.enabled
+              ? S.t(
+                  '云语音暂未开启，可在语音设置中选择自定义服务',
+                  'Cloud voice unavailable. Choose a custom service in settings.',
+                )
+              : S.t('今日语音额度已用完', 'Daily voice allowance reached'),
+        ),
+      ),
+    );
+    return false;
+  }
+  return true;
 }

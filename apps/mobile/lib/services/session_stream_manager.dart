@@ -681,6 +681,7 @@ class SessionStreamManager extends ChangeNotifier {
         unawaited(
           VoiceService.instance.speakReplyIfEligible(
             buf.toString(),
+            destination: SessionLink(session.id, client.device.id).encode(),
             hadError: hadError,
           ),
         );
@@ -920,6 +921,7 @@ class SessionStreamManager extends ChangeNotifier {
           unawaited(
             VoiceService.instance.speakReplyIfEligible(
               buf.toString(),
+              destination: SessionLink(session.id, client.device.id).encode(),
               hadError: hadError,
             ),
           );

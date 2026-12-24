@@ -208,8 +208,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       p,
                       icon: LucideIcons.mic,
                       title: S.t('语音助手', 'Voice Assistant'),
-                      subtitle: S.t('语音识别 Key、播报与耳机策略', 'STT key, TTS playback & headset mode'),
-                      badge: voice.isConfigured ? S.t('已就绪', 'Ready') : S.t('未配置', 'Setup'),
+                      subtitle: S.t('云语音、额度与播报设置', 'Cloud voice, usage & playback'),
+                      badge: voice.custom ? S.t('自定义', 'Custom') : voice.loggedIn ? S.t('云语音', 'Cloud') : S.t('请登录', 'Sign in'),
                       badgeColor: voice.isConfigured ? p.onlineGreen : p.brandStart,
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const VoiceSettingsScreen()),

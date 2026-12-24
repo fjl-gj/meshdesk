@@ -178,6 +178,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _loadHistory();
   }
 
+  bool _voiceForeground = true;
+  String get _voiceTarget => _storageId(_session.id);
+
+  void _syncVoiceFocus() {
+    final voice = VoiceService.instance;
+    if (_voiceForeground && ModalRoute.of(context)?.isCurrent == true) {
+      voice.focus(_voiceTarget);
+    } else if (voice.target == _voiceTarget) {
+      voice.focus(null);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncVoiceFocus();
+  }
+
   void _onHubEvent(BridgeHubEvent evt) {
     if (!mounted) return;
     final rid = _session.remoteSessionId ?? '';
@@ -254,7 +272,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    unawaited(VoiceService.instance.stopSpeaking());
+    if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.focus(null);
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _hubSub?.cancel();
@@ -275,6 +293,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _voiceForeground = state == AppLifecycleState.resumed;
+    _syncVoiceFocus();
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
     if (_mgr.appInBackground) _flushDraftNow(_draftKey, _inputCtrl.text);
@@ -367,6 +387,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _bindSessionListener(next.id);
     setState(() {
       _session = next;
+      _voiceDraftReview = false;
+      _voiceInputMode = false;
       _userPickedModel = false;
       _userPickedEffort = false;
       _applyModelString(next.model);
@@ -378,6 +400,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _loading = !_mgr.stateOf(next.id).loadedOnce;
       _lastMsgCount = _mgr.stateOf(next.id).messages.length;
     });
+    _syncVoiceFocus();
     _mgr.activeVisibleSessionId = next.id;
     await _restoreDraft();
     await _loadHistory();
@@ -627,6 +650,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (queued) AppPreferences.instance.hapticLight();
     } catch (e) {
       if (!mounted || _session.id != id) return;
+      if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
       if (_inputCtrl.text.isEmpty) _inputCtrl.text = rawText;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(e.toString().replaceFirst('Exception: ', '')),
@@ -1333,7 +1357,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ListenableBuilder(
                       listenable: VoiceService.instance,
                       builder: (_, _) {
-                        final on = VoiceService.instance.continuousLoop;
+                        final on = VoiceService.instance.loopEnabled;
                         return _composerChip(
                           p,
                           icon: LucideIcons.repeat,
@@ -1345,7 +1369,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           subtle: !on,
                           onTap: () {
                             AppPreferences.instance.hapticSelection();
-                            VoiceService.instance.saveConfig(continuousLoop: !on);
+                            final voice = VoiceService.instance;
+                            if (!on && (!voice.autoSend || !voice.ttsEnabled)) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+                                S.t('请先开启松手自动发送和回复播报', 'Enable auto-send and spoken replies first'),
+                              )));
+                              return;
+                            }
+                            voice.saveConfig(continuousLoop: !on);
                           },
                         );
                       },
@@ -1534,9 +1565,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         icon: _voiceInputMode ? LucideIcons.keyboard : LucideIcons.mic,
                         active: _voiceInputMode,
                         onTap: () async {
-                          if (!_voiceInputMode && !VoiceService.instance.isConfigured) {
-                            final ok = await showQuickVoiceKeySheet(context);
-                            if (!ok || !context.mounted) return;
+                          if (!_voiceInputMode) {
+                            final target = _voiceTarget;
+                            final ok = await prepareVoice(context);
+                            if (!ok || !context.mounted || _voiceTarget != target ||
+                                VoiceService.instance.target != target) {
+                              return;
+                            }
                           }
                           if (!_voiceInputMode) {
                             FocusScope.of(context).unfocus();
@@ -1560,14 +1595,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           switchOutCurve: Curves.easeInCubic,
                           child: _voiceInputMode
                               ? KeyedSubtree(
-                                  key: const ValueKey('voice_bar'),
+                                  key: ValueKey(('voice_bar', _voiceTarget)),
                                   child: ListenableBuilder(
                                     listenable: VoiceService.instance,
                                     builder: (_, _) => VoiceHoldToTalkBar(
                                       height: 44,
-                                      autoListen: VoiceService.instance.continuousLoop,
+                                      destination: _voiceTarget,
+                                      autoListen: VoiceService.instance.loopEnabled,
                                       disabled: false,
-                                      onTranscribed: (text) => _onVoiceTranscribed(text, forceSend: true),
+                                      onTranscribed: _onVoiceTranscribed,
                                       onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
                                       onError: (msg) {
                                         if (!mounted) return;
@@ -1790,33 +1826,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
   void _onVoiceTranscribed(
     String text, {
-    bool forceSend = false,
     bool forceEdit = false,
   }) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    final shouldSend = !forceEdit &&
-        (forceSend ||
-            VoiceService.instance.autoSend ||
-            VoiceService.instance.continuousLoop);
-    if (shouldSend) {
-      if (mounted) {
-        final runes = clean.runes;
-        final preview = runes.length > 26
-            ? '${String.fromCharCodes(runes.take(26))}…'
-            : clean;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            duration: const Duration(milliseconds: 2200),
-            content: Text(S.t('🎙 已识别并发送：$preview', '🎙 Sent: $preview')),
-          ),
-        );
-      }
+    final voice = VoiceService.instance;
+    if (!_voiceForeground || voice.target != _voiceTarget || ModalRoute.of(context)?.isCurrent != true) return;
+    // An existing draft or attachment was not part of this utterance.
+    if (voice.shouldSend(
+      edit: forceEdit,
+      hasDraft: _inputCtrl.text.isNotEmpty,
+      hasAttachment: _pendingImage != null,
+    )) {
+      if (!_st.streaming && !_remoteRunning) voice.armLoop(_voiceTarget);
       unawaited(_send(clean));
       return;
     }
-    final existing = _inputCtrl.text.trim();
-    final combined = existing.isEmpty ? clean : '$existing $clean';
+    final existing = _inputCtrl.text;
+    final combined = existing.isEmpty || existing.endsWith('\n') ? '$existing$clean' : '$existing $clean';
     _inputCtrl.text = combined;
     _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
     setState(() {

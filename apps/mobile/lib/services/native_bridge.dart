@@ -25,6 +25,7 @@ class TtsSpeakResult {
   const TtsSpeakResult({
     required this.ok,
     this.muted = false,
+    this.speechId = '',
     this.engine = '',
     this.warning = '',
     this.error = '',
@@ -32,6 +33,7 @@ class TtsSpeakResult {
 
   final bool ok;
   final bool muted;
+  final String speechId;
   final String engine;
   final String warning;
   final String error;
@@ -66,6 +68,7 @@ class NativeBridge {
   static final ValueNotifier<String> networkTransportNotifier =
       ValueNotifier<String>('unknown');
   // A different Wi-Fi network or restored validation can keep the same transport.
+  static final headsetDisconnected = ValueNotifier<int>(0);
   static final networkPathNotifier = ValueNotifier<int>(0);
   static bool _deepLinkListening = false;
 
@@ -78,6 +81,8 @@ class NativeBridge {
         if (sid != null && sid.isNotEmpty) {
           pendingSessionIdNotifier.value = sid;
         }
+      } else if (call.method == 'headsetDisconnected') {
+        headsetDisconnected.value++;
       } else if (call.method == 'networkPathChanged') {
         networkPathNotifier.value++;
       } else if (call.method == 'networkChanged') {
@@ -195,6 +200,12 @@ class NativeBridge {
     }
   }
 
+  static Future<String> readVoiceKey() async =>
+      await _ch.invokeMethod<String>('readVoiceKey') ?? '';
+
+  static Future<bool> writeVoiceKey(String value) async =>
+      await _ch.invokeMethod<bool>('writeVoiceKey', {'value': value}) == true;
+
   static Future<bool> startRecording() async {
     return (await _ch.invokeMethod<bool>('startRecording')) == true;
   }
@@ -228,6 +239,15 @@ class NativeBridge {
     }
   }
 
+  static Future<bool> completedSpeech(String id) async {
+    if (id.isEmpty) return false;
+    try {
+      return await _ch.invokeMethod<String>('completedSpeechId') == id;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> cancelRecording() async {
     try {
       await _ch.invokeMethod('cancelRecording');
@@ -248,6 +268,7 @@ class NativeBridge {
         return TtsSpeakResult(
           ok: raw['ok'] == true,
           muted: raw['muted'] == true,
+          speechId: (raw['speechId'] as String?) ?? '',
           engine: (raw['engine'] as String?) ?? '',
           warning: (raw['warning'] as String?) ?? '',
           error: (raw['error'] as String?) ?? '',

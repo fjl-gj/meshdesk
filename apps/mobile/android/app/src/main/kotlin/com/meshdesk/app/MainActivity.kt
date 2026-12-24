@@ -43,7 +43,11 @@ class MainActivity : FlutterActivity() {
     // MethodChannel calls run on the main thread. Replayed turns of one
     // session may all arrive in the same millisecond.
     private var nextNotificationId = System.currentTimeMillis().toInt()
-    private val voice by lazy { VoiceController(this) }
+    private val voiceKeys by lazy { VoiceKeyStore(applicationContext) }
+    private val voiceDelegate = lazy { VoiceController(this) {
+        deviceChannel?.invokeMethod("headsetDisconnected", null)
+    } }
+    private val voice by voiceDelegate
     private val audioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -171,6 +175,19 @@ class MainActivity : FlutterActivity() {
                         result.success(sid)
                     }
                     "getNetworkTransport" -> result.success(currentNetworkTransport())
+                    "readVoiceKey", "writeVoiceKey" -> {
+                        audioExecutor.execute {
+                            try {
+                                val value = if (call.method == "readVoiceKey") voiceKeys.read() else {
+                                    voiceKeys.write(call.argument<String>("value") ?: "")
+                                    true
+                                }
+                                runOnUiThread { result.success(value) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.error("VOICE_KEY", "Secure storage unavailable", null) }
+                            }
+                        }
+                    }
                     "requestAudioPermission" -> requestAudioPermission(result)
                     "startRecording" -> {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -204,6 +221,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "getRecordingLevel" -> result.success(voice.getRecordingLevel())
                     "isSpeaking" -> result.success(voice.isSpeaking())
+                    "completedSpeechId" -> result.success(voice.completedSpeechId())
                     "speakText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val lang = call.argument<String>("lang") ?: "zh"
@@ -260,7 +278,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         unregisterNetworkWatcher()
         audioExecutor.shutdownNow()
-        voice.dispose()
+        if (voiceDelegate.isInitialized()) voice.dispose()
         super.onDestroy()
     }
 

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -35,13 +37,24 @@ runs-on: macos-latest
 
     test('detects zh vs en speech language', () {
       expect(VoiceService.detectSpeechLang('任务已完成，请查收。'), 'zh');
-      expect(VoiceService.detectSpeechLang('All tests passed successfully.'), 'en');
+      expect(
+        VoiceService.detectSpeechLang('All tests passed successfully.'),
+        'en',
+      );
     });
   });
 
   group('VoiceService.transcribeFile', () {
     test('sends multipart request with Bearer token and deletes temp wav', () async {
       SharedPreferences.setMockInitialValues({});
+      const channel = MethodChannel('com.meshdesk.app/device_info');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'readVoiceKey' ? '' : true,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await VoiceService.instance.load();
       await VoiceService.instance.saveConfig(
         apiKey: 'sk-test-dummy-token',

@@ -3,6 +3,7 @@ package com.meshdesk.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -23,14 +24,33 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
-class VoiceController(private val context: Context) {
+class VoiceController(private val context: Context, private val headsetLost: () -> Unit) {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private fun isHeadset(d: AudioDeviceInfo): Boolean =
+        d.isSink && (d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            d.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET))
+    private val outputs = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (removed.any(::isHeadset)) {
+                stopSpeaking()
+                headsetLost()
+            }
+        }
+    }
+    init {
+        audio?.registerAudioDeviceCallback(outputs, Handler(Looper.getMainLooper()))
+    }
     private val sampleRate = 16000
     private val maxRecordBytes = sampleRate * 2 * 120 // 120s safety cap
     private val recording = AtomicBoolean(false)
     @Volatile private var activeRecorder: AudioRecord? = null
     private var recordThread: Thread? = null
+    @Volatile private var readFailed = false
     private var pcmBuffer = ByteArrayOutputStream()
-    private var startedAtMs: Long = 0L
     @Volatile private var currentLevel: Float = 0f
     @Volatile private var peakLevel: Float = 0f
 
@@ -38,7 +58,12 @@ class VoiceController(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitializing = false
-    private val speaking = AtomicBoolean(false)
+    // TTS callbacks may arrive after stop() or QUEUE_FLUSH. Only the current
+    // utterance can signal normal completion and permit a new microphone turn.
+    private var engineGeneration = 0
+    private var speechSequence = 0L
+    private var activeSpeech: String? = null
+    private var completedSpeech: String? = null
     private var pendingSpeak: PendingSpeak? = null
 
     private data class PendingSpeak(
@@ -50,7 +75,7 @@ class VoiceController(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startRecording(): Boolean {
-        if (recording.get()) return true
+        if (recording.get() || recordThread != null) return false
         pruneStaleVoiceCache()
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -70,36 +95,53 @@ class VoiceController(private val context: Context) {
             recorder.release()
             throw IllegalStateException("Microphone initialization failed")
         }
-        pcmBuffer = ByteArrayOutputStream(64 * 1024)
-        startedAtMs = System.currentTimeMillis()
+        val buffer = ByteArrayOutputStream(64 * 1024)
+        pcmBuffer = buffer
+        readFailed = false
         currentLevel = 0f
         peakLevel = 0f
         activeRecorder = recorder
         recording.set(true)
-        recorder.startRecording()
+        try {
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        } catch (e: Exception) {
+            activeRecorder = null
+            recording.set(false)
+            recorder.release()
+            throw e
+        }
         recordThread = Thread {
             val chunk = ByteArray(2048)
             var totalBytes = 0
             try {
-                while (recording.get()) {
+                while (recording.get() && activeRecorder === recorder) {
                     val n = recorder.read(chunk, 0, chunk.size)
+                    if (activeRecorder !== recorder) break
                     if (n > 0) {
                         val lvl = computeRmsLevel(chunk, n)
                         currentLevel = lvl
                         if (lvl > peakLevel) peakLevel = lvl
-                        synchronized(pcmBuffer) { pcmBuffer.write(chunk, 0, n) }
-                        totalBytes += n
+                        val count = minOf(n, maxRecordBytes - totalBytes)
+                        synchronized(buffer) { buffer.write(chunk, 0, count) }
+                        totalBytes += count
                         if (totalBytes >= maxRecordBytes) {
                             recording.set(false)
                             break
                         }
                     } else if (n < 0) {
+                        if (recording.get()) readFailed = true
                         break
                     }
                 }
+            } catch (_: Exception) {
+                if (activeRecorder === recorder && recording.get()) readFailed = true
             } finally {
-                currentLevel = 0f
-                if (activeRecorder === recorder) activeRecorder = null
+                if (activeRecorder === recorder) {
+                    recording.set(false)
+                    currentLevel = 0f
+                    activeRecorder = null
+                }
                 try {
                     recorder.stop()
                 } catch (_: Exception) {}
@@ -142,7 +184,8 @@ class VoiceController(private val context: Context) {
 
     fun getRecordingLevel(): Double = if (recording.get()) currentLevel.toDouble() else 0.0
 
-    fun isSpeaking(): Boolean = speaking.get() || (tts?.isSpeaking == true)
+    fun isSpeaking(): Boolean = activeSpeech != null || (tts?.isSpeaking == true)
+    fun completedSpeechId(): String? = completedSpeech
 
     fun stopRecording(): Map<String, Any>? {
         val wasRec = recording.compareAndSet(true, false)
@@ -153,16 +196,24 @@ class VoiceController(private val context: Context) {
         try {
             recordThread?.join(1500)
         } catch (_: Exception) {}
+        val incomplete = readFailed || recordThread?.isAlive == true
+        activeRecorder = null
         recordThread = null
-        val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         val pcm = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
         pcmBuffer = ByteArrayOutputStream()
         val peak = peakLevel.toDouble()
         currentLevel = 0f
         peakLevel = 0f
-        if (pcm.size < 3200) return null
+        if (incomplete) throw IllegalStateException("Microphone interrupted")
+        if (pcm.size < 10240) return null
+        val durationMs = pcm.size.toLong() * 1000 / (sampleRate * 2)
         val outFile = File(context.cacheDir, "meshdesk_voice_${System.currentTimeMillis()}.wav")
-        writeWavFile(outFile, pcm, sampleRate)
+        try {
+            writeWavFile(outFile, pcm, sampleRate)
+        } catch (e: Exception) {
+            outFile.delete()
+            throw e
+        }
         return mapOf(
             "path" to outFile.absolutePath,
             "durationMs" to durationMs.toInt(),
@@ -180,6 +231,7 @@ class VoiceController(private val context: Context) {
             try {
                 recordThread?.join(800)
             } catch (_: Exception) {}
+            activeRecorder = null
             recordThread = null
             pcmBuffer = ByteArrayOutputStream()
             currentLevel = 0f
@@ -213,21 +265,26 @@ class VoiceController(private val context: Context) {
         tts = null
         ttsReady = false
         ttsInitializing = true
+        val generation = ++engineGeneration
         mainHandler.postDelayed({
-            if (ttsInitializing && !ttsReady) {
+            if (generation == engineGeneration && ttsInitializing && !ttsReady) {
+                engineGeneration++
+                try { tts?.shutdown() } catch (_: Exception) {}
+                tts = null
                 ttsInitializing = false
                 val p = pendingSpeak
                 pendingSpeak = null
                 p?.cb?.invoke(
                     mapOf(
                         "ok" to false,
-                        "error" to "系统语音引擎响应超时，请到系统「文字转语音」设置中启用或下载中文语音包",
+                        "error" to "系统播报响应超时，请检查系统文字转语音设置",
                     ),
                 )
             }
         }, 4500L)
 
         tts = TextToSpeech(context.applicationContext) { status ->
+            if (generation != engineGeneration) return@TextToSpeech
             ttsInitializing = false
             ttsReady = status == TextToSpeech.SUCCESS
             val pending = pendingSpeak
@@ -246,19 +303,20 @@ class VoiceController(private val context: Context) {
                 return@TextToSpeech
             }
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    speaking.set(true)
+                private fun finishSpeech(id: String?, success: Boolean) {
+                    mainHandler.post {
+                        if (id != null && id == activeSpeech) {
+                            activeSpeech = null
+                            completedSpeech = if (success) id else null
+                        }
+                    }
                 }
-                override fun onDone(utteranceId: String?) {
-                    speaking.set(false)
-                }
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) = finishSpeech(utteranceId, true)
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = finishSpeech(utteranceId, false)
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    speaking.set(false)
-                }
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    speaking.set(false)
-                }
+                override fun onError(utteranceId: String?) = finishSpeech(utteranceId, false)
+                override fun onError(utteranceId: String?, errorCode: Int) = finishSpeech(utteranceId, false)
             })
             if (pending != null) {
                 pending.cb(doSpeak(pending.text, pending.lang, pending.rate))
@@ -292,10 +350,11 @@ class VoiceController(private val context: Context) {
             putString(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC.toString())
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
-        val ret = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "md_${System.currentTimeMillis()}")
-        if (ret == TextToSpeech.SUCCESS) {
-            speaking.set(true)
-        }
+        val id = "md_" + (++speechSequence)
+        activeSpeech = id
+        completedSpeech = null
+        val ret = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id)
+        if (ret != TextToSpeech.SUCCESS) activeSpeech = null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val muted = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
         val engineName = engine.defaultEngine ?: ""
@@ -314,43 +373,29 @@ class VoiceController(private val context: Context) {
         return mapOf(
             "ok" to true,
             "muted" to muted,
+            "speechId" to id,
             "engine" to engineName,
             "warning" to warn,
         )
     }
 
     fun stopSpeaking() {
+        pendingSpeak?.cb?.invoke(mapOf("ok" to false, "error" to "Stopped"))
         pendingSpeak = null
-        speaking.set(false)
+        activeSpeech = null
+        completedSpeech = null
         try {
             tts?.stop()
         } catch (_: Exception) {}
     }
 
-    fun isHeadsetAudioConnected(): Boolean {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        for (d in devices) {
-            when (d.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET -> return true
-                else -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        (d.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                            d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
-                    ) {
-                        return true
-                    }
-                }
-            }
-        }
-        return false
-    }
+    fun isHeadsetAudioConnected(): Boolean =
+        audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any(::isHeadset) == true
 
     fun dispose() {
+        engineGeneration++
+        audio?.unregisterAudioDeviceCallback(outputs)
+        stopSpeaking()
         cancelRecording()
         try {
             tts?.stop()

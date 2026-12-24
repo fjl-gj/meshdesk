@@ -136,6 +136,46 @@ class CloudAccountService extends ChangeNotifier {
 
   bool get isLoggedIn => _sessionToken != null && user != null;
 
+  // The account credential never leaves this service or follows redirects.
+  Future<http.Response> voiceRequest(
+    http.Client client, {
+    List<int>? wav,
+    String? requestId,
+    String? digest,
+    bool prepare = false,
+    bool gzip = false,
+  }) async {
+    final generation = _generation;
+    if (!isLoggedIn) throw StateError('Sign in required');
+    final path = digest != null ? 'result' : wav == null ? 'quota' : 'transcribe';
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      wav == null ? 'GET' : 'POST',
+      Uri.parse('$_kApiBase/voice/$path'),
+      abortTrigger: abort.future,
+    )
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $_sessionToken'
+      ..headers['Accept'] = 'application/json';
+    if (prepare) request.headers['X-Voice-Prepare'] = '1';
+    if (digest != null) request.headers['X-Voice-SHA256'] = digest;
+    if (digest != null || wav != null) request.headers['X-Voice-Request-Id'] = requestId!;
+    if (wav != null) {
+      request.headers['Content-Type'] = 'audio/wav';
+      if (gzip) request.headers['Content-Encoding'] = 'gzip';
+      request.bodyBytes = wav;
+    }
+    final timeout = Duration(seconds: wav == null ? 8 : 60);
+    final response = await client.send(request).then(http.Response.fromStream)
+        .timeout(timeout, onTimeout: () {
+          abort.complete();
+          throw TimeoutException('Voice request timed out', timeout);
+        });
+    checkSession(generation);
+    if (response.statusCode == 401) unawaited(refresh());
+    return response;
+  }
+
   Future<void> ensureLoaded() {
     if (_initializing != null) return _initializing!;
     if (_loaded) {
