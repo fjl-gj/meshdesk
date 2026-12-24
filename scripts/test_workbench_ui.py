@@ -89,7 +89,11 @@ class Workbench(unittest.TestCase):
           state.session.messages=[{role:'assistant', content:'native finished'}];
           await tick();
         }""")
-        self.assertEqual(page.locator('#deskChatMsgs').inner_text(), 'native finished')
+        # WebKit can append a layout newline to the container's innerText.
+        # Check the actual message count, role, visibility and exact contents.
+        messages = page.locator('#deskChatMsgs > .dmsg')
+        self.assertEqual(messages.all_text_contents(), ['native finished'])
+        self.assertTrue(page.locator('#deskChatMsgs > .dmsg.assistant').is_visible())
         self.assertEqual(page.locator('#deskChatStatus').inner_text(), '')
         self.assertFalse(page.evaluate("!!window.stream"))
         page.evaluate("""async () => {
