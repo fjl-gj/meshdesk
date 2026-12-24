@@ -31,12 +31,12 @@
 
 | 设备 | 从 GitHub 下载最新版 |
 | --- | --- |
-| Windows x64 | [桌面版 .exe](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-windows-amd64.exe) |
+| Windows x64 | [安装版 .exe](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-Setup-x64.exe) · [便携版 .exe](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-windows-amd64.exe) |
 | macOS | [Apple 芯片 .zip](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-macos-arm64.zip) · [Intel 芯片 .zip](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-macos-amd64.zip) |
 | Linux | [桌面版 x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/MeshDesk-linux-amd64) · [无界面版 x64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-amd64) · [无界面版 ARM64](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-bridge-linux-arm64) |
 | Android | [ARM64 安装包 .apk](https://github.com/fjl-gj/meshdesk/releases/latest/download/meshdesk-android-arm64.apk) |
 
-**Windows x64** — 便携版直接运行 `MeshDesk-windows-amd64.exe`。如果该版本同时提供 `MeshDesk-Setup-x64.exe`，可用它安装到当前用户，从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」里卸载。两种版本共用本机配置和配对数据，切换或覆盖安装前请先从系统托盘退出 Studio。
+**Windows x64** — 便携版直接运行 `MeshDesk-windows-amd64.exe`。使用 `MeshDesk-Setup-x64.exe` 可安装到当前用户，从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」里卸载。两种版本共用本机配置和配对数据，切换或覆盖安装前请先从系统托盘退出 Studio。
 
 1. **电脑上选好项目**。打开 MeshDesk，在「智能体」中确认至少有一个工具可用，按需安装并登录。进入「设置 → 服务与目录 → 选择目录」，添加你想在手机上访问的项目。
 2. **手机扫码配对**。电脑端点击「设备连接 → 扫码绑定新设备 → 局域网」，再用 Android 版 MeshDesk 扫码。二维码仅能使用一次，两分钟后失效。
