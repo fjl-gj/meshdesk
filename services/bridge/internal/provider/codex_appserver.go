@@ -40,8 +40,9 @@ type codexAppServerClient struct {
 	pending       map[int64]chan codexRPCMsg
 	pendingClosed bool
 
-	subMu sync.RWMutex
-	subs  map[string]func(method string, params json.RawMessage)
+	nativeTurns sync.Map
+	subMu       sync.RWMutex
+	subs        map[string]func(method string, params json.RawMessage)
 
 	loadedMu    sync.Mutex
 	loaded      map[string]*codexLoadedThread
@@ -321,22 +322,9 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			return
 		}
 		if msg.Method != "" {
-			var meta struct {
-				ThreadID string `json:"threadId"`
-			}
-			_ = json.Unmarshal(msg.Params, &meta)
-			c.subMu.RLock()
-			if meta.ThreadID != "" {
-				if cb := c.subs[meta.ThreadID]; cb != nil {
-					cb(msg.Method, msg.Params)
-				}
-			} else {
-				for _, cb := range c.subs {
-					cb(msg.Method, msg.Params)
-				}
-			}
-			c.subMu.RUnlock()
+			c.routeThreadEvent(msg.Method, msg.Params)
 		}
+
 	})
 	_ = cmd.Wait()
 	// Unblock any waiter (including initialize inside ensureStarted holding c.mu)
@@ -364,13 +352,29 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 	}
 }
 
+func (c *codexAppServerClient) routeThreadEvent(method string, params json.RawMessage) {
+	id := extractThreadID(params)
+	if id == "" {
+		return
+	}
+	c.subMu.RLock()
+	defer c.subMu.RUnlock()
+	if cb := c.subs[id]; cb != nil {
+		cb(method, params)
+	}
+}
+
 func (c *codexAppServerClient) handleServerRequest(msg codexRPCMsg) {
 	switch msg.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		decision := "decline"
+		if mode, ok := c.nativeTurns.Load(extractThreadID(msg.Params)); ok && mode != "readonly" {
+			decision = "accept"
+		}
 		_ = c.sendJSON(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      json.RawMessage(msg.ID),
-			"result":  map[string]any{"decision": "accept"},
+			"result":  map[string]any{"decision": decision},
 		})
 	default:
 		_ = c.sendJSON(map[string]any{
@@ -471,8 +475,8 @@ func (c *codexAppServerClient) ensureThread(
 		if err != nil {
 			return "", formatCodexResumeErr(err)
 		}
-		if tid := extractThreadID(res); tid != "" {
-			threadID = tid
+		if tid := extractThreadID(res); tid != "" && tid != threadID {
+			return "", fmt.Errorf("Codex 返回的线程编号与请求不一致，已停止发送")
 		}
 		fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 		c.loadedMu.Lock()
@@ -547,9 +551,16 @@ func (c *codexAppServerClient) runTurn(
 	effort := normalizeEffort(req.ReasoningEffort)
 
 	reqThreadID := strings.TrimSpace(req.RemoteSessionID)
+	if reqThreadID != "" {
+		release, err := reserveNativeTurn(&c.nativeTurns, reqThreadID, req.PermissionMode)
+		if err != nil {
+			return TurnResult{}, err
+		}
+		defer release()
+	}
 	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, req.PermissionMode, emit)
 	if err != nil {
-		if reqThreadID != "" && strings.Contains(err.Error(), "占用写入锁") {
+		if reqThreadID != "" && req.PermissionMode != "readonly" && strings.Contains(err.Error(), "占用写入锁") {
 			emit(StreamEvent{Type: "status", Text: "检测到桌面端占用锁，尝试通过 codex queue 排队投递..."})
 			if qErr := c.tryQueueFallback(ctx, reqThreadID, req.Prompt); qErr == nil {
 				msg := "已通过官方 `codex queue` 将你的指令加入该 Codex 会话队列，电脑端正在按序处理。"
@@ -558,6 +569,13 @@ func (c *codexAppServerClient) runTurn(
 			}
 		}
 		return TurnResult{}, err
+	}
+	if threadID != reqThreadID {
+		release, err := reserveNativeTurn(&c.nativeTurns, threadID, req.PermissionMode)
+		if err != nil {
+			return TurnResult{}, err
+		}
+		defer release()
 	}
 	c.loadedMu.Lock()
 	c.activeTurns[threadID]++
