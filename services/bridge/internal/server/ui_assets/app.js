@@ -247,11 +247,9 @@ async function loadState(notify = false, forceRefresh = false) {
   const gwEl = document.getElementById('localGatewayUrl');
   if (gwEl) gwEl.textContent = `http://127.0.0.1:${window.__listenPort || 7890}/local/v1`;
 
-  document.getElementById('dirList').innerHTML = (s.allowedDirs || []).map(d => `
-    <div class="row">
-      <span class="path mono">${esc(d)}</span>
-      <button class="btn danger sm" data-dir="${esc(d)}" onclick="removeDir(this.dataset.dir)">移除</button>
-    </div>`).join('');
+  renderProjectAccess(dirs,s.projectAccess || {});
+  window.__projectAccess = s.projectAccess || {};
+  window.__lastAllowedDirs = dirs.filter(dir => ['control','chat'].includes(s.projectAccess?.[dir] || 'control'));
 
   applyDevicesState(s.devices || [], s.adbDevices || []);
 
@@ -597,6 +595,49 @@ function copyUri() {
 function copyInstallAgy() {
   navigator.clipboard.writeText('irm https://antigravity.google/cli/install.ps1 | iex');
   toast('已复制安装命令');
+}
+
+function renderProjectAccess(dirs, levels) {
+  const list = document.getElementById('dirList');
+  list.replaceChildren();
+  for (const dir of dirs) {
+    const row = document.createElement('div');
+    row.className = 'row access-row';
+    const path = document.createElement('span');
+    path.className = 'path mono';
+    path.textContent = dir;
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', dir + ' 项目权限');
+    const labels = {hidden:'不可见', view:'仅查看', chat:'可对话', control:'完全控制'};
+    for (const [key,label] of Object.entries(labels)) select.add(new Option(label,key));
+    const previous = levels[dir] || 'control';
+    select.value = previous;
+    select.onchange = async () => {
+      const access = select.value;
+      if (['hidden','view'].includes(access) && ['chat','control'].includes(previous)
+          && !confirm('将停止此项目的运行任务并清空排队消息，确认修改？')) {
+        select.value = previous;
+        return;
+      }
+      select.disabled = true;
+      try {
+        const r = await fetch('/local/project-access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dir,access})});
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || '权限更新失败');
+        toast('项目权限已更新');
+        await loadState();
+      } catch(e) {select.value = previous; toast(e.message);}
+      finally {select.disabled = false;}
+    };
+    const remove = document.createElement('button');
+    remove.className = 'btn danger sm';
+    remove.textContent = '移除';
+    remove.onclick = () => {
+      if (confirm('确认移除该目录？若父目录已授权，将继承父目录权限。')) removeDir(dir);
+    };
+    row.append(path,select,remove);
+    list.append(row);
+  }
 }
 
 async function addDir() {

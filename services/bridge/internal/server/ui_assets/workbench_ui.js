@@ -1,5 +1,7 @@
 (function () {
   let curSess = null;
+  let panelVersion = 0, diffVersion = 0;
+  const canControl = () => curSess?.id && (!curSess.projectAccess || curSess.projectAccess === 'control');
   let drawerOpen = false;
   let drawerTab = 'diff';
   let sessListCollapsed = localStorage.getItem('meshdesk_sess_list_collapsed') === '1';
@@ -26,8 +28,20 @@
   };
 
   window.onWorkbenchSessionChange = function (sess) {
+    if (curSess?.id !== sess?.id) {
+      panelVersion++;
+      clearTimeout(atTimer);
+      atFiles = []; termCwd = ''; termRunId = '';
+      for (const id of ['wbGitFileList','wbGitDiffCode','wbCheckpointList','wbGitBranchBar','deskTermOut','deskTermCwd','deskAtMenu']) {
+        if ($(id)) $(id).replaceChildren();
+      }
+      for (const id of ['deskTermInput','wbCommitMsg']) { if ($(id)) $(id).value = ''; }
+      if ($('deskTermStopBtn')) $('deskTermStopBtn').style.display = 'none';
+      if ($('deskAtMenu')) $('deskAtMenu').style.display = 'none';
+      if (drawerOpen) window.wbToggleDiffDrawer(false);
+    }
     curSess = sess || null;
-    const has = Boolean(curSess && curSess.id);
+    const has = canControl();
     if ($('deskPermSel')) {
       $('deskPermSel').style.display = has ? '' : 'none';
       if (has) $('deskPermSel').value = curSess.permissionMode || 'supervised';
@@ -42,11 +56,13 @@
   };
 
   window.wbChangePermission = async function (mode) {
-    if (!curSess?.id) return;
+    const view = panelVersion;
+    if (!canControl()) return;
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/permission', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }),
       });
+      if (view !== panelVersion) return;
       if (r.ok) {
         curSess.permissionMode = mode;
         const lbl = mode === 'full_access' ? '全自动模式' : mode === 'auto_edits' ? '自动编辑模式' : '审批模式';
@@ -95,11 +111,13 @@
   }
 
   window.wbRefreshGitPanel = async function (badgeOnly) {
-    if (!curSess?.id) return;
+    const view = panelVersion;
+    if (!canControl()) return;
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/git/status');
       if (!r.ok) return;
       const d = await r.json();
+      if (view !== panelVersion) return;
       const files = Array.isArray(d.files) ? d.files : [];
       const add = files.reduce((a, f) => a + (f.added || 0), 0);
       const del = files.reduce((a, f) => a + (f.deleted || 0), 0);
@@ -133,18 +151,20 @@
   };
 
   window.wbOpenFileDiff = async function (relPath, untracked) {
-    if (!curSess?.id) return;
+    const view = panelVersion, diff = ++diffVersion;
+    if (!canControl()) return;
     const el = $('wbGitDiffCode');
     if (el) el.innerHTML = '<span class="muted">加载 Diff 中...</span>';
     try {
       const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/diff?path=${encodeURIComponent(relPath)}&untracked=${untracked ? '1' : '0'}`);
       const d = await r.json();
+      if (diff !== diffVersion || view !== panelVersion) return;
       if (el) el.innerHTML = r.ok ? renderDiffLines(d.diff || '') : `<span class="wb-del">${esc(d.error || '加载失败')}</span>`;
-    } catch (e) { if (el) el.textContent = String(e); }
+    } catch (e) { if (view === panelVersion && diff === diffVersion && el) el.textContent = String(e); }
   };
 
   window.wbDiscardFile = async function (relPath, untracked) {
-    if (!curSess?.id || !confirm('确认撤销文件改动：' + relPath + ' ？')) return;
+    if (!canControl() || !confirm('确认撤销文件改动：' + relPath + ' ？')) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/discard`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: relPath, untracked }),
     });
@@ -152,7 +172,8 @@
   };
 
   window.wbCommitAll = async function () {
-    if (!curSess?.id) return;
+    const view = panelVersion;
+    if (!canControl()) return;
     const inp = $('wbCommitMsg');
     const msg = (inp?.value || '').trim();
     if (!msg) { if (window.showToast) window.showToast('请输入提交说明'); return; }
@@ -160,6 +181,7 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg, stageAll: true }),
     });
     const d = await r.json().catch(() => ({}));
+    if (view !== panelVersion) return;
     if (!r.ok) { if (window.showToast) window.showToast(d.error || '提交失败'); return; }
     if (inp) inp.value = '';
     if (window.showToast) window.showToast('提交成功 (' + (d.commitHash || '') + ')');
@@ -167,12 +189,14 @@
   };
 
   window.wbLoadCheckpoints = async function () {
-    if (!curSess?.id) return;
+    const view = panelVersion;
+    if (!canControl()) return;
     const box = $('wbCheckpointList');
     if (!box) return;
     try {
       const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`);
       const d = await r.json();
+      if (view !== panelVersion) return;
       const list = Array.isArray(d.checkpoints) ? d.checkpoints : [];
       box.innerHTML = !list.length
         ? '<div class="muted" style="padding:10px;font-size:12px">暂无轮次快照；每轮对话结束会自动生成</div>'
@@ -188,7 +212,7 @@
   };
 
   window.wbCreateCheckpoint = async function () {
-    if (!curSess?.id) return;
+    if (!canControl()) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: '手动快照' }),
     });
@@ -196,7 +220,7 @@
   };
 
   window.wbRevertCheckpoint = async function (ref) {
-    if (!curSess?.id || !confirm('确认将当前工作区文件还原到此快照？未保存修改将被覆盖。')) return;
+    if (!canControl() || !confirm('确认将当前工作区文件还原到此快照？未保存修改将被覆盖。')) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints/revert`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref }),
     });
@@ -229,9 +253,10 @@
   };
 
   window.wbRunTerminalCmd = async function () {
+    const view = panelVersion;
     const inp = $('deskTermInput'), out = $('deskTermOut'), stopBtn = $('deskTermStopBtn');
     const cmd = (inp?.value || '').trim();
-    if (!cmd) return;
+    if (!cmd || termRunId || !canControl()) return;
     inp.value = '';
     termRunId = 'term_' + Date.now();
     if (out) { out.textContent += (out.textContent ? '\n' : '') + '$ ' + cmd + '\n'; out.scrollTop = out.scrollHeight; }
@@ -241,11 +266,13 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ command: cmd, cwd: termCwd || curSess?.workdir || '', runId: termRunId }),
       });
+      if (view !== panelVersion) return;
       if (!resp.ok || !resp.body) { if (out) out.textContent += '[执行失败 HTTP ' + resp.status + ']\n'; return; }
       const reader = resp.body.getReader(), dec = new TextDecoder();
       let buf = '';
       while (true) {
         const { value, done } = await reader.read();
+        if (view !== panelVersion) { await reader.cancel(); break; }
         if (done) break;
         buf += dec.decode(value, { stream: true });
         const parts = buf.split('\n\n');
@@ -264,15 +291,18 @@
         }
       }
     } finally {
-      termRunId = '';
+      if (view === panelVersion) {
+        termRunId = '';
       if (stopBtn) stopBtn.style.display = 'none';
-      if (drawerOpen) window.wbRefreshGitPanel(false);
+        if (drawerOpen) window.wbRefreshGitPanel(false);
+      }
     }
   };
 
   window.wbHandleAtInput = function (inp) {
+    const view = panelVersion;
     const menu = $('deskAtMenu');
-    if (!menu || !curSess?.id) return;
+    if (!menu || !curSess?.id || !['control','chat'].includes(curSess.projectAccess || 'control')) return;
     const val = inp.value || '', m = val.match(/(?:^|\s)@([^\s]*)$/);
     if (!m) { menu.style.display = 'none'; atFiles = []; return; }
     const q = m[1] || '';
@@ -281,6 +311,7 @@
       try {
         const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/files?q=${encodeURIComponent(q)}`);
         const d = await r.json();
+        if (view !== panelVersion || inp.value !== val) return;
         atFiles = Array.isArray(d.files) ? d.files.slice(0, 10) : [];
         if (!atFiles.length) { menu.style.display = 'none'; return; }
         menu.innerHTML = atFiles.map(f => `<button type="button" class="wb-at-item mono" onclick="wbPickAtFile('${esc(f)}')">@${esc(f)}</button>`).join('');

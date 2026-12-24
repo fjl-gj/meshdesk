@@ -258,7 +258,7 @@
       <section class="panel panel-narrow" id="panel-conn">
         <div class="ag-toolbar">
           <div class="sec-title-wrap">
-            <h2 style="margin:0;font-size:15px">已绑定设备</h2>
+            <h2 style="margin:0;font-size:15px">移动设备</h2>
             <span class="count-pill mono" id="kpiDev">0</span>
           </div>
           <div class="ag-toolbar-acts">
@@ -267,15 +267,16 @@
           </div>
         </div>
         <div class="col-stack">
-          <div class="box">
+          <div class="box dev-box">
             <div id="devList" class="dev-list dev-list-scroll"></div>
           </div>
 
+          <h2 class="wx-section">微信直连</h2>
           <div class="box wx-box" id="wxBotCard">
             <div class="box-hd">
               <div class="wx-title-wrap">
-                <span class="wx-dot-icon" id="wxDotIcon" aria-hidden="true"></span>
-                <span>微信直连（ClawBot）</span>
+                <span class="dev-avatar wx-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 1-8 8c-1.2 0-2.4-.2-3.4-.7L4 20l1.2-4A8 8 0 1 1 20 11Z"/><path d="M9 11h.1m5.9 0h.1"/></svg></span>
+                <span>微信 ClawBot</span>
                 <span class="wx-pill" id="wxStatusBadge">● 未连接</span>
               </div>
               <div class="wx-acts">
@@ -295,7 +296,8 @@
                   </div>
                 </div>
               </div>
-              <div class="wx-privacy-note">提示：微信通道为便捷明文通道（由本机直连微信 iLink，不经 MeshDesk 云端）；涉密代码请使用 MeshDesk Go 端到端加密通道。</div>
+              <div class="wx-privacy-note">微信通过 iLink 明文传递消息，涉密内容请使用 MeshDesk Go。移除手机不会解绑微信。</div>
+                <button class="btn sm" type="button" onclick="switchTab('settings');switchSettingsSubTab('service')">管理项目权限</button>
             </div>
           </div>
 
@@ -496,12 +498,13 @@
           <div class="pref-sec">
             <h3 class="pref-title">授权项目目录</h3>
             <div class="box">
-              <div class="sec-sub" style="margin-bottom:10px">手机端仅允许访问以下授权文件夹，其余磁盘目录完全隔离</div>
+              <div class="sec-sub" style="margin-bottom:10px">电脑、手机与微信共用这些项目权限。子目录优先使用自己的设置。未授权项目只显示授权提示。</div>
               <div id="downloadsDirHint" class="dir-hint" style="display:none">
                 <span>当前仅授权了下载目录（Downloads），建议添加你的真实代码项目文件夹以便手机远程开发。</span>
                 <button class="btn sm primary desktop-only" onclick="browseDir()">选择项目目录</button>
               </div>
               <div id="dirList" class="rows"></div>
+              <p class="sec-sub access-help">仅查看可读历史和进度。可对话使用只读模式。完全控制可操作工作区、停止和审批。降低权限会停止超出新权限的任务，失去对话权限时清空队列。</p>
               <div class="add-row">
                 <input id="dirInput" class="mono" placeholder="输入项目路径，如 E:\apps" />
                 <button class="btn desktop-only" onclick="browseDir()">浏览</button>
