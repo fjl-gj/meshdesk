@@ -1,7 +1,9 @@
 package store
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,19 +71,30 @@ func isPlaceholderSessionTitle(title string) bool {
 type SessionStore struct {
 	mu       sync.RWMutex
 	filePath string
+	digest   [32]byte
 	sessions map[string]*Session
 }
 
 func NewSessionStore(filePath string) (*SessionStore, error) {
 	s := &SessionStore{filePath: filePath, sessions: make(map[string]*Session)}
-	if data, err := os.ReadFile(filePath); err == nil && len(data) > 0 {
-		var list []*Session
-		if err := json.Unmarshal(data, &list); err == nil {
-			for _, item := range list {
-				s.sessions[item.ID] = item
-			}
-		}
+	data, err := os.ReadFile(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("read session store: %w", err)
+	}
+	var list []*Session
+	if err := json.Unmarshal(data, &list); err != nil || list == nil {
+		return nil, fmt.Errorf("invalid session store %s; preserve it and check %s.bak before restoring", filePath, filePath)
+	}
+	for _, item := range list {
+		if item == nil || strings.TrimSpace(item.ID) == "" || s.sessions[item.ID] != nil {
+			return nil, fmt.Errorf("invalid or duplicate session in %s", filePath)
+		}
+		s.sessions[item.ID] = item
+	}
+	s.digest = sha256.Sum256(data)
 	return s, nil
 }
 
@@ -98,6 +111,12 @@ func (s *SessionStore) List() []*Session {
 	return out
 }
 
+func (s *SessionStore) Has(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sessions[id] != nil
+}
+
 func (s *SessionStore) Get(id string) (*Session, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -111,6 +130,13 @@ func (s *SessionStore) Get(id string) (*Session, bool) {
 }
 
 func (s *SessionStore) Create(providerID, title, workdir, model string) *Session {
+	sess, _ := s.CreateSession(providerID, title, workdir, model, SessionOptions{})
+	return sess
+}
+
+type SessionOptions struct{ OriginForm, PermissionMode, WorktreeBranch string }
+
+func (s *SessionStore) CreateSession(providerID, title, workdir, model string, opt SessionOptions) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -124,7 +150,8 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 		id = fmt.Sprintf("s_%d", n)
 	}
 	sess := &Session{
-		ID:          id,
+		ID:         id,
+		OriginForm: opt.OriginForm, PermissionMode: opt.PermissionMode, WorktreeBranch: opt.WorktreeBranch,
 		ProviderID:  providerID,
 		ProjectName: deriveProjectName(workdir),
 		Title:       title,
@@ -134,10 +161,11 @@ func (s *SessionStore) Create(providerID, title, workdir, model string) *Session
 		UpdatedAt:   now,
 		Messages:    []Message{},
 	}
-	s.sessions[sess.ID] = sess
-	_ = s.persistLocked()
+	if err := s.commitLocked(sess.ID, sess); err != nil {
+		return nil, err
+	}
 	snapshot := *sess
-	return &snapshot
+	return &snapshot, nil
 }
 
 func (s *SessionStore) AppendMessage(sessionID, role, content, remoteID string) error {
@@ -165,10 +193,11 @@ func (s *SessionStore) appendMessageWithTrace(
 ) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[sessionID]
+	original, ok := s.sessions[sessionID]
 	if !ok {
 		return fmt.Errorf("session not found")
 	}
+	sess := *original
 	var cleanSteps []ToolStep
 	if len(steps) > 0 {
 		limit := len(steps)
@@ -197,7 +226,7 @@ func (s *SessionStore) appendMessageWithTrace(
 	if sess.ProjectName == "" && sess.Workdir != "" {
 		sess.ProjectName = deriveProjectName(sess.Workdir)
 	}
-	sess.Messages = append(sess.Messages, Message{
+	sess.Messages = append(sess.Messages[:len(sess.Messages):len(sess.Messages)], Message{
 		ID:        fmt.Sprintf("m_%d", now.UnixNano()),
 		Role:      role,
 		Content:   content,
@@ -209,7 +238,7 @@ func (s *SessionStore) appendMessageWithTrace(
 		sess.RemoteSessionID = remoteID
 	}
 	sess.UpdatedAt = now
-	return s.persistLocked()
+	return s.commitLocked(sessionID, &sess)
 }
 
 func (s *SessionStore) SetOriginForm(sessionID, originForm string) error {
@@ -219,15 +248,16 @@ func (s *SessionStore) SetOriginForm(sessionID, originForm string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[sessionID]
+	original, ok := s.sessions[sessionID]
 	if !ok {
 		return fmt.Errorf("session not found")
 	}
+	sess := *original
 	if sess.OriginForm == originForm {
 		return nil
 	}
 	sess.OriginForm = originForm
-	return s.persistLocked()
+	return s.commitLocked(sessionID, &sess)
 }
 
 func (s *SessionStore) SetRemoteSessionID(sessionID, remoteID string) error {
@@ -236,47 +266,85 @@ func (s *SessionStore) SetRemoteSessionID(sessionID, remoteID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[sessionID]
+	original, ok := s.sessions[sessionID]
 	if !ok {
 		return fmt.Errorf("session not found")
 	}
+	sess := *original
 	if sess.RemoteSessionID == remoteID {
 		return nil
 	}
 	sess.RemoteSessionID = remoteID
 	sess.UpdatedAt = time.Now()
-	return s.persistLocked()
+	return s.commitLocked(sessionID, &sess)
 }
 
-func (s *SessionStore) Delete(id string) {
+func (s *SessionStore) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.sessions, id)
-	_ = s.persistLocked()
+	if s.sessions[id] == nil {
+		return os.ErrNotExist
+	}
+	return s.commitLocked(id, nil)
 }
 
 func (s *SessionStore) SetPermissionMode(id, mode string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[id]
-	if !ok {
+	if s.sessions[id] == nil {
 		return false
 	}
-	sess.PermissionMode = mode
-	_ = s.persistLocked()
-	return true
+	next := *s.sessions[id]
+	next.PermissionMode = mode
+	return s.commitLocked(id, &next) == nil
 }
 
 func (s *SessionStore) SetWorktreeBranch(id, branch string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[id]
-	if !ok {
+	if s.sessions[id] == nil {
 		return false
 	}
-	sess.WorktreeBranch = branch
-	_ = s.persistLocked()
-	return true
+	next := *s.sessions[id]
+	next.WorktreeBranch = branch
+	return s.commitLocked(id, &next) == nil
+}
+
+// Readers only see a mutation after its complete snapshot has been replaced.
+func (s *SessionStore) commitLocked(id string, next *Session) error {
+	prev := s.sessions[id]
+	if next == nil {
+		delete(s.sessions, id)
+	} else {
+		s.sessions[id] = next
+	}
+	if err := s.persistLocked(); err != nil {
+		if prev == nil {
+			delete(s.sessions, id)
+		} else {
+			s.sessions[id] = prev
+		}
+		return err
+	}
+	return nil
+}
+
+func replaceStoreFile(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".session-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func (s *SessionStore) persistLocked() error {
@@ -291,13 +359,22 @@ func (s *SessionStore) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	tmpPath := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+	// Never rotate an externally changed or unreadable file into the backup.
+	prior, err := os.ReadFile(s.filePath)
+	switch {
+	case errors.Is(err, os.ErrNotExist) && s.digest == [32]byte{}:
+	case err != nil:
+		return err
+	case sha256.Sum256(prior) != s.digest:
+		return errors.New("session store changed on disk")
+	default:
+		if err = replaceStoreFile(s.filePath+".bak", prior); err != nil {
+			return fmt.Errorf("backup sessions: %w", err)
+		}
+	}
+	if err = replaceStoreFile(s.filePath, raw); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, s.filePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return os.WriteFile(s.filePath, raw, 0o600)
-	}
+	s.digest = sha256.Sum256(raw)
 	return nil
 }
