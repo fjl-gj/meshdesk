@@ -1,0 +1,28 @@
+name: 功能建议 / Feature request
+description: 描述希望改善的使用场景和预期效果。Suggest an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有需求](https://github.com/fjl-gj/meshdesk/issues)，不要公开隐私数据。
+        Check for duplicates first. Leave out private information.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景 / Use case
+      description: 你在什么设备上尝试完成什么任务？What are you trying to do and on which device?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期效果 / Desired outcome
+      description: 怎样判断这项改进解决了问题？What would success look like?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有做法与限制 / Workarounds and constraints
+      description: 可说明关联的客户端、权限边界或相关问题。Mention related clients, permissions or issues.

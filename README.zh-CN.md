@@ -128,4 +128,4 @@ Bridge 还提供兼容 OpenAI 的本机 API，默认地址为 `http://127.0.0.1:
 
 如果 MeshDesk 帮你在离开电脑后完成了任务，欢迎给仓库点一个 **Star**，让更多开发者发现它。
 
-[官网](https://meshdeskai.com/) · [版本发布](https://github.com/fjl-gj/meshdesk/releases) · [路线图](ROADMAP.md) · [更新记录](CHANGELOG.md) · [Apache License 2.0](LICENSE)
+[官网](https://meshdeskai.com/) · [版本发布](https://github.com/fjl-gj/meshdesk/releases) · [路线图](ROADMAP.md) · [更新记录](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

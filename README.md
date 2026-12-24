@@ -128,4 +128,4 @@ Replace the example folder with your own. Use `-SkipApk` on the build script for
 
 If MeshDesk helped you finish a task away from your desk, **star this repository** so other developers can find it.
 
-[Website](https://meshdeskai.com/) · [Release notes](https://github.com/fjl-gj/meshdesk/releases) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Apache License 2.0](LICENSE)
+[Website](https://meshdeskai.com/) · [Release notes](https://github.com/fjl-gj/meshdesk/releases) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
