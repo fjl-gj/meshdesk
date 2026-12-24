@@ -2,6 +2,32 @@
 
 All notable changes to **MeshDesk AI** are documented in this file.
 
+## [v0.12.37](https://github.com/fjl-gj/meshdesk/releases/tag/v0.12.37) — 2026-12-24
+
+Studio / Bridge `0.12.37` · Android `0.12.21+85` · Relay `0.10.9`
+
+### 中文
+
+- **安装版和便携版任选** — 使用 MeshDesk-Setup-x64.exe 安装到当前用户，可从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」中卸载。便携版仍为 MeshDesk-windows-amd64.exe。两个版本共用配置和配对记录，切换前请先从托盘退出 Studio。
+- **在电脑上管理各端可访问的项目** — 桌面端、Android 和微信按同一套项目权限筛选会话、历史记录和可执行操作。遇到目录未授权提示时，请在电脑上核对项目访问权限。建议同时更新 Studio 和 Android。
+- **同时处理多个项目时，回复回到原会话** — 修复并发新建会话时的编号冲突。切换会话或同时运行多个任务时，进度、审批和回复按原任务归属显示。Windows 终端取消命令时也会停止子进程。
+- **按项目查找会话和查看进度** — 发送「搜索 项目名」筛选会话，用「进度」或「全部进度」查看任务，也可订阅当前项目。修复确认解绑后无反应的问题，操作结果会显示在 Studio 中。
+- **切换网络后找回待审批任务** — 网络恢复后重新连接已配对电脑，补查断线期间的审批请求。点击项目仓库链接可打开仓库，必要时改用浏览器。
+- **支持云端转写和录音续传** — 可在语音设置中选择使用账号额度的云端转写并查看余量。录音上传中断后支持续传，延迟重试成功后的转写结果会留在草稿中，供你确认后发送。
+- **改善 iPhone Safari 扫码和输入体验** — 修复取景框与预览画面错位、顶部和底部控件被遮挡的问题。关闭扫码后，迟到的摄像头授权不会重新打开预览。自托管用户请同步更新 apps/web 目录。
+
+### English
+
+- **Choose an installer or a portable app** — MeshDesk-Setup-x64.exe installs Studio for your account with a Start menu entry, an optional desktop shortcut and an uninstaller in Installed apps. MeshDesk-windows-amd64.exe stays portable. Both share settings and pairings. Quit Studio from the tray before switching.
+- **Manage project access from your computer** — Studio, Android and Weixin apply the same project permissions to sessions, history and actions. If a directory is unavailable, check its access settings in Studio. Update Studio and Android together.
+- **Keep concurrent tasks in their own conversations** — Fixed an ID collision when starting multiple sessions at once. Progress, approvals and replies stay with the originating task when you switch conversations. Cancelling a Windows terminal command also stops its child processes.
+- **Find a project and check progress** — Send 搜索 followed by a project name to find sessions. Use 进度 for the current task or 全部进度 for an overview. You can also subscribe to a project. Studio now confirms whether disconnecting Weixin succeeded.
+- **Recover pending approvals after a network change** — Android reconnects to paired computers and checks for approvals missed while offline. Tap a project repository link to open it, with a browser fallback.
+- **Resume uploads and edit transcripts** — Choose cloud transcription in voice settings and check your remaining account allowance. Interrupted audio uploads can resume. Transcripts from delayed retries open as drafts for review before sending.
+- **Scan and type more easily in iPhone Safari** — Aligned the scan guide with the camera preview and kept controls clear of the status bar, home indicator and keyboard. Late camera permission no longer reopens a dismissed preview. Self-hosted users should update the apps/web directory.
+
+[Windows installer](https://github.com/fjl-gj/meshdesk/releases/download/v0.12.37/MeshDesk-Setup-x64.exe) · [Windows portable](https://github.com/fjl-gj/meshdesk/releases/download/v0.12.37/MeshDesk-windows-amd64.exe) · [Full comparison](https://github.com/fjl-gj/meshdesk/compare/v0.12.36...v0.12.37)
+
 ## [v0.12.25] - 2026-12-11
 - **Desktop HeroUI Tactile Refresh (`ui_assets/style.css`, `app.js`, `i18n.js`, `sessions_ui.js`, `index.html`)**: Unified default `soft / light` theme with refined comfort sidebar contrast, subtle tactile shadows/radii, `吊销` renamed to `移除`, and fixed the `+ 新建` desktop session modal open trigger (`'open'` → `'show'`).
 - **Web PWA A2HS Prompt & PC/Mobile Smart Routing (`apps/web/`)**: Added proactive iOS Safari & Android `beforeinstallprompt` Add-to-Home-Screen guidance, auto-routing desktop browsers from `app.meshdeskai.com` to `account.meshdeskai.com` while keeping mobile/PWA/narrow viewports and `?mode=mobile` previews seamless, and constrained desktop-preview `.overlay-screen` drawer leak.

@@ -1,37 +1,77 @@
 {
-  "version": "0.12.36",
+  "version": "0.12.37",
   "zh": [
     {
+      "tag": "Windows",
+      "title": "安装版和便携版任选",
+      "desc": "使用 MeshDesk-Setup-x64.exe 安装到当前用户，可从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」中卸载。便携版仍为 MeshDesk-windows-amd64.exe。两个版本共用配置和配对记录，切换前请先从托盘退出 Studio。"
+    },
+    {
+      "tag": "项目权限",
+      "title": "在电脑上管理各端可访问的项目",
+      "desc": "桌面端、Android 和微信按同一套项目权限筛选会话、历史记录和可执行操作。遇到目录未授权提示时，请在电脑上核对项目访问权限。建议同时更新 Studio 和 Android。"
+    },
+    {
+      "tag": "并发会话",
+      "title": "同时处理多个项目时，回复回到原会话",
+      "desc": "修复并发新建会话时的编号冲突。切换会话或同时运行多个任务时，进度、审批和回复按原任务归属显示。Windows 终端取消命令时也会停止子进程。"
+    },
+    {
+      "tag": "微信直连",
+      "title": "按项目查找会话和查看进度",
+      "desc": "发送「搜索 项目名」筛选会话，用「进度」或「全部进度」查看任务，也可订阅当前项目。修复确认解绑后无反应的问题，操作结果会显示在 Studio 中。"
+    },
+    {
       "tag": "Android",
-      "title": "空闲时也能接收新任务和审批",
-      "desc": "在「设置 → 通用、动线与缓存 → 后台任务监听」选择「常驻」，即可在后台等待所有已配对电脑的新任务和审批。常驻会保留通知并增加耗电，系统超时后请重新打开应用。默认仍按运行中的任务监听。"
+      "title": "切换网络后找回待审批任务",
+      "desc": "网络恢复后重新连接已配对电脑，补查断线期间的审批请求。点击项目仓库链接可打开仓库，必要时改用浏览器。"
     },
     {
-      "tag": "桌面端与 Android",
-      "title": "补发断线时错过的短任务提醒",
-      "desc": "同一会话连续执行的任务会按执行编号逐条核对。重新连接后补发错过的结果，避免重复提醒。请将桌面端与 Android 一起更新。"
+      "tag": "Android 语音",
+      "title": "支持云端转写和录音续传",
+      "desc": "可在语音设置中选择使用账号额度的云端转写并查看余量。录音上传中断后支持续传，延迟重试成功后的转写结果会留在草稿中，供你确认后发送。"
     },
     {
-      "tag": "多台电脑",
-      "title": "离线后清除过期的运行状态",
-      "desc": "电脑意外断开后，手机会保留会话并清除运行中标记，不会把断线误报为完成。其他在线电脑仍可继续监听。"
+      "tag": "网页版",
+      "title": "改善 iPhone Safari 扫码和输入体验",
+      "desc": "修复取景框与预览画面错位、顶部和底部控件被遮挡的问题。关闭扫码后，迟到的摄像头授权不会重新打开预览。自托管用户请同步更新 apps/web 目录。"
     }
   ],
   "en": [
     {
+      "tag": "Windows",
+      "title": "Choose an installer or a portable app",
+      "desc": "MeshDesk-Setup-x64.exe installs Studio for your account with a Start menu entry, an optional desktop shortcut and an uninstaller in Installed apps. MeshDesk-windows-amd64.exe stays portable. Both share settings and pairings. Quit Studio from the tray before switching."
+    },
+    {
+      "tag": "Project access",
+      "title": "Manage project access from your computer",
+      "desc": "Studio, Android and Weixin apply the same project permissions to sessions, history and actions. If a directory is unavailable, check its access settings in Studio. Update Studio and Android together."
+    },
+    {
+      "tag": "Sessions",
+      "title": "Keep concurrent tasks in their own conversations",
+      "desc": "Fixed an ID collision when starting multiple sessions at once. Progress, approvals and replies stay with the originating task when you switch conversations. Cancelling a Windows terminal command also stops its child processes."
+    },
+    {
+      "tag": "Weixin",
+      "title": "Find a project and check progress",
+      "desc": "Send 搜索 followed by a project name to find sessions. Use 进度 for the current task or 全部进度 for an overview. You can also subscribe to a project. Studio now confirms whether disconnecting Weixin succeeded."
+    },
+    {
       "tag": "Android",
-      "title": "Receive new tasks and approvals while idle",
-      "desc": "Choose Always under Settings → General, Navigation & Cache → Task Watch to listen for events from all paired PCs while idle. This keeps a notification visible and uses more battery. Reopen the app if Android stops monitoring. Running remains the default."
+      "title": "Recover pending approvals after a network change",
+      "desc": "Android reconnects to paired computers and checks for approvals missed while offline. Tap a project repository link to open it, with a browser fallback."
     },
     {
-      "tag": "Desktop and Android",
-      "title": "Catch up on short tasks after reconnecting",
-      "desc": "Each run is tracked separately, even when several tasks finish in the same session. Reconnecting restores missed results without repeating alerts. Update both desktop and Android to enable this feature."
+      "tag": "Android voice",
+      "title": "Resume uploads and edit transcripts",
+      "desc": "Choose cloud transcription in voice settings and check your remaining account allowance. Interrupted audio uploads can resume. Transcripts from delayed retries open as drafts for review before sending."
     },
     {
-      "tag": "Multiple PCs",
-      "title": "Clear stale activity when a PC goes offline",
-      "desc": "If a PC disconnects, its sessions stay visible and their running indicators clear without a false completion alert. Other PCs continue to report activity."
+      "tag": "Web",
+      "title": "Scan and type more easily in iPhone Safari",
+      "desc": "Aligned the scan guide with the camera preview and kept controls clear of the status bar, home indicator and keyboard. Late camera permission no longer reopens a dismissed preview. Self-hosted users should update the apps/web directory."
     }
   ]
 }

@@ -1,4 +1,6 @@
 """Offline tests. No real tags, network calls, or release side effects."""
+import json
+from pathlib import Path
 import unittest
 
 from release_guard import may_publish
@@ -29,6 +31,28 @@ class ReleaseGuard(unittest.TestCase):
         ]:
             with self.subTest(tag=tag, created=created, main=main), self.assertRaises(ValueError):
                 may_publish("push", "refs/tags/" + tag, created, "1.2.3", "abc", main)
+
+
+class ReleaseMetadata(unittest.TestCase):
+    def test_versions_and_localized_notes(self):
+        root = Path(__file__).resolve().parents[1]
+
+        def read(name):
+            return (root / name).read_text(encoding="utf8")
+
+        versions = json.loads(read("versions.json"))
+        notes = json.loads(read("release-notes.json"))
+        self.assertEqual(notes["version"], versions["release"])
+        self.assertIn(f'var bridgeVersion = "{versions["bridge"]}"', read("services/bridge/main.go"))
+        self.assertIn(f'const relayVersion = "{versions["relay"]}"', read("services/relay/main.go"))
+        self.assertIn(f'\nversion: {versions["mobile"]}+', read("apps/mobile/pubspec.yaml"))
+        self.assertIn(f'Web v{versions["release"]}', read("apps/web/index.html"))
+        self.assertIn(f"appVersion: '{versions['release']}'", read("apps/web/js/api.js"))
+        for locale in ("zh", "en"):
+            self.assertTrue(notes[locale])
+            for entry in notes[locale]:
+                for field in ("tag", "title", "desc"):
+                    self.assertTrue(entry[field].strip(), (locale, field))
 
 
 if __name__ == "__main__":
