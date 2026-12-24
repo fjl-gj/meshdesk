@@ -27,7 +27,109 @@ RemoteDevice host(String id) => RemoteDevice(
   sharedKey: base64.encode(List.filled(32, 1)),
 );
 
+class _UploadClient extends DirectBridgeClient {
+  _UploadClient() : super(host('upload'));
+  final ready = Completer<String>();
+  final sent = <String>[];
+  final events = StreamController<BridgeStreamEvent>();
+
+  @override
+  Future<String> uploadImage({
+    required String sessionId,
+    required String fileName,
+    required List<int> bytes,
+    required String workdir,
+  }) => ready.future;
+
+  @override
+  Stream<BridgeStreamEvent> streamPrompt(String sessionId, String prompt,
+      {String? model, String? reasoningEffort}) {
+    sent.add(prompt);
+    return events.stream;
+  }
+}
+
 void main() {
+  for (final failed in [false, true]) {
+    test('mixed text and images stay FIFO during upload (failed=$failed)', () async {
+      final client = _UploadClient();
+      final session = AgentSession.fromJson({'id': 'mixed-$failed', 'projectAccess': 'chat'});
+      final manager = SessionStreamManager.forDevice(client.device.id);
+      final state = manager.stateOf(session.id);
+      final image = PickedImage(name: 'A.png', bytes: Uint8List(1));
+      final upload = manager.enqueueOrSend(
+        client: client, session: session, rawText: 'A', image: image,
+      );
+      for (final text in ['B', 'C', 'D']) {
+        expect(await manager.enqueueOrSend(
+          client: client, session: session, rawText: text, image: text == 'C' ? image : null,
+        ), isTrue);
+      }
+      expect(client.sent, isEmpty);
+      expect(state.canCancel, isFalse);
+      if (failed) {
+        client.ready.completeError(Exception('offline'));
+      } else {
+        client.ready.complete('/a.png');
+      }
+      await upload;
+      expect(state.queue.map((q) => q.rawText), [if (failed) 'A', 'B', 'C', 'D']);
+      if (failed) {
+        expect(state.queue.first.image, same(image));
+        expect(state.queue.first.interrupted, isTrue);
+        expect(client.sent, isEmpty);
+      } else {
+        expect(client.sent.single, contains('/a.png'));
+        client.events.add(const BridgeStreamEvent(type: 'status', runId: 'run-A'));
+        await Future<void>.delayed(Duration.zero);
+        expect(state.canCancel, isTrue);
+        expect(state.liveRunId, 'run-A');
+      }
+      manager.revokeSession(session.id);
+      if (!failed) await client.events.close();
+    });
+  }
+
+  test('chat stops only an owned run and respects queue management flags', () async {
+    final client = DirectBridgeClient(host('chat'));
+    final manager = SessionStreamManager.forDevice(client.device.id);
+    const id = 'alias';
+    final st = manager.stateOf(id);
+    var mine = false;
+    var posts = 0;
+    await http.runWithClient(() async {
+      DirectBridgeClient.resetConnectionPool();
+      final detail = await client.getSession(id);
+      expect(detail.canonicalSessionId, 'canonical');
+      expect(detail.running, isTrue);
+      manager.syncDetails(detail);
+      expect(st.combinedQueue.single.canRemove, isFalse);
+      expect(st.combinedQueue.single.interrupted, isTrue);
+      expect(await manager.stop(id, client: client), isFalse);
+      expect(posts, 0);
+      mine = true;
+      manager.syncDetails(await client.getSession(id));
+      expect(st.combinedQueue.single.canRemove, isTrue);
+      expect(await manager.stop(id, client: client), isTrue);
+      expect(posts, 1);
+    }, () => MockClient((r) async {
+      if (r.method == 'GET') {
+        return http.Response(jsonEncode({
+          'session': {'id': id, 'projectAccess': 'chat'},
+          'canonicalSessionId': 'canonical',
+          'hasLiveRun': true,
+          'canCancel': mine,
+          'runId': 'run +1',
+          'queue': [{'id': 'queued', 'canRemove': mine, 'interrupted': true}],
+        }), 200);
+      }
+      expect(r.url.queryParameters['runId'], 'run +1');
+      posts++;
+      return http.Response('{"cancelled":true}', 200);
+    }));
+    manager.revokeSession(id);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
   test('same session ids on different hosts have independent queues and history', () {

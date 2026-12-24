@@ -13,6 +13,7 @@ import 'endpoint_router.dart';
 
 typedef SessionSnapshot = ({
   List<AgentSession> sessions,
+  List<BridgeProject>? projects,
   List<BridgeHubEvent> completed,
   int? cursor,
 });
@@ -424,6 +425,8 @@ class DirectBridgeClient {
     final turns = data['completedTurns'];
     return (
       sessions: raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList(),
+      projects: (data['projects'] as List<dynamic>?)
+          ?.whereType<Map<String, dynamic>>().map(BridgeProject.fromJson).toList(),
       completed: turns is List
           ? turns.whereType<Map<String, dynamic>>().map(BridgeHubEvent.fromJson).toList()
           : <BridgeHubEvent>[],
@@ -476,10 +479,11 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: res.ctx.aad,
     );
-    return AgentSession.fromJson(
-      data['session'] as Map<String, dynamic>,
-      rawQueue: data['queue'] as List<dynamic>?,
-    );
+    return AgentSession.fromJson({
+      ...data['session'] as Map<String, dynamic>,
+      for (final key in ['hasLiveRun', 'canCancel', 'runId', 'canonicalSessionId'])
+        if (data.containsKey(key)) key: data[key],
+    }, rawQueue: data['queue'] as List<dynamic>?);
   }
 
   Future<List<ServerQueuedTurn>> deleteServerQueue(
@@ -507,10 +511,13 @@ class DirectBridgeClient {
         .toList();
   }
 
-  Future<bool> _confirmedPost(String path, String flag) async {
+  Future<bool> _confirmedPost(String path, String flag, {String runId = ''}) async {
     try {
       final ctx = await _sign('POST', path);
-      final resp = await _http.post(Uri.parse('$_base$path'), headers: ctx.headers)
+      final uri = Uri.parse('$_base$path').replace(
+        queryParameters: runId.isEmpty ? null : {'runId': runId},
+      );
+      final resp = await _http.post(uri, headers: ctx.headers)
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return false;
       final data = await E2eeHttp.decodeResponse(
@@ -533,8 +540,8 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
-  Future<bool> cancelSession(String id) =>
-      _confirmedPost('/api/v1/sessions/$id/cancel', 'cancelled');
+  Future<bool> cancelSession(String id, {String runId = ''}) =>
+      _confirmedPost('/api/v1/sessions/$id/cancel', 'cancelled', runId: runId);
 
   Future<void> reportDeviceMeta() async {
     try {

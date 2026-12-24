@@ -29,6 +29,9 @@ class QueuedPrompt {
     this.image,
     this.model,
     this.reasoningEffort,
+    this.canRemove = true,
+    this.interrupted = false,
+    this.wasRunning = false,
     required this.createdAt,
   });
 
@@ -37,6 +40,9 @@ class QueuedPrompt {
   final PickedImage? image;
   final String? model;
   final String? reasoningEffort;
+  final bool canRemove;
+  final bool interrupted;
+  final bool wasRunning;
   final DateTime createdAt;
 
   String get preview {
@@ -61,6 +67,7 @@ class ActiveSessionState {
   final Map<String, StringBuffer> thoughts = {};
   final List<QueuedPrompt> queue = [];
   final List<ServerQueuedTurn> serverQueue = [];
+  bool get hasPendingServerTurns => serverQueue.any((q) => !q.interrupted);
   final _tick = _SessionTick();
   ValueNotifier<int> get tick => _tick;
   bool get observed => _tick.observed;
@@ -69,6 +76,9 @@ class ActiveSessionState {
         for (final sq in serverQueue)
           QueuedPrompt(
             id: 'srv:${sq.id}',
+            canRemove: sq.canRemove ?? (_lastSession?.canControl ?? false),
+            interrupted: sq.interrupted,
+            wasRunning: sq.wasRunning,
             rawText: switch (sq.source) {
               'telegram' => '[Telegram] ${sq.prompt}',
               'weixin' => '[微信] ${sq.prompt}',
@@ -84,6 +94,11 @@ class ActiveSessionState {
   bool streaming = false;
   bool _sendsCompletion = false;
   bool cancelling = false;
+  String liveRunId = '';
+  bool canCancel = false;
+  bool _submitting = false;
+  Object? _pendingDispatch;
+  bool get _queuePending => _pendingDispatch != null;
   int recoveryEpoch = 0;
   int startIndex = 0;
   int totalMessages = 0;
@@ -331,19 +346,24 @@ class SessionStreamManager extends ChangeNotifier {
     if (st == null || st.cancelling) return false;
     final epoch = st.recoveryEpoch;
     final subscription = st._sub;
+    final runId = st.liveRunId;
     if (client != null) {
+      if (!st.canCancel && (runId.isNotEmpty || st._lastSession?.canControl == false)) return false;
       st.cancelling = true;
       try {
-        if (!await client.cancelSession(sessionId)) return false;
+        if (!await client.cancelSession(sessionId, runId: runId)) return false;
       } finally {
         st.cancelling = false;
       }
     }
-    if (_released || st.recoveryEpoch != epoch || st._sub != subscription) return true;
+    if (_released || st.recoveryEpoch != epoch || st._sub != subscription || st.liveRunId != runId) return true;
     st.recoveryEpoch++;
     unawaited(st._sub?.cancel());
     st._sub = null;
     st.streaming = false;
+    st.canCancel = false;
+    st.liveRunId = '';
+    st._submitting = false;
     st.statusHint = null;
     _syncStreamingIds();
     _emitSession(sessionId, immediate: true);
@@ -358,6 +378,10 @@ class SessionStreamManager extends ChangeNotifier {
     st._sub = null;
     st.streaming = false;
     st._sendsCompletion = false;
+    st.canCancel = false;
+    st.liveRunId = '';
+    st._submitting = false;
+    st._pendingDispatch = null;
     st._lastSession = null;
     st._lastClient = null;
     st.statusHint = null;
@@ -375,10 +399,24 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(id);
   }
 
+  void syncDetails(AgentSession full) {
+    final st = stateOf(full.id);
+    st._lastSession = full;
+    if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
+      st.liveRunId = full.running ? full.runId : '';
+      st.canCancel = full.running && full.canSend && (full.canCancel ?? full.canControl);
+    }
+    syncServerQueue(full.id, full.serverQueue);
+    _emitSession(full.id, immediate: true);
+  }
+
   void syncServerQueue(String sessionId, List<ServerQueuedTurn> items) {
     final st = stateOf(sessionId);
     final same = st.serverQueue.length == items.length &&
-        List.generate(items.length, (i) => st.serverQueue[i].id == items[i].id)
+        List.generate(items.length, (i) => st.serverQueue[i].id == items[i].id &&
+            st.serverQueue[i].canRemove == items[i].canRemove &&
+            st.serverQueue[i].interrupted == items[i].interrupted &&
+            st.serverQueue[i].wasRunning == items[i].wasRunning)
             .every((ok) => ok);
     if (same) return;
     st.serverQueue
@@ -420,7 +458,7 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(sessionId, immediate: true);
     final c = client ?? st._lastClient;
     final epoch = st.recoveryEpoch;
-    if (st.serverQueue.isNotEmpty && c != null) {
+    if (st.serverQueue.any((q) => q.canRemove ?? (st._lastSession?.canControl ?? false)) && c != null) {
       try {
         final updated = await c.deleteServerQueue(sessionId);
         if (!_released && st.recoveryEpoch == epoch) syncServerQueue(sessionId, updated);
@@ -438,10 +476,11 @@ class SessionStreamManager extends ChangeNotifier {
   Future<void> flushNextQueued(String sessionId, {DirectBridgeClient? client}) async {
     if (_released) return;
     final st = _states[sessionId];
-    if (st == null || st.streaming) return;
+    if (st == null || st.streaming || st._queuePending) return;
     final c = client ?? st._lastClient;
     final epoch = st.recoveryEpoch;
-    if (st.serverQueue.isNotEmpty && c != null) {
+    if (st.hasPendingServerTurns && c != null) {
+      if (st._lastSession?.canControl == false) return;
       if (!await c.flushServerQueue(sessionId) && !_released && st.recoveryEpoch == epoch) {
         _queueUnconfirmed(sessionId);
       }
@@ -462,6 +501,42 @@ class SessionStreamManager extends ChangeNotifier {
     );
   }
 
+  // A completed host turn may start the next queued turn before the UI
+  // receives its queue_changed event. Re-read the host before advancing.
+  void _advanceQueue(ActiveSessionState st, DirectBridgeClient client,
+      AgentSession session, {VoidCallback? onSettled}) {
+    if (st.queue.isEmpty && !st.hasPendingServerTurns && !st._queuePending) return;
+    final epoch = st.recoveryEpoch;
+    bool stale() => _released || _states[session.id] != st ||
+        st.recoveryEpoch != epoch || st.streaming;
+    Future<void>.delayed(const Duration(milliseconds: 350), () async {
+      if (stale()) return;
+      if (st.hasPendingServerTurns || st._queuePending) {
+        try {
+          final full = await client.getSession(session.id, limit: 1);
+          if (stale()) return;
+          if (!full.canView || session.id != full.id || session.providerId != full.providerId ||
+              session.workdir != full.workdir) {
+            revokeSession(session.id);
+            return;
+          }
+          syncDetails(full);
+          if (full.running) {
+            attachLiveStream(client: client, session: full, onSettled: onSettled);
+            return;
+          }
+        } catch (_) {
+          if (!stale()) _queueUnconfirmed(session.id);
+          return;
+        }
+      }
+      if (!stale() && !st.hasPendingServerTurns && st.queue.isNotEmpty &&
+          !st.queue.first.interrupted && st._lastSession?.canSend == true) {
+        await flushNextQueued(session.id, client: client);
+      }
+    });
+  }
+
   /// Sends immediately when idle, or enqueues onto Bridge server queue (or local fallback) when streaming.
   /// Returns true if queued instead of sent immediately.
   Future<bool> enqueueOrSend({
@@ -479,35 +554,43 @@ class SessionStreamManager extends ChangeNotifier {
     st._lastSession = session;
     final epoch = st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
-    if (st.streaming) {
-      if (image == null &&
+    // Once a turn is waiting on this phone, every later turn stays behind
+    // it. Sending text to the host during an image upload would invert FIFO.
+    if (st.streaming || st.queue.isNotEmpty || st._queuePending) {
+      if (st.streaming && !st._submitting && !st._queuePending &&
+          st.queue.isEmpty && image == null &&
           rawText.trim().isNotEmpty &&
           client.device.hasE2ee) {
-        // Never enqueue locally after dispatch. A lost reply does not mean the
-        // host did not receive the prompt, even if the queue read also fails.
-        await for (final evt in client.streamPrompt(
-          session.id, rawText, model: model, reasoningEffort: reasoningEffort,
-        )) {
-          if (stale()) return false;
-          if (evt.type == 'error' || evt.type == 'transport_lost') {
-            throw Exception(evt.type == 'error' ? evt.text : '发送结果未确认，请先核对会话');
-          }
-          if (evt.type == 'queued') {
-            try {
-              final full = await client.getSession(session.id, limit: 1);
-              if (stale()) return false;
-              syncServerQueue(session.id, full.serverQueue);
-            } catch (_) {
-              if (stale()) return false;
-              _queueUnconfirmed(session.id);
+        final dispatch = st._pendingDispatch = Object();
+        try {
+          // Never enqueue locally after dispatch. A lost reply does not mean the
+          // host did not receive the prompt, even if the queue read also fails.
+          await for (final evt in client.streamPrompt(
+            session.id, rawText, model: model, reasoningEffort: reasoningEffort,
+          )) {
+            if (stale()) return false;
+            if (evt.type == 'error' || evt.type == 'transport_lost') {
+              throw Exception(evt.type == 'error' ? evt.text : '发送结果未确认，请先核对会话');
             }
-            return true;
+            if (evt.type == 'queued') {
+              try {
+                final full = await client.getSession(session.id, limit: 1);
+                if (stale()) return false;
+                syncDetails(full);
+              } catch (_) {
+                if (stale()) return false;
+                _queueUnconfirmed(session.id);
+              }
+              return true;
+            }
+            // The previous run may have ended while the request was in flight.
+            // The host already started this turn and will stream it via GET.
+            return false;
           }
-          // The previous run may have ended while the request was in flight.
-          // The host already started this turn and will stream it via GET.
-          return false;
+          throw Exception('未收到电脑端确认，请先核对会话');
+        } finally {
+          if (st._pendingDispatch == dispatch) st._pendingDispatch = null;
         }
-        throw Exception('未收到电脑端确认，请先核对会话');
       }
       final now = DateTime.now();
       st.queue.add(QueuedPrompt(
@@ -554,6 +637,9 @@ class SessionStreamManager extends ChangeNotifier {
     bool stale() => _released || st.recoveryEpoch != epoch;
     st._sendsCompletion = true;
     st.streaming = true;
+    st.liveRunId = '';
+    st.canCancel = false;
+    st._submitting = true;
     st.loadedOnce = true;
     st.statusHint = image != null
         ? S.t('正在 E2EE 加密上传图片...', 'Uploading image over E2EE...')
@@ -576,6 +662,17 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(session.id, immediate: true);
 
     var promptToSend = rawText;
+    void retainDraft() {
+      st.queue.insert(0, QueuedPrompt(
+        id: 'draft_${now.microsecondsSinceEpoch}',
+        rawText: rawText,
+        image: image,
+        model: model,
+        reasoningEffort: reasoningEffort,
+        createdAt: now,
+        interrupted: true,
+      ));
+    }
     if (image != null) {
       try {
         final remotePath = await client.uploadImage(
@@ -594,6 +691,8 @@ class SessionStreamManager extends ChangeNotifier {
             : '$prefix\n\n$rawText';
       } catch (e) {
         if (stale()) return;
+        retainDraft();
+        st._submitting = false;
         st.streaming = false;
         st.statusHint = null;
         _replaceLast(st, assistantId, 'error', S.t('图片上传失败：$e', 'Image upload failed: $e'), now);
@@ -621,6 +720,12 @@ class SessionStreamManager extends ChangeNotifier {
       (evt) {
         if (stale()) return;
         var immediate = true;
+        if (st._submitting && evt.type == 'error' && evt.runId.isEmpty) retainDraft();
+        st._submitting = false;
+        if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
+        st.canCancel = evt.type != 'queued' && evt.type != 'error' &&
+            evt.type != 'done' && evt.type != 'transport_lost' &&
+            (st.liveRunId.isNotEmpty || session.canControl);
         switch (evt.type) {
           case 'transport_lost':
             transportLost = true;
@@ -695,7 +800,7 @@ class SessionStreamManager extends ChangeNotifier {
             try {
               final full = await client.getSession(session.id, limit: 1);
               if (stale()) return;
-              syncServerQueue(session.id, full.serverQueue);
+              syncDetails(full);
             } catch (_) {}
             if (stale()) return;
             attachLiveStream(client: client, session: session);
@@ -737,17 +842,7 @@ class SessionStreamManager extends ChangeNotifier {
         );
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
-        if (!hadError && st.serverQueue.isNotEmpty) {
-          Future.delayed(const Duration(milliseconds: 350), () {
-            if (stale()) return;
-            attachLiveStream(client: client, session: session);
-          });
-        } else if (!hadError && st.queue.isNotEmpty) {
-          Future.delayed(const Duration(milliseconds: 180), () {
-            if (stale()) return;
-            unawaited(flushNextQueued(session.id, client: client));
-          });
-        }
+        if (!hadError) _advanceQueue(st, client, session);
       },
       onError: (e) {
         if (stale()) return;
@@ -842,6 +937,10 @@ class SessionStreamManager extends ChangeNotifier {
           return;
         }
         ensureLiveStarted();
+        if (evt.runId.isNotEmpty && st.liveRunId != evt.runId) {
+          st.liveRunId = evt.runId;
+          st.canCancel = session.canControl;
+        }
         var immediate = true;
         switch (evt.type) {
           case 'user_prompt':
@@ -970,7 +1069,7 @@ class SessionStreamManager extends ChangeNotifier {
                 totalMessages: full.totalMessages,
                 hasMore: full.hasMore,
               );
-              syncServerQueue(session.id, full.serverQueue);
+              syncDetails(full);
             } catch (_) {
               if (stale()) return;
               st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
@@ -992,21 +1091,7 @@ class SessionStreamManager extends ChangeNotifier {
           );
           _syncStreamingIds();
           _emitSession(session.id, immediate: true);
-          if (!hadError && st.serverQueue.isNotEmpty) {
-            Future.delayed(const Duration(milliseconds: 350), () {
-              if (stale()) return;
-              attachLiveStream(
-                client: client,
-                session: session,
-                onSettled: onSettled,
-              );
-            });
-          } else if (!hadError && st.queue.isNotEmpty) {
-            Future.delayed(const Duration(milliseconds: 180), () {
-              if (stale()) return;
-              unawaited(flushNextQueued(session.id));
-            });
-          }
+          if (!hadError) _advanceQueue(st, client, session, onSettled: onSettled);
         }
         onSettled?.call();
       },

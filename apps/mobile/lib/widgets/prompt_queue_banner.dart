@@ -9,6 +9,7 @@ class PromptQueueBanner extends StatelessWidget {
     super.key,
     required this.queue,
     required this.streaming,
+    this.canControl = true,
     required this.onRemove,
     required this.onClear,
     required this.onResumeSend,
@@ -16,6 +17,7 @@ class PromptQueueBanner extends StatelessWidget {
 
   final List<QueuedPrompt> queue;
   final bool streaming;
+  final bool canControl;
   final ValueChanged<String> onRemove;
   final VoidCallback onClear;
   final VoidCallback onResumeSend;
@@ -23,6 +25,7 @@ class PromptQueueBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (queue.isEmpty) return const SizedBox.shrink();
+    final next = queue.where((q) => !q.id.startsWith('srv:') || !q.interrupted).firstOrNull;
     final p = context.palette;
     return Container(
       margin: const EdgeInsets.only(top: 8),
@@ -51,14 +54,14 @@ class PromptQueueBanner extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (!streaming)
+              if (!streaming && next != null && (!next.id.startsWith('srv:') || canControl))
                 InkWell(
                   borderRadius: BorderRadius.circular(6),
                   onTap: onResumeSend,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     child: Text(
-                      S.t('立即发送', 'Send now'),
+                      next.interrupted ? S.t('手动重试', 'Retry') : S.t('立即发送', 'Send now'),
                       style: TextStyle(
                         color: p.brandStart,
                         fontSize: 11.5,
@@ -67,13 +70,13 @@ class PromptQueueBanner extends StatelessWidget {
                     ),
                   ),
                 ),
-              InkWell(
+              if (queue.any((q) => q.canRemove)) InkWell(
                 borderRadius: BorderRadius.circular(6),
                 onTap: onClear,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   child: Text(
-                    S.t('清空', 'Clear'),
+                    canControl ? S.t('清空', 'Clear') : S.t('清除我的', 'Clear mine'),
                     style: TextStyle(color: p.textSecondary, fontSize: 11.5),
                   ),
                 ),
@@ -97,13 +100,15 @@ class PromptQueueBanner extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      queue[i].preview,
+                      queue[i].interrupted
+                          ? '${queue[i].wasRunning ? S.t("已中断，请核对", "Interrupted, check first") : S.t("未发送", "Unsent")} · ${queue[i].preview}'
+                          : queue[i].preview,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: p.textPrimary, fontSize: 12),
                     ),
                   ),
-                  InkWell(
+                  if (queue[i].canRemove) InkWell(
                     borderRadius: BorderRadius.circular(999),
                     onTap: () => onRemove(queue[i].id),
                     child: Padding(

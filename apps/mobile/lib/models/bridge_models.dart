@@ -159,6 +159,20 @@ class ChatMessage {
   }
 }
 
+class BridgeProject {
+  const BridgeProject({required this.dir, required this.name, required this.access});
+  final String dir;
+  final String name;
+  final String access;
+  bool get canCreate => dir.trim().isNotEmpty && const {'chat', 'control'}.contains(access);
+
+  factory BridgeProject.fromJson(Map<String, dynamic> j) => BridgeProject(
+    dir: j['dir'] as String? ?? '',
+    name: j['name'] as String? ?? '',
+    access: j['access'] as String? ?? '',
+  );
+}
+
 class AgentSession {
   const AgentSession({
     required this.id,
@@ -172,6 +186,8 @@ class AgentSession {
     this.model = '',
     this.running = false,
     this.runId = '',
+    this.canonicalSessionId = '',
+    this.canCancel,
     this.outcome = '',
     this.source = 'local',
     this.originForm = '',
@@ -186,6 +202,8 @@ class AgentSession {
   });
 
   final String runId;
+  final String canonicalSessionId;
+  final bool? canCancel;
   final String outcome;
   final String id;
   final String providerId;
@@ -195,6 +213,7 @@ class AgentSession {
   final String projectAccess;
   bool get canView => const {'', 'control', 'chat', 'view'}.contains(projectAccess);
   bool get canSend => const {'', 'control', 'chat'}.contains(projectAccess);
+  bool get canCreateHere => canSend && workdir.trim().isNotEmpty;
   bool get canControl => projectAccess.isEmpty || projectAccess == 'control';
   String get accessLabel => switch (projectAccess) {
     'view' => S.t('仅查看', 'View only'),
@@ -281,8 +300,10 @@ class AgentSession {
       title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
       workdir: workdir,
       model: j['model'] as String? ?? '',
-      running: (j['running'] as bool?) ?? false,
+      running: (j['hasLiveRun'] as bool?) ?? (j['running'] as bool?) ?? false,
       runId: j['runId'] as String? ?? '',
+      canonicalSessionId: j['canonicalSessionId'] as String? ?? '',
+      canCancel: j['canCancel'] as bool?,
       outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
@@ -326,16 +347,25 @@ class ServerQueuedTurn {
     required this.id,
     required this.prompt,
     this.source = '',
+    this.canRemove,
+    this.interrupted = false,
+    this.wasRunning = false,
   });
 
   final String id;
   final String prompt;
   final String source;
+  final bool? canRemove;
+  final bool interrupted;
+  final bool wasRunning;
 
   factory ServerQueuedTurn.fromJson(Map<String, dynamic> j) => ServerQueuedTurn(
         id: j['id'] as String? ?? '',
         prompt: j['prompt'] as String? ?? '',
         source: j['source'] as String? ?? '',
+        canRemove: j['canRemove'] as bool?,
+        interrupted: j['interrupted'] == true,
+        wasRunning: j['wasRunning'] == true,
       );
 }
 

@@ -218,7 +218,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     final rid = _session.projectAccess.isEmpty ? _session.remoteSessionId ?? '' : '';
     final match = evt.sessionId.isNotEmpty &&
-        (evt.sessionId == _session.id || (rid.isNotEmpty && evt.sessionId == rid));
+        (evt.sessionId == _session.id || evt.sessionId == _session.canonicalSessionId ||
+            (rid.isNotEmpty && evt.sessionId == rid));
     if (!match) return;
     if (evt.type == 'session_started') {
       if (!_remoteRunning) setState(() => _remoteRunning = true);
@@ -227,7 +228,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_remoteRunning) setState(() => _remoteRunning = false);
       if (!_st.streaming) unawaited(_pollLiveFollow());
     } else if (evt.type == 'queue_changed') {
-      unawaited(_pollLiveFollow());
+      unawaited(_pollLiveFollow(whileStreaming: true));
     }
   }
 
@@ -252,8 +253,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _pollLiveFollow() async {
-    if (!mounted || _liveFollowInFlight || _st.streaming) return;
+  Future<void> _pollLiveFollow({bool whileStreaming = false}) async {
+    if (!mounted || _liveFollowInFlight || (_st.streaming && !whileStreaming)) return;
     _liveFollowInFlight = true;
     final view = _viewVersion;
     final targetId = _session.id;
@@ -275,7 +276,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         full.artifacts,
         totalMessages: full.totalMessages,
       );
-      _mgr.syncServerQueue(targetId, full.serverQueue);
+      _session = full;
+      _mgr.syncDetails(full);
       if (_remoteRunning != full.running) {
         setState(() => _remoteRunning = full.running);
         _syncLiveFollow();
@@ -444,19 +446,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _createInCurrentProject() async {
-    if (widget.providers.isEmpty) return;
+    if (widget.providers.isEmpty || !_session.canCreateHere || _accessPending || _accessDenied) return;
+    final view = _viewVersion;
     final input = await showModalBottomSheet<CreateSessionInput>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreateSessionSheet(
         providers: widget.providers,
-        defaultWorkdir: _session.workdir.isNotEmpty ? _session.workdir : widget.defaultWorkdir,
+        defaultWorkdir: _session.workdir,
         lockedProjectName: _session.projectName,
         initialProviderId: _session.providerId,
       ),
     );
-    if (input == null || !mounted) return;
+    if (input == null || !mounted || view != _viewVersion) return;
     try {
       final created = await widget.client.createSession(
         providerId: input.providerId,
@@ -464,7 +467,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         workdir: input.workdir,
         model: input.model,
       );
-      if (!mounted) return;
+      if (!mounted || view != _viewVersion) return;
       _allSessions = [created, ..._allSessions];
       widget.onSessionCreated?.call(created);
       await _switchSession(created);
@@ -533,7 +536,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _stopStreaming() async {
-    if (_st.cancelling) return;
+    if (_st.cancelling || !_st.canCancel || !_session.canSend) return;
     AppPreferences.instance.hapticSelection();
     final id = _session.id;
     final ok = await _mgr.stop(id, client: widget.client);
@@ -541,7 +544,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(S.t('停止结果未确认，请核对任务状态', 'Stop unconfirmed. Check the task status.')),
       ));
-      unawaited(_pollLiveFollow());
+      unawaited(_pollLiveFollow(whileStreaming: true));
     }
   }
 
@@ -601,7 +604,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         totalMessages: full.totalMessages,
         hasMore: full.hasMore,
       );
-      _mgr.syncServerQueue(targetId, full.serverQueue);
+      _mgr.syncDetails(full);
       unawaited(SessionSnapshotCache.instance.save(
         _storageId(targetId),
         full.messages,
@@ -676,6 +679,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         providerId: _session.providerId,
         projectName: _session.projectName,
         projectAccess: _session.projectAccess,
+        canonicalSessionId: _session.canonicalSessionId,
         projectKey: _session.projectKey,
         originForm: _session.originForm,
         title: nextTitle,
@@ -715,7 +719,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted || _session.id != id || version != _viewVersion) return;
       if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
-      if (_inputCtrl.text.isEmpty) _inputCtrl.text = rawText;
+      if (_inputCtrl.text.isEmpty && _pendingImage == null) {
+        _inputCtrl.text = rawText;
+        setState(() => _pendingImage = img);
+      }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(e.toString().replaceFirst('Exception: ', '')),
       ));
@@ -856,7 +863,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         currentSession: _session,
         allSessions: _allSessions,
         onSelect: _switchSession,
-        onCreateInProject: widget.providers.isEmpty ? null : _createInCurrentProject,
+        onCreateInProject: widget.providers.isEmpty || !_session.canCreateHere || _accessPending || _accessDenied
+            ? null : _createInCurrentProject,
       ),
       appBar: AppBar(
         leading: IconButton(
@@ -1534,9 +1542,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            if (_session.canControl) PromptQueueBanner(
+            if (_session.canSend) PromptQueueBanner(
               queue: _st.combinedQueue,
               streaming: streaming,
+              canControl: _session.canControl,
               onRemove: (qid) => _mgr.removeQueued(_session.id, qid, client: widget.client),
               onClear: () => _mgr.clearQueue(_session.id, client: widget.client),
               onResumeSend: () => _mgr.flushNextQueued(_session.id, client: widget.client),
@@ -1753,7 +1762,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 key: ValueKey('stop_$hasDraft'),
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (_session.canControl) _composerActionBtn(
+                                  if (_st.canCancel && _session.canSend) _composerActionBtn(
                                     tooltip: S.t('停止生成', 'Stop'),
                                     bg: p.danger,
                                     fg: Colors.white,

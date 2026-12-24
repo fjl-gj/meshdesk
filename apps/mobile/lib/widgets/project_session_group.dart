@@ -279,7 +279,10 @@ class _ProjectSessionGroupState extends State<ProjectSessionGroup> {
                     ],
                   ),
                 ),
-                if (widget.onCreateInProject != null && !ungrouped)
+                if (widget.onCreateInProject != null && !ungrouped &&
+                    widget.sessions.isNotEmpty && widget.sessions.every(
+                      (s) => s.canCreateHere && s.workdir == widget.sessions.first.workdir,
+                    ))
                   IconButton(
                     tooltip: S.t('在此项目新建会话', 'New session in project'),
                     visualDensity: VisualDensity.compact,

@@ -200,7 +200,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
               label: S.t('使用 $_selectedShortName 开始对话', 'Start with $_selectedShortName'),
               icon: LucideIcons.sparkles,
               height: 48,
-              onTap: () => Navigator.of(context).pop(
+              onTap: _workdirCtrl.text.trim().isEmpty ? null : () => Navigator.of(context).pop(
                 CreateSessionInput(
                   providerId: _selectedId,
                   title: _titleCtrl.text.trim(),
@@ -802,8 +802,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
               separatorBuilder: (_, _) => const SizedBox(width: 6),
               itemBuilder: (_, i) {
                 final item = widget.recentProjects[i];
-                final selected = cur.isNotEmpty &&
-                    cur.toLowerCase() == item.workdir.trim().toLowerCase();
+                final selected = cur.isNotEmpty && cur == item.workdir.trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(9),
                   onTap: () => setState(() => _workdirCtrl.text = item.workdir),
@@ -856,7 +855,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             fontFamily: AppTheme.monoFamily,
           ),
           decoration: InputDecoration(
-            hintText: S.t(r'例如 E:\apps\my-project', r'e.g. /home/user/my-project'),
+            hintText: S.t('请选择项目或输入完整路径', 'Choose a project or enter its full path'),
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             prefixIcon: Icon(LucideIcons.folderOpen, size: 16, color: p.textSecondary),

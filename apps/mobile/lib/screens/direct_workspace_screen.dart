@@ -45,6 +45,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   final _searchCtrl = TextEditingController();
   BridgeHealthResult? _health;
   List<AgentSession> _sessions = [];
+  List<BridgeProject>? _projects;
   late _WorkspaceView _view = AppPreferences.instance.defaultProjectsView
       ? _WorkspaceView.projects
       : _WorkspaceView.recent;
@@ -92,6 +93,7 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
         oldWidget.device.sharedKey != widget.device.sharedKey) {
       _client = DirectBridgeClient(widget.device);
       _sessions = [];
+      _projects = null;
       _health = null;
       _loading = true;
       SessionWatchService.instance.watchDevice(widget.device);
@@ -216,13 +218,15 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
     final client = _client;
     if (!silent && !_loading) setState(() => _loading = true);
     final healthFuture = _client.checkHealth();
-    final sessionsFuture = _client.listSessions().then<List<AgentSession>?>(
+    final sessionsFuture = _client.listSessionSnapshot().then<SessionSnapshot?>(
           (v) => v,
           onError: (_) => null,
         );
     final rawHealth = await healthFuture;
-    final fetched = await sessionsFuture;
+    final snapshot = await sessionsFuture;
+    final fetched = snapshot?.sessions;
     if (!mounted || client != _client) return;
+    _projects = snapshot?.projects;
     final health = _preserveCachedProviders(rawHealth);
     if (fetched != null) {
       unawaited(SessionSummaryCache.save(widget.device.id, fetched));
@@ -274,17 +278,30 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   List<CreateProjectOption> _recentProjectOptions() {
     final sorted = List<AgentSession>.from(_sessions)
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final seen = <String>{};
-    final out = <CreateProjectOption>[];
+    final choices = <String, String>{};
     for (final s in sorted) {
       final wd = s.workdir.trim();
-      if (!s.canSend || wd.isEmpty || isUngroupedProjectName(s.projectName)) continue;
-      final key = wd.toLowerCase();
-      if (!seen.add(key)) continue;
-      out.add(CreateProjectOption(name: s.projectName, workdir: wd));
-      if (out.length >= 8) break;
+      if (s.canCreateHere) choices[wd] = s.displayProjectName;
     }
-    return out;
+    for (final p in _projects ?? const <BridgeProject>[]) {
+      if (p.canCreate) {
+        choices[p.dir] = p.name.isEmpty ? p.dir : p.name;
+      } else {
+        choices.remove(p.dir);
+      }
+    }
+    final fallback = _health?.defaultWorkdir?.trim() ?? '';
+    if (_projects == null && fallback.isNotEmpty) {
+      choices.putIfAbsent(fallback, () => fallback);
+    }
+    final names = <String, int>{};
+    for (final name in choices.values) {
+      names[name] = (names[name] ?? 0) + 1;
+    }
+    return [
+      for (final e in choices.entries)
+        CreateProjectOption(name: names[e.value] == 1 ? e.value : e.key, workdir: e.key),
+    ];
   }
 
   Future<void> _createSession({
@@ -294,29 +311,30 @@ class _DirectWorkspaceScreenState extends State<DirectWorkspaceScreen> {
   }) async {
     final providers = _health?.providers ?? const [];
     if (providers.isEmpty) return;
+    final client = _client;
+    final choices = _recentProjectOptions();
+    if (projectName != null && (workdir == null || workdir.trim().isEmpty)) return;
     final input = await showModalBottomSheet<CreateSessionInput>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreateSessionSheet(
         providers: providers,
-        defaultWorkdir: (workdir != null && workdir.isNotEmpty)
-            ? workdir
-            : (_health?.defaultWorkdir ?? ''),
+        defaultWorkdir: workdir ?? (choices.length == 1 ? choices.single.workdir : ''),
         lockedProjectName: projectName,
         initialProviderId: providerId ?? _providerFilter,
-        recentProjects: _recentProjectOptions(),
+        recentProjects: choices,
       ),
     );
-    if (input == null || !mounted) return;
+    if (input == null || !mounted || client != _client) return;
     try {
-      final sess = await _client.createSession(
+      final sess = await client.createSession(
         providerId: input.providerId,
         title: input.title,
         workdir: input.workdir,
         model: input.model,
       );
-      if (!mounted) return;
+      if (!mounted || client != _client) return;
       setState(() => _sessions = [sess, ..._sessions]);
       await _openChat(sess, initialReasoningEffort: input.reasoningEffort);
     } catch (e) {
