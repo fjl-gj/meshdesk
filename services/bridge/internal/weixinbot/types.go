@@ -49,19 +49,24 @@ type TextItem struct {
 
 // SessionRef is a lightweight projection of a Bridge session for WeChat routing.
 type SessionRef struct {
-	ID          string
-	ProviderID  string
-	ProviderLbl string
-	ProjectName string
-	Workdir     string
-	Title       string
-	OriginForm  string
-	CanChat     bool
-	Running     bool
+	Access, Outcome string
+	Queue           int
+	Pending         bool
+	UpdatedAt       time.Time
+	ID              string
+	ProviderID      string
+	ProviderLbl     string
+	ProjectName     string
+	Workdir         string
+	Title           string
+	OriginForm      string
+	CanChat         bool
+	Running         bool
 }
 
 // ApprovalRef is a lightweight projection of a pending Bridge approval.
 type ApprovalRef struct {
+	Project    string
 	ID         string
 	ShortCode  string // e.g. A1, A2
 	SessionID  string
@@ -89,13 +94,19 @@ type StatusSnapshot struct {
 	LastError      string `json:"lastError,omitempty"`
 }
 
+// LiveBackend starts work without blocking command routing or approvals.
+type LiveBackend interface {
+	ResolveSession(string) (SessionRef, bool)
+	StartTurn(context.Context, SessionRef, string) (bool, error)
+	History(SessionRef, int, bool) (string, error)
+}
+
 // Backend decouples weixinbot from internal/server concrete types.
 type Backend interface {
 	DeviceName() string
 	ListSessions() []SessionRef
 	ListProviders() []string
 	CreateSession(providerID, workdir, title string) (SessionRef, error)
-	RunTurn(ctx context.Context, sessionID, prompt string) (reply string, queued bool, err error)
 	StopSession(sessionID string) bool
 	ListApprovals() []ApprovalRef
 	DecideApproval(id string, approve bool) (ApprovalRef, bool)
