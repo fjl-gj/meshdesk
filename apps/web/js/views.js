@@ -138,7 +138,7 @@ function renderSessionTile(s, showProject) {
 function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, provId) {
   return itemsByProj.map(([pName, items], idx) => {
     const ungrouped = isUngrouped(pName);
-    const rowKey = `${keyPrefix}::${pName}`;
+    const rowKey = `${keyPrefix}::${projectDirKey(items[0])}`;
     const isOpen = q ? true : expandedSet.has(rowKey);
     const hasRun = items.some((s) => s.running);
     const rel = formatRelTime(items[0].updatedAt || items[0].createdAt);
@@ -178,14 +178,33 @@ function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, pr
   }).join('');
 }
 
+export function projectDirKey(s) {
+  const raw = String(s.workdir || '');
+  const path = raw.startsWith('/') ? raw : raw.replace(/\\/g, '/');
+  return path.replace(/\/+$/, '') || raw;
+}
+
 function groupByProject(list) {
   const map = new Map();
   for (const s of list) {
-    const pName = projectNameOf(s.workdir);
-    if (!map.has(pName)) map.set(pName, []);
-    map.get(pName).push(s);
+    const dir = projectDirKey(s);
+    if (!map.has(dir)) map.set(dir, []);
+    map.get(dir).push(s);
   }
-  return [...map.entries()].sort(([a], [b]) => (isUngrouped(a) === isUngrouped(b) ? 0 : (isUngrouped(a) ? 1 : -1)));
+  const suffixCount = new Map();
+  const parts = [...map.keys()].map(dir => dir.split('/'));
+  for (const path of parts) {
+    for (let i = 1; i <= path.length; ++i) {
+      const suffix = path.slice(-i).join('/');
+      suffixCount.set(suffix, (suffixCount.get(suffix) || 0) + 1);
+    }
+  }
+  return [...map.entries()].map(([dir, items], index) => {
+    const path = parts[index];
+    let n = 1;
+    while (n < path.length && suffixCount.get(path.slice(-n).join('/')) > 1) ++n;
+    return [path.slice(-n).join('/') || projectNameOf(dir), items];
+  }).sort(([a], [b]) => Number(isUngrouped(a)) - Number(isUngrouped(b)));
 }
 
 export function renderProviderPicker(btnEl, listEl, providers, sessions, selectedId) {
@@ -248,7 +267,7 @@ export function renderSessions(root, sessions, query, provFilter, hasHost, viewM
   if (provFilter && provFilter !== 'all') projCount = groupByProject(filtered).length;
   else {
     const byP = new Set();
-    for (const s of filtered) byP.add(`${s.providerId}::${projectNameOf(s.workdir)}`);
+    for (const s of filtered) byP.add(`${s.providerId}::${projectDirKey(s)}`);
     projCount = byP.size;
   }
   if (projLbl) projLbl.textContent = `项目 (${projCount})`;

@@ -15,7 +15,11 @@ LANDSCAPE = {"width": 932, "height": 430}
 def serve(route):
     path = urlsplit(route.request.url).path.lstrip("/") or "index.html"
     file = (ROOT / path).resolve()
-    if file.is_relative_to(ROOT) and file.is_file():
+    if path == 'js/app.js':
+        route.fulfill(content_type='text/javascript', body=file.read_text(encoding='utf8') + """
+          window.testChat = {state, openChat, switchActiveHost, BridgeApi, renderSessionsList};
+        """)
+    elif file.is_relative_to(ROOT) and file.is_file():
         mime = {".js": "text/javascript", ".html": "text/html",
                 ".css": "text/css"}.get(file.suffix)
         route.fulfill(path=file, content_type=mime)
@@ -65,6 +69,82 @@ class PWALayout(unittest.TestCase):
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def test_chat_recipient_draft_stream_and_project_isolation(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""() => {
+            const {state, BridgeApi, openChat, switchActiveHost} = testChat;
+            state.hosts = [{id:'one'}, {id:'two'}];
+            switchActiveHost('one');
+            window.sent = [];
+            window.pending = [];
+            window.openTest = id => { openChat(id); };
+            window.reply = (i, running=false) => pending[i](running);
+            BridgeApi.sessionDetail = (h, id) => new Promise(resolve => pending.push(running =>
+                resolve({session:{id, title:id, providerId:'codex', workdir:'/fixture/'+id+'/demo', running}})));
+            BridgeApi.sendMessageStream = (h, id, body, cb) => new Promise(done => {
+                sent.push([h.id, id, body.prompt]); window.complete = done;
+            });
+            BridgeApi.attachStream = (h,id,cb) => new Promise(done => {
+                window.old = () => { cb({type:'delta',text:'late-output'}); done(); };
+            });
+            openTest('A');openTest('C');openTest('B');reply(2);
+        }""")
+        field = p.locator('#chatInput')
+        field.fill('only-B')
+        p.evaluate('reply(1);reply(0)')
+        self.assertEqual(p.locator('#chatTitle').text_content(), 'B')
+        p.evaluate("document.querySelector('#btnChatBack').click();openTest('A');reply(3,true)")
+        self.assertEqual(field.input_value(), '')
+        p.evaluate("openTest('B');reply(4)")
+        self.assertEqual(field.input_value(), 'only-B')
+        p.evaluate("document.querySelector('#chatForm').requestSubmit();old()")
+        self.assertEqual(p.evaluate('sent'), [['one', 'B', 'only-B']])
+        self.assertTrue(p.evaluate('!!testChat.state.streaming'))
+        self.assertNotIn('late-output', p.locator('#chatMessages').text_content())
+        p.evaluate("openTest('A');document.querySelector('#btnChatBack').click();reply(5);complete()")
+        self.assertFalse(p.locator('#chatView.open').count())
+        p.evaluate("openTest('A');reply(6)")
+        field.fill('host-one')
+        p.evaluate("testChat.switchActiveHost('two');openTest('A');reply(7)")
+        self.assertEqual(field.input_value(), '')
+        p.evaluate("testChat.switchActiveHost('one');openTest('A');reply(8)")
+        self.assertEqual(field.input_value(), 'host-one')
+        for order in (['A','B'], ['B','A']):
+            p.evaluate("""ids => {
+                const {state, renderSessionsList} = testChat;
+                state.viewMode='projects';
+                state.sessions=ids.map(id=>({id,providerId:'codex',title:id,workdir:'/fixture/'+id+'/demo'}));
+                renderSessionsList();
+            }""", order)
+            pairs = p.locator('.proj-row-hd').evaluate_all("""rows => rows.map(row =>
+                [row.querySelector('.proj-name').textContent, row.querySelector('.proj-add-btn').dataset.dir])""")
+            self.assertEqual(dict(pairs), {i+'/demo':'/fixture/'+i+'/demo' for i in order})
+
+    def test_stream_gaps_and_truncation(self):
+        page = self.page
+        page.wait_for_function('!!window.testChat')
+        cases = [
+            ('{"type":"delta","seq":1,"through":3}', '{"type":"done","seq":4}', True),
+            ('{"type":"delta","seq":1,"through":3}', '{"type":"done","seq":5}', False),
+            ('{"type":"delta","seq":1}', '{"type":"done"}', False),
+            ('{"type":"delta","seq":1}', '', False),
+            ('malformed', '{"type":"done"}', False),
+            ('{"type":"delta"}', '{"type":"done"}', True),
+        ]
+        for first, end, ok in cases:
+            body = ''.join('data: ' + item + '\n\n' for item in (first, end) if item)
+            page.route("**/api/v1/sessions/s/stream", lambda r: r.fulfill(
+                body=body, content_type='text/event-stream'), times=1)
+            result = page.evaluate("""async () => {
+                const host = {deviceId:'test', baseUrl:location.origin, sharedKey:btoa('a'.repeat(32))};
+                const events = [];
+                try { await testChat.BridgeApi.attachStream(host, 's', e => events.push(e.type)); }
+                catch { return false; }
+                return events.join() === 'delta,done';
+            }""")
+            self.assertEqual(result, ok, body)
 
     def test_safe_areas_keep_navigation_out_of_the_scroll_pane(self):
         page = self.page

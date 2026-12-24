@@ -101,7 +101,7 @@ export async function signedJson(host, method, pathWithQuery, payload = null, si
     ? await decryptJson(host.sharedKey, raw, ctx.aad)
     : raw;
   if (!resp.ok) {
-    throw new Error(formatHttpError(resp.status, decoded));
+    throw Object.assign(new Error(formatHttpError(resp.status, decoded)), { status: resp.status });
   }
   return decoded;
 }
@@ -140,9 +140,14 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
+  const sessionStream = pathWithQuery.startsWith('/api/v1/sessions/');
+  let next = 1, terminal = false;
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      if (sessionStream && !terminal) throw new Error('输出中断，请核对会话状态');
+      break;
+    }
     buf += dec.decode(value, { stream: true });
     const frames = buf.split('\n\n');
     buf = frames.pop() || '';
@@ -157,8 +162,21 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
           const evt = (obj && obj.v === 1 && obj.n && obj.c)
             ? await decryptJson(host.sharedKey, obj, ctx.aad)
             : obj;
+          if (sessionStream) {
+            if (evt.seq !== undefined || evt.through !== undefined || next > 1) {
+              const through = evt.through ?? evt.seq;
+              if (evt.seq !== next || !Number.isSafeInteger(through) || through < next) throw new Error();
+              next = through + 1;
+            }
+            terminal = ['done','error','idle','queued'].includes(evt.type);
+          }
           onEvent(evt);
-        } catch {}
+        } catch {
+          if (sessionStream) {
+            await reader.cancel().catch(() => {});
+            throw new Error('输出不完整，正在重新核对会话');
+          }
+        }
       }
     }
   }
