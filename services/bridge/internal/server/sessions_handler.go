@@ -722,7 +722,9 @@ func (s *Server) flushQueueRequest(w http.ResponseWriter, r *http.Request, id st
 	actor := httpActor(r, local)
 	qid := strings.TrimSpace(r.URL.Query().Get("qid"))
 	code, data := http.StatusOK, map[string]any{"ok": true}
-	if !s.advanceQueue(s.canonicalSessionID(id), &actor, qid) {
+	if qid == "" {
+		code, data = http.StatusConflict, taskUpgradeRequired("qid")
+	} else if !s.advanceQueue(s.canonicalSessionID(id), &actor, qid) {
 		code, data = http.StatusConflict, map[string]any{"error": "队首任务已变化、无法操作或仍有任务运行，请刷新后重试"}
 	}
 	if local {

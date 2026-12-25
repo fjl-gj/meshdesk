@@ -19,6 +19,18 @@ type taskActor struct {
 	tg     *telegrambot.Job
 }
 
+// v2 requires a concrete run or queue item. A device/session ID alone cannot
+// distinguish an earlier action from a request aimed at its successor.
+const taskControlVersion = 2
+
+func taskUpgradeRequired(field string) map[string]any {
+	return map[string]any{
+		"code": "task_control_upgrade_required", "taskControlVersion": taskControlVersion,
+		"requiredField": field, "cancelled": false,
+		"error": "任务未更改。请更新 MeshDesk Go 或刷新网页版后重试，也可在电脑端管理任务。",
+	}
+}
+
 func httpActor(r *http.Request, local bool) taskActor {
 	id, _ := r.Context().Value(ctxDeviceID).(string)
 	return taskActor{local: local, device: id}
@@ -57,7 +69,7 @@ func (q QueuedTurn) matches(d *discovery.SessionDetail) bool {
 }
 
 func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionDetail) map[string]any {
-	state := map[string]any{"canonicalSessionId": d.ID, "hasLiveRun": false, "canCancel": false}
+	state := map[string]any{"canonicalSessionId": d.ID, "hasLiveRun": false, "canCancel": false, "taskControlVersion": taskControlVersion}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	run := s.runs[d.ID]
@@ -171,7 +183,7 @@ func (s *Server) taskAction(w http.ResponseWriter, r *http.Request, id string, l
 	if queue {
 		qid := strings.TrimSpace(r.URL.Query().Get("qid"))
 		if qid == "" {
-			reply(http.StatusConflict, map[string]string{"error": "请刷新队列并指定需要撤回的消息"})
+			reply(http.StatusConflict, taskUpgradeRequired("qid"))
 			return
 		}
 		status, n := s.withdraw(a, d, qid)
@@ -191,7 +203,12 @@ func (s *Server) taskAction(w http.ResponseWriter, r *http.Request, id string, l
 		reply(200, map[string]any{"queue": s.taskState(a, level, d)["queue"], "removed": n})
 		return
 	}
-	code, stopped := s.cancelTask(a, d, r.URL.Query().Get("runId"))
+	expected := strings.TrimSpace(r.URL.Query().Get("runId"))
+	code, stopped := s.cancelTask(a, d, expected)
+	if code == http.StatusConflict && expected == "" {
+		reply(code, taskUpgradeRequired("runId"))
+		return
+	}
 	if code != 200 {
 		msg := "仅可停止本人发起的任务"
 		if code == 409 {
