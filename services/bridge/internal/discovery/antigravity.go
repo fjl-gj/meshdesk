@@ -100,96 +100,60 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 }
 
 func listAntigravityFromDir(brainDir string, limit int) []SessionSummary {
-	origin := antigravityOriginFromBrainDir(brainDir)
-	if rows := queryAntigravitySummaries(brainDir, limit); len(rows) > 0 {
-		out := make([]SessionSummary, 0, len(rows))
-		for _, r := range rows {
-			dir := filepath.Join(brainDir, r.ID)
-			tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-			trInfo, err := os.Stat(tr)
-			if err != nil {
-				continue
-			}
-			cachedTitle, model, artCnt := cachedAntigravityMeta(dir, tr, trInfo.ModTime(), r.Title == "")
-			title := r.Title
-			if title == "" {
-				title = cachedTitle
-			}
-			if title == "" {
-				continue
-			}
-			running := r.Running || time.Since(trInfo.ModTime()) < 12*time.Second
-			updatedAt := r.UpdatedAt
-			if trInfo.ModTime().After(updatedAt) {
-				updatedAt = trInfo.ModTime()
-			}
-			out = append(out, SessionSummary{
-				ID:              AntigravityID(r.ID, origin),
-				ProviderID:      "antigravity",
-				ProjectName:     r.ProjectName,
-				Title:           title,
-				Workdir:         r.Workdir,
-				Model:           model,
-				Running:         running,
-				RemoteSessionID: r.ID,
-				OriginForm:      origin,
-				Source:          "local",
-				ArtifactCount:   artCnt,
-				UpdatedAt:       updatedAt,
-			})
-		}
-		return out
-	}
-	return listAntigravityFallback(brainDir, limit)
-}
-
-func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
 		return nil
 	}
-	type cand struct {
-		id         string
-		dir        string
-		transcript string
-		mtime      time.Time
+	index := antigravityIndex(brainDir)
+	origin := antigravityOriginFromBrainDir(brainDir)
+	// Start from actual transcripts. A summary may be stale or not yet
+	// written. Only this root's own index can supply a workspace.
+	type candidate struct {
+		row   agySummaryRow
+		mtime time.Time
 	}
-	var cands []cand
+	candidates := make([]candidate, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(brainDir, e.Name())
-		tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-		info, err := os.Stat(tr)
-		if err != nil {
+		row, found := index[e.Name()]
+		if row.Excluded {
 			continue
 		}
-		cands = append(cands, cand{id: e.Name(), dir: dir, transcript: tr, mtime: info.ModTime()})
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime.After(cands[j].mtime) })
-	if limit > 0 && len(cands) > limit {
-		cands = cands[:limit]
-	}
-
-	out := make([]SessionSummary, 0, len(cands))
-	for _, c := range cands {
-		title := firstAntigravityTitle(c.transcript)
-		if title == "" {
-			title = "Antigravity " + c.id[:min(8, len(c.id))]
+		st, err := transcriptInfo(brainDir, e.Name())
+		if err != nil || !st.Mode().IsRegular() {
+			continue
 		}
-		arts := ScanArtifacts(c.dir)
+		if !found {
+			row.ID, row.ProjectName = e.Name(), "未分组"
+		}
+		if st.ModTime().After(row.UpdatedAt) {
+			row.UpdatedAt = st.ModTime()
+		}
+		candidates = append(candidates, candidate{row, st.ModTime()})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].row.UpdatedAt.After(candidates[j].row.UpdatedAt) })
+	if limit > 0 && len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	out := make([]SessionSummary, 0, len(candidates))
+	for _, c := range candidates {
+		row := c.row
+		dir := filepath.Join(brainDir, row.ID)
+		tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+		title, model, artCnt := cachedAntigravityMeta(dir, tr, c.mtime, row.Title == "")
+		if row.Title != "" {
+			title = row.Title
+		}
+		if title == "" {
+			title = "Antigravity " + row.ID[:min(8, len(row.ID))]
+		}
 		out = append(out, SessionSummary{
-			ID:              AntigravityID(c.id, antigravityOriginFromBrainDir(brainDir)),
-			ProviderID:      "antigravity",
-			Title:           title,
-			ProjectName:     "未分组",
-			Running:         time.Since(c.mtime) < 12*time.Second,
-			RemoteSessionID: c.id,
-			OriginForm:      antigravityOriginFromBrainDir(brainDir),
-			Source:          "local",
-			ArtifactCount:   len(arts),
-			UpdatedAt:       c.mtime,
+			ID:         AntigravityID(row.ID, origin),
+			ProviderID: "antigravity", ProjectName: row.ProjectName, Title: title, Workdir: row.Workdir,
+			Model: model, Running: row.Running || time.Since(c.mtime) < 12*time.Second,
+			RemoteSessionID: row.ID, OriginForm: origin, Source: "local", ArtifactCount: artCnt, UpdatedAt: row.UpdatedAt,
 		})
 	}
 	return out

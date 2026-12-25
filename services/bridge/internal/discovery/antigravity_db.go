@@ -14,6 +14,7 @@ import (
 )
 
 type agySummaryRow struct {
+	Excluded    bool
 	ID          string
 	Title       string
 	ProjectName string
@@ -32,7 +33,9 @@ func antigravityDBURL(path string) string {
 	return u.String()
 }
 
-func queryAntigravitySummaries(brainDir string, limit int) []agySummaryRow {
+// Missing rows can be awaiting indexing. Keep explicit exclusions distinct
+// so a transcript scan cannot resurrect a deleted or nested conversation.
+func antigravityIndex(brainDir string) map[string]agySummaryRow {
 	dbPath := filepath.Join(filepath.Dir(brainDir), "conversation_summaries.db")
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil
@@ -44,36 +47,37 @@ func queryAntigravitySummaries(brainDir string, limit int) []agySummaryRow {
 	}
 	defer db.Close()
 
-	if limit <= 0 {
-		limit = -1 // SQLite: no limit, matching the file-based discovery indexes.
-	}
 	rows, err := db.Query(`
-		SELECT conversation_id, title, workspace_uris, status, last_modified_time
-		FROM conversation_summaries
-		WHERE parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0
-		ORDER BY last_modified_time DESC
-		LIMIT ?`, limit)
+		SELECT conversation_id, title, workspace_uris, status, last_modified_time,
+		    CASE WHEN parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0 THEN 0 ELSE 1 END
+		FROM conversation_summaries`)
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
 
-	var out []agySummaryRow
+	out := make(map[string]agySummaryRow)
 	for rows.Next() {
-		var id, title, urisJSON, status string
+		var id string
+		var title, urisJSON, status sql.NullString
+		var excluded bool
 		var rawTime any
-		if rows.Scan(&id, &title, &urisJSON, &status, &rawTime) != nil {
+		if rows.Scan(&id, &title, &urisJSON, &status, &rawTime, &excluded) != nil {
 			continue
 		}
-		workdir, proj := parseWorkspaceURIs(urisJSON)
-		out = append(out, agySummaryRow{
+		if excluded {
+			out[id] = agySummaryRow{ID: id, Excluded: true}
+			continue
+		}
+		workdir, proj := parseWorkspaceURIs(urisJSON.String)
+		out[id] = agySummaryRow{
 			ID:          id,
-			Title:       strings.TrimSpace(title),
+			Title:       strings.TrimSpace(title.String),
 			ProjectName: proj,
 			Workdir:     workdir,
-			Running:     status == "CASCADE_RUN_STATUS_RUNNING",
+			Running:     status.String == "CASCADE_RUN_STATUS_RUNNING",
 			UpdatedAt:   parseDBTime(rawTime),
-		})
+		}
 	}
 	return out
 }
@@ -95,7 +99,7 @@ func queryAntigravitySummaryByID(brainDir, rawID string) (agySummaryRow, bool) {
 	err = db.QueryRow(`
 		SELECT conversation_id, title, workspace_uris, status, last_modified_time
 		FROM conversation_summaries
-		WHERE conversation_id = ?
+		WHERE conversation_id = ? AND parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0
 		LIMIT 1`, rawID).Scan(&id, &title, &urisJSON, &status, &rawTime)
 	if err != nil {
 		return agySummaryRow{}, false

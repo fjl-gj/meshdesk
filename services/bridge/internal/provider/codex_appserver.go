@@ -48,6 +48,8 @@ type codexAppServerClient struct {
 	loadedMu    sync.Mutex
 	loaded      map[string]*codexLoadedThread
 	activeTurns map[string]int
+	// Includes callers still starting/resuming, before a thread ID is known.
+	turnUsers int
 }
 
 var (
@@ -169,7 +171,7 @@ func (c *codexAppServerClient) releaseIfIdle() {
 		return
 	}
 	c.loadedMu.Lock()
-	idle := len(c.activeTurns) == 0 && len(c.loaded) == 0
+	idle := c.turnUsers == 0 && len(c.activeTurns) == 0 && len(c.loaded) == 0
 	c.loadedMu.Unlock()
 	if idle {
 		c.resetLocked()
@@ -423,15 +425,24 @@ func (c *codexAppServerClient) evictThread(threadID string) {
 	c.loadedMu.Unlock()
 }
 
+type codexThreadScope struct {
+	cwd, sandbox, approval string
+}
+
+func newCodexThreadScope(cwd, mode string) codexThreadScope {
+	s := codexThreadScope{cwd: cwd, sandbox: "workspace-write", approval: codexApprovalPolicy(mode)}
+	if strings.EqualFold(strings.TrimSpace(mode), "readonly") {
+		s.sandbox = "read-only"
+	}
+	return s
+}
+
 func (c *codexAppServerClient) ensureThread(
 	ctx context.Context,
 	threadID, cwd, model, permissionMode string,
 	emit func(StreamEvent),
 ) (string, error) {
-	sandbox := "workspace-write"
-	if strings.EqualFold(strings.TrimSpace(permissionMode), "readonly") {
-		sandbox = "read-only"
-	}
+	scope := newCodexThreadScope(cwd, permissionMode)
 	if threadID != "" {
 		c.loadedMu.Lock()
 		cached := c.loaded[threadID]
@@ -443,11 +454,17 @@ func (c *codexAppServerClient) ensureThread(
 		}
 		c.loadedMu.Unlock()
 
-		if cachedCopy != nil && !busy && isCodexThreadStale(defaultCodexSessionsDir(), threadID, cachedCopy) {
-			emit(StreamEvent{Type: "status", Text: "检测到电脑端新对话，正在热重载 Codex 上下文..."})
+		if cachedCopy != nil && busy && cachedCopy.scope != scope {
+			return "", fmt.Errorf("Codex 会话正在使用其他目录或权限，请稍后重试")
+		}
+		if cachedCopy != nil && !busy && (cachedCopy.scope != scope || isCodexThreadStale(defaultCodexSessionsDir(), threadID, cachedCopy)) {
+			emit(StreamEvent{Type: "status", Text: "正在刷新 Codex 会话和执行权限..."})
 			unsubCtx, unsubCancel := context.WithTimeout(ctx, 3*time.Second)
-			_, _ = c.call(unsubCtx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+			_, unsubErr := c.callIfRunning(unsubCtx, "thread/unsubscribe", map[string]any{"threadId": threadID})
 			unsubCancel()
+			if unsubErr != nil && cachedCopy.scope != scope {
+				return "", fmt.Errorf("无法切换 Codex 执行权限: %w", unsubErr)
+			}
 			c.loadedMu.Lock()
 			delete(c.loaded, threadID)
 			c.loadedMu.Unlock()
@@ -466,8 +483,8 @@ func (c *codexAppServerClient) ensureThread(
 			"threadId":       threadID,
 			"cwd":            cwd,
 			"excludeTurns":   true,
-			"approvalPolicy": codexApprovalPolicy(permissionMode),
-			"sandbox":        sandbox,
+			"approvalPolicy": scope.approval,
+			"sandbox":        scope.sandbox,
 		}
 		if model != "" {
 			params["model"] = model
@@ -482,6 +499,7 @@ func (c *codexAppServerClient) ensureThread(
 		fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 		c.loadedMu.Lock()
 		c.loaded[threadID] = &codexLoadedThread{
+			scope:     scope,
 			lastUsed:  time.Now(),
 			filePath:  fp,
 			diskMtime: mtime,
@@ -493,8 +511,8 @@ func (c *codexAppServerClient) ensureThread(
 	emit(StreamEvent{Type: "status", Text: "正在创建 Codex 会话..."})
 	params := map[string]any{
 		"cwd":            cwd,
-		"approvalPolicy": codexApprovalPolicy(permissionMode),
-		"sandbox":        sandbox,
+		"approvalPolicy": scope.approval,
+		"sandbox":        scope.sandbox,
 	}
 	if model != "" {
 		params["model"] = model
@@ -510,13 +528,13 @@ func (c *codexAppServerClient) ensureThread(
 	fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 	c.loadedMu.Lock()
 	c.loaded[threadID] = &codexLoadedThread{
+		scope:     scope,
 		lastUsed:  time.Now(),
 		filePath:  fp,
 		diskMtime: mtime,
 		diskSize:  sz,
 	}
 	c.loadedMu.Unlock()
-	emit(StreamEvent{Type: "session", RemoteSessionID: threadID})
 	return threadID, nil
 }
 
@@ -559,6 +577,15 @@ func (c *codexAppServerClient) runTurn(
 		}
 		defer release()
 	}
+	c.loadedMu.Lock()
+	c.turnUsers++
+	c.loadedMu.Unlock()
+	defer func() {
+		c.loadedMu.Lock()
+		c.turnUsers--
+		c.loadedMu.Unlock()
+		c.releaseIfIdle()
+	}()
 	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, req.PermissionMode, emit)
 	if err != nil {
 		if reqThreadID != "" && req.PermissionMode == "full_access" && strings.Contains(err.Error(), "占用写入锁") {
@@ -569,9 +596,6 @@ func (c *codexAppServerClient) runTurn(
 				return TurnResult{AssistantText: msg, RemoteSessionID: reqThreadID}, nil
 			}
 		}
-		return TurnResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
 		return TurnResult{}, err
 	}
 	if threadID != reqThreadID {
@@ -585,6 +609,14 @@ func (c *codexAppServerClient) runTurn(
 	c.activeTurns[threadID]++
 	c.loadedMu.Unlock()
 	defer c.releaseThreadAfterTurn(threadID)
+	// A session callback can revoke a binding or cancel the turn. Install
+	// ownership and cleanup before exposing the native ID to the caller.
+	if reqThreadID == "" {
+		emit(StreamEvent{Type: "session", RemoteSessionID: threadID})
+	}
+	if err := ctx.Err(); err != nil {
+		return TurnResult{}, err
+	}
 
 	var (
 		turnMu    sync.Mutex

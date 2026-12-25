@@ -1,12 +1,57 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestNativeCodexCancelOnLoadedThreadReleasesOwner(t *testing.T) {
+	dir := t.TempDir()
+	c := &codexAppServerClient{
+		loaded:      map[string]*codexLoadedThread{"existing": {scope: newCodexThreadScope(dir, "readonly"), lastUsed: time.Now()}},
+		activeTurns: make(map[string]int),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.runTurn(ctx, TurnRequest{RemoteSessionID: "existing", Workdir: dir, PermissionMode: "readonly"}, func(StreamEvent) {})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, busy := c.nativeTurns.Load("existing"); busy || c.turnUsers != 0 || len(c.activeTurns) != 0 || len(c.loaded) != 0 {
+		t.Fatal("cancelled thread retained ownership or scope")
+	}
+}
+
+func TestNativeCodexThreadScopeAndStartup(t *testing.T) {
+	dir := t.TempDir()
+	for _, test := range []struct{ from, to, workdir string }{
+		{"readonly", "full_access", dir}, {"full_access", "readonly", dir}, {"full_access", "auto_edits", dir}, {"readonly", "readonly", t.TempDir()},
+	} {
+		c := &codexAppServerClient{
+			loaded:      map[string]*codexLoadedThread{"busy": {scope: newCodexThreadScope(dir, test.from), lastUsed: time.Now()}},
+			activeTurns: map[string]int{"busy": 1},
+		}
+		if id, err := c.ensureThread(context.Background(), "busy", test.workdir, "", test.to, func(StreamEvent) {}); err == nil || id != "" {
+			t.Error("cached thread reused across scopes")
+		}
+	}
+	c := &codexAppServerClient{cmd: &exec.Cmd{}, turnUsers: 1}
+	c.releaseIfIdle()
+	if c.cmd == nil {
+		t.Fatal("another turn shut down the starting app server")
+	}
+	c.turnUsers = 0
+	c.releaseIfIdle()
+	if c.cmd != nil {
+		t.Fatal("idle app server was retained")
+	}
+}
 
 func TestCodexCompressedThreadResumed(t *testing.T) {
 	root := t.TempDir()
@@ -65,7 +110,6 @@ func TestCodexThreadDiskStaleDetection(t *testing.T) {
 		t.Fatalf("expected stale thread after desktop external write")
 	}
 }
-
 
 func TestCodexReleaseThreadAfterTurnRespectsConcurrentTurns(t *testing.T) {
 	c := &codexAppServerClient{

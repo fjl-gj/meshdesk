@@ -8,6 +8,7 @@ import (
 )
 
 type codexLoadedThread struct {
+	scope     codexThreadScope
 	lastUsed  time.Time
 	filePath  string
 	diskMtime time.Time

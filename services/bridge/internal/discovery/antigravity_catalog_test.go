@@ -38,10 +38,19 @@ func TestAntigravityUnlimitedSQLAndWorkspaceIdentity(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(queryAntigravitySummaries(brain, 0)); got != 70 {
+	if got := len(antigravityIndex(brain)); got != 70 {
 		t.Fatalf("SQL catalog size %d", got)
 	}
-	if got := len(queryAntigravitySummaries(brain, 4)); got != 4 {
+	for i := 0; i < 6; i++ {
+		dir := filepath.Join(brain, fmt.Sprint(i), ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(ListAntigravitySessions(brain, 4)); got != 4 {
 		t.Fatalf("explicit limit ignored: %d", got)
 	}
 	project := filepath.Join(root, "project%20name")
@@ -53,6 +62,47 @@ func TestAntigravityUnlimitedSQLAndWorkspaceIdentity(t *testing.T) {
 		if dir, _ := parseWorkspaceURIs(uri); dir != "" {
 			t.Fatalf("unknown workspace granted %q", dir)
 		}
+	}
+}
+
+func TestAntigravityPartialIndexPreservesUnindexedRoots(t *testing.T) {
+	root := t.TempDir()
+	brain := filepath.Join(root, "brain")
+	for i, id := range []string{"alpha", "beta", "child", "removed"} {
+		dir := filepath.Join(brain, id, ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		tr := filepath.Join(dir, "transcript.jsonl")
+		if err := os.WriteFile(tr, []byte("{\"type\":\"USER_INPUT\",\"content\":\"sample\"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Now().Add(time.Duration(i-8) * time.Hour)
+		if err := os.Chtimes(tr, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TABLE conversation_summaries(conversation_id, title, workspace_uris, status, last_modified_time, parent_conversation_id, nesting_depth, killed);
+		INSERT INTO conversation_summaries VALUES ('alpha','indexed','[]','',1,'',0,0), ('child','child','[]','',5,'alpha',1,0), ('removed','removed','[]','',6,'',0,1), ('missing','missing','[]','',7,'',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	rows := ListAntigravitySessions(brain, 0)
+	if len(rows) != 2 || rows[0].RemoteSessionID != "beta" || rows[1].Title != "indexed" || rows[0].Workdir != "" || rows[0].ProjectName != "未分组" || rows[0].OriginForm != "desktop" {
+		t.Fatalf("partial index: %+v", rows)
+	}
+	if top := ListAntigravitySessions(brain, 1); len(top) != 1 || top[0].ID != rows[0].ID {
+		t.Fatalf("limit before merge: %+v", top)
+	}
+	if _, err = db.Exec("INSERT INTO conversation_summaries VALUES ('beta','now indexed','[]','',2,'',0,0)"); err != nil {
+		t.Fatal(err)
+	}
+	if after := ListAntigravitySessions(brain, 0); len(after) != 2 || after[0].ID != rows[0].ID || after[0].Title != "now indexed" {
+		t.Fatalf("index catch-up: %+v", after)
 	}
 }
 
