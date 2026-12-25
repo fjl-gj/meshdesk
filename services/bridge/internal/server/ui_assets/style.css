@@ -1541,7 +1541,7 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 @media (max-width: 480px) {
   #tgCard .wx-title-wrap { min-width:0; flex-wrap:wrap; }
   #tgActions { min-width:0; margin:0; }
-  #tgPanel .tg-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; }
+  #tgPanel .tg-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; }
   #tgPanel .tg-check { min-height:36px; }
   #tgPanel .wx-qr-wrap { justify-content:center; }
 }

@@ -53,8 +53,9 @@ func target(s messaging.Session) Target {
 }
 
 type persisted struct {
-	Receipts           []*receipt      `json:",omitempty"`
-	Results            []*resultNotice `json:",omitempty"`
+	Receipts           []*receipt       `json:",omitempty"`
+	Overflow           *receiptOverflow `json:",omitempty"`
+	Results            []*resultNotice  `json:",omitempty"`
 	Key, Device, Proxy string
 	Bot                user
 	Owner              int64
@@ -817,12 +818,13 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 		m.problem = ""
 	}
 	m.mu.Unlock()
-	m.retryReceipts(c)
 	for _, u := range batch {
 		if err := m.process(c, u); err != nil {
 			return err
 		}
 	}
+	// Handle newly received commands before potentially slow outbox retries.
+	m.retryReceipts(c)
 	return nil
 }
 func (m *Manager) process(c *connection, u update) error {
@@ -861,10 +863,18 @@ func (m *Manager) process(c *connection, u update) error {
 	if u.Callback == nil && validMessage && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
 		deliver, rec = m.planRoute(c, msg, strings.TrimSpace(msg.Text))
 	}
-	if rec != nil {
-		if len(st.Receipts) >= 64 {
-			return errUnavailable
+	oldOverflow := st.Overflow
+	if rec != nil && len(st.Receipts) >= maxReceipts {
+		// Commit an explicit refusal with the cursor. Uncertain outcomes in
+		// the outbox cannot safely be evicted to make room for new work.
+		next := &receiptOverflow{Count: 1, LastMessage: rec.Message}
+		if oldOverflow != nil {
+			next.Count += oldOverflow.Count
 		}
+		st.Overflow = next
+		rec = nil
+		deliver = func() { m.sendOverflowLocked(c) }
+	} else if rec != nil {
 		st.Receipts = append(st.Receipts, rec)
 	}
 	closing := u.Callback == nil && validMessage && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
@@ -880,6 +890,7 @@ func (m *Manager) process(c *connection, u update) error {
 	// Commit the deduplication cursor before any side effects. Do not replay
 	// uncertain executions after a crash.
 	if m.save() != nil {
+		st.Overflow = oldOverflow
 		if rec != nil {
 			st.Receipts = st.Receipts[:len(st.Receipts)-1]
 		}

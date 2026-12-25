@@ -208,7 +208,7 @@
       scope.textContent = projectScope(st.projects, selection()).text;
     };
     box.append(scope);
-    const opts = node('div', '', 'tg-row');
+    const opts = node('div', '', 'tg-row tg-options');
     const choices = {};
     for (const [id,zh,en] of [['progress','进度更新','Progress'],['success','完成通知','Completion'],['failure','失败通知','Failure'],['approval','待审批提醒','Approval alerts']]) {
       choices[id] = check(opts,t(zh,en),cfg[id]);

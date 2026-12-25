@@ -1,6 +1,12 @@
 package telegrambot
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"time"
+)
+
+const maxReceipts = 64
 
 // This is a receipt outbox, never a command queue. Store neither prompt
 // text nor a reusable target. A retry can only deliver an outcome notice.
@@ -8,6 +14,29 @@ type receipt struct {
 	ID              string
 	Thread, Message int64
 	Uncertain       bool
+	RetryAt         int64 `json:",omitempty"`
+	Attempts        uint8 `json:",omitempty"`
+}
+
+// Keep a bounded, owner-only summary even if the network is down for
+// many updates. This must never include prompt, thread or session data.
+type receiptOverflow struct {
+	Count, LastMessage int64
+}
+
+func (m *Manager) sendOverflowLocked(c *connection) {
+	r := m.state.Overflow
+	if !m.live(c) || m.state.Owner == 0 || r == nil {
+		return
+	}
+	text := fmt.Sprintf(m.tr("回执积压，%d 条消息未启动（最近一条 #%d）。请在 Studio 核对后手动重发。", "Receipt backlog. Not started: %d messages (latest #%d). Check Studio before resending."), r.Count, r.LastMessage)
+	if _, err := m.send(c, 0, 0, text, nil); err != nil || m.state.Overflow != r {
+		return
+	}
+	m.state.Overflow = nil
+	if m.save() != nil {
+		m.problem = "storage"
+	}
 }
 
 func (m *Manager) clearReceiptLocked(c *connection, r *receipt) {
@@ -39,7 +68,11 @@ func (m *Manager) sendReceiptLocked(c *connection, r *receipt) bool {
 	if th != 0 && m.state.Threads[th].ID == "" {
 		th = 0
 	}
-	if _, err := m.send(c, th, 0, label, nil); err != nil {
+	// A terminal result may have superseded this notice while waiting for
+	// the connection's wire lock.
+	if _, err := m.sendTo(c, m.state.Owner, th, 0, label, nil, func() bool {
+		return slices.Contains(m.state.Receipts, r)
+	}); err != nil {
 		return false
 	}
 	m.clearReceiptLocked(c, r)
@@ -51,12 +84,39 @@ func (m *Manager) retryReceipts(c *connection) {
 	defer c.route.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Bound retries per successful poll. A failed notification must not
-	// replay the original task or delay a newer command indefinitely.
-	for _, r := range append([]*receipt(nil), m.state.Receipts[:min(4, len(m.state.Receipts))]...) {
-		if !m.sendReceiptLocked(c, r) {
+	if !m.live(c) {
+		return
+	}
+	m.sendOverflowLocked(c)
+	// Rotate failures behind pending notices and back off individually.
+	// Sending releases mu, so only attempt notices still in the outbox.
+	dirty := false
+	budget := 4
+	for _, r := range slices.Clone(m.state.Receipts) {
+		if !m.live(c) || budget == 0 {
 			break
 		}
+		if r == nil || r.RetryAt > time.Now().Unix() || !slices.Contains(m.state.Receipts, r) {
+			continue
+		}
+		budget--
+		if m.sendReceiptLocked(c, r) || !m.live(c) {
+			continue
+		}
+		queue := m.state.Receipts
+		if i := slices.Index(queue, r); i >= 0 {
+			copy(queue[i:], queue[i+1:])
+			queue[len(queue)-1] = r
+			delay := min(300, 5<<min(6, r.Attempts))
+			r.RetryAt = time.Now().Unix() + int64(delay)
+			if r.Attempts < 6 {
+				r.Attempts++
+			}
+			dirty = true
+		}
+	}
+	if dirty && m.live(c) && m.save() != nil {
+		m.problem = "storage"
 	}
 	m.retryResultsLocked(c)
 }

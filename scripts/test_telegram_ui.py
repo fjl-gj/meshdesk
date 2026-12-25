@@ -165,6 +165,7 @@ class TelegramCard(unittest.TestCase):
         self.assertEqual(writes[-1][1]['settings']['dirs'], [project])
         self.assertIn('Topics' if english else '独立话题', page.locator('#tgMeta').inner_text())
         self.assertIn('sidebar enabled' if english else '侧栏已开启', page.locator('#tgMeta').inner_text())
+        self.assertEqual(panel.locator('.tg-row:not(.tg-options)').evaluate('el => getComputedStyle(el).display'), 'flex')
         status.update(topicError='sidebar',topicSidebar=False)
         status['projects'].append(dict(dir='/tmp/view',access='view'))
         page.evaluate('window.loadTelegramStatus()')

@@ -209,7 +209,9 @@ func paired(t *testing.T, topics bool) *harness {
 	wrong := incoming(1, 0, "/start "+code)
 	wrong.Message.Chat.Type = "group"
 	h.updates <- []update{wrong, incoming(2, 0, "/start bad"), incoming(3, 0, "/start "+code)}
-	waitFor(t, func() bool { return m.Status().State == "confirm" })
+	// Confirm changes the revision and can invalidate a pending wire call.
+	// Observe the confirmation notice before expecting two delivered messages.
+	waitFor(t, func() bool { return len(h.log()) > 0 && m.Status().State == "confirm" })
 	st = m.Status()
 	if st.Link != "" || st.Candidate == "" || m.Confirm("stale") == nil {
 		t.Fatal("binding nonce not enforced")

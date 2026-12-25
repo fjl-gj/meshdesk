@@ -18,7 +18,9 @@
 - 新绑定默认勾选「自动开启独立话题」，确认账号后才会尝试开启。已有普通私聊连接可直接点「开启独立话题」并确认，无需重新绑定。切换前请等此连接发起的任务结束。
 - Studio 只请求开启 [Telegram 私聊话题](https://core.telegram.org/bots/api#setmysettings)，并回查是否生效。确认失败时保留普通私聊。可重试，或在 BotFather 手动开启私聊 Topics 后再点「开启独立话题」。取消勾选和解绑都不会关闭 Telegram 端的 Topics。
 
-在「设置 → 服务与目录 → 已发现的会话项目」可选择仅手动授权、自动允许续聊（只读执行），或自动允许操作（可修改代码）。默认仅手动授权。自动模式对本机、已配对设备、微信和选择跟随的 Telegram 生效，包含以后发现的会话项目。仅匹配存在的具体工作目录，排除用户主目录、磁盘根目录和网络共享路径。手动限制优先。终端、外部 API 和工作树管理仍需手动授权。
+在「设置 → 服务与目录 → 已发现的会话项目」可选择仅手动授权、自动允许续聊（只读执行），或自动允许操作（可修改代码）。全新安装默认只读续聊。升级保留已有范围，未设置自动模式的旧配置继续手动授权。自动模式对本机、已配对设备、微信和选择跟随的 Telegram 生效，包含以后发现的会话项目。仅匹配存在的具体工作目录，排除用户主目录、磁盘根目录和网络共享路径。手动限制优先。终端、外部 API 和工作树管理仍需手动授权。
+
+各话题的回执分别重试。待发送回执积压到 64 条时，需要回执的新任务不会启动。恢复连接后请查看拒绝提示，核对任务状态，再决定是否重发。
 
 权限取项目授权与渠道上限中更严格的一方。默认对话以只读模式执行。仅通知模式可以管理所选项目的订阅，不能查看会话或执行任务。只允许私聊文本和受限按钮，暂不支持群聊、文件、Telegram 内审批或单 Bot 聚合多台电脑。
 
@@ -41,7 +43,9 @@ This feature is on the development branch. Use one dedicated bot per always-on c
 - New connections request topics by default after account confirmation. On an existing private chat, select **Enable topics** and confirm. Wait for tasks from this connection to finish before switching modes. Pairing again is unnecessary.
 - Studio requests only [private chat topics](https://core.telegram.org/bots/api#setmysettings) and checks the result. If verification fails, private chat remains available. Retry or turn on Topics in BotFather and select **Enable topics** again. Disabling topics locally or disconnecting leaves the Telegram bot setting intact.
 
-In Studio settings, keep manual authorization (default), allow read-only chat, or enable control for discovered session projects. Automatic access applies to Studio, paired devices, WeChat and opted-in Telegram accounts, including future projects. It matches exact existing working directories and excludes the home directory, filesystem roots and UNC paths. Manual restrictions take precedence. Terminals, external API calls and worktree management still require explicit authorization.
+Studio offers manual access, read-only chat or control for discovered session projects. New installations start with read-only chat. Upgrades keep existing settings, including manual access on older installations. Automatic access applies to Studio, paired devices, WeChat and opted-in Telegram accounts, including future projects. It matches exact existing working directories and excludes the home directory, filesystem roots and UNC paths. Manual restrictions take precedence. Terminals, external API calls and worktree management still require explicit authorization.
+
+Receipts retry independently. With 64 outstanding receipts, new tasks requiring a receipt are declined. Check the notice and task status after reconnecting before resending.
 
 The stricter of the workspace permission and channel limit applies. Chat defaults to read-only execution. Notifications-only access cannot open sessions or submit tasks. Group chats, file transfer, in-chat approval and routing one bot across multiple computers are outside this phase.
 
