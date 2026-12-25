@@ -1,10 +1,14 @@
 """Offline PWA layout checks. Run with Playwright WebKit and no real camera."""
-import os
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+
+if __package__:
+    from .ui_browser import launch_browser
+else:
+    from ui_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parents[1] / "apps" / "web"
 ORIGIN = "https://pwa.test"
@@ -32,9 +36,7 @@ class PWALayout(unittest.TestCase):
     def setUpClass(cls):
         driver = sync_playwright().start()
         cls.addClassCleanup(driver.stop)
-        chrome = os.environ.get("MESHDESK_TEST_CHROME")
-        cls.browser = (driver.chromium.launch(executable_path=chrome) if chrome
-                       else driver.webkit.launch())
+        cls.browser = launch_browser(driver)
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
@@ -214,6 +216,52 @@ class PWALayout(unittest.TestCase):
         self.assertEqual(field.input_value(), 'new draft')
         p.evaluate('testChat.openChat("canonical")')
         self.assertEqual(field.input_value(), 'new draft')
+
+    def test_queue_snapshot_and_drafts_across_origins(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            window.removed = [];
+            const queue = [
+              {id:'first', canRemove:true}, {id:'other', canRemove:false},
+              {id:'legacy'}, {id:'second', canRemove:true}
+            ];
+            BridgeApi.sessionDetail = async (h,id) => ({
+              session:{id, providerId:'codex', workdir:'/demo', originForm:id, projectAccess:'control'},
+              canonicalSessionId:'shared', queue:[...queue]
+            });
+            BridgeApi.removeQueued = async (h,id,qid) => {
+              removed.push([id,qid]);
+              if (qid === 'first') {
+                const incoming = {id:'new', canRemove:true};
+                queue.push(incoming);
+                state.activeSession.queue.push(incoming);
+              }
+              const index = queue.findIndex(q => q.id === qid);
+              if (index >= 0) queue.splice(index, 1);
+              return {queue:[...queue]};
+            };
+            await openChat('cli');
+        }""")
+        self.assertEqual(p.locator('#chatQueue [data-qid]').count(), 2)
+        p.locator('#chatQueue [data-clear]').click()
+        p.locator('#chatQueue [data-qid="new"]').wait_for()
+        self.assertEqual(p.evaluate('removed'), [['cli', 'first'], ['cli', 'second']])
+        self.assertEqual(p.evaluate('testChat.state.activeSession.queue.map(q => q.id)'),
+                         ['other', 'legacy', 'new'])
+
+        field = p.locator('#chatInput')
+        field.fill('CLI draft')
+        p.evaluate('testChat.openChat("desktop")')
+        self.assertEqual(field.input_value(), '')
+        field.fill('Desktop draft')
+        p.evaluate('testChat.openChat("cli")')
+        self.assertEqual(field.input_value(), 'CLI draft')
+        p.evaluate('testChat.openChat("desktop")')
+        self.assertEqual(field.input_value(), 'Desktop draft')
 
     def test_stream_gaps_and_truncation(self):
         page = self.page

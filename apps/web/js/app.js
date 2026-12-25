@@ -337,7 +337,7 @@ function scrollChatBottom() {
 let chatVersion = 0, detailRequest, composerKey;
 const drafts = new Map();
 const failedDrafts = new Map();
-const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id]);
+const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id, s.originForm || '']);
 function clearHostDrafts(id) {
   for (const map of [drafts, failedDrafts]) {
     for (const key of map.keys()) if (JSON.parse(key)[0] === id) map.delete(key);
@@ -362,7 +362,7 @@ function renderQueue() {
   const queue = canSend(s) ? s.queue || [] : [];
   const el = $('chatQueue');
   el.hidden = !queue.length;
-  const removable = q => q.canRemove ?? canControl(s);
+  const removable = q => q.id && q.canRemove === true;
   el.innerHTML = queue.length ? `<div class="bar-title-row">排队消息 (${queue.length})
     ${queue.some(removable) ? `<button type="button" class="link-btn" data-clear>${canControl(s) ? '清空' : '清除我的'}</button>` : ''}
     </div>` + queue.map(q => `<div class="bar-title-row">
@@ -374,12 +374,17 @@ function renderQueue() {
 async function removeQueued(e) {
   const btn = e.target.closest('[data-qid],[data-clear]');
   const h = activeHost(), s = state.activeSession;
-  if (!btn || !h || !canSend(s) || composerKey !== chatKey(h, s)) return;
+  if (!btn || !btn.isConnected || !h || !canSend(s) || composerKey !== chatKey(h, s)) return;
   const version = chatVersion;
+  const ids = (s.queue || []).filter(q => q.id && q.canRemove === true &&
+    (btn.hasAttribute('data-clear') || q.id === btn.dataset.qid)).map(q => q.id);
   btn.disabled = true;
   try {
-    const result = await BridgeApi.removeQueued(h, s.id, btn.dataset.qid);
-    if (!Object.hasOwn(result, 'queue')) throw new Error('队列更改未确认，请刷新核对');
+    for (const qid of ids) {
+      if (version !== chatVersion || composerKey !== chatKey(h, s)) return;
+      const result = await BridgeApi.removeQueued(h, s.id, qid);
+      if (!Object.hasOwn(result, 'queue')) throw new Error('队列更改未确认，请刷新核对');
+    }
     if (version === chatVersion) await reloadActiveSession();
   } catch (err) {
     if (version === chatVersion) toast(err.message || '队列更改未确认，请刷新核对');
