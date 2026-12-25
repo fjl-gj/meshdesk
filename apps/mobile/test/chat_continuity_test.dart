@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,9 @@ import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/chat_screen.dart';
 import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
+import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
+import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:meshdesk_mobile/services/native_bridge.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
@@ -42,9 +45,9 @@ AgentSession row(
 });
 
 class _Fixture extends DirectBridgeClient {
-  _Fixture([String identity = 'device-A'])
+  _Fixture([String identity = 'device-A', RemoteDevice? restored])
     : super(
-        RemoteDevice(
+        restored ?? RemoteDevice(
           id: 'fixture-chat',
           name: 'Studio',
           mode: ConnectionMode.directBridge,
@@ -321,6 +324,104 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  const legacyKey = 'meshdesk_draft_md1:fixture-chat:A';
+  const pairedKey = '$legacyKey:pair:device-A';
+  const recover = Key('recover_legacy_draft');
+  const confirm = Key('confirm_legacy_draft');
+
+  Future<DeviceRepository> upgrade({bool hasNewer = false, bool duplicates = false}) async {
+    final oldDevice = client.device.copyWith(sharedKey: 'fixture-secret').toJson()
+      ..remove('legacyDrafts');
+    SharedPreferences.setMockInitialValues({
+      'meshdesk_devices_v1': jsonEncode([oldDevice, if (duplicates) oldDevice]),
+      legacyKey: 'old draft',
+      if (hasNewer) pairedKey: 'new draft',
+      'meshdesk_draft_md1:other:A': 'other host',
+      'meshdesk_draft_md1:fixture-chat:B': 'other session',
+    });
+    final repo = DeviceRepository();
+    await repo.load();
+    client = _Fixture('device-A', repo.devices.first);
+    return repo;
+  }
+
+  Future<void> openUpgrade(WidgetTester tester, {bool hasNewer = false}) async {
+    await upgrade(hasNewer: hasNewer);
+    await tester.pumpWidget(chat());
+    // This fixture drives detail checks directly, with no live Bridge stream.
+    BridgeEventBus.forDevice(client.device.id).disconnect();
+    await tester.pump();
+    expect(find.byKey(recover), findsNothing);
+    client.checks.single.complete(row('A'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('+85 draft stays private until confirmation and migrates only the matched key', (
+    tester,
+  ) async {
+    await openUpgrade(tester);
+    expect(find.text('old draft'), findsNothing);
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    expect(find.text('old draft'), findsNothing);
+    Navigator.pop(tester.element(find.byKey(confirm)), false);
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get(legacyKey), 'old draft');
+    expect(prefs.get(pairedKey), isNull);
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(confirm));
+    await tester.pumpAndSettle();
+    expect(find.text('old draft'), findsOneWidget);
+    expect(prefs.get(pairedKey), 'old draft');
+    expect(prefs.get(legacyKey), isNull);
+    expect(prefs.get('meshdesk_draft_md1:other:A'), 'other host');
+    expect(prefs.get('meshdesk_draft_md1:fixture-chat:B'), 'other session');
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('upgrading preserves the paired draft if a legacy copy also exists', (tester) async {
+    await openUpgrade(tester, hasNewer: true);
+    expect(find.text('new draft'), findsOneWidget);
+    expect(find.byKey(recover), findsNothing);
+    expect((await SharedPreferences.getInstance()).get(legacyKey), 'old draft');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an open recovery dialog cannot restore after the pairing is released', (tester) async {
+    await openUpgrade(tester);
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    SessionStreamManager.release(client.device.id);
+    await tester.tap(find.byKey(confirm));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get(legacyKey), 'old draft');
+    expect(prefs.get(pairedKey), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('ambiguous host IDs, changed credentials or a re-pair lose legacy access', () async {
+    final ambiguous = await upgrade(duplicates: true);
+    expect(ambiguous.devices, hasLength(2));
+    expect(ambiguous.devices.any((d) => d.legacyDrafts), isFalse);
+    final repo = await upgrade();
+    final previous = repo.devices.single;
+    expect(previous.legacyDrafts, isTrue);
+    expect(previous.copyWith(sharedKey: 'different').legacyDrafts, isFalse);
+    expect(previous.copyWith(clientDeviceId: 'different').legacyDrafts, isFalse);
+    await repo.addOrUpdateFromParsed(
+      ParsedLink(mode: previous.mode, endpoint: previous.endpoint, suggestedName: 'Studio'),
+      clientDeviceId: 'device-B',
+      sharedKey: 'replacement',
+    );
+    await repo.load();
+    expect(repo.devices.single.id, previous.id);
+    expect(repo.devices.single.legacyDrafts, isFalse);
+  });
+
   testWidgets('re-pairing the same host does not carry drafts across credentials', (tester) async {
     Future<void> open() async {
       await tester.pumpWidget(chat());
@@ -351,6 +452,61 @@ void main() {
     expect(find.text('device A draft'), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('legacy tasks explain missing controls, but do not block chat', (tester) async {
+    final session = AgentSession.fromJson(
+      row('A', level: 'control').toSummaryJson(),
+      rawQueue: [
+        {'id': 'old', 'prompt': 'pending'},
+      ],
+    );
+    await tester.pumpWidget(chat(initial: session));
+    await tester.pump();
+    client.checks.single.complete(session);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('task_control_upgrade')), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    await mgr.flushNextQueued('A', client: client, expectedId: 'srv:old');
+    await mgr.removeQueued('A', 'srv:old', client: client);
+    expect(client.flushed, isEmpty);
+    expect(client.removed, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('a live task without a run ID never triggers a session-wide cancel', () async {
+    final session = AgentSession.fromJson({
+      ...row('A', level: 'control').toSummaryJson(),
+      'hasLiveRun': true,
+      'canCancel': true,
+    });
+    mgr.syncDetails(session);
+    final state = mgr.stateOf('A');
+    expect(state.needsControlUpgrade, isTrue);
+    expect(state.canCancel, isFalse);
+    expect(await mgr.stop('A', client: client), isFalse);
+    expect(client.cancelled, isEmpty);
+  });
+
+  testWidgets('legacy run ID from an event is not proof of targeted cancellation', (tester) async {
+    final session = AgentSession.fromJson({
+      ...row('A', level: 'control').toSummaryJson(),
+      'hasLiveRun': true,
+      'runId': 'discovery-id',
+    });
+    mgr.syncDetails(session);
+    mgr.attachLiveStream(client: client, session: session);
+    client.streams.single.add(
+      const BridgeStreamEvent(type: 'delta', text: 'legacy', runId: 'discovery-id'),
+    );
+    await tester.pump();
+    final state = mgr.stateOf('A');
+    expect(state.liveRunId, 'discovery-id');
+    expect(state.needsControlUpgrade, isTrue);
+    expect(state.canCancel, isFalse);
+    expect(await mgr.stop('A', client: client), isFalse);
+    expect(client.cancelled, isEmpty);
+    mgr.revokeSession('A');
   });
 
   testWidgets('queue mutations target only the approved ids, preserving new and legacy tasks', (

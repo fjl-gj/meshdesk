@@ -207,6 +207,7 @@ class AgentSession {
     this.runId = '',
     this.canonicalSessionId = '',
     this.canCancel,
+    this.taskControlVersion,
     this.outcome = '',
     this.source = 'local',
     this.originForm = '',
@@ -225,6 +226,11 @@ class AgentSession {
   final String runId;
   final String canonicalSessionId;
   final bool? canCancel;
+  final int? taskControlVersion;
+  // Older Studio versions included run IDs in discovery and terminal events,
+  // but their cancel endpoint still ignored the requested ID.
+  bool get supportsRunControl =>
+      taskControlVersion == null ? canCancel != null : taskControlVersion! >= 2;
   final String outcome;
   final String id;
   final String providerId;
@@ -332,6 +338,7 @@ class AgentSession {
       runId: j['runId'] as String? ?? '',
       canonicalSessionId: j['canonicalSessionId'] as String? ?? '',
       canCancel: j['canCancel'] as bool?,
+      taskControlVersion: (j['taskControlVersion'] as num?)?.toInt(),
       outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
@@ -365,7 +372,8 @@ class AgentSession {
       projectKey == other.projectKey && projectName == other.projectName &&
       model == other.model && running == other.running && runId == other.runId &&
       outcome == other.outcome && canonicalSessionId == other.canonicalSessionId &&
-      canCancel == other.canCancel && source == other.source &&
+      canCancel == other.canCancel && taskControlVersion == other.taskControlVersion &&
+      source == other.source &&
       originForm == other.originForm && projectOrder == other.projectOrder &&
       threadOrder == other.threadOrder && remoteSessionId == other.remoteSessionId &&
       artifactCount == other.artifactCount && totalMessages == other.totalMessages;

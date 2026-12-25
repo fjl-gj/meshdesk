@@ -111,6 +111,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _loadingOlder = false;
   bool _stickToBottom = true;
   bool _restoringDraft = false;
+  bool _hasLegacyDraft = false;
   int _lastMsgCount = 0;
   Listenable? _sessionListenable;
   Timer? _draftDebounce;
@@ -125,6 +126,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _storageId(String sessionId) =>
       '${SessionLink(sessionId, widget.client.device.id).encode()}:pair:${Uri.encodeComponent(widget.client.device.clientDeviceId ?? 'legacy')}';
   String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
+  String get _legacyDraftKey =>
+      'meshdesk_draft_${SessionLink(_session.id, widget.client.device.id).encode()}';
 
   List<ModelOption> get _currentModels {
     for (final p in widget.providers) {
@@ -530,6 +533,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _restoringDraft = false;
     setState(() {
       _session = next;
+      _hasLegacyDraft = false;
       _accessDenied = !next.canView;
       _accessPending = !_accessDenied;
       _accessError = null;
@@ -600,12 +604,81 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     try {
       final prefs = await SharedPreferences.getInstance();
       final d = prefs.getString(key) ?? '';
+      final device = widget.client.device;
+      // A +85 key identifies the host and session, but has no pairing ID.
+      // Never treat another pairing's newer key as a legacy session.
+      if (_current(version) &&
+          key == _draftKey &&
+          device.legacyDrafts &&
+          device.hasE2ee &&
+          !_session.id.contains(':pair:') &&
+          prefs.get(_legacyDraftKey) is String &&
+          prefs.getString(_legacyDraftKey)!.isNotEmpty) {
+        setState(() => _hasLegacyDraft = true);
+      }
       if (_current(version) && key == _draftKey && _inputCtrl.text == before) {
         _inputCtrl.text = d;
         _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
       }
     } finally {
       if (version == _viewVersion) _restoringDraft = false;
+    }
+  }
+
+  Future<void> _recoverLegacyDraft() async {
+    final view = _viewVersion;
+    final key = _draftKey;
+    final legacyKey = _legacyDraftKey;
+    bool eligible() =>
+        _current(view) &&
+        _writable &&
+        _hasLegacyDraft &&
+        key == _draftKey &&
+        _pendingImage == null &&
+        _inputCtrl.text.isEmpty;
+    if (!eligible()) return;
+    final target = '${widget.client.device.name} · ${_session.title}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.t('找回旧版草稿？', 'Recover an older draft?')),
+        content: Text(S.t(
+          '旧版草稿未记录配对身份。请确认是你的草稿，恢复后请核对内容再发送。\n\n$target',
+          'The older draft has no pairing ID. Only restore your own draft and review it before sending.\n\n$target',
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消', 'Cancel')),
+          ),
+          TextButton(
+            key: const Key('confirm_legacy_draft'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('恢复到输入框', 'Restore to composer')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !eligible()) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!eligible() || (prefs.getString(key) ?? '').isNotEmpty) return;
+    final draft = prefs.get(legacyKey);
+    if (draft is! String || draft.isEmpty) return;
+    _draftDebounce?.cancel();
+    _restoringDraft = true;
+    _inputCtrl.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+    _restoringDraft = false;
+    if (await prefs.setString(key, draft) &&
+        _current(view) &&
+        _writable &&
+        key == _draftKey &&
+        prefs.get(key) == draft &&
+        prefs.get(legacyKey) == draft) {
+      setState(() => _hasLegacyDraft = false);
+      await prefs.remove(legacyKey);
     }
   }
 
@@ -1268,6 +1341,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 remoteSessionId: _session.projectAccess.isEmpty
                                     ? _session.remoteSessionId
                                     : null,
+                              ),
+                            if (_writable && _hasLegacyDraft && _pendingImage == null)
+                              ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: _inputCtrl,
+                                builder: (context, value, child) => value.text.isEmpty
+                                    ? TextButton(
+                                        key: const Key('recover_legacy_draft'),
+                                        onPressed: _recoverLegacyDraft,
+                                        child: Text(S.t('找回旧版草稿', 'Recover an older draft')),
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            if (_writable && _st.needsControlUpgrade)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                child: Text(
+                                  S.t(
+                                    '当前版本无法安全控制这些任务。请在电脑上操作，任务结束后更新 Studio 和 Go。',
+                                    'Manage these tasks on your computer. Update Studio and Go when tasks finish to enable safe controls.',
+                                  ),
+                                  key: const Key('task_control_upgrade'),
+                                  style: TextStyle(color: p.textSecondary, fontSize: 13),
+                                ),
                               ),
                             _taskStrip(p, statusHint, streaming),
                           ],

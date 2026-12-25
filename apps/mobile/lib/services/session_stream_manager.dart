@@ -94,6 +94,15 @@ class ActiveSessionState {
   bool cancelling = false;
   String liveRunId = '';
   bool canCancel = false;
+  // Earlier development builds already provided precise controls without
+  // advertising a version. Missing identifiers or rights never imply consent.
+  bool get needsControlUpgrade {
+    final full = _lastSession;
+    if (full == null || !full.canSend || (full.taskControlVersion ?? 0) >= 2) return false;
+    return ((!full.supportsRunControl || liveRunId.isEmpty) &&
+            (full.running || (streaming && !_submitting))) ||
+        serverQueue.any((q) => q.canRemove == null || q.id.isEmpty);
+  }
   bool _submitting = false;
   // Only the pre-dispatch upload can safely be offered for manual retry.
   QueuedPrompt? _uploading;
@@ -364,9 +373,7 @@ class SessionStreamManager extends ChangeNotifier {
     final subscription = st._sub;
     final runId = st.liveRunId;
     if (client != null) {
-      if (!st.canCancel && (runId.isNotEmpty || st._lastSession?.canControl == false)) {
-        return false;
-      }
+      if (!st.canCancel || runId.trim().isEmpty) return false;
       st.cancelling = true;
       try {
         if (!await client.cancelSession(sessionId, runId: runId)) return false;
@@ -444,7 +451,11 @@ class SessionStreamManager extends ChangeNotifier {
     st._lastSession = full;
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';
-      st.canCancel = full.running && full.canSend && (full.canCancel ?? full.canControl);
+      st.canCancel = full.running &&
+          full.canSend &&
+          full.supportsRunControl &&
+          st.liveRunId.isNotEmpty &&
+          full.canCancel == true;
     }
     syncServerQueue(full.id, full.serverQueue);
     _emitSession(full.id, immediate: true);
@@ -837,7 +848,8 @@ class SessionStreamManager extends ChangeNotifier {
                 evt.type != 'error' &&
                 evt.type != 'done' &&
                 evt.type != 'transport_lost' &&
-                (st.liveRunId.isNotEmpty || session.canControl);
+                st.liveRunId.isNotEmpty &&
+                session.supportsRunControl;
             switch (evt.type) {
               case 'transport_lost':
                 transportLost = true;
@@ -1153,7 +1165,8 @@ class SessionStreamManager extends ChangeNotifier {
               st.canCancel =
                   session.canSend &&
                   session.runId == evt.runId &&
-                  (session.canCancel ?? session.canControl);
+                  session.supportsRunControl &&
+                  session.canCancel == true;
             }
             var immediate = true;
             switch (evt.type) {

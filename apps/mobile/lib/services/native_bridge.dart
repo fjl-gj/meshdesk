@@ -47,6 +47,10 @@ class SessionLink {
   final String? deviceId;
   final String? clientDeviceId;
 
+  // md1 and unscoped links may predate a re-pairing of this same host.
+  bool matchesPairing(String host, String? pairing) =>
+      deviceId == host && pairing?.isNotEmpty == true && clientDeviceId == pairing;
+
   String encode() {
     if (deviceId == null) return sessionId;
     final host = Uri.encodeComponent(deviceId!);

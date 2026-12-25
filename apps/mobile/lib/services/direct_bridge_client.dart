@@ -539,7 +539,7 @@ class DirectBridgeClient {
     );
     return AgentSession.fromJson({
       ...data['session'] as Map<String, dynamic>,
-      for (final key in ['hasLiveRun', 'canCancel', 'runId', 'canonicalSessionId'])
+      for (final key in ['hasLiveRun', 'canCancel', 'runId', 'canonicalSessionId', 'taskControlVersion'])
         if (data.containsKey(key)) key: data[key],
     }, rawQueue: data['queue'] as List<dynamic>?);
   }
@@ -548,10 +548,13 @@ class DirectBridgeClient {
     String sessionId, {
     String? qid,
   }) async {
+    if (qid == null || qid.trim().isEmpty) {
+      throw ArgumentError('A specific queued message is required');
+    }
     final path = '/api/v1/sessions/$sessionId/queue';
     final ctx = await _sign('DELETE', path);
     final uri = Uri.parse('$_base$path').replace(
-      queryParameters: (qid != null && qid.isNotEmpty) ? {'qid': qid} : null,
+      queryParameters: {'qid': qid},
     );
     final resp = await _http
         .delete(uri, headers: ctx.headers)
@@ -570,6 +573,7 @@ class DirectBridgeClient {
   }
 
   Future<bool> _confirmedPost(String path, String flag, {String runId = '', String? qid}) async {
+    if (runId.trim().isEmpty && qid?.trim().isNotEmpty != true) return false;
     try {
       final ctx = await _sign('POST', path);
       final uri = Uri.parse('$_base$path').replace(

@@ -126,11 +126,8 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
     if (link == null) return;
     final devices = widget.deviceRepo.displayDevices.where((d) =>
         d.mode == ConnectionMode.directBridge && d.hasE2ee);
-    // A legacy notification without a host cannot disambiguate duplicate IDs.
-    final device = link.deviceId != null
-        ? devices.where((d) => d.id == link.deviceId).firstOrNull
-        : devices.length == 1 ? devices.first : null;
-    if (device == null || (link.clientDeviceId != null && device.clientDeviceId != link.clientDeviceId)) {
+    final device = devices.where((d) => link.matchesPairing(d.id, d.clientDeviceId)).firstOrNull;
+    if (device == null) {
       _linkFailure();
       return;
     }

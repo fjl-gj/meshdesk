@@ -56,6 +56,11 @@ void main() {
       expect(parsed.sessionId, link.sessionId);
       expect(parsed.deviceId, link.deviceId);
       expect(parsed.clientDeviceId, link.clientDeviceId);
+      expect(parsed.matchesPairing('pc:home', 'pair:second'), isTrue);
+      expect(parsed.matchesPairing('pc:home', 'pair:first'), isFalse);
+      expect(parsed.matchesPairing('other', 'pair:second'), isFalse);
+      expect(SessionLink.parse('md1:host:old')!.matchesPairing('host', 'new'), isFalse);
+      expect(SessionLink.parse('old')!.matchesPairing('host', 'new'), isFalse);
       expect(SessionLink.parse('md2:host::old'), isNull);
       expect(SessionLink.parse('md2:host:bad'), isNull);
       expect(SessionLink.parse('md1:host:old')!.clientDeviceId, isNull);

@@ -53,7 +53,11 @@ void main() {
   for (final failed in [false, true]) {
     test('mixed text and images stay FIFO during upload (failed=$failed)', () async {
       final client = _UploadClient();
-      final session = AgentSession.fromJson({'id': 'mixed-$failed', 'projectAccess': 'chat'});
+      final session = AgentSession.fromJson({
+        'id': 'mixed-$failed',
+        'projectAccess': 'chat',
+        'taskControlVersion': 2,
+      });
       final manager = SessionStreamManager.forDevice(client.device.id);
       final state = manager.stateOf(session.id);
       final image = PickedImage(name: 'A.png', bytes: Uint8List(1));
@@ -90,6 +94,21 @@ void main() {
     });
   }
 
+  test('a legacy stream status with a run ID cannot enable unscoped Stop', () async {
+    final client = _UploadClient();
+    final session = AgentSession.fromJson({'id': 'legacy-stream', 'projectAccess': 'chat'});
+    final manager = SessionStreamManager.forDevice(client.device.id);
+    await manager.enqueueOrSend(client: client, session: session, rawText: 'A');
+    client.events.add(const BridgeStreamEvent(type: 'status', runId: 'run-A'));
+    await Future<void>.delayed(Duration.zero);
+    final state = manager.stateOf(session.id);
+    expect(state.liveRunId, 'run-A');
+    expect(state.canCancel, isFalse);
+    expect(state.needsControlUpgrade, isTrue);
+    manager.revokeSession(session.id);
+    await client.events.close();
+  });
+
   test('chat stops only an owned run and respects queue management flags', () async {
     final client = DirectBridgeClient(host('chat'));
     final manager = SessionStreamManager.forDevice(client.device.id);
@@ -101,14 +120,21 @@ void main() {
       DirectBridgeClient.resetConnectionPool();
       final detail = await client.getSession(id);
       expect(detail.canonicalSessionId, 'canonical');
+      expect(await client.cancelSession(id), isFalse);
+      expect(await client.flushServerQueue(id), isFalse);
+      await expectLater(client.deleteServerQueue(id), throwsArgumentError);
       expect(detail.running, isTrue);
       manager.syncDetails(detail);
+      expect(detail.taskControlVersion, isNull);
+      expect(st.needsControlUpgrade, isFalse);
       expect(st.combinedQueue.single.canRemove, isFalse);
       expect(st.combinedQueue.single.interrupted, isTrue);
       expect(await manager.stop(id, client: client), isFalse);
       expect(posts, 0);
       mine = true;
-      manager.syncDetails(await client.getSession(id));
+      final current = await client.getSession(id);
+      expect(current.taskControlVersion, 2);
+      manager.syncDetails(current);
       expect(st.combinedQueue.single.canRemove, isTrue);
       expect(await manager.stop(id, client: client), isTrue);
       expect(posts, 1);
@@ -117,6 +143,7 @@ void main() {
         return http.Response(jsonEncode({
           'session': {'id': id, 'projectAccess': 'chat'},
           'canonicalSessionId': 'canonical',
+          if (mine) 'taskControlVersion': 2,
           'hasLiveRun': true,
           'canCancel': mine,
           'runId': 'run +1',
@@ -262,6 +289,10 @@ void main() {
         await manager.clearQueue(id, client: client);
         expect(st.serverQueue, isEmpty);
         cancel = true;
+        // Even a successful endpoint must not be called without a run ID.
+        expect(await manager.stop(id, client: client), false);
+        st.liveRunId = 'owned';
+        st.canCancel = true;
         expect(await manager.stop(id, client: client), true);
         expect(st.streaming, false);
       },
@@ -275,7 +306,10 @@ void main() {
           throw http.ClientException('connection reset');
         }
         if (r.method == 'DELETE' && queued) return http.Response('{"queue":[]}', 200);
-        if (cancel) return http.Response('{"cancelled":true}', 200);
+        if (cancel) {
+          expect(r.url.queryParameters['runId'], 'owned');
+          return http.Response('{"cancelled":true}', 200);
+        }
         return http.Response('{}', 502);
       }),
     );
