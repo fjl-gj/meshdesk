@@ -1,6 +1,5 @@
 """Exercise the embedded Studio integration offline, including confirmation, settings and double-clicks."""
 import json
-import os
 import re
 import time
 import unittest
@@ -8,6 +7,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+
+if __package__:
+    from .ui_browser import launch_browser
+else:
+    from ui_browser import launch_browser
 
 ASSETS = Path(__file__).resolve().parents[1] / 'services/bridge/internal/server/ui_assets'
 
@@ -17,8 +21,7 @@ class TelegramCard(unittest.TestCase):
     def setUpClass(cls):
         pw = sync_playwright().start()
         cls.addClassCleanup(pw.stop)
-        chrome = os.environ.get('MESHDESK_TEST_CHROME')
-        cls.browser = pw.chromium.launch(executable_path=chrome) if chrome else pw.webkit.launch()
+        cls.browser = launch_browser(pw)
         cls.addClassCleanup(cls.browser.close)
 
     def exercise(self, english, width):
@@ -38,13 +41,18 @@ class TelegramCard(unittest.TestCase):
             if path == '/':
                 html = (ASSETS / 'index.html').read_text(encoding='utf-8')
                 card = re.search(r'<section [^>]*id="tgCard".*?</section>', html, re.S)[0]
+                # Keep Studio's standards mode, theme and viewport. The actual
+                # scroll container has padding and less room than a bare card.
                 req.fulfill(content_type='text/html', body=(
-                    '<meta charset="utf-8"><link href="/style.css" rel="stylesheet">'
-                    '<main id="panel-conn" class="active">' + card + '</main>'
+                    html[:html.index('<title>')] + '<link href="/style.css" rel="stylesheet"></head><body>'
+                    '<main class="main"><section class="panel panel-narrow active" id="panel-conn">'
+                    + card + '</section></main>'
                     '<script>window.toast=()=>{};localStorage.setItem("meshdesk_lang","' + locale + '");</script>'
-                    '<script src="/telegram_ui.js"></script><script src="/i18n.js"></script>'))
+                    '<script src="/telegram_ui.js"></script><script src="/i18n.js"></script></body></html>'))
             elif path in ['/style.css', '/telegram_ui.js', '/i18n.js']:
                 req.fulfill(path=ASSETS / path[1:])
+            elif path.startswith('/local/ui/fonts/'):
+                req.fulfill(path=ASSETS / 'fonts' / Path(path).name)
             elif path.startswith('/local/telegram/'):
                 if req.request.method == 'POST':
                     data = json.loads(req.request.post_data)
@@ -74,11 +82,31 @@ class TelegramCard(unittest.TestCase):
         page.goto('https://studio.test/')
         actions = page.locator('#tgActions button')
         panel = page.locator('#tgPanel')
+
+        def assert_fits(stage):
+            overflow = page.evaluate("""() => [...document.querySelectorAll(
+                '.main, #tgCard, #tgActions, #tgPanel, .tg-dirs, .tg-check, .wx-qr-wrap'
+            )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className)""")
+            self.assertEqual(overflow, [], stage)
+
+        actions.last.wait_for()
+        page.wait_for_function("document.fonts.status === 'loaded'")
         actions.last.click()
+        self.assertEqual(panel.locator('input[type=password]').evaluate('el => el === document.activeElement'),
+                         width > 480)
         self.assertTrue(panel.locator('#tgFollowStudio').is_checked())
         self.assertIn('Read-only chat 1' if english else '只读对话 1', panel.locator('#tgEffective').inner_text())
         self.assertFalse(panel.locator('.tg-dirs').is_visible())
         panel.locator('#tgFollowStudio').uncheck()
+        self.assertTrue(panel.locator('.tg-dirs').is_visible())
+        assert_fits('project selection')
+        if width <= 480:
+            rows = panel.locator('.tg-row .tg-check').evaluate_all(
+                'items => items.map(item => item.offsetTop)')
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(rows[0], rows[1])
+            self.assertLess(rows[1], rows[2])
+            self.assertEqual(rows[2], rows[3])
         submit = panel.locator('button').last
         submit.click()
         self.assertTrue(page.locator('#tgError').is_visible())
@@ -98,7 +126,10 @@ class TelegramCard(unittest.TestCase):
         self.assertEqual(panel.locator('input[type=password]').input_value(), 'fixture-token')
         self.assertTrue(panel.locator('.tg-dirs input').is_checked())
         submit.evaluate('b => { b.click(); b.click(); }')
-        panel.locator('a').wait_for()
+        # The setup form already has a BotFather link. Only the new binding
+        # link confirms that the asynchronous request actually completed.
+        panel.locator('a[href="https://t.me/FixtureBot?start=one"]').wait_for()
+        assert_fits('pairing')
         self.assertEqual(languages, [locale, other])
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][1]['token'], 'fixture-token')
@@ -112,9 +143,11 @@ class TelegramCard(unittest.TestCase):
         status.update(state='confirm', account='小明 <img src=x> · ID 12345', candidate='proof')
         page.evaluate('window.loadTelegramStatus()')
         self.assertIn('ID 12345', panel.locator('bdi').inner_text())
+        assert_fits('account confirmation')
         self.assertEqual(panel.locator('img').count(), 0)
         panel.locator('button').click()
         actions.nth(2).wait_for()
+        assert_fits('connected')
         self.assertEqual(writes[-1], ('confirm', {'candidate': 'proof'}))
         self.assertEqual(languages, [locale, other, locale])
         self.assertIn('小明 · ID …2345', page.locator('#tgMeta').inner_text())
@@ -147,7 +180,7 @@ class TelegramCard(unittest.TestCase):
         panel.locator('#tgLevel').select_option('view')
         self.assertIn('View only 2' if english else '仅查看 2', panel.locator('#tgEffective').inner_text())
         panel.locator('#tgLanguage').select_option(other)
-        self.assertLessEqual(page.locator('#tgCard').evaluate('el => el.scrollWidth - el.clientWidth'), 1)
+        assert_fits('settings')
         panel.locator('button').last.click()
         actions.nth(2).wait_for()
         self.assertTrue(writes[-1][1]['settings']['followStudio'])
@@ -224,6 +257,12 @@ class TelegramCard(unittest.TestCase):
 
     def test_chinese_narrow(self):
         self.exercise(False, 390)
+
+    def test_english_narrow(self):
+        self.exercise(True, 390)
+
+    def test_chinese_wide(self):
+        self.exercise(False, 960)
 
 
 if __name__ == '__main__':

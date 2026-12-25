@@ -239,7 +239,9 @@
       language.value = draft.language;
     }
     follow.onchange();
-    if (binding && !draft) token.focus();
+    // On a small screen, opening the keyboard would push the scope controls
+    // out of view before the user has chosen to enter a token.
+    if (binding && !draft && !matchMedia('(max-width: 480px)').matches) token.focus();
   }
 
   function confirmTopics(save, enabling) {

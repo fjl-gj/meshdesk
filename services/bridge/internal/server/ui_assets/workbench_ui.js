@@ -28,7 +28,8 @@
   };
 
   window.onWorkbenchSessionChange = function (sess) {
-    if (curSess?.id !== sess?.id) {
+    if (curSess?.id !== sess?.id || curSess?.workdir !== sess?.workdir ||
+        curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
       clearTimeout(atTimer);
       atFiles = []; termCwd = ''; termRunId = '';
@@ -43,7 +44,7 @@
     curSess = sess || null;
     const has = canControl();
     if ($('deskPermSel')) {
-      $('deskPermSel').style.display = has ? '' : 'none';
+      $('deskPermSel').style.display = has && curSess.providerId === 'codex' ? '' : 'none';
       if (has) $('deskPermSel').value = curSess.permissionMode || 'supervised';
     }
     if ($('deskDiffToggleBtn')) $('deskDiffToggleBtn').style.display = has ? '' : 'none';
@@ -57,7 +58,7 @@
 
   window.wbChangePermission = async function (mode) {
     const view = panelVersion;
-    if (!canControl()) return;
+    if (!canControl() || curSess.providerId !== 'codex') return;
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/permission', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }),

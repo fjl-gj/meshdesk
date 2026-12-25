@@ -7,6 +7,7 @@
   let activeAccess = 'locked';
   let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
   const drafts = new Map();
+  let draftKey = '';
   const canChat = () => activeAccess === 'control' || activeAccess === 'chat';
   function setAccess(level) {
     activeAccess = level;
@@ -23,6 +24,31 @@
   let activeProviderFilter = 'all';
   let provMenuOpen = false;
   const collapsedProjects = new Set();
+  const originOf = s => ['cli', 'desktop'].includes(s.originForm) ? s.originForm : '';
+  const originName = id => id === 'cli' ? 'CLI' : id === 'desktop' ? tr('桌面端', 'Desktop') : tr('待识别', 'Unknown');
+  let orderMode = 'native', beforeSearch = null;
+  let pinned = new Set();
+  try {
+    const saved = localStorage.getItem('meshdesk.sidebar.sort');
+    if (['name','recent'].includes(saved)) orderMode = saved;
+    const savedPins = JSON.parse(localStorage.getItem('meshdesk.sidebar.pins') || '[]');
+    if (Array.isArray(savedPins)) pinned = new Set(savedPins);
+  } catch (_) {}
+  const activity = s => Date.parse(s.updatedAt) || 0;
+  const rank = n => Number.isSafeInteger(n) && n >= 0 ? n : Infinity;
+  const projectKey = (pid, origin, dir) => JSON.stringify([pid, origin, dir]);
+  const newerThread = (a,b) => (orderMode === 'native' ? rank(a.threadOrder) - rank(b.threadOrder) : 0)
+    || activity(b) - activity(a) || a.id.localeCompare(b.id);
+  window.changeDesktopOrder = value => {
+    orderMode = value;
+    try { localStorage.setItem('meshdesk.sidebar.sort', orderMode); } catch (_) {}
+    window.renderDesktopSessions();
+  };
+  window.pinDesktopProject = key => {
+    if (!pinned.delete(key)) pinned.add(key);
+    try { localStorage.setItem('meshdesk.sidebar.pins', JSON.stringify([...pinned])); } catch (_) {}
+    window.renderDesktopSessions();
+  };
   const provExpandOverrides = new Map();
   const projectExpandOverrides = new Map();
   let deskMsgs = [];
@@ -246,7 +272,7 @@
         : (flat ? '' : '<i class="sess-leaf-dot"></i>');
     const wtBadge = s.worktreeBranch ? `<span class="wb-wt-tag mono" title="隔离 Worktree 分支: ${escHtml(s.worktreeBranch)}">${escHtml(s.worktreeBranch)}</span>` : '';
     const when = s.projectAccess === 'locked' ? '' : fmtSessTime(s.updatedAt);
-    return `<div class="sess-item ${flat ? 'sess-item-flat ' : ''}${active}" title="${escHtml(s.title || s.id)}" onclick="openDesktopSession('${escHtml(s.id)}')">
+    return `<div class="sess-item ${flat ? 'sess-item-flat ' : ''}${active}" title="${escHtml(s.title || s.id)}" data-sess-id="${escHtml(s.id)}" onclick="openDesktopSession(this.dataset.sessId)">
       ${indicator}
       <span class="sess-item-title">${escHtml(s.title || s.id)}</span>
       ${wtBadge}
@@ -256,18 +282,14 @@
   }
 
   window.toggleAllDesktopProjects = function () {
-    const provBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-prov-hd'));
-    const projBtns = Array.from(document.querySelectorAll('#desktopSessList .sess-proj-hd, #desktopSessList .sess-ungrouped-hd'));
-    const anyOpen = projBtns.some(el => !el.classList.contains('collapsed')) ||
-      (provBtns.length > 0 && projBtns.length === 0 && provBtns.some(el => !el.classList.contains('collapsed')));
-    for (const el of provBtns) {
-      const pid = el.dataset.pid;
-      if (pid) provExpandOverrides.set(pid, !anyOpen);
-    }
-    for (const el of projBtns) {
-      const key = el.dataset.projKey;
-      if (!key) continue;
-      projectExpandOverrides.set(key, !anyOpen);
+    const open = !document.querySelector('#desktopSessList [data-proj-key]:not(.collapsed),#desktopSessList .sess-prov-hd:not(.collapsed)');
+    for (const s of deskSessions) {
+      const pid = (s.providerId || 'other').toLowerCase();
+      if (activeProviderFilter !== 'all' && pid !== activeProviderFilter) continue;
+      provExpandOverrides.set(pid, open);
+      const form = originOf(s);
+      projectExpandOverrides.set(projectKey(pid, form, null), open);
+      projectExpandOverrides.set(projectKey(pid, form, s.workdir || (isUngroupedProj(s.projectName) ? '' : s.projectName)), open);
     }
     window.renderDesktopSessions();
   };
@@ -322,7 +344,7 @@
       : logoOf(activeProviderFilter, 16);
     const itemsHtml = [
       `<button type="button" class="sess-dd-item ${activeProviderFilter === 'all' ? 'active' : ''}" onclick="setDesktopProviderFilter('all')"><svg class="sess-all-ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="sess-dd-name">全部智能体</span><span class="sess-dd-cnt mono">${deskSessions.length}</span></button>`,
-      ...ordered.map(pid => `<button type="button" class="sess-dd-item ${activeProviderFilter === pid ? 'active' : ''}" onclick="setDesktopProviderFilter('${escHtml(pid)}')">${logoOf(pid, 16)}<span class="sess-dd-name">${escHtml(nameOf(pid))}</span><span class="sess-dd-cnt mono">${counts.get(pid)}</span></button>`),
+      ...ordered.map(pid => `<button type="button" class="sess-dd-item ${activeProviderFilter === pid ? 'active' : ''}" data-provider="${escHtml(pid)}" onclick="setDesktopProviderFilter(this.dataset.provider)">${logoOf(pid, 16)}<span class="sess-dd-name">${escHtml(nameOf(pid))}</span><span class="sess-dd-cnt mono">${counts.get(pid)}</span></button>`),
     ].join('');
     const foldLabel = anyExpanded ? '全部折叠' : '全部展开';
     tabBox.innerHTML = `
@@ -335,6 +357,12 @@
         </button>
         <div class="sess-dd-menu ${provMenuOpen ? 'show' : ''}" id="sessProvMenu" role="listbox">${itemsHtml}</div>
       </div>
+      <label class="sess-order" title="${tr('项目排序','Sort projects')}">
+        <svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h4M18 5v14m-3-3 3 3 3-3"/></svg>
+        <select aria-label="${tr('项目排序','Sort projects')}" onchange="changeDesktopOrder(this.value)">
+          ${[['native',tr('跟随桌面','Desktop order')],['recent',tr('最近活动','Last active')],['name',tr('项目名称','Project name')]].map(([v,t])=>`<option value="${v}" ${orderMode===v?'selected':''}>${t}</option>`).join('')}
+        </select>
+      </label>
       <button type="button" class="sess-fold-btn" onclick="toggleAllDesktopProjects()" title="${foldLabel}">${foldLabel}</button>`;
   }
 
@@ -342,25 +370,36 @@
     const el = document.getElementById('desktopSessList');
     if (!el) return;
     const q = (document.getElementById('sessSearch')?.value || '').trim().toLowerCase();
+    if (q && beforeSearch === null) beforeSearch = el.scrollTop;
+    if (activeProviderFilter !== 'all' && !deskSessions.some(s => s.providerId === activeProviderFilter)) activeProviderFilter = 'all';
     const list = deskSessions.filter(s => {
       const pid = (s.providerId || '').toLowerCase();
       if (activeProviderFilter !== 'all' && pid !== activeProviderFilter) return false;
       if (!q) return true;
       return (s.title || '').toLowerCase().includes(q) ||
         (s.projectName || '').toLowerCase().includes(q) ||
+        (s.workdir || '').toLowerCase().includes(q) ||
+        originName(originOf(s)).toLowerCase().includes(q) || originOf(s).includes(q) ||
         pid.includes(q) ||
         nameOf(pid).toLowerCase().includes(q);
     });
     if (!list.length) {
       renderProviderTabs(false);
+      el.__sessionTree = null;
       el.innerHTML = '<div class="empty" style="text-align:center;padding:24px 8px">暂无匹配会话</div>';
       return;
     }
-    const buildProjectsHtml = (pid, items, q, allowDefaultFirst) => {
+    const pathsByName = new Map();
+    for (const item of deskSessions) {
+      if (!item.workdir) continue;
+      if (!pathsByName.has(item.projectName)) pathsByName.set(item.projectName, new Set());
+      pathsByName.get(item.projectName).add(item.workdir);
+    }
+    const renderProjects = (pid, origin, items, allowDefaultFirst) => {
       const groups = new Map();
       const ungrouped = [];
       for (const s of items) {
-        if (isUngroupedProj(s.projectName)) {
+        if (!s.workdir && isUngroupedProj(s.projectName)) {
           ungrouped.push(s);
           continue;
         }
@@ -368,30 +407,45 @@
         if (!groups.has(proj)) groups.set(proj, []);
         groups.get(proj).push(s);
       }
-      const entries = Array.from(groups.entries());
+      const entries = [...groups].map(([path, rows]) => ({
+        path, rows, key: projectKey(pid, origin, path),
+        position: rows.reduce((n,r) => Math.min(n, rank(r.projectOrder)), Infinity),
+        latest: rows.reduce((n,r) => Math.max(n, activity(r)), 0)
+      }));
+      const byName = (a,b) => (a.rows[0].projectName || a.path).toLowerCase().localeCompare((b.rows[0].projectName || b.path).toLowerCase());
+      entries.sort((a,b) => Number(pinned.has(b.key)) - Number(pinned.has(a.key))
+        || (orderMode === 'native' ? a.position - b.position : 0)
+        || (orderMode === 'name' ? 0 : b.latest - a.latest) || byName(a,b) || a.path.localeCompare(b.path));
       let out = '';
       let expandedAny = false;
       for (let i = 0; i < entries.length; i++) {
-        const [path, pItems] = entries[i];
+        const {path, rows:pItems, key} = entries[i];
+        pItems.sort(newerThread);
         const rawName = pItems[0].projectName;
-        const duplicate = entries.some(([other, items]) => other !== path && items[0].projectName === rawName);
-        const proj = duplicate && pItems[0].workdir ? path : rawName;
-        const key = `${pid}::${path}`;
+        const proj = pathsByName.get(rawName)?.size > 1 && pItems[0].workdir ? path : rawName || path;
         const hasActiveOrRun = pItems.some(s => s.id === activeSessId || s.running);
         let isExpanded;
         if (q) isExpanded = true;
         else if (projectExpandOverrides.has(key)) isExpanded = projectExpandOverrides.get(key);
-        else isExpanded = hasActiveOrRun || (allowDefaultFirst && i === 0);
+        else isExpanded = hasActiveOrRun || (allowDefaultFirst && i === 0 && !collapsedProjects.has(key));
         if (isExpanded) expandedAny = true;
-        out += `<div class="sess-proj-group">`;
+        out += `<div class="sess-proj-group"><div class="sess-proj-line">`;
         out += `<button class="sess-proj-hd ${isExpanded ? '' : 'collapsed'}" data-proj-key="${escHtml(key)}" onclick="toggleDesktopProject(this.dataset.projKey)">${chevSvg}${folderSvg}<span class="sess-proj-name" title="${escHtml(proj)}">${escHtml(proj)}</span><span class="sess-proj-cnt">${pItems.length}</span></button>`;
+        const canWrite = pItems.every(s => s.workdir === path && ['chat','control'].includes(s.projectAccess));
+        if (pItems[0].workdir) {
+          const pinLabel = pinned.has(key) ? tr('取消置顶','Unpin') : tr('置顶项目','Pin project');
+          out += `<button type="button" title="${pinLabel}" aria-label="${pinLabel}" aria-pressed="${pinned.has(key)}" class="sess-proj-pin" data-key="${escHtml(key)}" onclick="pinDesktopProject(this.dataset.key)"><svg viewBox="0 0 24 24"><path d="m15 3 6 6-3 1-4 5-1 5-9-9 5-1 5-4 1-3ZM4 20l5-5"/></svg></button>`;
+        }
+        if (canWrite) out += `<button type="button" class="sess-proj-add" title="${tr('在此项目新建会话','New session here')}" data-pid="${escHtml(pid)}" data-dir="${escHtml(path)}" data-origin="${origin}" onclick="openNewDesktopSessionModal(this.dataset.pid,this.dataset.dir,this.dataset.origin)">+</button>`;
+        out += '</div>';
         if (isExpanded) {
           out += `<div class="sess-proj-children">${pItems.map(s => renderSessItemHtml(s, false)).join('')}</div>`;
         }
         out += `</div>`;
       }
       if (ungrouped.length) {
-        const uKey = `${pid}::__ungrouped__`;
+        const uKey = projectKey(pid, origin, '');
+        ungrouped.sort(newerThread);
         const hasActiveOrRun = ungrouped.some(s => s.id === activeSessId || s.running);
         let uExpanded;
         if (q) uExpanded = true;
@@ -410,6 +464,30 @@
       return { html: out, expandedAny };
     };
 
+    const buildProjectsHtml = (pid, items, query, first) => {
+      const buckets = new Map();
+      for (const s of items) {
+        const origin = originOf(s);
+        if (!buckets.has(origin)) buckets.set(origin, []);
+        buckets.get(origin).push(s);
+      }
+      let html = '', expandedAny = false;
+      for (const origin of ['cli','desktop','']) {
+        const rows = buckets.get(origin);
+        if (!rows) continue;
+        if (buckets.size === 1 && !['codex','antigravity'].includes(pid)) return renderProjects(pid, origin, rows, first);
+        const key = projectKey(pid, origin, null);
+        const open = !!query || (projectExpandOverrides.get(key) ?? true);
+        html += `<button type="button" class="sess-origin-hd ${open?'':'collapsed'}" data-proj-key="${escHtml(key)}" aria-expanded="${open}" onclick="toggleDesktopProject(this.dataset.projKey)">${chevSvg}<span>${originName(origin)}</span><span class="sess-prov-cnt">${rows.length}</span></button>`;
+        if (open) {
+          const group = renderProjects(pid,origin,rows,first);
+          html += group.html;
+          expandedAny = true;
+        }
+        first = false;
+      }
+      return {html,expandedAny};
+    };
     let anyExpanded = false;
     let html = '';
     if (activeProviderFilter !== 'all') {
@@ -445,7 +523,14 @@
       }
     }
     renderProviderTabs(anyExpanded);
-    el.innerHTML = html;
+    if (el.__sessionTree !== html) {
+      el.innerHTML = html;
+      el.__sessionTree = html;
+    }
+    if (!q && beforeSearch !== null) {
+      el.scrollTop = beforeSearch;
+      beforeSearch = null;
+    }
   };
 
   window.loadDesktopSessions = async function (notify = false) {
@@ -558,7 +643,8 @@
     const input = document.getElementById('deskChatInput');
     if (!silent || activeSessId !== id) {
       ++viewVersion;
-      if (activeSessId && input && canChat()) drafts.set(activeSessId,input.value);
+      if (draftKey && input && canChat()) drafts.set(draftKey,input.value);
+      draftKey = '';
       activeSessId = id;
       canonicalId = id;
       closeLiveES();
@@ -579,9 +665,15 @@
       if (!r.ok || d.session?.id !== id) throw new Error(d.error || '会话不可用，请刷新列表');
       const s = d.session;
       canonicalId = d.canonicalSessionId || id;
-      const restore = !canChat();
+      const key = JSON.stringify([s.providerId, s.workdir, s.originForm, canonicalId]);
+      const restore = !canChat() || key !== draftKey;
+      if (input && draftKey && canChat() && (restore || ['locked','view'].includes(s.projectAccess))) {
+        drafts.set(draftKey,input.value);
+        input.value = '';
+      }
+      draftKey = key;
       setAccess(s.projectAccess || 'control');
-      if (restore && canChat() && input) input.value = drafts.get(id) || '';
+      if (restore && canChat() && input) input.value = drafts.get(key) || '';
       document.getElementById('deskChatTitle').textContent = s.title || id;
       const avatarEl = document.getElementById('deskChatAvatar');
       if (avatarEl) {
@@ -615,6 +707,7 @@
       // A native file timestamp is only an activity hint. No Bridge stream
       // owns this view, so keep polling for progress and the final answer.
       if (d.hasLiveRun) {
+        if (liveES && runId !== d.runId) closeLiveES();
         updateRunControls(d.runId, d.canCancel);
         if (!liveES) attachDesktopStream(id, retry);
       } else {
@@ -643,7 +736,11 @@
       const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=1');
       const d = await r.json();
       if (view !== viewVersion || change !== queueVersion || !liveStreaming || runId !== expected) return;
-      if (!r.ok || d.session?.id !== id) return;
+      if (!r.ok || d.session?.id !== id || (d.session.projectAccess && d.session.projectAccess !== activeAccess) ||
+          (expected && (!d.hasLiveRun || expected !== d.runId))) {
+        await window.openDesktopSession(id);
+        return;
+      }
       deskQueue = d.queue || [];
       renderQueue();
       if (d.hasLiveRun && (!expected || expected === d.runId)) updateRunControls(d.runId, d.canCancel);
@@ -660,17 +757,24 @@
   };
 
   window.removeDesktopQueue = async function (qid) {
-    if (!activeSessId || !canChat() || !deskQueue.some(q => q.canRemove && (!qid || q.id === qid))) return;
+    if (!activeSessId || !canChat()) return;
+    const ids = deskQueue.filter(q => q.id && q.canRemove && (!qid || q.id === qid)).map(q => q.id);
+    if (!ids.length) return;
     const view = viewVersion;
     const change = ++queueVersion;
-    const qs = qid ? ('?qid=' + encodeURIComponent(qid)) : '';
     try {
-      const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/queue' + qs, { method: 'DELETE' });
-      const d = await r.json();
-      if (view !== viewVersion || change !== queueVersion) return;
-      if (!r.ok) throw new Error(d.error || tr('移除失败，请刷新队列','Could not remove task. Refresh the queue.'));
-      deskQueue = d.queue || [];
-      renderQueue();
+      for (const id of ids) {
+        if (view !== viewVersion || !canChat()) return;
+        const qs = '?qid=' + encodeURIComponent(id);
+        const r = await fetch('/local/sessions/' + encodeURIComponent(activeSessId) + '/queue' + qs, { method: 'DELETE' });
+        const d = await r.json();
+        if (view !== viewVersion) return;
+        if (!r.ok) throw new Error(d.error || tr('移除失败，请刷新队列','Could not remove task. Refresh the queue.'));
+        if (change === queueVersion) {
+          deskQueue = d.queue || [];
+          renderQueue();
+        }
+      }
     } catch (e) {
       if (view === viewVersion) window.toast?.(e.message);
     }
@@ -686,7 +790,7 @@
     const current = () => view === viewVersion && id === activeSessId;
     ++fetchVersion;
     const change = ++queueVersion;
-    input.value = ''; drafts.delete(id);
+    input.value = ''; drafts.delete(draftKey);
     const wasLive = liveStreaming && !steer;
     if (!wasLive) {closeLiveES(); updateRunControls('', false); setLiveState(true,'正在发送…');}
     let ownsStream = false;
@@ -730,6 +834,7 @@
           if (!line.startsWith('data:')) continue;
           try {
             const evt=JSON.parse(line.slice(5).trim());
+            if (terminal || (evt.runId && runId && evt.runId !== runId)) throw new Error('任务已变化');
             if (!runId && evt.runId) updateRunControls(evt.runId, true);
             check(evt);
             terminal=evt.type==='done' || evt.type==='error';
@@ -894,44 +999,75 @@
     } catch (_) {}
   }
 
-  window.openNewDesktopSessionModal = function (preselectProviderId = '') {
+  let modalVersion = 0;
+  window.openNewDesktopSessionModal = function (preselectProviderId = '', projectDir = '', origin = '') {
+    const source = document.getElementById('newSessOrigin');
+    const sourceRow = document.getElementById('newSessOriginRow');
     const provSel = document.getElementById('newSessProvider');
     const dirSel = document.getElementById('newSessWorkdir');
     const titleInp = document.getElementById('newSessTitle');
     const modal = document.getElementById('newSessModal');
     if (!provSel || !dirSel || !modal) return;
     const allProvs = window.__lastProviders || [];
-    const provs = allProvs.filter(p => p && p.available && (!p.disabled || p.id === preselectProviderId));
-    const list = provs.length ? provs : allProvs.filter(p => p && !p.disabled);
-    provSel.innerHTML = (list.length ? list : allProvs).map(p =>
-      `<option value="${escHtml(p.id)}">${escHtml(p.name || nameOf(p.id))}${p.available ? '' : ' (未安装)'}</option>`
-    ).join('');
-    if (preselectProviderId && Array.from(provSel.options).some(o => o.value === preselectProviderId)) {
-      provSel.value = preselectProviderId;
+    const list = allProvs.filter(p => p?.available && !p.disabled);
+    const scoped = projectDir && deskSessions.find(s => s.workdir === projectDir &&
+      s.providerId === preselectProviderId && originOf(s) === origin && ['chat','control'].includes(s.projectAccess));
+    const dirs = scoped ? [projectDir] : [...new Set(window.__lastAllowedDirs || [])];
+    if ((preselectProviderId && !list.some(p => p.id === preselectProviderId)) ||
+        (projectDir && !scoped)) {
+      window.showToast?.(tr('目标智能体或项目已不可用，请刷新','Agent or project unavailable. Refresh the list.'));
+      return;
     }
-    const dirs = window.__lastAllowedDirs || [];
+    ++modalVersion;
+    provSel.replaceChildren(...list.map(p => new Option(p.name || nameOf(p.id),p.id)));
+    if (preselectProviderId) provSel.value = preselectProviderId;
+    provSel.disabled = !!projectDir;
+    dirSel.disabled = !!projectDir;
     dirSel.replaceChildren();
     if (dirs.length !== 1) dirSel.add(new Option(dirs.length ? '请先选择项目目录' : '请先在设置中授权可对话的项目', ''));
     for (const dir of dirs) {
-      const suffix = window.__projectAccess?.[dir] === 'chat' ? ' · 可对话' : '';
+      const suffix = (scoped?.projectAccess || window.__projectAccess?.[dir]) === 'chat' ? ' · 可对话' : '';
       dirSel.add(new Option(dir + suffix, dir));
     }
+    if (projectDir) dirSel.value = projectDir;
     const worktree = document.getElementById('newSessWorktree');
     const permission = document.getElementById('newSessPerm');
     const create = document.getElementById('btnCreateDeskSess');
     dirSel.onchange = () => {
-      const control = dirSel.value && (window.__projectAccess?.[dirSel.value] || 'control') === 'control';
-      if (worktree) {worktree.value = ''; worktree.disabled = !control || window.__autoSessionDirs?.has(dirSel.value) === true;}
-      if (permission) {permission.value = 'supervised'; permission.disabled = !control;}
+      const control = dirSel.value && (scoped?.projectAccess || window.__projectAccess?.[dirSel.value] || 'control') === 'control';
+      if (worktree) {worktree.value = ''; worktree.disabled = !control || window.__autoSessionDirs?.has(dirSel.value) === true ||
+        !window.__lastAllowedDirs?.includes(dirSel.value);}
+      if (permission) {
+        permission.value = 'supervised';
+        permission.disabled = !control || provSel.value !== 'codex';
+        permission.parentElement.hidden = permission.disabled;
+      }
       if (create) create.disabled = !dirSel.value || !provSel.value;
     };
-    provSel.onchange = () => {if (create) create.disabled = !dirSel.value || !provSel.value;};
-    dirSel.onchange();
+    provSel.onchange = () => {
+      const provider = list.find(p => p.id === provSel.value);
+      if (source) {
+        const dual = ['codex','antigravity'].includes(provSel.value);
+        if (sourceRow) sourceRow.hidden = !dual;
+        source.replaceChildren(new Option(tr('跟随智能体设置','Use agent preference'),''));
+        if (dual) {
+          for (const id of ['desktop','cli']) {
+            const available = id === 'desktop' ? provider?.hasDesktop : provider?.hasCli;
+            if (available || origin === id) source.add(new Option(originName(id),id));
+          }
+        }
+        source.value = dual ? origin : '';
+        source.disabled = !!origin;
+      }
+      dirSel.onchange();
+    };
+    provSel.onchange();
     if (titleInp) titleInp.value = '';
     modal.classList.add('show');
   };
 
   window.closeNewDesktopSessionModal = function () {
+    ++modalVersion;
     const modal = document.getElementById('newSessModal');
     if (modal) modal.classList.remove('show');
   };
@@ -944,7 +1080,7 @@
     const permSel = document.getElementById('newSessPerm');
     const btn = document.getElementById('btnCreateDeskSess');
     if (!dirSel?.value || btn?.disabled) return;
-    const owner = viewVersion;
+    const owner = viewVersion, modal = modalVersion;
     const providerId = (provSel?.value || '').trim();
     if (!providerId) {
       if (window.showToast) window.showToast('请先安装并选择一个智能体');
@@ -958,6 +1094,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           providerId,
+          originForm: document.getElementById('newSessOrigin')?.value || '',
           model: (chosenProv && chosenProv.defaultModel) || '',
           workdir: (dirSel?.value || '').trim(),
           title: (titleInp?.value || '').trim(),
@@ -966,6 +1103,10 @@
         }),
       });
       const data = await resp.json().catch(() => ({}));
+      if (modal !== modalVersion) {
+        if (resp.ok) await window.loadDesktopSessions(false);
+        return;
+      }
       if (!resp.ok || !data.session?.id) {
         if (window.showToast) window.showToast(data.error || ('创建失败 HTTP ' + resp.status));
         return;
@@ -980,7 +1121,7 @@
     } catch (e) {
       if (window.showToast) window.showToast('创建失败：' + e.message);
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn && modal === modalVersion) btn.disabled = false;
     }
   };
 

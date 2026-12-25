@@ -1,11 +1,15 @@
 """Confirm Git restore scope in the actual Studio UI without touching a repository."""
 import json
-import os
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+
+if __package__:
+    from .ui_browser import launch_browser
+else:
+    from ui_browser import launch_browser
 
 ASSETS = Path(__file__).resolve().parents[1] / 'services/bridge/internal/server/ui_assets'
 
@@ -14,12 +18,72 @@ class Workbench(unittest.TestCase):
     def setUp(self):
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
-        chrome = os.environ.get('MESHDESK_TEST_CHROME')
-        browser = pw.chromium.launch(executable_path=chrome) if chrome else pw.webkit.launch()
+        browser = launch_browser(pw)
         self.addCleanup(browser.close)
         self.page = page = browser.new_page(viewport={'width': 740, 'height': 620})
         self.addCleanup(page.close)
         page.set_default_timeout(5000)
+
+    def test_project_tree_sort_search_and_scoped_creation(self):
+        page = self.page
+        page.route('**/*', lambda r: r.fulfill(body='<meta charset="utf-8">', content_type='text/html'))
+        page.goto('https://studio.test/')
+        page.set_content("""
+          <input id="sessSearch"><div id="desktopSessList"></div><div id="desktopSessTabs"></div>
+          <div id="newSessModal"><select id="newSessProvider"></select>
+          <div id="newSessOriginRow"><select id="newSessOrigin"></select></div>
+          <select id="newSessWorkdir"></select><button id="btnCreateDeskSess"></button></div>
+        """)
+        page.evaluate("""() => {
+          window.EventSource = class { close() {} };
+          window.__lastProviders = [{id:'codex', available:true, hasCli:true, hasDesktop:true}];
+          window.__lastAllowedDirs = ['/one/app','/two'];
+          const session = (id, originForm, workdir, projectOrder, day, projectAccess='chat') => ({
+            id, title:id, providerId:'codex', originForm, workdir, projectOrder, projectAccess,
+            projectName:workdir ? 'app' : '', updatedAt:'2026-01-0'+day+'T12:00:00Z'
+          });
+          const sessions = [
+            session('newer','desktop','/one/app',1,8),
+            session('older','desktop','/two/app',0,1),
+            session('cliItem','cli','/two/app',0,3),
+            session('unknown','','/other/app',null,7,'view'),
+            session('loose','cli','',null,6,'view')
+          ];
+          window.fetch = async (url,opts) => {
+            if (opts?.method==='POST') {
+              window.submitted = JSON.parse(opts.body);
+              return {ok:false,json:async()=>({error:'mock'})};
+            }
+            return {ok:true,json:async()=>url==='/local/sessions'?{sessions}:{}};
+          };
+        }""")
+        page.add_script_tag(path=str(ASSETS / 'sessions_ui.js'))
+        page.evaluate('loadDesktopSessions(false)')
+        self.assertEqual(page.locator('.sess-origin-hd').count(), 3)
+        self.assertIn('CLI', page.locator('.sess-origin-hd').first.inner_text())
+        desktop = page.locator('.sess-proj-line').filter(has=page.locator('[data-origin="desktop"]'))
+        labels = desktop.locator('.sess-proj-name')
+        self.assertEqual(labels.all_text_contents()[:2], ['/two/app', '/one/app'])
+        self.assertEqual(page.locator('.sess-proj-add').count(), 3)
+        page.evaluate("changeDesktopOrder('recent')")
+        self.assertEqual(labels.first.text_content(), '/one/app')
+        page.evaluate("changeDesktopOrder('native')")
+        desktop.locator('.sess-proj-pin').nth(1).click()
+        self.assertEqual(labels.first.text_content(), '/one/app')
+        desktop.locator('.sess-proj-pin').first.click()
+        self.assertEqual(labels.first.text_content(), '/two/app')
+        page.locator('.sess-origin-hd').first.click()
+        page.evaluate("sessSearch.value='cliItem'; renderDesktopSessions()")
+        self.assertEqual(page.locator('[data-sess-id="cliItem"]').count(), 1)
+        page.evaluate("sessSearch.value=''; renderDesktopSessions()")
+        self.assertEqual(page.locator('.sess-origin-hd').first.get_attribute('aria-expanded'), 'false')
+        page.locator('.sess-origin-hd').first.click()
+        page.locator('.sess-proj-add[data-origin="cli"]').click()
+        for selector in ['#newSessWorkdir', '#newSessOrigin', '#newSessProvider']:
+            self.assertTrue(page.locator(selector).is_disabled())
+        page.evaluate('submitNewDesktopSession()')
+        body = page.evaluate('window.submitted')
+        self.assertEqual((body['workdir'], body['providerId'], body['originForm']), ('/two/app', 'codex', 'cli'))
 
     def test_desktop_stream_recovery(self):
         page = self.page
@@ -158,6 +222,42 @@ class Workbench(unittest.TestCase):
           return sent;
         }""")
         self.assertEqual(page.locator('#deskBtnSend').inner_text(),'发送')
+
+    def test_bulk_withdraw_uses_displayed_ids_and_keeps_new_tasks(self):
+        page = self.page
+        page.route('**/*', lambda r: r.fulfill(body='<meta charset="utf-8">', content_type='text/html'))
+        page.goto('https://studio.test/')
+        page.set_content('<textarea id="deskChatInput"></textarea>' +
+                         ''.join('<div id="desk'+name+'"></div>' for name in
+                                 ('ChatTitle', 'ChatAvatar', 'ChatMeta', 'ChatMsgs', 'QueueBox')))
+        page.evaluate("""() => {
+          window.EventSource = class { close() {} };
+          window.originForm = 'cli';
+          window.pending = ['a','b','other'];
+          window.removed = [];
+          window.fetch = async (url,opts) => {
+            if (opts?.method === 'DELETE') {
+              if (!removed.length) pending.push('later');
+              const id = new URL(url,location.href).searchParams.get('qid');
+              removed.push(id);
+              pending = pending.filter(item => item !== id);
+            }
+            return {ok:true,json:async()=>({
+              session:{id:'A', originForm:window.originForm, projectAccess:'chat', messages:[]},
+              queue:pending.map(id=>({id,prompt:id,canRemove:id!=='other'}))
+            })};
+          };
+        }""")
+        page.add_script_tag(path=ASSETS / 'sessions_ui.js')
+        page.evaluate("openDesktopSession('A')")
+        page.locator('#deskChatInput').fill('draft in CLI')
+        page.evaluate("removeDesktopQueue('')")
+        self.assertEqual(page.evaluate('removed'), ['a', 'b'])
+        self.assertEqual(page.evaluate('pending'), ['other', 'later'])
+        page.evaluate("window.originForm='desktop';openDesktopSession('A',true)")
+        self.assertEqual(page.locator('#deskChatInput').input_value(), '')
+        page.evaluate("window.originForm='cli';openDesktopSession('A',true)")
+        self.assertEqual(page.locator('#deskChatInput').input_value(), 'draft in CLI')
 
     def test_restore_confirmation(self):
         page = self.page
