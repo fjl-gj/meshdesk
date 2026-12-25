@@ -276,6 +276,13 @@ func (s *Server) accessChanged() {
 	s.sessionsAt = time.Time{}
 	terminalPolicy := p
 	terminalPolicy.discovered = nil
+	// The local gateway and terminals require explicit project grants.
+	// A matching auto-discovered directory cannot keep these turns alive.
+	for run := range s.gwTurns {
+		if dir, a := terminalPolicy.resolve(run.dir); a < run.required || pathKey(dir) != pathKey(run.dir) {
+			run.cancel()
+		}
+	}
 	for id, dir := range s.termDirs {
 		if _, a := terminalPolicy.resolve(dir); a < control {
 			if cancel := s.termRuns[id]; cancel != nil {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -41,9 +41,6 @@ func (s *Server) SetGatewayDataDir(dataDir string) {
 	s.gwKey = key
 	s.gwSessPath = sessPath
 	s.gwSessions = loaded
-	if s.gwLocks == nil {
-		s.gwLocks = make(map[string]*sync.Mutex)
-	}
 	s.mu.Unlock()
 	s.initSyncAndCaches(dataDir)
 }
@@ -106,22 +103,43 @@ func (s *Server) checkGatewayAuth(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-func (s *Server) lockGatewaySession(sessionKey string) func() {
+// Keep one gate per active key, including waiters. A cancelled HTTP request
+// or a revoked project must not have to wait for a model to finish.
+type gatewayLock struct {
+	busy chan struct{}
+	refs int
+}
+
+func (s *Server) lockGatewaySession(ctx context.Context, sessionKey string) (func(), bool) {
 	if sessionKey == "" {
-		return func() {}
+		return func() {}, true
 	}
 	s.mu.Lock()
 	if s.gwLocks == nil {
-		s.gwLocks = make(map[string]*sync.Mutex)
+		s.gwLocks = make(map[string]*gatewayLock)
 	}
-	mu := s.gwLocks[sessionKey]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.gwLocks[sessionKey] = mu
+	gate := s.gwLocks[sessionKey]
+	if gate == nil {
+		gate = &gatewayLock{busy: make(chan struct{}, 1)}
+		s.gwLocks[sessionKey] = gate
 	}
+	gate.refs++
 	s.mu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	drop := func() {
+		s.mu.Lock()
+		gate.refs--
+		if gate.refs == 0 {
+			delete(s.gwLocks, sessionKey)
+		}
+		s.mu.Unlock()
+	}
+	select {
+	case gate.busy <- struct{}{}:
+		return func() { <-gate.busy; drop() }, true
+	case <-ctx.Done():
+		drop()
+		return nil, false
+	}
 }
 
 func (s *Server) persistGatewaySessionsLocked() {
@@ -133,6 +151,9 @@ func (s *Server) persistGatewaySessionsLocked() {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range s.gwSessions {
+			if s.gwLocks[k] != nil {
+				continue
+			}
 			if oldestKey == "" || v.UpdatedAt.Before(oldestTime) {
 				oldestKey = k
 				oldestTime = v.UpdatedAt
@@ -142,7 +163,6 @@ func (s *Server) persistGatewaySessionsLocked() {
 			break
 		}
 		delete(s.gwSessions, oldestKey)
-		delete(s.gwLocks, oldestKey)
 	}
 	if raw, err := json.MarshalIndent(s.gwSessions, "", "  "); err == nil {
 		tmp := s.gwSessPath + ".tmp"

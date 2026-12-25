@@ -12,6 +12,10 @@ import (
 
 func initTempGitRepo(t *testing.T) string {
 	t.Helper()
+	// A developer's signing preferences, hooks and global ignores must not
+	// participate in fixture creation or checkpoint operations.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()
 	ctx := context.Background()
 	for _, args := range [][]string{
@@ -27,10 +31,10 @@ func initTempGitRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := runGitCmd(ctx, dir, "add", "-A"); err != nil {
-		t.Fatal(err)
+		t.Fatalf("stage temporary fixture: %v", err)
 	}
-	if _, err := runGitCmd(ctx, dir, "commit", "-m", "init"); err != nil {
-		t.Fatal(err)
+	if out, err := runGitCmd(ctx, dir, "commit", "-m", "init"); err != nil {
+		t.Fatalf("commit temporary fixture: %v (%s)", err, out)
 	}
 	return dir
 }

@@ -63,7 +63,8 @@ type Server struct {
 	gwKey             string
 	gwSessPath        string
 	gwSessions        map[string]gatewaySessionEntry
-	gwLocks           map[string]*sync.Mutex
+	gwLocks           map[string]*gatewayLock
+	gwTurns           map[*detachedRun]struct{} // gateway requests waiting or running, protected by mu
 	activeRuns        map[string]int
 	runs              map[string]*detachedRun
 	writers           map[*detachedRun]chan struct{} // overlapping workspaces, including queued writers
@@ -131,7 +132,6 @@ func New(
 		dshIdx:       discovery.NewDshIndex(""),
 		workbuddyIdx: discovery.NewWorkBuddyIndex(""),
 		gwSessions:   make(map[string]gatewaySessionEntry),
-		gwLocks:      make(map[string]*sync.Mutex),
 		activeRuns:   make(map[string]int),
 		runs:         make(map[string]*detachedRun),
 		queues:       make(map[string][]QueuedTurn),

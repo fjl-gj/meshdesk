@@ -64,6 +64,11 @@ func (s *Server) reserveRestore(id, dir string) (func(), error) {
 	if s.restoring[id] != "" || s.restoringLocked(dir) {
 		return nil, fmt.Errorf("该工作区正在恢复快照")
 	}
+	for r := range s.gwTurns {
+		if overlapsWorkspace(r.dir, dir) {
+			return nil, fmt.Errorf("该工作区有网关任务运行，请等待结束")
+		}
+	}
 	for _, r := range s.runs {
 		if r.id == id || overlapsWorkspace(r.dir, dir) {
 			return nil, fmt.Errorf("该工作区有任务运行，请等待结束")
