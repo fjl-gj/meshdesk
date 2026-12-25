@@ -28,6 +28,10 @@ val hasReleaseSigning = !ksFilePath.isNullOrBlank() &&
     !ksKeyAlias.isNullOrBlank() &&
     !ksKeyPass.isNullOrBlank()
 
+if (System.getenv("MESHDESK_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseSigning) {
+    throw GradleException("Release signing is required. Check the keystore and signing configuration.")
+}
+
 android {
     namespace = "com.meshdesk.app"
     compileSdk = flutter.compileSdkVersion

@@ -4,6 +4,22 @@ from pathlib import Path
 import unittest
 
 from release_guard import may_publish
+from verify_android_release import RELEASE_CERT, verify_release
+
+
+class AndroidRelease(unittest.TestCase):
+    def test_requires_the_published_identity_and_arm64(self):
+        signer = f"Signer #1 certificate SHA-256 digest: {RELEASE_CERT}"
+        info = "package: name='com.meshdesk.app' versionCode='99' versionName='1.2.3'\nnative-code: 'arm64-v8a'"
+        verify_release(signer, info, "1.2.3")
+        for certs in ("", signer.replace(RELEASE_CERT, "0" * 64),
+                      signer + "\n" + signer.replace("#1", "#2")):
+            with self.subTest(certs=certs), self.assertRaises(ValueError):
+                verify_release(certs, info, "1.2.3")
+        for bad in (info.replace(".app", ".dev"), info.replace("1.2.3", "0.0.1"),
+                    info.replace("arm64-v8a", "x86"), info + "\napplication-debuggable"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify_release(signer, bad, "1.2.3")
 
 
 class ReleaseGuard(unittest.TestCase):

@@ -188,6 +188,7 @@ jobs:
         working-directory: apps/mobile
         env:
           ANDROID_KEYSTORE_B64: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEYSTORE_B64 || '' }}
+          MESHDESK_REQUIRE_RELEASE_SIGNING: ${{ needs.policy.outputs.publish }}
           MESHDESK_STORE_PASS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_STORE_PASS || '' }}
           MESHDESK_KEY_ALIAS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
           MESHDESK_KEY_PASS: ${{ needs.policy.outputs.publish == 'true' && secrets.ANDROID_KEY_PASS || '' }}
@@ -228,6 +229,13 @@ jobs:
           done
           mkdir -p ../../artifacts
           cp build/app/outputs/flutter-apk/app-release.apk ../../artifacts/meshdesk-android-arm64.apk
+
+      - name: Check Android package and release certificate
+        if: needs.policy.outputs.publish == 'true'
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$tools"
+          python3 -B scripts/verify_android_release.py "$(dirname "$tools")" artifacts/meshdesk-android-arm64.apk
 
       - uses: actions/upload-artifact@v4
         if: needs.policy.outputs.publish == 'true'
