@@ -55,7 +55,7 @@ type SessionRef = messaging.Session
 type ApprovalRef struct {
 	Project    string
 	ID         string
-	ShortCode  string // e.g. A1, A2
+	ShortCode  string // display only, never accepted as authority from a backend
 	SessionID  string
 	ProviderID string
 	Title      string

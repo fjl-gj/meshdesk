@@ -47,8 +47,7 @@ type Manager struct {
 	seenOrder   []int64
 	seenSet     map[int64]struct{}
 	shortMap    []SessionRef
-	approvalSeq int
-	aprCodes    map[string]string // realApprovalID -> shortCode (e.g. A1)
+	aprCodes    map[string]*approvalCode // keyed by Bridge approval ID, protected by routeMu
 	lastReply   *replyArchive
 }
 
@@ -60,7 +59,7 @@ func NewManager(storePath string, backend Backend) *Manager {
 		backend:  backend,
 		state:    "idle",
 		seenSet:  make(map[int64]struct{}),
-		aprCodes: make(map[string]string),
+		aprCodes: make(map[string]*approvalCode),
 	}
 }
 
@@ -155,7 +154,7 @@ func (m *Manager) resetLocked() {
 	m.lastReply = nil
 	m.replyID = ""
 	m.replies = make(map[string]*replyArchive)
-	m.aprCodes = make(map[string]string)
+	clear(m.aprCodes)
 	m.seenOrder = nil
 	m.seenSet = make(map[int64]struct{})
 	m.suspended = false
@@ -311,6 +310,7 @@ func (m *Manager) startPollLoop() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.binding = ctx
+	clear(m.aprCodes)
 	st := m.store.Get()
 	for _, id := range st.RecentIDs {
 		m.seenSet[id] = struct{}{}

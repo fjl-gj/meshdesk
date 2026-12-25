@@ -38,12 +38,13 @@ func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
 	})
 	var reply string
 	var chosen SessionRef
+	var offered approvalDelivery
 	before := m.version
 	if err != nil {
 		reply = "本机状态保存失败，指令未执行。"
 	} else {
 		m.selection = &chosen
-		reply = m.routeCommand(ctx, st, from, ctxTok, text)
+		reply = m.routeCommand(ctx, st, from, ctxTok, text, &offered)
 		m.selection = nil
 	}
 	version := m.version
@@ -54,13 +55,16 @@ func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
 	}
 	m.routeMu.Unlock()
 	delivered := strings.TrimSpace(reply) != "" && m.send(ctx, st, ctxTok, reply)
-	if !list && chosen.ID == "" {
+	if !list && chosen.ID == "" && len(offered) == 0 {
 		return
 	}
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
 	if ctx.Err() != nil || m.version != version {
 		return
+	}
+	if delivered {
+		offered.markDelivered()
 	}
 	if list {
 		if delivered {
@@ -123,7 +127,7 @@ func (m *Manager) isDuplicate(id int64) bool {
 	return false
 }
 
-func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctxTok, text string) string {
+func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctxTok, text string, offered *approvalDelivery) string {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
@@ -147,7 +151,7 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	case "上一页":
 		return m.listPage(-1)
 	case "审批", "待审批", "/pending":
-		return m.approvalStatus()
+		return m.approvalStatus(offered)
 	case "订阅", "开启通知", "取消订阅", "关闭通知", "/subscribe", "/unsubscribe":
 		return m.subscribeProject(lower == "订阅" || lower == "开启通知" || lower == "/subscribe")
 	case "最近回复", "最近一次回复", "最后回复":
@@ -164,7 +168,7 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 		return m.history(n, false)
 	}
 	if cmd == "/status" || cmd == "status" || cmd == "状态" {
-		return m.handleStatus()
+		return m.handleStatus(offered)
 	}
 	switch kind, arg := messaging.Control(text); kind {
 	case "progress", "running":
@@ -220,7 +224,7 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	if cmd == "代码" || cmd == "/code" {
 		return m.handleViewCode(fields[1:])
 	}
-	if out, handled := m.tryHandleApproval(lower, fields); handled {
+	if out, handled := m.tryHandleApproval(fields); handled {
 		return out
 	}
 	if strings.HasPrefix(fields[0], "#") && len(fields[0]) > 1 {

@@ -2,8 +2,11 @@ package weixinbot
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base32"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
@@ -72,19 +75,44 @@ func (m *Manager) stop(ctx context.Context, r SessionRef, queue bool) string {
 	return "已请求停止当前任务，排队消息将继续执行 · " + sessionProject(r) + " · " + r.Title
 }
 
-func (m *Manager) assignApprovalCode(realID string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if c, ok := m.aprCodes[realID]; ok {
-		return c
-	}
-	m.approvalSeq++
-	c := fmt.Sprintf("A%d", m.approvalSeq)
-	m.aprCodes[realID] = c
-	return c
+// Codes live only for the current binding. A late delivery may update its
+// original ticket but can never reinsert it after revocation or replacement.
+type approvalCode struct {
+	code, session, provider string
+	expires                 time.Time
+	delivered               bool
 }
 
-func (m *Manager) tryHandleApproval(lower string, fields []string) (string, bool) {
+type approvalDelivery []*approvalCode
+
+func (d approvalDelivery) markDelivered() {
+	for _, ticket := range d {
+		ticket.delivered = true
+	}
+}
+
+func (m *Manager) offerApproval(a ApprovalRef, offered *approvalDelivery) string {
+	now := time.Now()
+	for id, ticket := range m.aprCodes {
+		if !now.Before(ticket.expires) {
+			delete(m.aprCodes, id)
+		}
+	}
+	ticket := m.aprCodes[a.ID]
+	if ticket == nil || ticket.session != a.SessionID || ticket.provider != a.ProviderID {
+		var raw [5]byte
+		rand.Read(raw[:])
+		ticket = &approvalCode{
+			code:    "A" + base32.StdEncoding.EncodeToString(raw[:]),
+			session: a.SessionID, provider: a.ProviderID, expires: now.Add(5 * time.Minute),
+		}
+		m.aprCodes[a.ID] = ticket
+	}
+	*offered = append(*offered, ticket)
+	return ticket.code
+}
+
+func (m *Manager) tryHandleApproval(fields []string) (string, bool) {
 	if m.backend == nil || len(fields) == 0 {
 		return "", false
 	}
@@ -102,35 +130,26 @@ func (m *Manager) tryHandleApproval(lower string, fields []string) (string, bool
 	if len(aprs) == 0 {
 		return "当前没有待处理的高危审批。", true
 	}
-	var target ApprovalRef
-	if len(fields) >= 2 {
-		want := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(fields[1]), "#"))
-		found := false
-		for _, a := range aprs {
-			code := m.assignApprovalCode(a.ID)
-			if strings.EqualFold(code, want) || strings.EqualFold(a.ID, want) {
-				target = a
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Sprintf("未找到审批编号 #%s，请发「状态」核对。", want), true
-		}
-	} else {
-		if len(aprs) > 1 || aprs[0].SessionID != "" {
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "⚠️ 当前有 %d 条待审批，为防误批请带编号回复：\n", len(aprs))
-			for _, a := range aprs {
-				code := m.assignApprovalCode(a.ID)
-				fmt.Fprintf(&sb, "• #%s [%s] %s\n", code, a.ProviderID, truncateRunes(a.Command, 60))
-			}
-			sb.WriteString("示例：y A1 或 n A1")
-			return sb.String(), true
-		}
-		target = aprs[0]
+	if len(fields) != 2 {
+		return "为防误批请带编号回复。发送「审批」查看当前编号。", true
 	}
-	code := m.assignApprovalCode(target.ID)
+	code := strings.ToUpper(strings.TrimPrefix(fields[1], "#"))
+	var target ApprovalRef
+	for _, a := range aprs {
+		ticket := m.aprCodes[a.ID]
+		if ticket == nil || !ticket.delivered || ticket.code != code || !time.Now().Before(ticket.expires) ||
+			ticket.session != a.SessionID || ticket.provider != a.ProviderID {
+			continue
+		}
+		if target.ID != "" {
+			return "编号有冲突，请在电脑端核对审批。", true
+		}
+		target = a
+	}
+	if target.ID == "" {
+		return "编号已失效或不属于当前会话，请发「审批」核对。", true
+	}
+	delete(m.aprCodes, target.ID)
 	if _, ok := m.backend.DecideApproval(target.ID, approve); !ok {
 		return fmt.Sprintf("审批 #%s 已过期或已处理。", code), true
 	}

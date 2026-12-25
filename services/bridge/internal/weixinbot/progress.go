@@ -43,35 +43,40 @@ func (m *Manager) progress(all bool) string {
 	}
 	return fmt.Sprintf("🖥 %s · 全部进度\n运行中 %d · 排队 %d · 待审批会话 %d%s", m.deviceTag(), busy, waiting, pending, sb.String())
 }
-func (m *Manager) handleStatus() string {
+func (m *Manager) handleStatus(offered *approvalDelivery) string {
 	if m.backend == nil {
 		return "服务未就绪"
 	}
-	return m.progress(false) + "\n" + m.approvalStatus()
+	return m.progress(false) + "\n" + m.approvalStatus(offered)
 }
 func (m *Manager) scopedApprovals() []ApprovalRef {
 	all := m.backend.ListApprovals()
 	id := m.store.Get().ActiveSessionID
+	var provider string
 	_, live := m.backend.(LiveBackend)
 	if live {
 		target, ok := m.active()
 		if !ok || target.Access != "control" {
 			return nil
 		}
-		id = target.ID
+		id, provider = target.ID, target.ProviderID
 	}
 	out := make([]ApprovalRef, 0, len(all))
 	for _, a := range all {
+		if live && a.ProviderID != "" && a.ProviderID != provider {
+			continue
+		}
 		if (!live && a.SessionID == "") || (id != "" && a.SessionID == id && !m.suspended) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
-func (m *Manager) approvalStatus() string {
+func (m *Manager) approvalStatus(offered *approvalDelivery) string {
 	var sb strings.Builder
 	for _, a := range m.scopedApprovals() {
-		fmt.Fprintf(&sb, "#%s · %s · %s\n%s\n", m.assignApprovalCode(a.ID), a.ProviderID, truncateRunes(a.Title, 24), truncateRunes(a.Reason, 60))
+		code := m.offerApproval(a, offered)
+		fmt.Fprintf(&sb, "#%s · %s · %s\n%s\n", code, a.ProviderID, truncateRunes(a.Title, 24), truncateRunes(a.Reason, 60))
 	}
 	if sb.Len() == 0 {
 		return "当前会话暂无待审批。发送「全部进度」查看其他会话。"
@@ -83,14 +88,20 @@ func (m *Manager) NotifyApproval(a ApprovalRef) {
 	ref, ok := m.active()
 	st := m.store.Get()
 	ctx := m.binding
-	if !ok || ref.ID != a.SessionID || ref.Access != "control" || ctx == nil || st.LastContextToken == "" {
+	if !ok || ref.ID != a.SessionID || (a.ProviderID != "" && ref.ProviderID != a.ProviderID) ||
+		ref.Access != "control" || ctx == nil || st.LastContextToken == "" {
 		m.routeMu.Unlock()
 		return
 	}
-	code := m.assignApprovalCode(a.ID)
+	var offered approvalDelivery
+	code := m.offerApproval(a, &offered)
 	m.routeMu.Unlock()
 	msg := fmt.Sprintf("⚠️ %s · %s · %s\n审批 #%s · %s\n%s\n回复「y %s」放行或「n %s」拒绝", m.deviceTag(), sessionProject(ref), ref.Title, code, truncateRunes(a.Reason, 80), truncateRunes(a.Command, 180), code, code)
-	m.send(ctx, st, st.LastContextToken, msg)
+	if m.send(ctx, st, st.LastContextToken, msg) {
+		m.routeMu.Lock()
+		offered.markDelivered()
+		m.routeMu.Unlock()
+	}
 }
 func (m *Manager) history(count int, last bool) string {
 	r, ok := m.active()

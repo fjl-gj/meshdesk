@@ -49,7 +49,10 @@ func makeRouter(t *testing.T) (*Manager, *liveFixture) {
 func issue(m *Manager, text string) string {
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
-	return m.routeCommand(context.Background(), m.store.Get(), "owner", "ctx", text)
+	var offered approvalDelivery
+	reply := m.routeCommand(context.Background(), m.store.Get(), "owner", "ctx", text, &offered)
+	offered.markDelivered()
+	return reply
 }
 func TestWeixinDeniedSwitchAndNoRelay(t *testing.T) {
 	m, b := makeRouter(t)
@@ -103,17 +106,21 @@ func TestWeixinListPagingAndScopedDecisions(t *testing.T) {
 	issue(m, "切 1")
 	b.approvals = []ApprovalRef{{ID: "target-a", SessionID: "a"}, {ID: "target-b", SessionID: "b"}}
 	status := issue(m, "审批")
-	if !strings.Contains(status, "A1") || strings.Contains(status, "A2") {
+	first := shownCodes(status)
+	if len(first) != 1 {
 		t.Fatal(status)
 	}
 	issue(m, "切 2")
-	issue(m, "y A1")
+	issue(m, "y "+first[0])
 	issue(m, "y")
 	if len(b.decided) != 0 {
 		t.Fatal("wrong or missing code accepted")
 	}
-	issue(m, "审批")
-	issue(m, "y A2")
+	second := shownCodes(issue(m, "审批"))
+	if len(second) != 1 || second[0] == first[0] {
+		t.Fatal("missing or reused code")
+	}
+	issue(m, "y "+second[0])
 	if !b.decided["target-b"] {
 		t.Fatal("expected target-b")
 	}

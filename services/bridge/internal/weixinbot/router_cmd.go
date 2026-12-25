@@ -263,6 +263,7 @@ func (m *Manager) active() (SessionRef, bool) {
 	return ref, true
 }
 func (m *Manager) clearTarget() error {
+	clear(m.aprCodes)
 	m.suspended = true
 	m.listMode = false
 	m.mu.Lock()
@@ -278,6 +279,7 @@ func (m *Manager) clearTarget() error {
 	})
 }
 func (m *Manager) selectTarget(ref SessionRef) string {
+	clear(m.aprCodes)
 	if ref.Access == "locked" {
 		m.clearTarget()
 		return "🔒 " + sessionProject(ref) + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"

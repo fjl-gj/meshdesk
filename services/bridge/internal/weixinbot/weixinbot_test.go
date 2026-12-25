@@ -175,17 +175,26 @@ func TestRoutingOwnerLockDedupAndApprovals(t *testing.T) {
 		t.Fatalf("missing context header in reply: %q", sent[len(sent)-1])
 	}
 
-	// 5. Multi-approval guard: bare 'y' rejected; 'y A2' resolves apr_2.
+	// 5. The owner must use a code from a delivered notice.
 	mgr.handleInboundMessage(context.Background(), mkMsg(104, "owner@im.wechat", "y"))
 	if !strings.Contains(sent[len(sent)-1], "请带编号回复") {
 		t.Fatalf("expected multi-approval disambiguation prompt, got: %q", sent[len(sent)-1])
 	}
-	mgr.handleInboundMessage(context.Background(), mkMsg(105, "owner@im.wechat", "y A2"))
-	if !bk.decided["apr_2"] || !strings.Contains(sent[len(sent)-1], "已放行审批 #A2") {
+	mgr.handleInboundMessage(context.Background(), mkMsg(105, "owner@im.wechat", "审批"))
+	codes := shownCodes(sent[len(sent)-1])
+	if len(codes) != 2 {
+		t.Fatal("both approvals should have codes")
+	}
+	mgr.handleInboundMessage(context.Background(), mkMsg(106, "owner@im.wechat", "y "+codes[1]))
+	if !bk.decided["apr_2"] || !strings.Contains(sent[len(sent)-1], "已放行审批 #"+codes[1]) {
 		t.Fatalf("expected apr_2 approved, decided=%v reply=%q", bk.decided, sent[len(sent)-1])
 	}
-	// 6. Now only 1 approval remains -> bare 'n' resolves apr_1.
-	mgr.handleInboundMessage(context.Background(), mkMsg(106, "owner@im.wechat", "n"))
+	// 6. A single approval still requires the precise code.
+	mgr.handleInboundMessage(context.Background(), mkMsg(107, "owner@im.wechat", "n"))
+	if len(bk.decided) != 1 {
+		t.Fatal("bare reply was accepted")
+	}
+	mgr.handleInboundMessage(context.Background(), mkMsg(108, "owner@im.wechat", "n "+codes[0]))
 	if v, ok := bk.decided["apr_1"]; !ok || v {
 		t.Fatalf("expected apr_1 denied, decided=%v", bk.decided)
 	}

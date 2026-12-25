@@ -172,7 +172,7 @@ func TestWeixinNativeAliasKeepsApprovalAndArchive(t *testing.T) {
 	if err := m.store.Save(PersistedState{ActiveSessionID: "native", ActiveProvider: "codex", ActiveWorkdir: "one/same"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(issue(m, "审批"), "A1") || m.store.Get().ActiveSessionID != "a" {
+	if len(shownCodes(issue(m, "审批"))) != 1 || m.store.Get().ActiveSessionID != "a" {
 		t.Fatal("approval did not follow alias")
 	}
 	issue(m, "最近回复")
