@@ -81,7 +81,9 @@ These examples use demo data from an earlier release. The QR code is illustrativ
 
 </details>
 
-## Telegram direct connection (development branch)
+## Client upgrades and Telegram (develop preview)
+
+Update Studio and MeshDesk Go together and reopen the web app. With mixed versions, use Studio to stop a task or change the queue if the client cannot identify the exact task. Keep the existing pairing during an in-place upgrade and confirm recovery of older drafts in their original chats.
 
 Pair a dedicated bot per computer, follow Studio or select individual workspaces, and keep concurrent sessions in separate topics. [Setup, permissions and privacy](docs/telegram.md#english).
 
