@@ -322,7 +322,10 @@ function setChatStreamingUI(active, label = '') {
   $('btnChatGit').style.display = canControl(s) ? '' : 'none';
   $('chatModel').disabled = $('chatEffort').disabled = !writable;
   $('btnChatSend').style.display = !active && writable ? 'flex' : 'none';
-  $('btnChatStop').style.display = active && writable && state.streaming?.canCancel ? 'flex' : 'none';
+  const stream = state.streaming;
+  $('btnChatStop').style.display = active && writable && stream?.runId && stream.canCancel ? 'flex' : 'none';
+  $('taskCompatibility').hidden = !writable || !(
+    (active && !s.targetedStop) || s.queue?.some(q => !q.id || typeof q.canRemove !== 'boolean'));
   $('btnChatStop').disabled = !!state.streaming?.stopping;
   $('chatStatus').style.display = active ? 'inline' : 'none';
   $('chatStatus').textContent = label || '生成中...';
@@ -347,9 +350,14 @@ function clearHostDrafts(id) {
 function sessionDetail(res) {
   const s = res.session;
   if (!s) return null;
+  // Some older bridges sent run IDs for display only. Require an explicit
+  // capability, or the per-task flag used before versioning was introduced.
+  const targetedStop = res.taskControlVersion == null
+    ? typeof res.canCancel === 'boolean' : res.taskControlVersion >= 2;
   return { ...s, running: res.hasLiveRun ?? s.running,
     canonicalSessionId: res.canonicalSessionId || s.canonicalSessionId || s.id,
-    runId: res.runId ?? s.runId ?? '', canCancel: res.canCancel ?? canControl(s),
+    targetedStop, runId: res.runId || '',
+    canCancel: targetedStop && !!res.runId && res.canCancel === true,
     queue: res.queue || [] };
 }
 
@@ -470,8 +478,8 @@ async function reloadActiveSession() {
       return;
     }
     state.activeSession = next;
-    if (state.streaming && state.streaming.runId === next.runId) {
-      state.streaming.canCancel = next.canCancel;
+    if (state.streaming) {
+      state.streaming.canCancel = state.streaming.runId === next.runId && next.canCancel;
     }
     setChatStreamingUI(!!state.streaming, $('chatStatus').textContent);
     renderQueue();
@@ -498,8 +506,15 @@ function streamHandler(ac) {
 function applyStreamEvent(evt) {
   if (!state.streaming || !evt) return;
   if (evt.runId && state.streaming.runId !== evt.runId) {
+    if (state.streaming.runId) {
+      // The subscription raced a task rollover. Reload before displaying or controlling it.
+      state.streaming.canCancel = false;
+      state.streaming.rolledOver = true;
+      state.chatAbort?.abort();
+      return;
+    }
     state.streaming.runId = evt.runId;
-    state.streaming.canCancel = state.streaming.own || canControl(state.activeSession);
+    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop;
     setChatStreamingUI(true);
   }
   if (evt.type === 'thought') { state.streaming.thought += evt.text || ''; setChatStreamingUI(true, '思考中...'); }
@@ -527,18 +542,19 @@ async function attachActiveStream(sessionId, retry = true) {
   try { await BridgeApi.attachStream(h, sessionId, streamHandler(ac), ac.signal); }
   catch { interrupted = !ac.signal.aborted; }
   if (state.chatAbort !== ac) return;
+  const reconnect = interrupted || state.streaming?.rolledOver;
   state.chatAbort = null;
   state.streaming = null;
   setChatStreamingUI(false);
   const restored = await reloadActiveSession();
-  if (interrupted && retry && restored?.running && restored === state.activeSession && !state.streaming) {
+  if (reconnect && retry && restored?.running && restored === state.activeSession && !state.streaming) {
     attachActiveStream(sessionId, false);
   }
 }
 
 async function stopActiveRun() {
   const h = activeHost(), s = state.activeSession, stream = state.streaming, ac = state.chatAbort;
-  if (!h || !canSend(s) || !stream?.canCancel || stream.stopping || !ac || composerKey !== chatKey(h, s)) return;
+  if (!h || !canSend(s) || !stream?.runId || !stream.canCancel || stream.stopping || !ac || composerKey !== chatKey(h, s)) return;
   const runId = stream.runId;
   stream.stopping = true;
   setChatStreamingUI(true, '正在请求停止…');

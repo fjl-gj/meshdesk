@@ -161,6 +161,61 @@ class PWALayout(unittest.TestCase):
         for button in ['#btnChatGit', '#btnChatStop', '#btnChatSend']:
             self.assertFalse(p.locator(button).is_visible())
 
+    def test_legacy_task_controls_and_run_rollover(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            window.stops = [];
+            window.control = {queue:[{id:'old',prompt:'legacy'}]};
+            BridgeApi.sessionDetail = async (h,id) => ({
+              session:{id, title:id, projectAccess:'control', providerId:'codex', running:true},
+              ...window.control
+            });
+            BridgeApi.attachStream = (h,id,cb,signal) => new Promise(done => {
+              window.streamEvent = cb;
+              signal.addEventListener('abort', () => done());
+            });
+            BridgeApi.cancelSession = async (h,id,run) => {stops.push(run);return {cancelled:false}};
+            BridgeApi.sessions = async () => ({sessions:[]});
+            BridgeApi.providers = async () => ({providers:[]});
+            await openChat('session');
+        }""")
+        self.assertTrue(p.locator('#taskCompatibility').is_visible())
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        self.assertEqual(p.locator('#chatQueue button').count(), 0)
+        p.evaluate("""() => {
+          const stop = document.querySelector('#btnChatStop');
+          stop.click();
+          streamEvent({type:'delta', runId:'old', text:'legacy'});
+          stop.click();
+        }""")
+        self.assertEqual(p.evaluate('stops'), [])
+        p.evaluate("""() => {
+          window.control = {taskControlVersion:1,hasLiveRun:true,canCancel:true,runId:'legacy'};
+          return testChat.openChat('session');
+        }""")
+        self.assertTrue(p.locator('#taskCompatibility').is_visible())
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        p.evaluate("""() => {
+          window.control = {taskControlVersion:2,hasLiveRun:true,canCancel:true,runId:'active'};
+          return testChat.openChat('session');
+        }""")
+        self.assertFalse(p.locator('#taskCompatibility').is_visible())
+        p.locator('#btnChatStop').click()
+        self.assertEqual(p.evaluate('stops'), ['active'])
+        p.evaluate("""() => {
+          window.control = {taskControlVersion:2,hasLiveRun:true,canCancel:false,runId:'next'};
+          streamEvent({type:'delta',runId:'next',text:'wrong turn'});
+          document.querySelector('#btnChatStop').click();
+        }""")
+        p.wait_for_function('testChat.state.streaming?.runId === "next"')
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        self.assertEqual(p.evaluate('stops'), ['active'])
+        self.assertNotIn('wrong turn', p.locator('#chatMessages').inner_text())
+
     def test_chat_owned_controls_and_failed_draft(self):
         p = self.page
         p.wait_for_function('!!window.testChat')

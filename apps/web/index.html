@@ -206,6 +206,7 @@
     </header>
     <div id="chatMessages" class="chat-list"></div>
     <form id="chatForm" class="composer">
+      <small id="taskCompatibility" class="muted" role="status" hidden>当前 Studio 版本不支持精确停止或撤回。请在电脑端管理任务并更新 Studio。</small>
       <div id="chatQueue" hidden></div>
       <button type="button" id="recoverPrompt" class="link-btn" hidden>切换至保留的草稿</button>
       <div class="composer-opts">
@@ -378,6 +379,6 @@
   </div>
 
   <script src="/js/jsqr.min.js?v=7"></script>
-  <script type="module" src="/js/app.js?v=25"></script>
+  <script type="module" src="/js/app.js?v=26"></script>
 </body>
 </html>
