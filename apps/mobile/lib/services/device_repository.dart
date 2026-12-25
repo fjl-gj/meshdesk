@@ -141,9 +141,16 @@ class DeviceRepository extends ChangeNotifier {
         conversationId: parsed.conversationId,
         note: note ?? _devices[existingIdx].note,
       );
+      final previous = _devices[existingIdx];
+      final replaced = updated.clientDeviceId != previous.clientDeviceId ||
+          updated.sharedKey != previous.sharedKey;
       _devices[existingIdx] = updated;
       await _persist();
       notifyListeners();
+      if (replaced) {
+        await SessionSummaryCache.forgetTurns(updated.id, previousClient: previous.clientDeviceId);
+        await SessionSummaryCache.forgetCatalog(updated.id, previousClient: previous.clientDeviceId);
+      }
       return updated;
     }
 
@@ -205,6 +212,7 @@ class DeviceRepository extends ChangeNotifier {
     await _persist();
     notifyListeners();
     await SessionSummaryCache.forgetTurns(id);
+    await SessionSummaryCache.forgetCatalog(id);
   }
 
   List<Map<String, dynamic>> exportVaultHosts() {

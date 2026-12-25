@@ -255,7 +255,7 @@ void main() {
         expect(events.last.type, 'error');
         expect(await manager.stop(id, client: client), false);
         expect(st.streaming, true);
-        manager.syncServerQueue(id, [const ServerQueuedTurn(id: 'pending', prompt: 'demo')]);
+        manager.syncServerQueue(id, [const ServerQueuedTurn(id: 'pending', prompt: 'demo', canRemove: true)]);
         await manager.clearQueue(id, client: client);
         expect(st.serverQueue, hasLength(1));
         queued = true;

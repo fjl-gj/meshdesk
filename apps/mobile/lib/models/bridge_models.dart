@@ -38,6 +38,9 @@ class AgentProviderInfo {
     this.version,
     this.description = '',
     this.models = const [],
+    this.hasCli,
+    this.hasDesktop,
+    this.preferredRuntime = '',
   });
 
   final String id;
@@ -46,6 +49,16 @@ class AgentProviderInfo {
   final String? version;
   final String description;
   final List<ModelOption> models;
+  final bool? hasCli;
+  final bool? hasDesktop;
+  final String preferredRuntime;
+
+  // Older hosts don't advertise individual runtimes. The host still makes
+  // the final availability decision for an explicitly selected origin.
+  bool supports(String? origin) => available && (
+    origin == null || origin.isEmpty || (hasCli == null && hasDesktop == null) ||
+    (origin == 'cli' && hasCli == true) || (origin == 'desktop' && hasDesktop == true)
+  );
 
   factory AgentProviderInfo.fromJson(Map<String, dynamic> j) {
     final rawModels = (j['models'] as List<dynamic>?) ?? const [];
@@ -53,6 +66,9 @@ class AgentProviderInfo {
       id: j['id'] as String? ?? '',
       name: j['name'] as String? ?? '',
       available: (j['available'] as bool?) ?? false,
+      hasCli: j['hasCli'] as bool?,
+      hasDesktop: j['hasDesktop'] as bool?,
+      preferredRuntime: j['preferredRuntime'] as String? ?? '',
       version: j['version'] as String?,
       description: j['description'] as String? ?? '',
       models: rawModels
@@ -66,6 +82,9 @@ class AgentProviderInfo {
         'id': id,
         'name': name,
         'available': available,
+        if (hasCli != null) 'hasCli': hasCli,
+        if (hasDesktop != null) 'hasDesktop': hasDesktop,
+        if (preferredRuntime.isNotEmpty) 'preferredRuntime': preferredRuntime,
         if (version != null) 'version': version,
         if (description.isNotEmpty) 'description': description,
         'models': [for (final m in models) m.toJson()],
@@ -191,6 +210,8 @@ class AgentSession {
     this.outcome = '',
     this.source = 'local',
     this.originForm = '',
+    this.projectOrder,
+    this.threadOrder,
     this.artifactCount = 0,
     this.remoteSessionId,
     this.messages = const [],
@@ -232,6 +253,13 @@ class AgentSession {
   final DateTime updatedAt;
   final String source;
   final String originForm;
+  final int? projectOrder;
+  final int? threadOrder;
+  String get origin => switch (originForm.trim().toLowerCase()) {
+    'cli' => 'cli',
+    'desktop' => 'desktop',
+    _ => '',
+  };
   final int artifactCount;
   final String? remoteSessionId;
   final List<ChatMessage> messages;
@@ -307,6 +335,8 @@ class AgentSession {
       outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
+      projectOrder: _order(j['projectOrder']),
+      threadOrder: _order(j['threadOrder']),
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
       updatedAt: (DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
               DateTime.now())
@@ -324,6 +354,22 @@ class AgentSession {
     );
   }
 
+  static int? _order(Object? value) => value is int && value >= 0 ? value : null;
+
+  // Catalog replies carry no chat contents. Keep the existing ordered rows
+  // when a heartbeat only updates host metadata (e.g. latency).
+  bool sameCatalogEntry(AgentSession other) =>
+      id == other.id && updatedAt == other.updatedAt &&
+      title == other.title && providerId == other.providerId &&
+      workdir == other.workdir && projectAccess == other.projectAccess &&
+      projectKey == other.projectKey && projectName == other.projectName &&
+      model == other.model && running == other.running && runId == other.runId &&
+      outcome == other.outcome && canonicalSessionId == other.canonicalSessionId &&
+      canCancel == other.canCancel && source == other.source &&
+      originForm == other.originForm && projectOrder == other.projectOrder &&
+      threadOrder == other.threadOrder && remoteSessionId == other.remoteSessionId &&
+      artifactCount == other.artifactCount && totalMessages == other.totalMessages;
+
   Map<String, dynamic> toSummaryJson() => {
         'id': id,
         'providerId': providerId,
@@ -336,6 +382,8 @@ class AgentSession {
         'running': running,
         'source': source,
         if (originForm.isNotEmpty) 'originForm': originForm,
+        if (projectOrder != null) 'projectOrder': projectOrder,
+        if (threadOrder != null) 'threadOrder': threadOrder,
         if (remoteSessionId != null) 'remoteSessionId': remoteSessionId,
         'artifactCount': artifactCount,
         'updatedAt': updatedAt.toUtc().toIso8601String(),

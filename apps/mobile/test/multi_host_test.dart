@@ -39,6 +39,7 @@ RemoteDevice host(String id) => RemoteDevice(
   sharedKey: base64Url.encode(List.filled(32, id.codeUnitAt(0))),
   createdAt: DateTime.utc(2026),
 );
+http.Response unavailable() => http.Response(jsonEncode({'error': "bridge node 'test' is offline"}), 502);
 AgentSession task(String pc, {bool running = false, String key = ''}) => AgentSession(
   id: 'same',
   providerId: 'codex',
@@ -241,7 +242,7 @@ void main() {
       http.Response ok(Object data) => http.Response(jsonEncode(data), 200);
       if (path == '/health') {
         return id == 'a' && offline
-            ? http.Response('{}', 401)
+            ? unavailable()
             : ok({'e2ee': true, 'deviceName': id});
       }
       if (path == '/api/v1/events') return http.Response('', 404);
@@ -300,6 +301,7 @@ void main() {
         notifications.add(SessionLink.parse(call.arguments['sessionId'] as String)!);
       }
       expect(notifications.map((n) => n.deviceId), ['b', 'a']);
+      expect(notifications.map((n) => n.clientDeviceId), ['phone-b', 'phone-a']);
       expect(notifications.every((n) => n.sessionId == 'same'), isTrue);
       offline = true;
       await watch.pollNow();
@@ -541,6 +543,7 @@ void main() {
       await watch.pollNow();
       expect(alerts.runningSessionCount, 1);
       expect(SessionLink.parse(starts.last.arguments['sessionId'])?.deviceId, b.id);
+      expect(SessionLink.parse(starts.last.arguments['sessionId'])?.clientDeviceId, b.clientDeviceId);
       running = false;
       finished = true;
       await watch.pollNow();
@@ -684,7 +687,7 @@ void main() {
         expect(calls.where((c) => c.method == 'showNotification'), hasLength(1));
       },
       () => MockClient((r) async {
-        if (down) return http.Response('{}', 403);
+        if (down) return unavailable();
         return http.Response(
           jsonEncode({
             'sessions': [
@@ -842,9 +845,168 @@ void main() {
     expect(ready(), isTrue);
   }
 
+  test('project policy events reject stale catalog replies, including empty project directories', () async {
+    final d = host('policy');
+    final old = Completer<void>();
+    var catalogs = 0;
+    await http.runWithClient(() async {
+      watch.watchDevices([d]);
+      await Future.wait([watch.pollNow(), watch.pollNow()]);
+      expect(catalogs, 1);
+      expect(watch.projectsOf(d.id)?.single.dir, '/empty');
+      final pending = watch.pollNow();
+      await until(() => catalogs == 2);
+      BridgeEventBus.forDevice(d.id).emitForTest(const BridgeHubEvent(type: 'project_access_changed'));
+      await until(() => watch.catalogStale(d.id));
+      expect(watch.projectsOf(d.id), isEmpty);
+      expect(watch.sessionsOf(d.id), isEmpty);
+      old.complete();
+      await pending;
+      await until(() => !watch.catalogStale(d.id));
+      expect(watch.projectsOf(d.id)?.single.dir, '/new');
+      expect(watch.sessionsOf(d.id)?.single.title, 'task-current');
+      expect(catalogs, 3);
+      final accepted = watch.sessionsOf(d.id);
+      await watch.pollNow();
+      expect(watch.sessionsOf(d.id), same(accepted), reason: 'unchanged catalogs reuse the ordered rows');
+      expect(watch.matchesBinding(d), isTrue);
+      final other = d.copyWith(clientDeviceId: 'different-client');
+      watch.watchDevices([other]);
+      expect(watch.matchesBinding(d), isFalse);
+      expect(watch.matchesBinding(other), isTrue);
+      expect(watch.sessionsOf(d.id), isNull);
+      await watch.pollNow();
+    }, () => MockClient((r) async {
+      if (r.url.path != '/api/v1/sessions') return http.Response('{"items":[]}', 200);
+      final n = ++catalogs;
+      if (n == 2) await old.future;
+      return http.Response(jsonEncode({
+        'sessions': [task(n < 3 ? 'old' : 'current').toSummaryJson()],
+        'projects': [{'dir': n < 3 ? '/empty' : '/new', 'access': 'chat'}],
+      }), 200);
+    }));
+  });
+
+  test('a rejected health or catalog request clears old titles and project choices immediately', () async {
+    final d = host('auth-expiry');
+    var deny = '';
+    final prefs = await SharedPreferences.getInstance();
+    await http.runWithClient(() async {
+      watch.watchDevices([d]);
+      for (final endpoint in ['/health', '/api/v1/sessions']) {
+        deny = '';
+        await watch.pollNow();
+        expect(watch.sessionsOf(d.id)?.single.title, 'task-private');
+        expect(watch.projectsOf(d.id)?.single.dir, '/work');
+        final center = ApprovalCenter.forDevice(d.id);
+        await until(() => center.items.isNotEmpty);
+        deny = endpoint;
+        await watch.pollNow();
+        expect(watch.healthOf(d.id)?.failure, BridgeFailure.auth);
+        expect(watch.sessionsOf(d.id), isEmpty);
+        expect(watch.projectsOf(d.id), isEmpty);
+        expect(center.items, isEmpty);
+        await until(() => !prefs.containsKey('meshdesk_sessions_${d.id}'));
+      }
+    }, () => MockClient((r) async {
+      if (r.url.path == deny) return http.Response('{}', deny == '/health' ? 401 : 403);
+      return http.Response(jsonEncode({
+        'sessions': [task('private').toSummaryJson()],
+        'projects': [{'dir': '/work', 'access': 'chat'}],
+        'items': [{'id': 'pending', 'sessionId': 'same', 'title': 'Check'}],
+      }), 200);
+    }));
+  });
+
+  test('only unique, verified Antigravity bookmarks migrate and late replies cannot rebind them', () async {
+    final d = host('old-bookmarks');
+    final local = WorkspacePrefs.instance.forDevice(d.id);
+    final other = WorkspacePrefs.instance.forDevice('different');
+    await local.togglePinSession('agy_pin');
+    await local.toggleWatchSession('agy_watch');
+    await local.hideSession('agy_hidden');
+    await other.togglePinSession('agy_pin');
+    for (final key in ['both', 'filtered', 'moved', 'late']) {
+      await local.togglePinSession('agy_$key');
+    }
+    final requests = <String>[];
+    final delayed = Completer<void>();
+    final returned = Completer<void>();
+    Map<String, dynamic> row(String key, [String form = 'cli']) => {
+      'id': key == 'watch' ? 'bridge-id' : 'agy_~$form~$key',
+      'providerId': 'antigravity', 'remoteSessionId': key,
+      'workdir': '/repo', 'originForm': form, 'projectAccess': 'view',
+      'updatedAt': DateTime.utc(2026).toIso8601String(),
+    };
+    await http.runWithClient(() async {
+      watch.watchDevices([d]);
+      await watch.pollNow();
+      await until(() => requests.contains('late'));
+      expect(local.isSessionPinned('agy_~cli~pin'), isTrue);
+      expect(local.isSessionPinned('agy_pin'), isFalse);
+      expect(other.isSessionPinned('agy_pin'), isTrue);
+      expect(local.isSessionWatched('bridge-id'), isTrue);
+      expect(local.isSessionHidden('agy_~cli~hidden'), isTrue);
+      expect(local.isSessionPinned('agy_both'), isTrue);
+      expect(local.isSessionPinned('agy_filtered'), isTrue);
+      expect(local.isSessionPinned('agy_moved'), isTrue);
+      await watch.pollNow();
+      expect(requests, ['pin', 'watch', 'hidden', 'filtered', 'moved', 'late']);
+      watch.watchDevices([]);
+      delayed.complete();
+      await returned.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(local.isSessionPinned('agy_late'), isTrue);
+      expect(local.isSessionPinned('agy_~cli~late'), isFalse);
+    }, () => MockClient((r) async {
+      if (r.url.path == '/api/v1/sessions') {
+        return http.Response(jsonEncode({'sessions': [
+          for (final name in ['pin', 'watch', 'hidden', 'both', 'filtered', 'moved', 'unused', 'late']) row(name),
+          row('both', 'desktop'),
+        ]}), 200);
+      }
+      if (!r.url.path.startsWith('/api/v1/sessions/agy_')) return http.Response('{}', 200);
+      expect(r.url.queryParameters['resolveOnly'], '1');
+      expect(r.url.queryParameters['limit'], '1');
+      final key = r.url.pathSegments.last.substring(4);
+      requests.add(key);
+      if (key == 'filtered') return http.Response('{}', 409);
+      if (key == 'late') {
+        await delayed.future;
+        returned.complete();
+      }
+      return http.Response(jsonEncode({
+        'canonicalSessionId': row(key)['id'],
+        'session': {...row(key), 'id': 'agy_$key', if (key == 'moved') 'workdir': '/wrong'},
+      }), 200);
+    }));
+  });
+
+  test('session failure classes never mistake a timeout or a missing session for a denial', () async {
+    final d = host('failure');
+    final client = DirectBridgeClient(d);
+    var status = 0;
+    await http.runWithClient(() async {
+      for (final code in [0, 401, 403, 404, 409, 429, 503]) {
+        status = code;
+        if (code == 403) {
+          await expectLater(client.getSession('s'), throwsA(isA<SessionAccessDenied>()
+              .having((e) => e.reason, 'unsigned reason', isNull)));
+        } else {
+          await expectLater(client.getSession('s'), throwsA(isA<SessionRequestException>()
+              .having((e) => e.statusCode, 'status', code == 0 ? null : code)));
+        }
+      }
+    }, () => MockClient((_) async {
+      if (status == 0) throw TimeoutException('mock timeout');
+      return http.Response('{"error":"unsigned"}', status);
+    }));
+    DirectBridgeClient.resetConnectionPool(d.id);
+  });
+
   test('a slow PC starts its catalog immediately and retains its own cache until verified', () async {
     final a = host('fast'), b = host('delayed');
-    await SessionSummaryCache.save(b.id, [task('cached')]);
+    await SessionSummaryCache.save(b.id, [task('cached')], clientId: b.clientDeviceId);
     final slow = Completer<void>();
     var early = false;
     await http.runWithClient(() async {
@@ -1136,7 +1298,7 @@ void main() {
         sharedKey: host(id).sharedKey,
         clientDeviceId: id,
       );
-      await SessionSummaryCache.save(d.id, [task(id)]);
+      await SessionSummaryCache.save(d.id, [task(id)], clientId: d.clientDeviceId);
     }
     expect(repo.devices.map((d) => d.id).toSet(), hasLength(2));
     final slow = Completer<void>();
@@ -1163,11 +1325,13 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.textContaining(RegExp(r'Syncing|正在同步')), findsNothing);
-      expect(find.textContaining(RegExp(r'Re-pair required|配对失效')), findsWidgets);
+      expect(find.textContaining(RegExp(r'Offline|离线')), findsWidgets);
       expect(
         tester.widgetList<SessionRowTile>(find.byType(SessionRowTile)).map((t) => t.session.title),
         unorderedEquals(['task-home', 'task-office']),
       );
+      await tester.tap(find.byKey(const ValueKey('catalog_search')));
+      await tester.pump();
       await tester.enterText(find.byType(EditableText).first, 'office');
       await tester.pumpAndSettle();
       expect(find.text('task-office'), findsOneWidget);
@@ -1179,7 +1343,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }, () => MockClient((r) async {
       if (r.url.host == 'office.example.invalid' && r.url.path == '/health') await slow.future;
-      return http.Response('{}', 401);
+      return unavailable();
     }));
   });
 }

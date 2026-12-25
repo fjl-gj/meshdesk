@@ -45,6 +45,24 @@ void main() {
     expect(SessionSummaryCache.read(prefs, 'pc'), isEmpty);
   });
 
+  test('a new pairing cannot inherit previous titles, even when host id is reused', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await SessionSummaryCache.save('pc', _catalog(), clientId: 'old');
+    expect(SessionSummaryCache.read(prefs, 'pc', clientId: 'old'), hasLength(145));
+    expect(SessionSummaryCache.read(prefs, 'pc', clientId: 'new'), isEmpty);
+    expect(SessionSummaryCache.read(prefs, 'pc'), isEmpty);
+    await SessionSummaryCache.save('other', _catalog(), clientId: 'other');
+    await SessionSummaryCache.forgetCatalog('pc', previousClient: 'old');
+    expect(SessionSummaryCache.read(prefs, 'pc', clientId: 'old'), isEmpty);
+    expect(SessionSummaryCache.read(prefs, 'other', clientId: 'other'), hasLength(145));
+    await SessionSummaryCache.save('pc', _catalog(), clientId: 'new');
+    await SessionSummaryCache.saveTurns(prefs, 'pc', 'new', 11, {});
+    await SessionSummaryCache.forgetCatalog('pc', previousClient: 'old');
+    await SessionSummaryCache.forgetTurns('pc', previousClient: 'old');
+    expect(SessionSummaryCache.read(prefs, 'pc', clientId: 'new'), hasLength(145));
+    expect(SessionSummaryCache.readTurns(prefs, 'pc', 'new')?.cursor, 11);
+  });
+
   test('turn cursors are isolated by pairing and removed on unpair', () async {
     final prefs = await SharedPreferences.getInstance();
     await SessionSummaryCache.saveTurns(prefs, 'a', 'client', 13, {'sent'});
@@ -100,6 +118,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const ValueKey('catalog_search')));
+    await tester.pump();
     await tester.enterText(find.byType(EditableText).first, 'old-proj');
     await tester.pumpAndSettle();
     expect(find.text('old-project'), findsOneWidget);

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
@@ -39,6 +40,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
   ParsedLink? _parsed;
   String? _error;
   bool _pairing = false;
+  bool _showDetails = true;
 
   @override
   void initState() {
@@ -46,6 +48,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
     if (widget.initialRaw != null) {
       _linkCtrl.text = widget.initialRaw!;
       _onLinkChanged(widget.initialRaw!);
+      _showDetails = _parsed == null;
     }
   }
 
@@ -59,6 +62,9 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
 
   void _onLinkChanged(String value) {
     final parsed = LinkParser.parse(value);
+    final autoName =
+        _nameCtrl.text.trim().isEmpty ||
+        _nameCtrl.text == _parsed?.suggestedName;
     setState(() {
       _parsed = parsed;
       _error = value.trim().isNotEmpty && parsed == null
@@ -67,16 +73,19 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
               'Unrecognized link. Enter a meshdesk-pair:// URI or supported remote URL.',
             )
           : null;
-      if (parsed != null && _nameCtrl.text.trim().isEmpty) {
+      if (parsed != null && autoName) {
         _nameCtrl.text = parsed.suggestedName;
       }
     });
   }
 
   Future<void> _pasteClipboard() async {
+    final previous = _linkCtrl.text;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || _pairing || _linkCtrl.text != previous) return;
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) return;
+    _showDetails = true;
     _linkCtrl.text = text;
     _onLinkChanged(text);
   }
@@ -85,8 +94,14 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
     final parsed = _parsed;
     if (parsed == null || _pairing) return;
     if (widget.expectedHostId != null &&
-        (!parsed.needsE2eePairing || parsed.bridgePub != widget.expectedHostId)) {
-      setState(() => _error = S.t('二维码与所选电脑不匹配，请重新扫码', 'The code belongs to another PC. Scan again.'));
+        (!parsed.needsE2eePairing ||
+            parsed.bridgePub != widget.expectedHostId)) {
+      setState(
+        () => _error = S.t(
+          '二维码与所选电脑不匹配，请重新扫码',
+          'The code belongs to another PC. Scan again.',
+        ),
+      );
       return;
     }
     final name = _nameCtrl.text.trim().isEmpty
@@ -95,9 +110,8 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
     final note = _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim();
 
     if (!parsed.needsE2eePairing) {
-      Navigator.of(context).pop(
-        AddDeviceResult(parsed: parsed, name: name, note: note),
-      );
+      Navigator.of(context)
+          .pop(AddDeviceResult(parsed: parsed, name: name, note: note));
       return;
     }
 
@@ -139,113 +153,158 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
         ? p.directAccent
         : p.brandStart;
 
-    return Container(
-      decoration: BoxDecoration(
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      padding: EdgeInsets.only(bottom: bottom),
+      child: Material(
         color: p.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(20, 14, 20, bottom + 22),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                S.t('添加远程主机', 'Add Remote Host'),
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const Spacer(),
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: p.brandStart),
-                onPressed: _pairing ? null : _pasteClipboard,
-                icon: const Icon(Icons.content_paste_rounded, size: 17),
-                label: Text(S.t('从剪贴板粘贴', 'Paste')),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _linkCtrl,
-            onChanged: _onLinkChanged,
-            autocorrect: false,
-            enableSuggestions: false,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              labelText: S.t('E2EE 配对链接 / 官方远控链接', 'E2EE Pairing / Remote Link'),
-              hintText: S.t(
-                'meshdesk-pair://... 或 Codex / Antigravity 官方链接',
-                'meshdesk-pair://... or Codex / Antigravity URL',
-              ),
-              errorText: _error,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppLayout.sheetRadius),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppLayout.page,
+              12,
+              AppLayout.page,
+              20,
             ),
-          ),
-          if (_parsed != null) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: accent.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isE2ee ? Icons.lock_rounded : Icons.verified_rounded,
-                    size: 16,
-                    color: accent,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isE2ee
-                          ? S.t(
-                              'E2EE 一次性安全配对（X25519 + AES-256-GCM）',
-                              'One-time E2EE Pairing (X25519 + AES-256-GCM)',
-                            )
-                          : S.t(
-                              '已识别为「${_parsed!.officialProvider?.label ?? _parsed!.mode.label}」',
-                              'Detected: ${_parsed!.officialProvider?.label ?? _parsed!.mode.label}',
-                            ),
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      S.t('添加远程主机', 'Add Remote Host'),
+                      style: AppLayout.title,
+                    ),
+                    if (_showDetails)
+                      TextButton.icon(
+                        onPressed: _pairing ? null : _pasteClipboard,
+                        icon: const Icon(Icons.content_paste_rounded, size: 18),
+                        label: Text(S.t('从剪贴板粘贴', 'Paste')),
+                      )
+                    else
+                      TextButton(
+                        onPressed: _pairing
+                            ? null
+                            : () => setState(() => _showDetails = true),
+                        child: Text(S.t('编辑详情', 'Edit details')),
                       ),
+                  ],
+                ),
+                if (_showDetails) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    enabled: !_pairing,
+                    controller: _linkCtrl,
+                    onChanged: _onLinkChanged,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.url,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: S.t('配对或远控链接', 'Pairing or remote link'),
+                      hintText: 'meshdesk-pair://…',
                     ),
                   ),
                 ],
-              ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        style: AppLayout.detail.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_parsed != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: accent.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isE2ee ? Icons.lock_rounded : Icons.verified_rounded,
+                          size: 16,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isE2ee
+                                ? S.t(
+                                    '一次性加密配对 · ${Uri.tryParse(_parsed!.endpoint)?.host ?? ''}',
+                                    'One-time encrypted pairing · ${Uri.tryParse(_parsed!.endpoint)?.host ?? ''}',
+                                  )
+                                : S.t(
+                                    '已识别为「${_parsed!.officialProvider?.label ?? _parsed!.mode.label}」',
+                                    'Detected ${_parsed!.officialProvider?.label ?? _parsed!.mode.label}',
+                                  ),
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  enabled: !_pairing,
+                  controller: _nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: S.t('主机名称', 'Host Name'),
+                  ),
+                ),
+                if (_showDetails) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    enabled: !_pairing,
+                    controller: _noteCtrl,
+                    decoration: InputDecoration(
+                      labelText: S.t('备注（可选）', 'Note (Optional)'),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                GradientActionButton(
+                  label: _pairing
+                      ? S.t(
+                          '正在执行 E2EE 密钥协商...',
+                          'Completing E2EE key exchange...',
+                        )
+                      : isE2ee
+                      ? S.t('安全配对并保存', 'Pair & Save')
+                      : S.t('保存并接入主机', 'Save & Connect'),
+                  icon: isE2ee ? Icons.lock_open_rounded : Icons.check_rounded,
+                  height: 50,
+                  onTap: (_parsed == null || _pairing) ? null : _submit,
+                ),
+              ],
             ),
-          ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: _nameCtrl,
-            decoration: InputDecoration(labelText: S.t('主机名称', 'Host Name')),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _noteCtrl,
-            decoration: InputDecoration(labelText: S.t('备注（可选）', 'Note (Optional)')),
-          ),
-          const SizedBox(height: 18),
-          GradientActionButton(
-            label: _pairing
-                ? S.t('正在执行 E2EE 密钥协商...', 'Completing E2EE key exchange...')
-                : isE2ee
-                    ? S.t('安全配对并保存', 'Pair & Save')
-                    : S.t('保存并接入主机', 'Save & Connect'),
-            icon: isE2ee ? Icons.lock_open_rounded : Icons.check_rounded,
-            height: 50,
-            onTap: (_parsed == null || _pairing) ? null : _submit,
-          ),
-        ],
+        ),
       ),
     );
   }

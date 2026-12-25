@@ -14,6 +14,7 @@ class CreateSessionInput {
     required this.workdir,
     this.model = '',
     this.reasoningEffort = '',
+    this.originForm,
   });
 
   final String providerId;
@@ -21,6 +22,7 @@ class CreateSessionInput {
   final String workdir;
   final String model;
   final String reasoningEffort;
+  final String? originForm;
 }
 
 class CreateProjectOption {
@@ -40,6 +42,7 @@ class CreateSessionSheet extends StatefulWidget {
     this.defaultWorkdir = '',
     this.lockedProjectName,
     this.initialProviderId,
+    this.lockedOriginForm,
     this.recentProjects = const [],
   });
 
@@ -47,6 +50,7 @@ class CreateSessionSheet extends StatefulWidget {
   final String defaultWorkdir;
   final String? lockedProjectName;
   final String? initialProviderId;
+  final String? lockedOriginForm;
   final List<CreateProjectOption> recentProjects;
 
   @override
@@ -61,6 +65,11 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   late final TextEditingController _workdirCtrl;
   bool _showUnavailable = false;
   bool _showTitleInput = false;
+  String? _originChoice;
+  String? get _lockedOrigin => widget.lockedOriginForm?.trim().isNotEmpty == true
+      ? widget.lockedOriginForm!.trim() : null;
+  bool get _fixedProvider =>
+      widget.initialProviderId != null && (_lockedOrigin != null || widget.lockedProjectName != null);
 
   @override
   void initState() {
@@ -69,8 +78,8 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     final hasPreferred = preferred != null &&
         widget.providers.any((p) => p.id == preferred && p.available);
     final firstAvailable = widget.providers.where((p) => p.available).firstOrNull;
-    _selectedId = hasPreferred
-        ? preferred
+    _selectedId = _fixedProvider || hasPreferred
+        ? preferred!
         : (firstAvailable?.id ??
             (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex'));
     _syncDefaultModelFor(_selectedId);
@@ -94,6 +103,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   }
 
   void _syncDefaultModelFor(String providerId) {
+    _originChoice = null;
     final models = _providerById(providerId)?.models ?? const [];
     final first = models.isNotEmpty ? models.first : null;
     _selectedModel = first?.id ?? '';
@@ -142,6 +152,19 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     final locked = (widget.lockedProjectName ?? '').trim().isNotEmpty;
     final avail = _availableProviders;
     final unavail = _unavailableProviders;
+    final selected = _providerById(_selectedId);
+    final origin = _lockedOrigin ?? _originChoice;
+    final ready = selected?.supports(origin) == true;
+    final origins = [
+      if (selected?.hasCli == true) 'cli',
+      if (selected?.hasDesktop == true) 'desktop',
+    ];
+    final effectiveOrigin = origin ?? (origins.length == 1 ? origins.single : null);
+    String originLabel(String? id) => switch (id) {
+      'cli' => 'CLI',
+      'desktop' => S.t('桌面端', 'Desktop'),
+      _ => S.t('跟随电脑设置', 'Computer default'),
+    };
 
     return Container(
       decoration: BoxDecoration(
@@ -173,14 +196,28 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             ),
             _buildHeader(p, locked),
             const SizedBox(height: 16),
-            _sectionHeader(
-              p,
-              S.t('选择智能体', 'Agent'),
-              trailing: S.t('${avail.length} 个可用', '${avail.length} ready'),
-            ),
-            const SizedBox(height: 8),
-            _buildProviderGrid(p, avail),
-            if (unavail.isNotEmpty) _buildUnavailableToggle(p, unavail),
+            if (_fixedProvider)
+              Text('$_selectedShortName · ${originLabel(effectiveOrigin)}',
+                  style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600))
+            else ...[
+              _sectionHeader(p, S.t('选择智能体', 'Agent'),
+                  trailing: S.t('${avail.length} 个可用', '${avail.length} ready')),
+              const SizedBox(height: 8),
+              _buildProviderGrid(p, avail),
+              if (unavail.isNotEmpty) _buildUnavailableToggle(p, unavail),
+            ],
+            if (_lockedOrigin == null && origins.length > 1)
+              Wrap(spacing: 8, children: [
+                for (final id in <String?>[null, ...origins])
+                  ChoiceChip(
+                    label: Text(originLabel(id)),
+                    selected: _originChoice == id,
+                    onSelected: (_) => setState(() => _originChoice = id),
+                  ),
+              ]),
+            if (!ready)
+              Text(S.t('所选智能体或来源当前不可用，请在电脑端检查。', 'Check the selected agent or runtime on the computer.'),
+                style: TextStyle(color: p.danger)),
             if (_activeModels.isNotEmpty) ...[
               const SizedBox(height: 14),
               _buildModelDropdown(p),
@@ -200,9 +237,10 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
               label: S.t('使用 $_selectedShortName 开始对话', 'Start with $_selectedShortName'),
               icon: LucideIcons.sparkles,
               height: 48,
-              onTap: _workdirCtrl.text.trim().isEmpty ? null : () => Navigator.of(context).pop(
+              onTap: !ready || _workdirCtrl.text.trim().isEmpty ? null : () => Navigator.of(context).pop(
                 CreateSessionInput(
                   providerId: _selectedId,
+                  originForm: effectiveOrigin,
                   title: _titleCtrl.text.trim(),
                   workdir: _workdirCtrl.text.trim(),
                   model: _selectedModel,
@@ -271,8 +309,8 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             customBorder: const CircleBorder(),
             onTap: () => Navigator.of(context).pop(),
             child: SizedBox(
-              width: 30,
-              height: 30,
+              width: 48,
+              height: 48,
               child: Icon(LucideIcons.x, size: 15, color: p.textSecondary),
             ),
           ),
@@ -282,7 +320,9 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   }
 
   Widget _sectionHeader(AppPalette p, String label, {String? trailing}) {
-    return Row(
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 8,
       children: [
         Text(
           label,
@@ -292,7 +332,6 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             fontWeight: FontWeight.w600,
           ),
         ),
-        const Spacer(),
         if (trailing != null)
           Text(
             trailing,
@@ -356,7 +395,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         child: Opacity(
           opacity: prov.available ? 1 : 0.45,
           child: Container(
-            height: 70,
+            constraints: const BoxConstraints(minHeight: 70),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(13),
@@ -475,7 +514,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             borderRadius: BorderRadius.circular(12),
             onTap: () => _openModelPicker(p, models, accent),
             child: Container(
-              height: 44,
+              constraints: const BoxConstraints(minHeight: 48),
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
@@ -687,7 +726,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                       borderRadius: BorderRadius.circular(9),
                       onTap: () => setState(() => _selectedEffort = levels[i]),
                       child: Container(
-                        height: 32,
+                        constraints: const BoxConstraints(minHeight: 48),
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(9),
@@ -795,7 +834,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         if (widget.recentProjects.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 32,
+            height: 48,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: widget.recentProjects.length,
@@ -877,20 +916,21 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       return InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => setState(() => _showTitleInput = true),
-        child: Padding(
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
           child: Row(
             children: [
               Icon(LucideIcons.plus, size: 14, color: p.brandStart),
               const SizedBox(width: 5),
-              Text(
+              Expanded(child: Text(
                 S.t('自定义会话标题（可选，默认取首条消息）', 'Add custom title (optional)'),
                 style: TextStyle(
                   color: p.textSecondary,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w500,
                 ),
-              ),
+              )),
             ],
           ),
         ),

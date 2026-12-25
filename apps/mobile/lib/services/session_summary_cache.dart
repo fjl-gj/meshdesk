@@ -42,26 +42,56 @@ abstract final class SessionSummaryCache {
     }
   }
 
-  static Future<void> forgetTurns(String host) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_turnKey(host));
+  static bool _mayRemove(String? raw, String? previousClient) {
+    if (raw == null) return false;
+    if (previousClient == null) return true;
+    try {
+      final data = jsonDecode(raw);
+      return data is! Map || data['client'] == null || data['client'] == previousClient;
+    } on FormatException {
+      return true;
+    }
   }
 
-  static List<AgentSession> read(SharedPreferences prefs, String deviceId) {
+  static Future<void> forgetTurns(String host, {String? previousClient}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _turnKey(host);
+    if (_mayRemove(prefs.getString(key), previousClient)) await prefs.remove(key);
+  }
+
+  static Future<void> forgetCatalog(String host, {String? previousClient, bool Function()? current}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (current?.call() == false) return;
+    final key = _key(host);
+    if (_mayRemove(prefs.getString(key), previousClient)) await prefs.remove(key);
+    await prefs.remove('meshdesk_providers_$host');
+  }
+
+  static List<AgentSession> read(SharedPreferences prefs, String deviceId, {String? clientId}) {
     final raw = prefs.getString(_key(deviceId));
     if (raw == null || raw.isEmpty) return const [];
-    return (jsonDecode(raw) as List<dynamic>)
+    final data = jsonDecode(raw);
+    if (data is Map ? data['client'] != clientId : clientId != null) return const [];
+    final sessions = data is Map ? data['sessions'] : data;
+    if (sessions is! List) return const [];
+    return sessions
         .whereType<Map<String, dynamic>>()
         // A disk snapshot cannot establish that a host is still running.
         .map((row) => AgentSession.fromJson({...row, 'running': false}))
         .toList();
   }
 
-  static Future<void> save(String deviceId, List<AgentSession> sessions) async {
+  static Future<void> save(String deviceId, List<AgentSession> sessions, {
+    String? clientId, bool Function()? current,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (current?.call() == false) return;
       final key = _key(deviceId);
-      final data = jsonEncode([for (final session in sessions) session.toSummaryJson()]);
+      final data = jsonEncode({
+        'client': clientId,
+        'sessions': [for (final session in sessions) session.toSummaryJson()],
+      });
       if (prefs.getString(key) != data) await prefs.setString(key, data);
     } catch (_) {
       // Storage errors must not prevent a live refresh.

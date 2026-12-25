@@ -48,11 +48,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
     surfaceElevated: Color(0xFFF4F4F5),
     border: Color(0xFFE4E4E7),
     textPrimary: Color(0xFF09090B),
-    textSecondary: Color(0xFF71717A),
+    textSecondary: Color(0xFF60636D),
     brandStart: Color(0xFF2563EB),
     brandEnd: Color(0xFF1D4ED8),
     directAccent: Color(0xFF059669),
-    onlineGreen: Color(0xFF16A34A),
+    onlineGreen: Color(0xFF087650),
     danger: Color(0xFFDC2626),
   );
 
@@ -87,6 +87,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
 extension AppPaletteX on BuildContext {
   AppPalette get palette =>
       Theme.of(this).extension<AppPalette>() ?? AppPalette.dark;
+
+  // Lists under MainShell's floating dock need one safe-area inset only.
+  double get dockInset => MediaQuery.paddingOf(this).bottom + 60 + 12 + 12;
+}
+
+abstract final class AppLayout {
+  static const double page = 16, group = 16, inline = 8, tileGap = 12;
+  static const double panelRadius = 16, inputRadius = 12, sheetRadius = 24;
+  static const double target = 48;
+  static const title = TextStyle(fontSize: 20, height: 1.4, fontWeight: FontWeight.w600);
+  static const item = TextStyle(fontSize: 15, height: 1.45, fontWeight: FontWeight.w500);
+  static const detail = TextStyle(fontSize: 13, height: 1.45);
+  static const section = TextStyle(fontSize: 13, height: 1.45, fontWeight: FontWeight.w600);
 }
 
 class AppTheme {
@@ -150,27 +163,35 @@ class AppTheme {
           color: p.textPrimary,
           fontFamily: 'Inter',
           fontFamilyFallback: fontFallback,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
           letterSpacing: -0.3,
         ),
       ),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        backgroundColor: brightness == Brightness.dark ? p.brandEnd : p.brandStart,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(AppLayout.target, AppLayout.target),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppLayout.inputRadius)),
+        textStyle: AppLayout.item.copyWith(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+      )),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: p.surfaceElevated,
         labelStyle: TextStyle(color: p.textSecondary, fontSize: 14),
-        hintStyle: TextStyle(color: p.textSecondary.withValues(alpha: 0.65)),
+        hintStyle: TextStyle(color: p.textSecondary),
+        errorMaxLines: 4,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppLayout.inputRadius),
           borderSide: BorderSide(color: p.border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppLayout.inputRadius),
           borderSide: BorderSide(color: p.border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppLayout.inputRadius),
           borderSide: BorderSide(color: p.brandStart, width: 1.5),
         ),
       ),

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
@@ -36,12 +37,11 @@ class ChatBubble extends StatelessWidget {
     final display = isStreaming && message.content.isEmpty
         ? S.t('思考中...', 'Thinking...')
         : isStreaming
-            ? '${message.content} ▍'
-            : message.content;
+        ? '${message.content} ▍'
+        : message.content;
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final userBg = isDark ? const Color(0xFFFAFAFA) : const Color(0xFF18181B);
-    final userFg = isDark ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final userBg = p.surfaceElevated;
+    final userFg = p.textPrimary;
 
     final Widget bodyContent = isUser || isError
         ? _buildPlainBody(context, p, display, isUser: isUser, isError: isError, userFg: userFg)
@@ -50,29 +50,17 @@ class ChatBubble extends StatelessWidget {
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * (isUser ? 0.84 : 0.94),
-        ),
-        margin: const EdgeInsets.only(bottom: 11),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-        decoration: BoxDecoration(
-          color: isUser
-              ? userBg
-              : isError
-                  ? p.danger.withValues(alpha: 0.12)
-                  : p.surface,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: Radius.circular(isUser ? 14 : 4),
-            bottomRight: Radius.circular(isUser ? 4 : 14),
-          ),
-          border: isUser
-              ? null
-              : Border.all(
-                  color: isError ? p.danger.withValues(alpha: 0.45) : p.border,
-                ),
-        ),
+        constraints: isUser
+            ? BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .84)
+            : null,
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: isUser || isError ? const EdgeInsets.fromLTRB(14, 12, 14, 2) : null,
+        decoration: !isUser && !isError
+            ? null
+            : BoxDecoration(
+                color: isUser ? userBg : p.danger.withValues(alpha: .10),
+                borderRadius: BorderRadius.circular(16),
+              ),
         child: bodyContent,
       ),
     );
@@ -88,11 +76,7 @@ class ChatBubble extends StatelessWidget {
   }) {
     final textWidget = Text(
       display,
-      style: TextStyle(
-        color: isUser ? userFg : p.danger,
-        fontSize: 13.5,
-        height: 1.5,
-      ),
+      style: TextStyle(color: isUser ? userFg : p.danger, fontSize: 16, height: 1.55),
     );
     final chipColor = isUser ? userFg.withValues(alpha: 0.68) : p.danger;
     return Column(
@@ -101,9 +85,8 @@ class ChatBubble extends StatelessWidget {
       children: [
         isStreaming ? textWidget : SelectionArea(child: textWidget),
         if (!isStreaming && message.content.trim().isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 8,
             children: [
               _CopyActionChip(
                 text: message.content,
@@ -111,10 +94,9 @@ class ChatBubble extends StatelessWidget {
                 doneColor: isUser ? userFg : p.onlineGreen,
               ),
               if (isError && onRetry != null) ...[
-                const SizedBox(width: 10),
                 _QuickActionChip(
                   icon: LucideIcons.rotateCcw,
-                  label: S.t('重试', 'Retry'),
+                  label: S.t('核对结果', 'Check result'),
                   color: p.danger,
                   onTap: () {
                     AppPreferences.instance.hapticSelection();
@@ -129,14 +111,9 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildAssistantBody(
-    BuildContext context,
-    AppPalette p,
-    String display,
-  ) {
+  Widget _buildAssistantBody(BuildContext context, AppPalette p, String display) {
     final isWaitingFirstToken = isStreaming && message.content.isEmpty;
-    final usePlainText =
-        (isStreaming && display.length > 12000) || display.length > 40000;
+    final usePlainText = (isStreaming && display.length > 12000) || display.length > 40000;
     final Widget content = isWaitingFirstToken
         ? Row(
             mainAxisSize: MainAxisSize.min,
@@ -145,30 +122,17 @@ class ChatBubble extends StatelessWidget {
               const SizedBox(width: 9),
               Text(
                 S.t('思考中...', 'Thinking...'),
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
               ),
             ],
           )
         : usePlainText
-            ? Text(
-                display,
-                style: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
-              )
-            : MarkdownBody(
+        ? Text(display, style: TextStyle(color: p.textPrimary, fontSize: 16, height: 1.55))
+        : MarkdownBody(
             data: display,
             selectable: false,
             softLineBreak: true,
-            builders: {
-              'pre': CodeBlockBuilder(
-                p,
-                onQuote: onQuote,
-                insideSelectionArea: true,
-              ),
-            },
+            builders: {'pre': CodeBlockBuilder(p, onQuote: onQuote, insideSelectionArea: true)},
             imageBuilder: (uri, title, alt) => _buildSafeMarkdownImage(p, uri, alt),
             onTapLink: (text, href, _) => _handleLinkTap(context, href ?? text),
             styleSheet: buildAppMarkdownStyle(p),
@@ -184,7 +148,7 @@ class ChatBubble extends StatelessWidget {
       children: [
         isStreaming ? content : SelectionArea(child: content),
         if (!isStreaming && message.content.trim().isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 2),
           Wrap(
             spacing: 10,
             runSpacing: 6,
@@ -268,10 +232,8 @@ class ChatBubble extends StatelessWidget {
         child: Image.network(
           uri.toString(),
           fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => Text(
-            '[$label]',
-            style: TextStyle(color: p.textSecondary, fontSize: 12),
-          ),
+          errorBuilder: (_, _, _) =>
+              Text('[$label]', style: TextStyle(color: p.textSecondary, fontSize: 12)),
         ),
       ),
     );
@@ -309,9 +271,9 @@ class ChatBubble extends StatelessWidget {
     if (!res.ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.error.isNotEmpty
-              ? res.error
-              : S.t('语音播报失败，请检查系统文字转语音设置', 'TTS playback failed')),
+          content: Text(
+            res.error.isNotEmpty ? res.error : S.t('语音播报失败，请检查系统文字转语音设置', 'TTS playback failed'),
+          ),
           action: SnackBarAction(
             label: S.t('去设置', 'Settings'),
             onPressed: () => NativeBridge.openTtsSettings(),
@@ -319,9 +281,8 @@ class ChatBubble extends StatelessWidget {
         ),
       );
     } else if (res.muted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(S.t('当前手机媒体音量为 0，请调大音量', 'Media volume is 0'))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(S.t('当前手机媒体音量为 0，请调大音量', 'Media volume is 0'))));
     }
   }
 
@@ -333,11 +294,7 @@ class ChatBubble extends StatelessWidget {
 }
 
 class _CopyActionChip extends StatefulWidget {
-  const _CopyActionChip({
-    required this.text,
-    required this.color,
-    required this.doneColor,
-  });
+  const _CopyActionChip({required this.text, required this.color, required this.doneColor});
 
   final String text;
   final Color color;
@@ -366,8 +323,9 @@ class _CopyActionChipState extends State<_CopyActionChip> {
     return InkWell(
       onTap: _onTap,
       borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           transitionBuilder: (child, anim) => FadeTransition(
@@ -381,19 +339,11 @@ class _CopyActionChipState extends State<_CopyActionChip> {
             key: ValueKey(_copied),
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                _copied ? Icons.check_rounded : LucideIcons.copy,
-                size: 12.5,
-                color: fg,
-              ),
+              Icon(_copied ? Icons.check_rounded : LucideIcons.copy, size: 16, color: fg),
               const SizedBox(width: 4),
               Text(
                 _copied ? S.t('已复制', 'Copied') : S.t('复制', 'Copy'),
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w500),
               ),
             ],
           ),
@@ -421,20 +371,17 @@ class _QuickActionChip extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12.5, color: color),
+            Icon(icon, size: 16, color: color),
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
-                color: color,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-              ),
+              style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w500),
             ),
           ],
         ),
@@ -454,13 +401,13 @@ MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
     return _lightMdStyle!;
   }
   final sheet = MarkdownStyleSheet(
-    p: TextStyle(color: p.textPrimary, fontSize: 14, height: 1.55),
-    h1: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
-    h2: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
-    h3: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+    p: TextStyle(color: p.textPrimary, fontSize: 16, height: 1.55),
+    h1: TextStyle(color: p.textPrimary, fontSize: 21, fontWeight: FontWeight.w800),
+    h2: TextStyle(color: p.textPrimary, fontSize: 19, fontWeight: FontWeight.w700),
+    h3: TextStyle(color: p.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
     strong: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
     listBullet: TextStyle(color: p.brandStart, fontSize: 14),
-    blockquote: TextStyle(color: p.textSecondary, fontSize: 13),
+    blockquote: TextStyle(color: p.textSecondary, fontSize: 15, height: 1.55),
     blockquoteDecoration: BoxDecoration(
       color: p.surfaceElevated,
       borderRadius: BorderRadius.circular(8),

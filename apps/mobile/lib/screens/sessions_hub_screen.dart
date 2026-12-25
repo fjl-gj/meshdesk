@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
@@ -34,16 +35,26 @@ class SessionsHubScreen extends StatelessWidget {
           return Scaffold(
             appBar: AppBar(title: Text(S.t('会话', 'Sessions'))),
             body: Center(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(32, 0, 32, 96),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(32, 0, 32, context.dockInset),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.forum_outlined, size: 44, color: p.textSecondary),
                     const SizedBox(height: 12),
-                    Text(S.t('暂未连接主机', 'No Host Connected'), style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                    Text(
+                      S.t('暂未连接主机', 'No Host Connected'),
+                      style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
                     const SizedBox(height: 6),
-                    Text(S.t('扫描电脑端 MeshDesk 配对二维码后，这里将直接展示全部项目与智能体会话。', 'Scan the MeshDesk pairing QR on your computer to sync all agent sessions here.'), textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                    Text(
+                      S.t(
+                        '扫描电脑端 MeshDesk 配对二维码后，这里将直接展示全部项目与智能体会话。',
+                        'Scan the MeshDesk pairing QR on your computer to sync all agent sessions here.',
+                      ),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: p.textSecondary, fontSize: 13),
+                    ),
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: onScanTap,
@@ -63,46 +74,37 @@ class SessionsHubScreen extends StatelessWidget {
           orElse: () => directDevices.first,
         );
 
-        return Column(
-          children: [
-            if (directDevices.length > 1)
-              SafeArea(
-                bottom: false,
-                child: SizedBox(
-                  height: 44,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    itemCount: directDevices.length + 1,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (_, i) {
-                      if (i == 0) {
-                        return ChoiceChip(
-                          label: Text(S.t('全部主机', 'All hosts')),
-                          selected: all,
-                          onSelected: (_) => onHostSelected(null),
-                        );
-                      }
-                      final d = directDevices[i - 1];
-                      final on = !all && d.id == active.id;
-                      return ChoiceChip(
-                        label: Text(d.name),
-                        selected: on,
-                        onSelected: (_) => onHostSelected(d.id),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            Expanded(
-              child: all ? AllHostsWorkspace(devices: directDevices) : DirectWorkspaceScreen(
-                key: ValueKey((active.id, active.endpoint, active.clientDeviceId, active.sharedKey.hashCode)),
-                device: active,
-                embedded: true,
+        void chooseHost() {
+          showModalBottomSheet<void>(
+            context: context,
+            useSafeArea: true,
+            builder: (ctx) => SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final d in <RemoteDevice?>[null, ...directDevices])
+                    ListTile(
+                      selected: d == null ? all : !all && d.id == active.id,
+                      leading: Icon(d == null ? Icons.devices : Icons.desktop_windows_outlined),
+                      title: Text(d?.name ?? S.t('全部主机', 'All hosts')),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        onHostSelected(d?.id);
+                      },
+                    ),
+                ],
               ),
             ),
-          ],
-        );
+          );
+        }
+
+        return all
+            ? AllHostsWorkspace(devices: directDevices, onChooseHost: chooseHost)
+            : DirectWorkspaceScreen(
+                device: active,
+                embedded: true,
+                onChooseHost: directDevices.length > 1 ? chooseHost : null,
+              );
       },
     );
   }

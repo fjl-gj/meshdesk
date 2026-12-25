@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../app_theme.dart';
-import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'agent_brand_logo.dart';
 import 'project_session_group.dart';
@@ -39,8 +39,7 @@ class ProviderWorkspaceSection extends StatefulWidget {
   final bool initiallyExpanded;
 
   @override
-  State<ProviderWorkspaceSection> createState() =>
-      _ProviderWorkspaceSectionState();
+  State<ProviderWorkspaceSection> createState() => _ProviderWorkspaceSectionState();
 }
 
 class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
@@ -55,135 +54,91 @@ class _ProviderWorkspaceSectionState extends State<ProviderWorkspaceSection> {
   }
 
   @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      ProviderHeading(
+        provider: widget.providerId,
+        count: widget.projects.fold(0, (n, p) => n + p.value.length),
+        expanded: _expanded,
+        onToggle: () => setState(() => _expanded = !_expanded),
+      ),
+      if (_expanded)
+        for (final p in widget.projects)
+          ProjectSessionGroup(
+            key: ValueKey((widget.deviceId, widget.providerId, p.key)),
+            deviceId: widget.deviceId,
+            projectName: p.key,
+            sessions: p.value,
+            isPinned: widget.pinnedProjectNames.contains(p.key),
+            pinnedSessionIds: widget.pinnedSessionIds,
+            watchedSessionIds: widget.watchedSessionIds,
+            streamingIds: widget.streamingIds,
+            showProviderBadge: false,
+            initiallyExpanded: widget.expandAllProjects || p == widget.projects.first,
+            onOpenSession: widget.onOpenSession,
+            onLongPressProject: () => widget.onLongPressProject(p.key),
+            onLongPressSession: widget.onLongPressSession,
+            onCreateInProject: widget.onCreateInProject == null
+                ? null
+                : () => widget.onCreateInProject!(p.key, p.value.first.workdir),
+          ),
+    ],
+  );
+}
+
+class ProviderHeading extends StatelessWidget {
+  const ProviderHeading({
+    super.key,
+    required this.provider,
+    required this.count,
+    required this.expanded,
+    required this.onToggle,
+    this.origin,
+  });
+  final String provider;
+  final String? origin;
+  final bool expanded;
+  final int count;
+  final VoidCallback onToggle;
+
+  @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final accent = providerAccentColor(widget.providerId, p);
-    var totalSessions = 0;
-    var hasRunning = false;
-    for (final entry in widget.projects) {
-      totalSessions += entry.value.length;
-      if (!hasRunning &&
-          entry.value.any(
-            (s) => s.running || widget.streamingIds.contains(s.id),
-          )) {
-        hasRunning = true;
-      }
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHeader(p, accent, totalSessions, hasRunning),
-          if (_expanded)
-            Container(
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: p.border.withValues(alpha: 0.72)),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < widget.projects.length; i++)
-                    ProjectSessionGroup(
-                      deviceId: widget.deviceId,
-                      key: ValueKey(
-                        'prov_${widget.providerId}_proj_${widget.projects[i].key}',
-                      ),
-                      projectName: widget.projects[i].key,
-                      sessions: widget.projects[i].value,
-                      isPinned: widget.pinnedProjectNames
-                          .contains(widget.projects[i].key),
-                      pinnedSessionIds: widget.pinnedSessionIds,
-                      watchedSessionIds: widget.watchedSessionIds,
-                      streamingIds: widget.streamingIds,
-                      showProviderBadge: false,
-                      showDivider: i < widget.projects.length - 1,
-                      initiallyExpanded: widget.expandAllProjects || i == 0,
-                      onOpenSession: widget.onOpenSession,
-                      onLongPressProject: () =>
-                          widget.onLongPressProject(widget.projects[i].key),
-                      onLongPressSession: widget.onLongPressSession,
-                      onCreateInProject: widget.onCreateInProject == null
-                          ? null
-                          : () => widget.onCreateInProject!(
-                                widget.projects[i].key,
-                                widget.projects[i].value.first.workdir,
-                              ),
+    return Semantics(
+      expanded: expanded,
+      button: true,
+      child: InkWell(
+        onTap: onToggle,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: p.border)),
+          ),
+          child: Row(
+            children: [
+              AgentBrandLogo(providerId: provider, size: 24),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      providerShortLabel(provider),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.textPrimary),
                     ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader(
-    AppPalette p,
-    Color accent,
-    int totalSessions,
-    bool hasRunning,
-  ) {
-    final projWord = widget.projects.length == 1 ? 'project' : 'projects';
-    final sessWord = totalSessions == 1 ? 'session' : 'sessions';
-    final summary = S.t(
-      '${widget.projects.length} 个项目 · $totalSessions 条会话',
-      '${widget.projects.length} $projWord · $totalSessions $sessWord',
-    );
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => setState(() => _expanded = !_expanded),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-        child: Row(
-          children: [
-            AgentBrandLogo(providerId: widget.providerId, size: 22),
-            const SizedBox(width: 8),
-            Text(
-              providerShortLabel(widget.providerId),
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.1,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                summary,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.textSecondary.withValues(alpha: 0.85),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
+                    if (origin != null)
+                      Text(origin!, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                  ],
                 ),
               ),
-            ),
-            if (hasRunning && !_expanded) ...[
-              Container(
-                width: 6.5,
-                height: 6.5,
-                margin: const EdgeInsets.only(right: 6),
-                decoration: BoxDecoration(
-                  color: p.onlineGreen,
-                  shape: BoxShape.circle,
-                ),
-              ),
+              const SizedBox(width: 6),
+              Text('$count', style: TextStyle(color: p.textSecondary, fontSize: 13)),
+              Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 20, color: p.textSecondary),
             ],
-            Icon(
-              _expanded
-                  ? Icons.keyboard_arrow_down_rounded
-                  : Icons.keyboard_arrow_right_rounded,
-              size: 18,
-              color: p.textSecondary,
-            ),
-          ],
+          ),
         ),
       ),
     );

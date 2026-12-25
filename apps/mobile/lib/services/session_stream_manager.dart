@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'app_preferences.dart';
@@ -11,11 +13,7 @@ import 'voice_service.dart';
 import 'workspace_prefs.dart';
 
 class ToolTraceStep {
-  const ToolTraceStep({
-    required this.toolName,
-    required this.detail,
-    required this.timestamp,
-  });
+  const ToolTraceStep({required this.toolName, required this.detail, required this.timestamp});
 
   final String toolName;
   final String detail;
@@ -73,22 +71,22 @@ class ActiveSessionState {
   bool get observed => _tick.observed;
 
   List<QueuedPrompt> get combinedQueue => [
-        for (final sq in serverQueue)
-          QueuedPrompt(
-            id: 'srv:${sq.id}',
-            canRemove: sq.canRemove ?? (_lastSession?.canControl ?? false),
-            interrupted: sq.interrupted,
-            wasRunning: sq.wasRunning,
-            rawText: switch (sq.source) {
-              'telegram' => '[Telegram] ${sq.prompt}',
-              'weixin' => '[微信] ${sq.prompt}',
-              'desktop' => '[桌面] ${sq.prompt}',
-              _ => sq.prompt,
-            },
-            createdAt: DateTime.now(),
-          ),
-        ...queue,
-      ];
+    for (final sq in serverQueue)
+      QueuedPrompt(
+        id: 'srv:${sq.id}',
+        canRemove: sq.id.isNotEmpty && sq.canRemove == true,
+        interrupted: sq.interrupted,
+        wasRunning: sq.wasRunning,
+        rawText: switch (sq.source) {
+          'telegram' => '[Telegram] ${sq.prompt}',
+          'weixin' => '[微信] ${sq.prompt}',
+          'desktop' => '[桌面] ${sq.prompt}',
+          _ => sq.prompt,
+        },
+        createdAt: DateTime.now(),
+      ),
+    ...queue,
+  ];
   DateTime lastTouched = DateTime.now();
   bool loadedOnce = false;
   bool streaming = false;
@@ -97,6 +95,9 @@ class ActiveSessionState {
   String liveRunId = '';
   bool canCancel = false;
   bool _submitting = false;
+  // Only the pre-dispatch upload can safely be offered for manual retry.
+  QueuedPrompt? _uploading;
+  Object? accessFailure;
   Object? _pendingDispatch;
   bool get _queuePending => _pendingDispatch != null;
   int recoveryEpoch = 0;
@@ -117,25 +118,34 @@ class SessionStreamManager extends ChangeNotifier {
   static final _byHost = <String, SessionStreamManager>{};
 
   /// Bridge session ids belong to a single host, including queued prompts.
-  static SessionStreamManager forDevice(String? id) => id == null
-      ? instance
-      : _byHost.putIfAbsent(id, SessionStreamManager._);
+  static SessionStreamManager forDevice(String? id) =>
+      id == null ? instance : _byHost.putIfAbsent(id, SessionStreamManager._);
 
   bool _released = false;
+  bool get released => _released;
 
   // Stop the phone-side subscriptions and retries without cancelling a PC task.
   static void release(String id) {
     final manager = _byHost.remove(id);
     if (manager == null) return;
     manager._released = true;
-    for (final state in manager._states.values) {
+    for (final state in manager._states.values.toList()) {
       state.recoveryEpoch++;
       state._throttleTimer?.cancel();
       unawaited(state._sub?.cancel());
       state._sub = null;
       state.streaming = false;
       state.queue.clear();
+      state._uploading = null;
       state._lastClient = null;
+      state._lastSession = null;
+      state.messages.clear();
+      state.artifacts.clear();
+      state.thoughts.clear();
+      state.toolTraces.clear();
+      state.serverQueue.clear();
+      state.canCancel = false;
+      state.tick.value++;
     }
     manager._states.clear();
     manager.activeVisibleSessionId = null;
@@ -145,8 +155,11 @@ class SessionStreamManager extends ChangeNotifier {
   static void clearInactiveHistory() {
     for (final manager in [instance, ..._byHost.values]) {
       manager._states.removeWhere((id, state) {
-        if (state.streaming || state._sub != null || state.queue.isNotEmpty ||
-            state.serverQueue.isNotEmpty || id == manager.activeVisibleSessionId ||
+        if (state.streaming ||
+            state._sub != null ||
+            state.queue.isNotEmpty ||
+            state.serverQueue.isNotEmpty ||
+            id == manager.activeVisibleSessionId ||
             state.observed) {
           return false;
         }
@@ -160,8 +173,7 @@ class SessionStreamManager extends ChangeNotifier {
   static const int _maxCachedSessions = 15;
 
   final Map<String, ActiveSessionState> _states = {};
-  final ValueNotifier<Set<String>> streamingIdsNotifier =
-      ValueNotifier<Set<String>>(const {});
+  final ValueNotifier<Set<String>> streamingIdsNotifier = ValueNotifier<Set<String>>(const {});
   String? activeVisibleSessionId;
   bool appInBackground = false;
 
@@ -177,10 +189,8 @@ class SessionStreamManager extends ChangeNotifier {
   bool isStreaming(String sessionId) => _states[sessionId]?.streaming == true;
   bool sendsCompletion(String sessionId) => _states[sessionId]?._sendsCompletion == true;
 
-  Set<String> get streamingSessionIds => _states.entries
-      .where((e) => e.value.streaming)
-      .map((e) => e.key)
-      .toSet();
+  Set<String> get streamingSessionIds =>
+      _states.entries.where((e) => e.value.streaming).map((e) => e.key).toSet();
 
   void _syncStreamingIds() {
     final next = streamingSessionIds;
@@ -214,15 +224,18 @@ class SessionStreamManager extends ChangeNotifier {
 
   void _evictIfNeeded() {
     if (_states.length <= _maxCachedSessions) return;
-    final candidates = _states.entries
-        .where((e) =>
-            !e.value.streaming &&
-            !e.value.observed &&
-            e.value._sub == null &&
-            e.value.queue.isEmpty &&
-            e.key != activeVisibleSessionId)
-        .toList()
-      ..sort((a, b) => a.value.lastTouched.compareTo(b.value.lastTouched));
+    final candidates =
+        _states.entries
+            .where(
+              (e) =>
+                  !e.value.streaming &&
+                  !e.value.observed &&
+                  e.value._sub == null &&
+                  e.value.queue.isEmpty &&
+                  e.key != activeVisibleSessionId,
+            )
+            .toList()
+          ..sort((a, b) => a.value.lastTouched.compareTo(b.value.lastTouched));
     for (final e in candidates) {
       if (_states.length <= _maxCachedSessions) break;
       e.value._throttleTimer?.cancel();
@@ -259,13 +272,13 @@ class SessionStreamManager extends ChangeNotifier {
       if (hasMore != null) st.hasMore = hasMore;
     }
     final nextLen = st.messages.length;
-    final unchanged = wasLoaded &&
+    final unchanged =
+        wasLoaded &&
         !st.streaming &&
         prevLen == nextLen &&
         prevArtLen == st.artifacts.length &&
         (nextLen == 0 ||
-            (st.messages.last.id == prevLastId &&
-                st.messages.last.content == prevLastContent));
+            (st.messages.last.id == prevLastId && st.messages.last.content == prevLastContent));
     if (!unchanged) {
       _emitSession(sessionId, immediate: true);
     }
@@ -290,8 +303,7 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(sessionId, immediate: true);
   }
 
-  static bool _isOptimisticId(String id) =>
-      id.startsWith('opt_u_') || id.startsWith('opt_a_');
+  static bool _isOptimisticId(String id) => id.startsWith('opt_u_') || id.startsWith('opt_a_');
 
   bool mergeTailHistory(
     String sessionId,
@@ -311,8 +323,7 @@ class SessionStreamManager extends ChangeNotifier {
           .map((m) => m.id)
           .toSet();
       final hasNewServerMsg =
-          tail.any((m) => !existingReal.contains(m.id)) ||
-              totalMessages > st.totalMessages;
+          tail.any((m) => !existingReal.contains(m.id)) || totalMessages > st.totalMessages;
       if (hasNewServerMsg) {
         final beforeLen = st.messages.length;
         st.messages.removeWhere((m) => _isOptimisticId(m.id));
@@ -341,22 +352,36 @@ class SessionStreamManager extends ChangeNotifier {
     return changed;
   }
 
-  Future<bool> stop(String sessionId, {DirectBridgeClient? client}) async {
+  Future<bool> stop(String sessionId, {DirectBridgeClient? client, String? expectedRunId}) async {
     final st = _states[sessionId];
-    if (st == null || st.cancelling) return false;
+    if (_released ||
+        st == null ||
+        st.cancelling ||
+        (expectedRunId != null && (expectedRunId.isEmpty || st.liveRunId != expectedRunId))) {
+      return false;
+    }
     final epoch = st.recoveryEpoch;
     final subscription = st._sub;
     final runId = st.liveRunId;
     if (client != null) {
-      if (!st.canCancel && (runId.isNotEmpty || st._lastSession?.canControl == false)) return false;
+      if (!st.canCancel && (runId.isNotEmpty || st._lastSession?.canControl == false)) {
+        return false;
+      }
       st.cancelling = true;
       try {
         if (!await client.cancelSession(sessionId, runId: runId)) return false;
+      } catch (_) {
+        return false;
       } finally {
         st.cancelling = false;
       }
     }
-    if (_released || st.recoveryEpoch != epoch || st._sub != subscription || st.liveRunId != runId) return true;
+    if (_released ||
+        st.recoveryEpoch != epoch ||
+        st._sub != subscription ||
+        st.liveRunId != runId) {
+      return true;
+    }
     st.recoveryEpoch++;
     unawaited(st._sub?.cancel());
     st._sub = null;
@@ -370,7 +395,9 @@ class SessionStreamManager extends ChangeNotifier {
     return true;
   }
 
-  void revokeSession(String id) {
+  // A policy change invalidates subscriptions and in-flight uploads
+  // immediately. Never advance a pending queue until access is verified.
+  void pauseSession(String id, {bool notify = true}) {
     final st = _states[id];
     if (st == null) return;
     st.recoveryEpoch++;
@@ -382,9 +409,21 @@ class SessionStreamManager extends ChangeNotifier {
     st.liveRunId = '';
     st._submitting = false;
     st._pendingDispatch = null;
+    final upload = st._uploading;
+    st._uploading = null;
+    if (upload != null) st.queue.insert(0, upload);
     st._lastSession = null;
     st._lastClient = null;
     st.statusHint = null;
+    _syncStreamingIds();
+    if (notify) _emitSession(id);
+  }
+
+  void revokeSession(String id, {Object? error}) {
+    final st = _states[id];
+    if (st == null) return;
+    pauseSession(id, notify: false);
+    st.accessFailure = error;
     st.messages.clear();
     st.artifacts.clear();
     st.toolTraces.clear();
@@ -396,11 +435,12 @@ class SessionStreamManager extends ChangeNotifier {
     st.hasMore = false;
     st.startIndex = 0;
     _syncStreamingIds();
-    _emitSession(id);
+    _emitSession(id, immediate: true);
   }
 
   void syncDetails(AgentSession full) {
     final st = stateOf(full.id);
+    st.accessFailure = null;
     st._lastSession = full;
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';
@@ -412,12 +452,16 @@ class SessionStreamManager extends ChangeNotifier {
 
   void syncServerQueue(String sessionId, List<ServerQueuedTurn> items) {
     final st = stateOf(sessionId);
-    final same = st.serverQueue.length == items.length &&
-        List.generate(items.length, (i) => st.serverQueue[i].id == items[i].id &&
-            st.serverQueue[i].canRemove == items[i].canRemove &&
-            st.serverQueue[i].interrupted == items[i].interrupted &&
-            st.serverQueue[i].wasRunning == items[i].wasRunning)
-            .every((ok) => ok);
+    final same =
+        st.serverQueue.length == items.length &&
+        List.generate(
+          items.length,
+          (i) =>
+              st.serverQueue[i].id == items[i].id &&
+              st.serverQueue[i].canRemove == items[i].canRemove &&
+              st.serverQueue[i].interrupted == items[i].interrupted &&
+              st.serverQueue[i].wasRunning == items[i].wasRunning,
+        ).every((ok) => ok);
     if (same) return;
     st.serverQueue
       ..clear()
@@ -425,16 +469,15 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(sessionId, immediate: true);
   }
 
-  Future<void> removeQueued(
-    String sessionId,
-    String queueId, {
-    DirectBridgeClient? client,
-  }) async {
+  Future<void> removeQueued(String sessionId, String queueId, {DirectBridgeClient? client}) async {
     final st = _states[sessionId];
     if (st == null) return;
     final epoch = st.recoveryEpoch;
     if (queueId.startsWith('srv:')) {
       final rawId = queueId.substring(4);
+      if (rawId.isEmpty || !st.serverQueue.any((q) => q.id == rawId && q.canRemove == true)) {
+        return;
+      }
       final c = client ?? st._lastClient;
       if (c != null) {
         try {
@@ -442,7 +485,9 @@ class SessionStreamManager extends ChangeNotifier {
           if (_released || st.recoveryEpoch != epoch) return;
           syncServerQueue(sessionId, updated);
         } catch (_) {
-          if (!_released && st.recoveryEpoch == epoch) _queueUnconfirmed(sessionId);
+          if (!_released && st.recoveryEpoch == epoch) {
+            _queueUnconfirmed(sessionId);
+          }
         }
       }
       return;
@@ -451,20 +496,29 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(sessionId, immediate: true);
   }
 
-  Future<void> clearQueue(String sessionId, {DirectBridgeClient? client}) async {
+  Future<void> clearQueue(
+    String sessionId, {
+    DirectBridgeClient? client,
+    List<QueuedPrompt>? visible,
+  }) async {
     final st = _states[sessionId];
-    if (st == null) return;
-    st.queue.clear();
-    _emitSession(sessionId, immediate: true);
-    final c = client ?? st._lastClient;
+    if (_released || st == null) return;
+    // A confirmation only covers items visible when it was opened. A later
+    // arrival or a task owned by another device must survive the operation.
+    final items = visible ?? st.combinedQueue;
     final epoch = st.recoveryEpoch;
-    if (st.serverQueue.any((q) => q.canRemove ?? (st._lastSession?.canControl ?? false)) && c != null) {
-      try {
-        final updated = await c.deleteServerQueue(sessionId);
-        if (!_released && st.recoveryEpoch == epoch) syncServerQueue(sessionId, updated);
-      } catch (_) {
-        if (!_released && st.recoveryEpoch == epoch) _queueUnconfirmed(sessionId);
+    final local = items
+        .where((q) => q.canRemove && !q.id.startsWith('srv:'))
+        .map((q) => q.id)
+        .toSet();
+    st.queue.removeWhere((q) => local.contains(q.id));
+    _emitSession(sessionId);
+    for (final item in items) {
+      if (_released || st.recoveryEpoch != epoch || _states[sessionId] != st) {
+        return;
       }
+      if (!item.canRemove || !item.id.startsWith('srv:')) continue;
+      await removeQueued(sessionId, item.id, client: client);
     }
   }
 
@@ -473,22 +527,42 @@ class SessionStreamManager extends ChangeNotifier {
     _emitSession(id, immediate: true);
   }
 
-  Future<void> flushNextQueued(String sessionId, {DirectBridgeClient? client}) async {
+  Future<void> flushNextQueued(
+    String sessionId, {
+    DirectBridgeClient? client,
+    String? expectedId,
+  }) async {
     if (_released) return;
     final st = _states[sessionId];
     if (st == null || st.streaming || st._queuePending) return;
+    if (expectedId != null) {
+      final head = st.combinedQueue
+          .where((q) => !q.id.startsWith('srv:') || !q.interrupted)
+          .firstOrNull;
+      if (head?.id != expectedId) return;
+    }
     final c = client ?? st._lastClient;
     final epoch = st.recoveryEpoch;
     if (st.hasPendingServerTurns && c != null) {
-      if (st._lastSession?.canControl == false) return;
-      if (!await c.flushServerQueue(sessionId) && !_released && st.recoveryEpoch == epoch) {
-        _queueUnconfirmed(sessionId);
+      final head = st.serverQueue.firstWhere((q) => !q.interrupted);
+      if (st._lastSession?.canControl != true || head.id.isEmpty || head.canRemove != true) {
+        return;
+      }
+      final dispatch = st._pendingDispatch = Object();
+      try {
+        if (!await c.flushServerQueue(sessionId, qid: head.id) &&
+            !_released &&
+            st.recoveryEpoch == epoch) {
+          _queueUnconfirmed(sessionId);
+        }
+      } finally {
+        if (st._pendingDispatch == dispatch) st._pendingDispatch = null;
       }
       return;
     }
     if (st.queue.isEmpty) return;
     final session = st._lastSession;
-    if (c == null || session == null) return;
+    if (c == null || session == null || !session.canSend) return;
     final next = st.queue.removeAt(0);
     _emitSession(sessionId, immediate: true);
     await sendPrompt(
@@ -501,37 +575,72 @@ class SessionStreamManager extends ChangeNotifier {
     );
   }
 
+  bool _sameSession(AgentSession original, AgentSession full) =>
+      full.canView &&
+      original.id == full.id &&
+      original.providerId == full.providerId &&
+      (original.workdir.isEmpty || original.workdir == full.workdir) &&
+      (original.providerId != 'antigravity' ||
+          original.origin.isEmpty ||
+          original.origin == full.origin);
+
+  static bool invalidatesAccess(Object error) =>
+      error is SessionAccessDenied ||
+      (error is SessionRequestException &&
+          const {401, 403, 404, 409, 410}.contains(error.statusCode));
+
+  // Background queue/reconnect reads must enforce the exact same scope as
+  // opening a chat, even if the project_access_changed event was missed.
+  Future<AgentSession> _refreshDetails(
+    DirectBridgeClient client,
+    AgentSession session, {
+    int limit = 1,
+  }) async {
+    final full = await client.getSession(session.id, limit: limit);
+    if (!_sameSession(session, full) || (session.canSend && !full.canSend)) {
+      throw const SessionAccessDenied();
+    }
+    return full;
+  }
+
   // A completed host turn may start the next queued turn before the UI
   // receives its queue_changed event. Re-read the host before advancing.
-  void _advanceQueue(ActiveSessionState st, DirectBridgeClient client,
-      AgentSession session, {VoidCallback? onSettled}) {
-    if (st.queue.isEmpty && !st.hasPendingServerTurns && !st._queuePending) return;
+  void _advanceQueue(
+    ActiveSessionState st,
+    DirectBridgeClient client,
+    AgentSession session, {
+    VoidCallback? onSettled,
+  }) {
+    if (st.queue.isEmpty && !st.hasPendingServerTurns && !st._queuePending) {
+      return;
+    }
     final epoch = st.recoveryEpoch;
-    bool stale() => _released || _states[session.id] != st ||
-        st.recoveryEpoch != epoch || st.streaming;
+    bool stale() =>
+        _released || _states[session.id] != st || st.recoveryEpoch != epoch || st.streaming;
     Future<void>.delayed(const Duration(milliseconds: 350), () async {
       if (stale()) return;
-      if (st.hasPendingServerTurns || st._queuePending) {
-        try {
-          final full = await client.getSession(session.id, limit: 1);
-          if (stale()) return;
-          if (!full.canView || session.id != full.id || session.providerId != full.providerId ||
-              session.workdir != full.workdir) {
-            revokeSession(session.id);
-            return;
-          }
-          syncDetails(full);
-          if (full.running) {
-            attachLiveStream(client: client, session: full, onSettled: onSettled);
-            return;
-          }
-        } catch (_) {
-          if (!stale()) _queueUnconfirmed(session.id);
+      try {
+        final full = await _refreshDetails(client, session);
+        if (stale()) return;
+        syncDetails(full);
+        if (full.running) {
+          attachLiveStream(client: client, session: full, onSettled: onSettled);
           return;
         }
+      } catch (e) {
+        if (stale()) return;
+        if (invalidatesAccess(e)) {
+          revokeSession(session.id, error: e);
+        } else {
+          _queueUnconfirmed(session.id);
+        }
+        return;
       }
-      if (!stale() && !st.hasPendingServerTurns && st.queue.isNotEmpty &&
-          !st.queue.first.interrupted && st._lastSession?.canSend == true) {
+      if (!stale() &&
+          !st.hasPendingServerTurns &&
+          st.queue.isNotEmpty &&
+          !st.queue.first.interrupted &&
+          st._lastSession?.canSend == true) {
         await flushNextQueued(session.id, client: client);
       }
     });
@@ -557,8 +666,11 @@ class SessionStreamManager extends ChangeNotifier {
     // Once a turn is waiting on this phone, every later turn stays behind
     // it. Sending text to the host during an image upload would invert FIFO.
     if (st.streaming || st.queue.isNotEmpty || st._queuePending) {
-      if (st.streaming && !st._submitting && !st._queuePending &&
-          st.queue.isEmpty && image == null &&
+      if (st.streaming &&
+          !st._submitting &&
+          !st._queuePending &&
+          st.queue.isEmpty &&
+          image == null &&
           rawText.trim().isNotEmpty &&
           client.device.hasE2ee) {
         final dispatch = st._pendingDispatch = Object();
@@ -566,7 +678,10 @@ class SessionStreamManager extends ChangeNotifier {
           // Never enqueue locally after dispatch. A lost reply does not mean the
           // host did not receive the prompt, even if the queue read also fails.
           await for (final evt in client.streamPrompt(
-            session.id, rawText, model: model, reasoningEffort: reasoningEffort,
+            session.id,
+            rawText,
+            model: model,
+            reasoningEffort: reasoningEffort,
           )) {
             if (stale()) return false;
             if (evt.type == 'error' || evt.type == 'transport_lost') {
@@ -574,11 +689,15 @@ class SessionStreamManager extends ChangeNotifier {
             }
             if (evt.type == 'queued') {
               try {
-                final full = await client.getSession(session.id, limit: 1);
+                final full = await _refreshDetails(client, session);
                 if (stale()) return false;
                 syncDetails(full);
-              } catch (_) {
+              } catch (e) {
                 if (stale()) return false;
+                if (invalidatesAccess(e)) {
+                  revokeSession(session.id, error: e);
+                  rethrow;
+                }
                 _queueUnconfirmed(session.id);
               }
               return true;
@@ -593,14 +712,16 @@ class SessionStreamManager extends ChangeNotifier {
         }
       }
       final now = DateTime.now();
-      st.queue.add(QueuedPrompt(
-        id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
-        rawText: rawText,
-        image: image,
-        model: model,
-        reasoningEffort: reasoningEffort,
-        createdAt: now,
-      ));
+      st.queue.add(
+        QueuedPrompt(
+          id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
+          rawText: rawText,
+          image: image,
+          model: model,
+          reasoningEffort: reasoningEffort,
+          createdAt: now,
+        ),
+      );
       _emitSession(session.id, immediate: true);
       return true;
     }
@@ -645,35 +766,24 @@ class SessionStreamManager extends ChangeNotifier {
         ? S.t('正在 E2EE 加密上传图片...', 'Uploading image over E2EE...')
         : S.t('正在连接 ${session.providerId}...', 'Connecting to ${session.providerId}...');
     final userId = 'opt_u_${now.microsecondsSinceEpoch}';
-    st.messages.add(ChatMessage(
-      id: userId,
-      role: 'user',
-      content: userDisplay,
-      createdAt: now,
-    ));
+    st.messages.add(ChatMessage(id: userId, role: 'user', content: userDisplay, createdAt: now));
     final assistantId = 'opt_a_${now.microsecondsSinceEpoch}';
-    st.messages.add(ChatMessage(
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      createdAt: now,
-    ));
+    st.messages.add(ChatMessage(id: assistantId, role: 'assistant', content: '', createdAt: now));
     _syncStreamingIds();
     _emitSession(session.id, immediate: true);
 
     var promptToSend = rawText;
-    void retainDraft() {
-      st.queue.insert(0, QueuedPrompt(
-        id: 'draft_${now.microsecondsSinceEpoch}',
-        rawText: rawText,
-        image: image,
-        model: model,
-        reasoningEffort: reasoningEffort,
-        createdAt: now,
-        interrupted: true,
-      ));
-    }
+    QueuedPrompt retainedDraft() => QueuedPrompt(
+      id: 'draft_${now.microsecondsSinceEpoch}',
+      rawText: rawText,
+      image: image,
+      model: model,
+      reasoningEffort: reasoningEffort,
+      createdAt: now,
+      interrupted: true,
+    );
     if (image != null) {
+      st._uploading = retainedDraft();
       try {
         final remotePath = await client.uploadImage(
           sessionId: session.id,
@@ -682,6 +792,7 @@ class SessionStreamManager extends ChangeNotifier {
           workdir: session.workdir,
         );
         if (stale()) return;
+        st._uploading = null;
         final prefix = S.t(
           '请查看我刚从手机上传的本地图片文件：$remotePath',
           'Please inspect the local image I just uploaded from mobile: $remotePath',
@@ -691,7 +802,8 @@ class SessionStreamManager extends ChangeNotifier {
             : '$prefix\n\n$rawText';
       } catch (e) {
         if (stale()) return;
-        retainDraft();
+        st._uploading = null;
+        st.queue.insert(0, retainedDraft());
         st._submitting = false;
         st.streaming = false;
         st.statusHint = null;
@@ -710,150 +822,179 @@ class SessionStreamManager extends ChangeNotifier {
     var transportLost = false;
     String? lostDetail;
     st._sub = client
-        .streamPrompt(
-          session.id,
-          promptToSend,
-          model: model,
-          reasoningEffort: reasoningEffort,
-        )
+        .streamPrompt(session.id, promptToSend, model: model, reasoningEffort: reasoningEffort)
         .listen(
-      (evt) {
-        if (stale()) return;
-        var immediate = true;
-        if (st._submitting && evt.type == 'error' && evt.runId.isEmpty) retainDraft();
-        st._submitting = false;
-        if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
-        st.canCancel = evt.type != 'queued' && evt.type != 'error' &&
-            evt.type != 'done' && evt.type != 'transport_lost' &&
-            (st.liveRunId.isNotEmpty || session.canControl);
-        switch (evt.type) {
-          case 'transport_lost':
-            transportLost = true;
-            lostDetail = evt.text;
-            st.statusHint = S.t('网络波动，正在无感重连实时流...', 'Network hiccup, reconnecting live stream...');
-          case 'queued':
-            wasQueued = true;
-            st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
-            st.statusHint = evt.text ?? S.t('已加入电脑端发送队列', 'Queued on host');
-          case 'status':
-            st.statusHint = evt.text;
-          case 'thought':
-            final piece = evt.text ?? '';
-            if (piece.isNotEmpty) {
-              st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+          (evt) {
+            if (stale()) return;
+            var immediate = true;
+            if (st._submitting && evt.type == 'error' && evt.runId.isEmpty) {
+              st.queue.insert(0, retainedDraft());
             }
-            final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
-            if (raw.isNotEmpty) {
-              final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
-              st.statusHint = '💭 $snippet';
+            st._submitting = false;
+            if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
+            st.canCancel =
+                evt.type != 'queued' &&
+                evt.type != 'error' &&
+                evt.type != 'done' &&
+                evt.type != 'transport_lost' &&
+                (st.liveRunId.isNotEmpty || session.canControl);
+            switch (evt.type) {
+              case 'transport_lost':
+                transportLost = true;
+                lostDetail = evt.text;
+                st.statusHint = S.t(
+                  '网络波动，正在无感重连实时流...',
+                  'Network hiccup, reconnecting live stream...',
+                );
+              case 'queued':
+                wasQueued = true;
+                st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
+                st.statusHint = evt.text ?? S.t('已加入电脑端发送队列', 'Queued on host');
+              case 'status':
+                st.statusHint = evt.text;
+              case 'thought':
+                final piece = evt.text ?? '';
+                if (piece.isNotEmpty) {
+                  st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+                }
+                final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+                if (raw.isNotEmpty) {
+                  final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
+                  st.statusHint = '💭 $snippet';
+                }
+              case 'tool':
+                final name = (evt.toolName ?? 'tool').trim();
+                final detail = (evt.text ?? '').trim();
+                st.statusHint = detail.isNotEmpty
+                    ? S.t('执行 $name: $detail', 'Running $name: $detail')
+                    : S.t('执行 $name', 'Running $name');
+                _appendToolTraceDedup(st, assistantId, name.isEmpty ? 'tool' : name, detail);
+              case 'delta':
+                immediate = false;
+                buf.write(evt.text ?? '');
+                _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
+              case 'error':
+                hadError = true;
+                outcome = evt.outcome.isEmpty ? TaskOutcome.failed : TaskOutcome.parse(evt.outcome);
+                st.statusHint = null;
+                _replaceLast(
+                  st,
+                  assistantId,
+                  'error',
+                  evt.text ?? S.t('执行失败', 'Execution failed'),
+                  now,
+                );
+              case 'done':
+                st.statusHint = null;
             }
-          case 'tool':
-            final name = (evt.toolName ?? 'tool').trim();
-            final detail = (evt.text ?? '').trim();
-            st.statusHint = detail.isNotEmpty
-                ? S.t('执行 $name: $detail', 'Running $name: $detail')
-                : S.t('执行 $name', 'Running $name');
-            _appendToolTraceDedup(
+            _emitSession(session.id, immediate: immediate);
+          },
+          onDone: () {
+            if (stale()) return;
+            st._sub = null;
+            if (transportLost && !hadError) {
+              st._sendsCompletion = false;
+              st.streaming = false;
+              _syncStreamingIds();
+              _emitSession(session.id, immediate: true);
+              _scheduleStreamRecovery(
+                client: client,
+                session: session,
+                existingAssistantId: assistantId,
+                attempt: 1,
+                lastError: lostDetail,
+              );
+              return;
+            }
+            st.streaming = false;
+            st.statusHint = null;
+            if (wasQueued) {
+              st._sendsCompletion = false;
+              _syncStreamingIds();
+              _emitSession(session.id, immediate: true);
+              unawaited(() async {
+                try {
+                  final full = await _refreshDetails(client, session);
+                  if (stale()) return;
+                  syncDetails(full);
+                  if (full.running) {
+                    attachLiveStream(client: client, session: full);
+                  }
+                } catch (e) {
+                  if (stale()) return;
+                  if (invalidatesAccess(e)) {
+                    revokeSession(session.id, error: e);
+                  } else {
+                    _queueUnconfirmed(session.id);
+                  }
+                }
+              }());
+              return;
+            }
+            final elapsed = DateTime.now().difference(startedAt).inSeconds;
+            final isImportant = WorkspacePrefs.instance
+                .forDevice(client.device.id)
+                .isSessionWatched(session.id);
+            final notViewing = appInBackground || activeVisibleSessionId != session.id;
+            final shouldNotify = isImportant ? notViewing : (notViewing || elapsed >= 6);
+            if (activeVisibleSessionId != session.id) {
+              DockAlertCenter.instance.markSessionCompletedUnread(
+                session.id,
+                deviceId: client.device.id,
+                outcome: outcome,
+              );
+            }
+            if (outcome.notify &&
+                shouldNotify &&
+                (isImportant || AppPreferences.instance.taskNotificationsEnabled)) {
+              final summary = hadError
+                  ? outcome.message(session.title)
+                  : (buf.toString().trim().isEmpty
+                        ? S.t('任务已执行完成', 'Task completed')
+                        : buf.toString().trim().replaceAll('\n', ' '));
+              if (isImportant) AppPreferences.instance.hapticMedium();
+              NativeBridge.notifyTask(
+                isImportant
+                    ? '⭐ ${client.device.name} · ${outcome.badge} · ${session.projectName}'
+                    : '${client.device.name} · ${session.projectName} · ${session.title}',
+                summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
+                important: isImportant,
+                deviceId: client.device.id,
+                clientDeviceId: client.device.clientDeviceId,
+                sessionId: session.id,
+              );
+            }
+            unawaited(
+              VoiceService.instance.speakReplyIfEligible(
+                buf.toString(),
+                destination: SessionLink(
+                  session.id,
+                  client.device.id,
+                  client.device.clientDeviceId,
+                ).encode(),
+                hadError: hadError,
+              ),
+            );
+            _syncStreamingIds();
+            _emitSession(session.id, immediate: true);
+            if (!hadError) _advanceQueue(st, client, session);
+          },
+          onError: (e) {
+            if (stale()) return;
+            st._sub = null;
+            st.streaming = false;
+            st.statusHint = null;
+            _replaceLast(
               st,
               assistantId,
-              name.isEmpty ? 'tool' : name,
-              detail,
+              'error',
+              S.t('连接中断：$e', 'Connection interrupted: $e'),
+              now,
             );
-          case 'delta':
-            immediate = false;
-            buf.write(evt.text ?? '');
-            _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
-          case 'error':
-            hadError = true;
-            outcome = evt.outcome.isEmpty ? TaskOutcome.failed : TaskOutcome.parse(evt.outcome);
-            st.statusHint = null;
-            _replaceLast(st, assistantId, 'error', evt.text ?? S.t('执行失败', 'Execution failed'), now);
-          case 'done':
-            st.statusHint = null;
-        }
-        _emitSession(session.id, immediate: immediate);
-      },
-      onDone: () {
-        if (stale()) return;
-        st._sub = null;
-        if (transportLost && !hadError) {
-          st._sendsCompletion = false;
-          st.streaming = false;
-          _syncStreamingIds();
-          _emitSession(session.id, immediate: true);
-          _scheduleStreamRecovery(
-            client: client,
-            session: session,
-            existingAssistantId: assistantId,
-            attempt: 1,
-            lastError: lostDetail,
-          );
-          return;
-        }
-        st.streaming = false;
-        st.statusHint = null;
-        if (wasQueued) {
-          st._sendsCompletion = false;
-          _syncStreamingIds();
-          _emitSession(session.id, immediate: true);
-          unawaited(() async {
-            try {
-              final full = await client.getSession(session.id, limit: 1);
-              if (stale()) return;
-              syncDetails(full);
-            } catch (_) {}
-            if (stale()) return;
-            attachLiveStream(client: client, session: session);
-          }());
-          return;
-        }
-        final elapsed = DateTime.now().difference(startedAt).inSeconds;
-        final isImportant = WorkspacePrefs.instance.forDevice(client.device.id).isSessionWatched(session.id);
-        final notViewing = appInBackground || activeVisibleSessionId != session.id;
-        final shouldNotify = isImportant
-            ? notViewing
-            : (notViewing || elapsed >= 6);
-        if (activeVisibleSessionId != session.id) {
-          DockAlertCenter.instance.markSessionCompletedUnread(session.id, deviceId: client.device.id, outcome: outcome);
-        }
-        if (outcome.notify && shouldNotify && (isImportant || AppPreferences.instance.taskNotificationsEnabled)) {
-          final summary = hadError
-              ? outcome.message(session.title)
-              : (buf.toString().trim().isEmpty
-                  ? S.t('任务已执行完成', 'Task completed')
-                  : buf.toString().trim().replaceAll('\n', ' '));
-          if (isImportant) AppPreferences.instance.hapticMedium();
-          NativeBridge.notifyTask(
-            isImportant
-                ? '⭐ ${client.device.name} · ${outcome.badge} · ${session.projectName}'
-                : '${client.device.name} · ${session.projectName} · ${session.title}',
-            summary.length > 80 ? '${summary.substring(0, 80)}...' : summary,
-            important: isImportant,
-            deviceId: client.device.id,
-            sessionId: session.id,
-          );
-        }
-        unawaited(
-          VoiceService.instance.speakReplyIfEligible(
-            buf.toString(),
-            destination: SessionLink(session.id, client.device.id).encode(),
-            hadError: hadError,
-          ),
+            _syncStreamingIds();
+            _emitSession(session.id, immediate: true);
+          },
         );
-        _syncStreamingIds();
-        _emitSession(session.id, immediate: true);
-        if (!hadError) _advanceQueue(st, client, session);
-      },
-      onError: (e) {
-        if (stale()) return;
-        st._sub = null;
-        st.streaming = false;
-        st.statusHint = null;
-        _replaceLast(st, assistantId, 'error', S.t('连接中断：$e', 'Connection interrupted: $e'), now);
-        _syncStreamingIds();
-        _emitSession(session.id, immediate: true);
-      },
-    );
   }
 
   void _scheduleStreamRecovery({
@@ -865,15 +1006,15 @@ class SessionStreamManager extends ChangeNotifier {
     VoidCallback? onSettled,
   }) {
     final st = stateOf(session.id);
-    st.statusHint = S.t(
-      '网络波动，正在恢复实时流 ($attempt/3)...',
-      'Reconnecting live stream ($attempt/3)...',
-    );
+    st.statusHint = S.t('网络波动，正在恢复实时流 ($attempt/3)...', 'Reconnecting live stream ($attempt/3)...');
     _emitSession(session.id, immediate: true);
     final epoch = ++st.recoveryEpoch;
+    final interruptedRunId = st.liveRunId;
     final delaySec = attempt == 1 ? 1 : (attempt == 2 ? 2 : 4);
     Future.delayed(Duration(seconds: delaySec), () {
-      if (st.streaming || st._sub != null || st.recoveryEpoch != epoch ||
+      if (st.streaming ||
+          st._sub != null ||
+          st.recoveryEpoch != epoch ||
           _states[session.id] != st) {
         return;
       }
@@ -881,6 +1022,7 @@ class SessionStreamManager extends ChangeNotifier {
         client: client,
         session: session,
         reuseAssistantId: existingAssistantId,
+        expectedRunId: interruptedRunId,
         recoverAttempt: attempt,
         lastError: lastError,
         onSettled: onSettled,
@@ -893,6 +1035,7 @@ class SessionStreamManager extends ChangeNotifier {
     required DirectBridgeClient client,
     required AgentSession session,
     String? reuseAssistantId,
+    String? expectedRunId,
     int recoverAttempt = 0,
     String? lastError,
     VoidCallback? onSettled,
@@ -909,9 +1052,63 @@ class SessionStreamManager extends ChangeNotifier {
     final assistantId = reuseAssistantId ?? 'opt_a_live_${now.microsecondsSinceEpoch}';
     final buf = StringBuffer();
     var attachedLive = false;
+    final expected = expectedRunId ?? (st.liveRunId.isNotEmpty ? st.liveRunId : session.runId);
+    var awaitingFreshTurn = false;
     var hadError = false;
     var transportLost = false;
     String? nextErr = lastError;
+
+    Future<void> reconcileTurn() async {
+      // GET /stream identifies a session, not a particular turn. The queue
+      // may have advanced while offline. Drop this replay before it can write
+      // to the old bubble or give the previous Stop button a new target.
+      awaitingFreshTurn = true;
+      final sub = st._sub;
+      st._sub = null;
+      st.streaming = st.canCancel = false;
+      st.liveRunId = '';
+      st.statusHint = S.t('正在同步最新任务…', 'Syncing latest turn…');
+      _syncStreamingIds();
+      _emitSession(session.id);
+      unawaited(sub?.cancel());
+      try {
+        final full = await _refreshDetails(
+          client,
+          session,
+          limit: AppPreferences.instance.initialMessageLimit,
+        );
+        if (stale()) return;
+        seedHistory(
+          session.id,
+          full.messages,
+          full.artifacts,
+          startIndex: full.startIndex,
+          totalMessages: full.totalMessages,
+          hasMore: full.hasMore,
+        );
+        st.statusHint = null;
+        syncDetails(full);
+        if (full.running && full.runId.isNotEmpty && recoverAttempt < 3) {
+          attachLiveStream(
+            client: client,
+            session: full,
+            expectedRunId: full.runId,
+            recoverAttempt: recoverAttempt + 1,
+            onSettled: onSettled,
+          );
+          return;
+        }
+      } catch (e) {
+        if (stale()) return;
+        if (invalidatesAccess(e)) {
+          revokeSession(session.id, error: e);
+          return;
+        }
+        st.statusHint = S.t('结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
+        _emitSession(session.id);
+      }
+      if (!stale()) onSettled?.call();
+    }
 
     void ensureLiveStarted() {
       if (attachedLive) return;
@@ -927,186 +1124,207 @@ class SessionStreamManager extends ChangeNotifier {
       _syncStreamingIds();
     }
 
-    st._sub = client.attachSessionStream(session.id).listen(
-      (evt) {
-        if (stale()) return;
-        if (evt.type == 'idle') return;
-        if (evt.type == 'transport_lost') {
-          transportLost = true;
-          nextErr = evt.text;
-          return;
-        }
-        ensureLiveStarted();
-        if (evt.runId.isNotEmpty && st.liveRunId != evt.runId) {
-          st.liveRunId = evt.runId;
-          st.canCancel = session.canControl;
-        }
-        var immediate = true;
-        switch (evt.type) {
-          case 'user_prompt':
-            final prompt = (evt.text ?? '').trim();
-            final hasExistingAssistant =
-                st.messages.any((m) => m.id == assistantId);
-            final alreadyInTail = st.messages
-                .skip(st.messages.length > 3 ? st.messages.length - 3 : 0)
-                .any((m) => m.role == 'user' && m.content.trim() == prompt);
-            if (prompt.isNotEmpty && !alreadyInTail && !hasExistingAssistant) {
-              st.messages.add(ChatMessage(
-                id: 'opt_u_live_${now.microsecondsSinceEpoch}',
-                role: 'user',
-                content: prompt,
-                createdAt: now,
-              ));
+    st._sub = client
+        .attachSessionStream(session.id)
+        .listen(
+          (evt) {
+            if (stale() || awaitingFreshTurn) return;
+            if (evt.type == 'idle') return;
+            if (evt.type == 'transport_lost') {
+              transportLost = true;
+              nextErr = evt.text;
+              return;
             }
-          case 'status':
-            st.statusHint = evt.text;
-          case 'thought':
-            final piece = evt.text ?? '';
-            if (piece.isNotEmpty) {
-              st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+            final incomingRunChanged =
+                attachedLive &&
+                evt.runId.isNotEmpty &&
+                st.liveRunId.isNotEmpty &&
+                st.liveRunId != evt.runId;
+            if (incomingRunChanged ||
+                (!attachedLive &&
+                    ((expected.isNotEmpty && evt.runId != expected) ||
+                        (reuseAssistantId != null && expected.isEmpty)))) {
+              unawaited(reconcileTurn());
+              return;
             }
-            if (!st.messages.any((m) => m.id == assistantId)) {
-              st.messages.add(ChatMessage(
-                id: assistantId,
-                role: 'assistant',
-                content: '',
-                createdAt: now,
-              ));
+            ensureLiveStarted();
+            if (evt.runId.isNotEmpty && st.liveRunId != evt.runId) {
+              st.liveRunId = evt.runId;
+              st.canCancel =
+                  session.canSend &&
+                  session.runId == evt.runId &&
+                  (session.canCancel ?? session.canControl);
             }
-            final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
-            if (raw.isNotEmpty) {
-              final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
-              st.statusHint = '💭 $snippet';
+            var immediate = true;
+            switch (evt.type) {
+              case 'user_prompt':
+                final prompt = (evt.text ?? '').trim();
+                final hasExistingAssistant = st.messages.any((m) => m.id == assistantId);
+                final alreadyInTail = st.messages
+                    .skip(st.messages.length > 3 ? st.messages.length - 3 : 0)
+                    .any((m) => m.role == 'user' && m.content.trim() == prompt);
+                if (prompt.isNotEmpty && !alreadyInTail && !hasExistingAssistant) {
+                  st.messages.add(
+                    ChatMessage(
+                      id: 'opt_u_live_${now.microsecondsSinceEpoch}',
+                      role: 'user',
+                      content: prompt,
+                      createdAt: now,
+                    ),
+                  );
+                }
+              case 'status':
+                st.statusHint = evt.text;
+              case 'thought':
+                final piece = evt.text ?? '';
+                if (piece.isNotEmpty) {
+                  st.thoughts.putIfAbsent(assistantId, StringBuffer.new).write(piece);
+                }
+                if (!st.messages.any((m) => m.id == assistantId)) {
+                  st.messages.add(
+                    ChatMessage(id: assistantId, role: 'assistant', content: '', createdAt: now),
+                  );
+                }
+                final raw = piece.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+                if (raw.isNotEmpty) {
+                  final snippet = raw.length > 56 ? '${raw.substring(0, 56)}…' : raw;
+                  st.statusHint = '💭 $snippet';
+                }
+              case 'tool':
+                final name = (evt.toolName ?? 'tool').trim();
+                final detail = (evt.text ?? '').trim();
+                st.statusHint = detail.isNotEmpty
+                    ? S.t('执行 $name: $detail', 'Running $name: $detail')
+                    : S.t('执行 $name', 'Running $name');
+                if (!st.messages.any((m) => m.id == assistantId)) {
+                  st.messages.add(
+                    ChatMessage(id: assistantId, role: 'assistant', content: '', createdAt: now),
+                  );
+                }
+                _appendToolTraceDedup(st, assistantId, name.isEmpty ? 'tool' : name, detail);
+              case 'delta':
+                immediate = false;
+                buf.write(evt.text ?? '');
+                _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
+              case 'error':
+                hadError = true;
+                st.statusHint = null;
+                _replaceLast(
+                  st,
+                  assistantId,
+                  'error',
+                  evt.text ?? S.t('执行失败', 'Execution failed'),
+                  now,
+                );
+              case 'done':
+                st.statusHint = null;
             }
-          case 'tool':
-            final name = (evt.toolName ?? 'tool').trim();
-            final detail = (evt.text ?? '').trim();
-            st.statusHint = detail.isNotEmpty
-                ? S.t('执行 $name: $detail', 'Running $name: $detail')
-                : S.t('执行 $name', 'Running $name');
-            if (!st.messages.any((m) => m.id == assistantId)) {
-              st.messages.add(ChatMessage(
-                id: assistantId,
-                role: 'assistant',
-                content: '',
-                createdAt: now,
-              ));
-            }
-            _appendToolTraceDedup(
-              st,
-              assistantId,
-              name.isEmpty ? 'tool' : name,
-              detail,
-            );
-          case 'delta':
-            immediate = false;
-            buf.write(evt.text ?? '');
-            _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
-          case 'error':
-            hadError = true;
-            st.statusHint = null;
-            _replaceLast(st, assistantId, 'error', evt.text ?? S.t('执行失败', 'Execution failed'), now);
-          case 'done':
-            st.statusHint = null;
-        }
-        _emitSession(session.id, immediate: immediate);
-      },
-      onDone: () {
-        if (stale()) return;
-        st._sub = null;
-        if (transportLost && !hadError) {
-          st.streaming = false;
-          _syncStreamingIds();
-          if (recoverAttempt < 3) {
-            _scheduleStreamRecovery(
-              client: client,
-              session: session,
-              existingAssistantId: assistantId,
-              attempt: recoverAttempt + 1,
-              lastError: nextErr,
-              onSettled: onSettled,
-            );
-            return;
-          }
-          if (recoverAttempt >= 3) {
-            st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
-            if (buf.isEmpty) {
-              _replaceLast(
-                st,
-                assistantId,
-                'error',
-                S.t('网络中断且自动重连失败，点击重试或下拉刷新查看最新结果', 'Network lost and reconnect failed. Tap retry or pull to refresh.'),
-                now,
-              );
-            }
-            _emitSession(session.id, immediate: true);
-            if (!stale()) onSettled?.call();
-            return;
-          }
-        }
-        if (!attachedLive && recoverAttempt > 0) {
-          // Detached turn already finished on desktop while we reconnected; sync final history!
-          st.statusHint = null;
-          _emitSession(session.id, immediate: true);
-          unawaited(() async {
-            try {
-              final full = await client.getSession(
-                session.id,
-                limit: AppPreferences.instance.initialMessageLimit,
-              );
-              if (stale()) return;
-              if (full.id != session.id || !full.canView ||
-                  full.providerId != session.providerId ||
-                  (session.workdir.isNotEmpty && full.workdir != session.workdir)) {
-                revokeSession(session.id);
+            _emitSession(session.id, immediate: immediate);
+          },
+          onDone: () {
+            if (stale() || awaitingFreshTurn) return;
+            st._sub = null;
+            if (transportLost && !hadError) {
+              st.streaming = false;
+              _syncStreamingIds();
+              if (recoverAttempt < 3) {
+                _scheduleStreamRecovery(
+                  client: client,
+                  session: session,
+                  existingAssistantId: assistantId,
+                  attempt: recoverAttempt + 1,
+                  lastError: nextErr,
+                  onSettled: onSettled,
+                );
                 return;
               }
-              seedHistory(
-                session.id,
-                full.messages,
-                full.artifacts,
-                startIndex: full.startIndex,
-                totalMessages: full.totalMessages,
-                hasMore: full.hasMore,
-              );
-              syncDetails(full);
-            } catch (_) {
-              if (stale()) return;
-              st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
-              _emitSession(session.id);
+              if (recoverAttempt >= 3) {
+                st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
+                if (buf.isEmpty) {
+                  _replaceLast(
+                    st,
+                    assistantId,
+                    'error',
+                    S.t(
+                      '连接中断，执行结果未确认。请刷新会话核对，请勿重复发送。',
+                      'Connection lost. Refresh to check the outcome before sending again.',
+                    ),
+                    now,
+                  );
+                }
+                _emitSession(session.id, immediate: true);
+                if (!stale()) onSettled?.call();
+                return;
+              }
             }
-            if (!stale()) onSettled?.call();
-          }());
-          return;
-        }
-        if (attachedLive) {
-          st.streaming = false;
-          st.statusHint = null;
-          unawaited(
-            VoiceService.instance.speakReplyIfEligible(
-              buf.toString(),
-              destination: SessionLink(session.id, client.device.id).encode(),
-              hadError: hadError,
-            ),
-          );
-          _syncStreamingIds();
-          _emitSession(session.id, immediate: true);
-          if (!hadError) _advanceQueue(st, client, session, onSettled: onSettled);
-        }
-        onSettled?.call();
-      },
-      onError: (_) {
-        if (stale()) return;
-        st._sub = null;
-        if (attachedLive) {
-          st.streaming = false;
-          st.statusHint = null;
-          _syncStreamingIds();
-          _emitSession(session.id, immediate: true);
-        }
-        onSettled?.call();
-      },
-    );
+            if (!attachedLive && recoverAttempt > 0) {
+              // Detached turn already finished on desktop while we reconnected; sync final history!
+              st.statusHint = null;
+              _emitSession(session.id, immediate: true);
+              unawaited(() async {
+                try {
+                  final full = await _refreshDetails(
+                    client,
+                    session,
+                    limit: AppPreferences.instance.initialMessageLimit,
+                  );
+                  if (stale()) return;
+                  seedHistory(
+                    session.id,
+                    full.messages,
+                    full.artifacts,
+                    startIndex: full.startIndex,
+                    totalMessages: full.totalMessages,
+                    hasMore: full.hasMore,
+                  );
+                  syncDetails(full);
+                } catch (e) {
+                  if (stale()) return;
+                  if (invalidatesAccess(e)) {
+                    revokeSession(session.id, error: e);
+                    return;
+                  }
+                  st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
+                  _emitSession(session.id);
+                }
+                if (!stale()) onSettled?.call();
+              }());
+              return;
+            }
+            if (attachedLive) {
+              st.streaming = false;
+              st.statusHint = null;
+              unawaited(
+                VoiceService.instance.speakReplyIfEligible(
+                  buf.toString(),
+                  destination: SessionLink(
+                    session.id,
+                    client.device.id,
+                    client.device.clientDeviceId,
+                  ).encode(),
+                  hadError: hadError,
+                ),
+              );
+              _syncStreamingIds();
+              _emitSession(session.id, immediate: true);
+              if (!hadError) {
+                _advanceQueue(st, client, session, onSettled: onSettled);
+              }
+            }
+            onSettled?.call();
+          },
+          onError: (_) {
+            if (stale()) return;
+            st._sub = null;
+            if (attachedLive) {
+              st.streaming = false;
+              st.statusHint = null;
+              _syncStreamingIds();
+              _emitSession(session.id, immediate: true);
+            }
+            onSettled?.call();
+          },
+        );
   }
 
   static String _normToolDetail(String raw) {
@@ -1131,20 +1349,10 @@ class SessionStreamManager extends ChangeNotifier {
         return;
       }
     }
-    list.add(ToolTraceStep(
-      toolName: toolName,
-      detail: norm,
-      timestamp: DateTime.now(),
-    ));
+    list.add(ToolTraceStep(toolName: toolName, detail: norm, timestamp: DateTime.now()));
   }
 
-  void _replaceLast(
-    ActiveSessionState st,
-    String id,
-    String role,
-    String content,
-    DateTime ts,
-  ) {
+  void _replaceLast(ActiveSessionState st, String id, String role, String content, DateTime ts) {
     final idx = st.messages.lastIndexWhere((m) => m.id == id);
     final updated = ChatMessage(id: id, role: role, content: content, createdAt: ts);
     if (idx >= 0) {

@@ -42,19 +42,30 @@ class TtsSpeakResult {
 // Android passes this string unchanged through both notification intent paths.
 // A legacy notification carries only the session ID.
 class SessionLink {
-  const SessionLink(this.sessionId, [this.deviceId]);
+  const SessionLink(this.sessionId, [this.deviceId, this.clientDeviceId]);
   final String sessionId;
   final String? deviceId;
+  final String? clientDeviceId;
 
-  String encode() => deviceId == null ? sessionId : 'md1:${Uri.encodeComponent(deviceId!)}:$sessionId';
+  String encode() {
+    if (deviceId == null) return sessionId;
+    final host = Uri.encodeComponent(deviceId!);
+    if (clientDeviceId?.isNotEmpty != true) return 'md1:$host:$sessionId';
+    return 'md2:$host:${Uri.encodeComponent(clientDeviceId!)}:$sessionId';
+  }
 
   static SessionLink? parse(String raw) {
     if (raw.isEmpty) return null;
-    if (!raw.startsWith('md1:')) return SessionLink(raw);
+    final paired = raw.startsWith('md2:');
+    if (!paired && !raw.startsWith('md1:')) return SessionLink(raw);
     final split = raw.indexOf(':', 4);
     if (split <= 4) return null;
     try {
-      return SessionLink(raw.substring(split + 1), Uri.decodeComponent(raw.substring(4, split)));
+      final host = Uri.decodeComponent(raw.substring(4, split));
+      if (!paired) return SessionLink(raw.substring(split + 1), host);
+      final end = raw.indexOf(':', split + 1);
+      if (end <= split + 1) return null;
+      return SessionLink(raw.substring(end + 1), host, Uri.decodeComponent(raw.substring(split + 1, end)));
     } catch (_) {
       return null;
     }
@@ -142,6 +153,7 @@ class NativeBridge {
     bool important = false,
     String? sessionId,
     String? deviceId,
+    String? clientDeviceId,
     String? approvalId,
     DateTime? expiresAt,
   }) async {
@@ -156,7 +168,7 @@ class NativeBridge {
           if (expiresAt != null) 'expiresAt': expiresAt.millisecondsSinceEpoch,
         },
         if (sessionId?.isNotEmpty == true || deviceId?.isNotEmpty == true)
-          'sessionId': SessionLink(sessionId ?? '', deviceId).encode(),
+          'sessionId': SessionLink(sessionId ?? '', deviceId, clientDeviceId).encode(),
       });
     } catch (_) {}
   }
@@ -176,12 +188,13 @@ class NativeBridge {
     required String body,
     String? sessionId,
     String? deviceId,
+    String? clientDeviceId,
   }) async {
     try {
       await _ch.invokeMethod('startWatchService', {
         'title': title,
         'body': body,
-        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': SessionLink(sessionId, deviceId).encode(),
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': SessionLink(sessionId, deviceId, clientDeviceId).encode(),
       });
     } catch (_) {}
   }

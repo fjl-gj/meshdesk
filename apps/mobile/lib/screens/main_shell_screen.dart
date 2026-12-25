@@ -130,7 +130,7 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
     final device = link.deviceId != null
         ? devices.where((d) => d.id == link.deviceId).firstOrNull
         : devices.length == 1 ? devices.first : null;
-    if (device == null) {
+    if (device == null || (link.clientDeviceId != null && device.clientDeviceId != link.clientDeviceId)) {
       _linkFailure();
       return;
     }
@@ -156,7 +156,7 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
   void _linkFailure() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(S.t('无法打开通知对应的会话，请检查主机连接', 'Cannot open session. Check the host connection.')),
+      content: Text(S.t('无法确认通知对应的会话，请在原主机重新选择', 'Cannot identify this session. Select it on the original host.')),
     ));
   }
 
@@ -167,16 +167,18 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
       final cachedList = SessionWatchService.instance.sessionsOf(device.id) ?? const [];
       final health = SessionWatchService.instance.healthOf(device.id);
       final client = DirectBridgeClient(device);
-      AgentSession? target;
-      for (final s in cachedList) {
-        if (s.id == sessionId || s.remoteSessionId == sessionId) {
-          target = s;
-          break;
+      AgentSession? target = cachedList.where((s) => s.id == sessionId).firstOrNull;
+      if (target == null) {
+        final aliases = cachedList.where((s) => s.remoteSessionId == sessionId).take(2).toList();
+        if (aliases.length > 1) {
+          _linkFailure();
+          return;
         }
+        target = aliases.firstOrNull;
       }
       target ??= await client.getSession(sessionId, limit: 20);
       if (!mounted || !widget.deviceRepo.devices.any((d) =>
-          d.id == device.id && d.sharedKey == device.sharedKey)) {
+          d.id == device.id && d.clientDeviceId == device.clientDeviceId && d.sharedKey == device.sharedKey)) {
         return;
       }
       final providers = health?.providers ?? const <AgentProviderInfo>[];
@@ -311,11 +313,14 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
                 index: _tab,
                 children: [
                   _mountedTabs.contains(0)
-                      ? SessionsHubScreen(
-                          repo: widget.deviceRepo,
-                          selectedId: _selectedHost,
-                          onHostSelected: _selectHost,
-                          onScanTap: _openScanner,
+                      ? TickerMode(
+                          enabled: _tab == 0,
+                          child: SessionsHubScreen(
+                            repo: widget.deviceRepo,
+                            selectedId: _selectedHost,
+                            onHostSelected: _selectHost,
+                            onScanTap: _openScanner,
+                          ),
                         )
                       : const SizedBox.shrink(),
                   _mountedTabs.contains(1)

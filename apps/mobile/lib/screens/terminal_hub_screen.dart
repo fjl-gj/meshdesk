@@ -95,7 +95,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
             ],
           ),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, widget.embedded ? 108 : 28),
+            padding: EdgeInsets.fromLTRB(16, 10, 16, widget.embedded ? context.dockInset : 28),
             children: [
               _sectionLabel(p, S.t('本机穿透终端（免配置 E2EE）', 'BRIDGE E2EE SHELL')),
               const SizedBox(height: 6),
@@ -197,7 +197,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
           text,
           style: TextStyle(
             color: p.textSecondary,
-            fontSize: 11.5,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.4,
           ),
@@ -206,8 +206,8 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
 
   Widget _emptyCard(AppPalette p, String text) => ShadCard(
         padding: const EdgeInsets.all(14),
-        radius: BorderRadius.circular(14),
-        child: Text(text, style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.4)),
+        radius: BorderRadius.circular(AppLayout.panelRadius),
+        child: Text(text, style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.4)),
       );
 
   Widget _hostRow(
@@ -246,7 +246,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: p.textPrimary,
-                        fontSize: 14,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -255,7 +255,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                      style: TextStyle(color: p.textSecondary, fontSize: 13),
                     ),
                   ],
                 ),

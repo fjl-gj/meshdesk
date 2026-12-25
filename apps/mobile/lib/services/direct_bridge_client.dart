@@ -34,7 +34,7 @@ enum BridgeFailure {
     connectivity => S.t('网络异常，正在重连', 'Network unavailable · Retrying'),
     transport => S.t('连接中断，正在重连', 'Reconnecting'),
     relay => S.t('中继暂不可用', 'Relay unavailable'),
-    auth => S.t('配对失效，请重新配对', 'Re-pair required'),
+    auth => S.t('验证失败，请核对设备时间和配对状态', 'Check device clocks and pairing status'),
     offline => S.t('离线', 'Offline'),
     catalog => S.t('会话同步重试中', 'Retrying session sync'),
   };
@@ -125,8 +125,26 @@ class BridgeHealthResult {
 }
 
 class SessionAccessDenied implements Exception {
+  const SessionAccessDenied([this.reason]);
+  final String? reason;
   @override
-  String toString() => AgentSession.accessHint;
+  String toString() => reason ?? AgentSession.accessHint;
+}
+
+class SessionRequestException implements Exception {
+  const SessionRequestException(this.statusCode, this.failure);
+  final int? statusCode;
+  final BridgeFailure failure;
+
+  @override
+  String toString() => switch (statusCode) {
+    401 => S.t('身份验证失败，请核对两端时间和配对状态。', 'Check both device clocks and pairing status.'),
+    404 || 409 || 410 => S.t('此会话已不可用，请返回列表重新选择。', 'Session unavailable. Choose it again in the list.'),
+    429 => S.t('请求过于频繁，请稍后重试。', 'Too many requests. Try again shortly.'),
+    _ => failure == BridgeFailure.transport
+        ? S.t('电脑暂时没有响应，请检查连接后重试。', 'Computer not responding. Check the connection and retry.')
+        : failure.label,
+  };
 }
 
 class DirectBridgeClient {
@@ -414,6 +432,9 @@ class DirectBridgeClient {
       retries: watcher ? 0 : 1,
       timeout: Duration(seconds: watcher ? 6 : 10),
     );
+    if (res.resp.statusCode == 401 || res.resp.statusCode == 403) {
+      throw SessionRequestException(res.resp.statusCode, BridgeFailure.auth);
+    }
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
@@ -437,6 +458,7 @@ class DirectBridgeClient {
   Future<AgentSession> createSession({
     required String providerId,
     required String title,
+    String? originForm,
     String workdir = '',
     String model = '',
   }) async {
@@ -448,6 +470,7 @@ class DirectBridgeClient {
         'providerId': providerId,
         'title': title,
         'workdir': workdir,
+        if (originForm?.isNotEmpty == true) 'originForm': originForm,
         if (model.isNotEmpty) 'model': model,
       },
       aad: ctx.aad,
@@ -466,14 +489,49 @@ class DirectBridgeClient {
     return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
   }
 
-  Future<AgentSession> getSession(String id, {int? limit, int? before}) async {
+  Future<AgentSession> getSession(String id, {int? limit, int? before}) =>
+      _readSession(id, limit: limit, before: before);
+
+  /// Resolve a saved bookmark without warming up a native runtime.
+  Future<AgentSession> resolveSessionAlias(String id) =>
+      _readSession(id, limit: 1, resolveOnly: true);
+
+  Future<AgentSession> _readSession(String id, {int? limit, int? before, bool resolveOnly = false}) async {
     final path = '/api/v1/sessions/$id';
     final qp = <String, String>{};
+    if (resolveOnly) qp['resolveOnly'] = '1';
     if (limit != null && limit > 0) qp['limit'] = '$limit';
     if (before != null && before >= 0) qp['before'] = '$before';
-    final res = await _signedGetWithCtxRetry(path, queryParameters: qp);
-    if (res.resp.statusCode == 403) throw SessionAccessDenied();
-    if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
+    final ({http.Response resp, SignedContext ctx}) res;
+    try {
+      res = await _signedGetWithCtxRetry(path, queryParameters: qp);
+    } on TimeoutException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    } on IOException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    } on http.ClientException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    }
+    final status = res.resp.statusCode;
+    if (status == 403) {
+      String? reason;
+      try {
+        if (_encryptedResponse(res.resp)) {
+          final body = await E2eeHttp.decodeResponse(
+            resp: res.resp, sharedKey: device.sharedKey!, aad: res.ctx.aad,
+          );
+          final message = body['error'];
+          if (message is String && message.trim().isNotEmpty) reason = message.trim();
+        }
+      } catch (_) {
+        // Only the authenticated Bridge may supply the reason for a denial.
+      }
+      throw SessionAccessDenied(reason);
+    }
+    if (status != 200) {
+      throw SessionRequestException(status, BridgeFailure.response(res.resp,
+          relay: !EndpointRouter.isLanEndpoint(_base)));
+    }
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
       sharedKey: device.sharedKey!,
@@ -511,11 +569,12 @@ class DirectBridgeClient {
         .toList();
   }
 
-  Future<bool> _confirmedPost(String path, String flag, {String runId = ''}) async {
+  Future<bool> _confirmedPost(String path, String flag, {String runId = '', String? qid}) async {
     try {
       final ctx = await _sign('POST', path);
       final uri = Uri.parse('$_base$path').replace(
-        queryParameters: runId.isEmpty ? null : {'runId': runId},
+        queryParameters: runId.isNotEmpty ? {'runId': runId}
+            : qid == null ? null : {'qid': qid},
       );
       final resp = await _http.post(uri, headers: ctx.headers)
           .timeout(const Duration(seconds: 6));
@@ -529,8 +588,8 @@ class DirectBridgeClient {
     }
   }
 
-  Future<bool> flushServerQueue(String sessionId) =>
-      _confirmedPost('/api/v1/sessions/$sessionId/queue/flush', 'ok');
+  Future<bool> flushServerQueue(String sessionId, {String? qid}) =>
+      _confirmedPost('/api/v1/sessions/$sessionId/queue/flush', 'ok', qid: qid);
 
   Future<void> deleteSession(String id) async {
     final path = '/api/v1/sessions/$id';

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
@@ -7,16 +8,78 @@ import '../services/workspace_prefs.dart';
 import 'provider_filter_dropdown.dart';
 import 'session_row_tile.dart';
 
+/// The route starts with a snapshot, then follows the host's authoritative
+/// catalog. Only locally created rows and provisional titles can outlive a
+/// normal refresh, never a change of project permissions.
+class DrawerSessionCatalog {
+  DrawerSessionCatalog(List<AgentSession> initial) : rows = List.of(initial);
+
+  List<AgentSession> rows;
+  final _created = <String, AgentSession>{};
+  final _titles = <String, ({String original, String title})>{};
+
+  void invalidate() {
+    _created.clear();
+    _titles.clear();
+    rows = const [];
+  }
+
+  void hideProject(AgentSession session) {
+    bool hidden(AgentSession s) =>
+        s.id == session.id || (session.workdir.isNotEmpty && s.workdir == session.workdir);
+    _created.removeWhere((_, s) => hidden(s));
+    for (final row in rows.where(hidden)) {
+      _titles.remove(row.id);
+    }
+    rows = rows.where((s) => !hidden(s)).toList();
+  }
+
+  void created(AgentSession session) {
+    _created[session.id] = session;
+    rows = [session, ...rows.where((s) => s.id != session.id)];
+  }
+
+  void renamed(String original, AgentSession updated) {
+    _titles[updated.id] = (original: original, title: updated.title);
+    if (_created.containsKey(updated.id)) _created[updated.id] = updated;
+    rows = rows.map((s) => s.id == updated.id ? updated : s).toList();
+  }
+
+  void replace(List<AgentSession> catalog) {
+    final ids = {for (final row in catalog) row.id};
+    _created.removeWhere((id, _) => ids.contains(id));
+    _titles.removeWhere((id, _) => !ids.contains(id) && !_created.containsKey(id));
+    rows = [
+      ..._created.values,
+      for (final row in catalog)
+        if (row.canView) _withTitle(row),
+    ];
+  }
+
+  AgentSession _withTitle(AgentSession row) {
+    final pending = _titles[row.id];
+    if (pending == null) return row;
+    if (pending.original != row.title) {
+      _titles.remove(row.id);
+      return row;
+    }
+    // Take permissions, origin and workdir exclusively from the latest row.
+    return AgentSession.fromJson({...row.toSummaryJson(), 'title': pending.title});
+  }
+}
+
 class SessionSwitcherDrawer extends StatefulWidget {
   const SessionSwitcherDrawer({
     super.key,
     required this.currentSession,
+    this.currentUnavailable = false,
     this.deviceId,
     required this.allSessions,
     required this.onSelect,
     this.onCreateInProject,
   });
 
+  final bool currentUnavailable;
   final String? deviceId;
   final AgentSession currentSession;
   final List<AgentSession> allSessions;
@@ -28,8 +91,8 @@ class SessionSwitcherDrawer extends StatefulWidget {
 }
 
 class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
-  bool _onlyCurrentProject = true;
-  late String? _providerFilter = widget.currentSession.providerId;
+  late bool _onlyCurrentProject = !widget.currentUnavailable;
+  String? _providerFilter;
   String _query = '';
 
   @override
@@ -41,37 +104,58 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       backgroundColor: p.bg,
       child: SafeArea(
         child: ListenableBuilder(
-          listenable: Listenable.merge([SessionStreamManager.forDevice(widget.deviceId), WorkspacePrefs.instance]),
+          listenable: Listenable.merge([
+            SessionStreamManager.forDevice(widget.deviceId),
+            WorkspacePrefs.instance,
+          ]),
           builder: (context, _) {
-            final streamingIds = SessionStreamManager.forDevice(widget.deviceId).streamingSessionIds;
-          final prefs = WorkspacePrefs.instance.forDevice(widget.deviceId);
+            final streamingIds = SessionStreamManager.forDevice(widget.deviceId)
+                .streamingSessionIds;
+            final prefs = WorkspacePrefs.instance.forDevice(widget.deviceId);
             final q = _query.trim().toLowerCase();
-            final scoped = widget.allSessions.where((s) {
-              if (prefs.isSessionHidden(s.id) && s.id != widget.currentSession.id) {
-                return false;
-              }
-              if (_onlyCurrentProject &&
-                  s.projectName != widget.currentSession.projectName) {
-                return false;
-              }
-              return true;
+            final current = widget.currentSession;
+            final available = <AgentSession>[
+              if (!widget.currentUnavailable && current.canView) current,
+              for (final s in widget.allSessions)
+                if (s.id != current.id &&
+                    s.canView &&
+                    !prefs.isSessionHidden(s.id) &&
+                    !(widget.currentUnavailable &&
+                        current.workdir.isNotEmpty &&
+                        s.workdir == current.workdir))
+                  s,
+            ];
+            final scoped = available.where((s) {
+              if (!_onlyCurrentProject || s.id == current.id) return true;
+              return current.workdir.isNotEmpty &&
+                  s.workdir == current.workdir &&
+                  s.providerId == current.providerId &&
+                  s.origin == current.origin;
             }).toList();
-            final list = scoped.where((s) {
-              if (_providerFilter != null && s.providerId != _providerFilter) {
-                return false;
-              }
-              if (q.isEmpty) return true;
-              return s.title.toLowerCase().contains(q) ||
-                  s.projectName.toLowerCase().contains(q) ||
-                  s.providerId.toLowerCase().contains(q) ||
-                  providerShortLabel(s.providerId).toLowerCase().contains(q);
-            }).toList()
-              ..sort((a, b) {
-                final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
-                final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
-                if (ap != bp) return bp - ap;
-                return b.updatedAt.compareTo(a.updatedAt);
-              });
+            final list =
+                scoped.where((s) {
+                  if (!_onlyCurrentProject &&
+                      _providerFilter != null &&
+                      s.providerId != _providerFilter) {
+                    return false;
+                  }
+                  if (q.isEmpty) return true;
+                  return s.title.toLowerCase().contains(q) ||
+                      s.projectName.toLowerCase().contains(q) ||
+                      s.workdir.toLowerCase().contains(q) ||
+                      s.origin.contains(q) ||
+                      s.providerId.toLowerCase().contains(q) ||
+                      providerShortLabel(s.providerId).toLowerCase().contains(q);
+                }).toList()..sort((a, b) {
+                  final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
+                  final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
+                  if (ap != bp) return bp - ap;
+                  if (_onlyCurrentProject && a.threadOrder != b.threadOrder) {
+                    return (a.threadOrder ?? 0x7fffffff).compareTo(b.threadOrder ?? 0x7fffffff);
+                  }
+                  final date = b.updatedAt.compareTo(a.updatedAt);
+                  return date != 0 ? date : a.id.compareTo(b.id);
+                });
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,7 +167,11 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                       Expanded(
                         child: Text(
                           _onlyCurrentProject
-                              ? widget.currentSession.projectName
+                              ? [
+                                  current.displayProjectName,
+                                  if (current.displayOriginLabel.isNotEmpty)
+                                    current.displayOriginLabel,
+                                ].join(' · ')
                               : S.t('全部最近会话', 'All Recent Sessions'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -106,27 +194,32 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Container(
-                    height: 32,
-                    padding: const EdgeInsets.all(2.5),
-                    decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Row(
-                      children: [
-                        _tab(p, true, S.t('当前项目', 'Current Project')),
-                        _tab(p, false, S.t('全部 (${widget.allSessions.length})', 'All (${widget.allSessions.length})')),
-                      ],
+                if (!widget.currentUnavailable)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(
+                        color: p.surfaceElevated,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Row(
+                        children: [
+                          _tab(p, true, S.t('当前项目', 'Current Project')),
+                          _tab(
+                            p,
+                            false,
+                            S.t('全部 (${available.length})', 'All (${available.length})'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
                   child: Container(
-                    height: 36,
+                    constraints: const BoxConstraints(minHeight: 48),
                     decoration: BoxDecoration(
                       color: p.surfaceElevated,
                       borderRadius: BorderRadius.circular(10),
@@ -147,10 +240,11 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                     ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                  child: _buildProviderDropdown(scoped),
-                ),
+                if (!_onlyCurrentProject)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    child: _buildProviderDropdown(scoped),
+                  ),
                 Divider(height: 1, color: p.border.withValues(alpha: 0.6)),
                 Expanded(
                   child: list.isEmpty
@@ -170,7 +264,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                               session: s,
                               selected: s.id == widget.currentSession.id,
                               showProject: !_onlyCurrentProject,
-                              showProvider: _providerFilter == null,
+                              showProvider: !_onlyCurrentProject && _providerFilter == null,
                               compact: true,
                               isStreaming: streamingIds.contains(s.id),
                               onTap: () {
@@ -202,7 +296,10 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
       ('workbuddy', 'WorkBuddy'),
       ('claude', 'Claude'),
     ];
-    final knownIds = {for (final a in agents) if (a.$1 != null) a.$1!};
+    final knownIds = {
+      for (final a in agents)
+        if (a.$1 != null) a.$1!,
+    };
     for (final pid in counts.keys) {
       if (knownIds.add(pid)) {
         agents.add((pid, providerShortLabel(pid)));
@@ -230,6 +327,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
         onTap: () => setState(() => _onlyCurrentProject = isProj),
         child: Container(
           alignment: Alignment.center,
+          constraints: const BoxConstraints(minHeight: 44),
           decoration: BoxDecoration(
             color: active ? p.surface : Colors.transparent,
             borderRadius: BorderRadius.circular(7),
