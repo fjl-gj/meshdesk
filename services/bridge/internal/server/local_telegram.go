@@ -53,7 +53,7 @@ func (b *chatBackend) StartTelegram(job *telegrambot.Job, prompt string) (bool, 
 		return false, errors.New("revoked")
 	}
 	sess, ok := s.loadAnySession(t.ID)
-	if !ok || sess.ProviderID != t.Provider || pathKey(sess.Workdir) != pathKey(t.Dir) {
+	if !ok || sess.ProviderID != t.Provider || pathKey(sess.Workdir) != pathKey(t.Dir) || (t.OriginForm != "" && t.OriginForm != sess.OriginForm) {
 		return false, errors.New("changed")
 	}
 	prov, ok := s.registry.Get(t.Provider)

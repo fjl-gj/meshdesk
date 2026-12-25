@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAntigravityUnlimitedSQLAndWorkspaceIdentity(t *testing.T) {
@@ -71,5 +72,92 @@ func TestAntigravityCLIArtifactOrigin(t *testing.T) {
 	}
 	if d, err := LoadAntigravitySession(brain, "sample"); err != nil || d.OriginForm != "cli" || d.Workdir != "" {
 		t.Fatalf("wrong session origin: %+v %v", d, err)
+	}
+}
+
+func TestAntigravityIndependentHistoriesAndLegacyLinks(t *testing.T) {
+	root := t.TempDir()
+	brain := filepath.Join(root, "antigravity", "brain")
+	for _, name := range []string{"antigravity-cli", "antigravity"} {
+		dir := filepath.Join(root, name, "brain", "same")
+		logs := filepath.Join(dir, ".system_generated", "logs")
+		if err := os.MkdirAll(logs, 0700); err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf("{\"type\":\"USER_INPUT\",\"content\":%q}\n", name)
+		if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "antigravity-cli" {
+			d, err := LoadAntigravitySession(brain, "same")
+			if err != nil || d.ID != "agy_~cli~same" {
+				t.Fatalf("unique legacy link: %+v %v", d, err)
+			}
+			if _, err := LoadAntigravitySession(brain, "~desktop~same"); err == nil {
+				t.Fatal("missing desktop history must not fall through to cli")
+			}
+		}
+	}
+	if _, err := LoadAntigravitySession(brain, "same"); err != ErrAmbiguousAntigravitySession {
+		t.Fatalf("legacy link resolved an ambiguous history: %v", err)
+	}
+	if _, err := AntigravitySessionDir(brain, "same"); err != ErrAmbiguousAntigravitySession {
+		t.Fatal("ambiguous artifact lookup")
+	}
+	rows := ListAntigravitySessions(brain, 0)
+	if len(rows) != 2 || rows[0].ID == rows[1].ID {
+		t.Fatalf("independent histories were merged: %+v", rows)
+	}
+	for _, row := range rows {
+		key := strings.TrimPrefix(row.ID, "agy_")
+		d, err := LoadAntigravitySession(brain, key)
+		if err != nil || d.ID != row.ID || d.RemoteSessionID != "same" || d.OriginForm != row.OriginForm {
+			t.Fatalf("detail: %+v %v", d, err)
+		}
+		dir, err := AntigravitySessionDir(brain, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "task.md"))
+		want := map[string]string{"cli": "antigravity-cli", "desktop": "antigravity"}[row.OriginForm]
+		if err != nil || string(data) != want || d.Title != want {
+			t.Fatalf("wrong history or artifact %q %q for %s", data, d.Title, row.ID)
+		}
+	}
+}
+
+func TestAntigravityPhysicalMirrorAndTimestamps(t *testing.T) {
+	if !parseDBTime("invalid").IsZero() || !parseDBTime(nil).IsZero() ||
+		!parseDBTime(int64(1700000000)).Equal(time.Unix(1700000000, 0)) ||
+		!parseDBTime("1700000000123").Equal(time.UnixMilli(1700000000123)) {
+		t.Fatal("wrong database timestamp")
+	}
+	root := t.TempDir()
+	brain := filepath.Join(root, "antigravity", "brain")
+	file := func(name string) string {
+		dir := filepath.Join(root, name, "brain", "shared", ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "transcript.jsonl")
+	}
+	a, b := file("antigravity"), file("antigravity-cli")
+	if err := os.WriteFile(a, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, b); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if rows := ListAntigravitySessions(brain, 0); len(rows) != 1 {
+		t.Fatal("duplicate mirror")
+	}
+	for _, suffix := range []string{"shared", "~cli~shared", "~desktop~shared"} {
+		d, err := LoadAntigravitySession(brain, suffix)
+		if err != nil || d.ID != "agy_~desktop~shared" {
+			t.Fatalf("split physical mirror: %+v %v", d, err)
+		}
 	}
 }

@@ -10,20 +10,21 @@ import (
 )
 
 type QueuedTurn struct {
-	device          string
-	CanRemove       bool `json:"canRemove"`
-	Interrupted     bool `json:"interrupted,omitempty"`
-	WasRunning      bool `json:"wasRunning,omitempty"`
-	tg              *telegrambot.Job
-	ceiling         accessLevel
-	dir, provider   string
-	binding, notify context.Context
-	ID              string    `json:"id"`
-	Prompt          string    `json:"prompt"`
-	Model           string    `json:"model,omitempty"`
-	ReasoningEffort string    `json:"reasoningEffort,omitempty"`
-	Source          string    `json:"source,omitempty"`
-	CreatedAt       time.Time `json:"createdAt"`
+	device           string
+	CanRemove        bool `json:"canRemove"`
+	Interrupted      bool `json:"interrupted,omitempty"`
+	WasRunning       bool `json:"wasRunning,omitempty"`
+	tg               *telegrambot.Job
+	ceiling          accessLevel
+	dir, provider    string
+	origin, nativeID string
+	binding, notify  context.Context
+	ID               string    `json:"id"`
+	Prompt           string    `json:"prompt"`
+	Model            string    `json:"model,omitempty"`
+	ReasoningEffort  string    `json:"reasoningEffort,omitempty"`
+	Source           string    `json:"source,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
 }
 
 var queueSeq atomic.Int64

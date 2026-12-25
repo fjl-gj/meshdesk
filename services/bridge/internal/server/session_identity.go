@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
@@ -10,8 +11,11 @@ import (
 // after checking the provider, actual directory and native thread together.
 var nativePrefixes = map[string]string{"codex": "cdx_", "claude": "cld_", "antigravity": "agy_", "dsh": "dsh_", "workbuddy": "wb_"}
 
-func nativeID(provider, remote string) string {
+func nativeID(provider, remote string, origin ...string) string {
 	if prefix := nativePrefixes[provider]; prefix != "" && remote != "" && !strings.ContainsAny(remote, "/\\") && remote != ".." && remote != "." {
+		if provider == "antigravity" && len(origin) > 0 {
+			return discovery.AntigravityID(remote, origin[0])
+		}
 		return prefix + remote
 	}
 	return ""
@@ -19,7 +23,24 @@ func nativeID(provider, remote string) string {
 
 func sameThread(a, b discovery.SessionSummary) bool {
 	return a.RemoteSessionID != "" && a.RemoteSessionID == b.RemoteSessionID && a.ProviderID == b.ProviderID &&
+		(a.ProviderID != "antigravity" || a.OriginForm != "" && a.OriginForm == b.OriginForm) &&
 		a.Workdir != "" && pathKey(canonicalDir(a.Workdir)) == pathKey(canonicalDir(b.Workdir))
+}
+
+func (s *Server) ambiguousNative(id string) bool {
+	var suffix string
+	if strings.HasPrefix(id, "agy_") {
+		suffix = strings.TrimPrefix(id, "agy_")
+	} else if s.store != nil {
+		if b, ok := s.store.Get(id); ok && b.ProviderID == "antigravity" && b.OriginForm == "" {
+			suffix = b.RemoteSessionID
+		}
+	}
+	if suffix == "" {
+		return false
+	}
+	_, err := discovery.ResolveAntigravityOrigin(s.brainDir, suffix)
+	return errors.Is(err, discovery.ErrAmbiguousAntigravitySession)
 }
 
 func (s *Server) applyBridgeIdentity(row *discovery.SessionSummary, bridgeID string) {
@@ -38,7 +59,7 @@ func (s *Server) resolveLogicalSession(d *discovery.SessionDetail) {
 	}
 	var local, bridge *discovery.SessionDetail
 	if d.Source == "bridge" {
-		key := nativeID(d.ProviderID, d.RemoteSessionID)
+		key := nativeID(d.ProviderID, d.RemoteSessionID, d.OriginForm)
 		if key == "" {
 			return
 		}
@@ -48,8 +69,10 @@ func (s *Server) resolveLogicalSession(d *discovery.SessionDetail) {
 		local = d
 		for _, b := range s.store.List() {
 			if b.ProviderID == d.ProviderID && b.RemoteSessionID == d.RemoteSessionID && pathKey(canonicalDir(b.Workdir)) == pathKey(d.Workdir) {
-				bridge, _ = s.readSession(b.ID)
-				break
+				if candidate, ok := s.readSession(b.ID); ok && sameThread(candidate.SessionSummary, d.SessionSummary) {
+					bridge = candidate
+					break
+				}
 			}
 		}
 	}
@@ -59,6 +82,9 @@ func (s *Server) resolveLogicalSession(d *discovery.SessionDetail) {
 	merged := *local
 	merged.Workdir = canonicalDir(bridge.Workdir)
 	merged.ID, merged.Source = bridge.ID, "bridge"
+	if bridge.OriginForm != "" {
+		merged.OriginForm = bridge.OriginForm
+	}
 	if merged.Model == "" {
 		merged.Model = bridge.Model
 	}
@@ -82,7 +108,13 @@ func (s *Server) canonicalSessionID(id string) string {
 		if !strings.HasPrefix(id, prefix) {
 			continue
 		}
-		if s.store.HasRemote(provider, strings.TrimPrefix(id, prefix)) {
+		raw := strings.TrimPrefix(id, prefix)
+		legacy := false
+		if provider == "antigravity" {
+			trimmed := strings.TrimPrefix(strings.TrimPrefix(raw, "~desktop~"), "~cli~")
+			legacy, raw = raw == trimmed, trimmed
+		}
+		if legacy || s.store.HasRemote(provider, raw) {
 			d, ok := s.loadAnySession(id)
 			if ok {
 				return d.ID
@@ -97,7 +129,10 @@ func (s *Server) matchesTurnTarget(d *discovery.SessionDetail) bool {
 	if d.Source != "bridge" || d.RemoteSessionID == "" {
 		return true
 	}
-	key := nativeID(d.ProviderID, d.RemoteSessionID)
+	if d.ProviderID == "antigravity" && d.OriginForm != "desktop" && d.OriginForm != "cli" {
+		return false
+	}
+	key := nativeID(d.ProviderID, d.RemoteSessionID, d.OriginForm)
 	if key == "" {
 		return true
 	}

@@ -15,7 +15,7 @@ func (m *Manager) deviceTag() string {
 	return "MeshDesk Studio"
 }
 func (m *Manager) formatHelp() string {
-	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] · 清空队列（仅本人）\n审批 / y 编号 / n 编号\n新建 codex（当前项目）或新建 codex 项目完整路径\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
+	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] · 清空队列（仅本人）\n审批 / y 编号 / n 编号\n新建（沿用当前项目、智能体和来源）\n新建 codex cli 或新建 codex desktop 项目完整路径\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
 }
 func archiveKey(r SessionRef) string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
 
@@ -32,10 +32,17 @@ func sessionProject(r SessionRef) string {
 	return "未分组"
 }
 func sessionLabel(r SessionRef) string {
+	label := r.ProviderID
 	if r.ProviderLbl != "" {
-		return strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
+		label = strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
 	}
-	return r.ProviderID
+	switch r.OriginForm {
+	case "cli":
+		return label + " · CLI"
+	case "desktop":
+		return label + " · 桌面端"
+	}
+	return label
 }
 func sessionBucket(r SessionRef) int {
 	switch {
@@ -85,7 +92,7 @@ func (m *Manager) handleListSessions(filter string) string {
 			if !s.Running {
 				continue
 			}
-		} else if filter != "" && !strings.Contains(strings.ToLower(s.ProviderID+" "+s.ProviderLbl+" "+s.ProjectName+" "+s.Title), filter) {
+		} else if filter != "" && !strings.Contains(strings.ToLower(s.ProviderID+" "+sessionLabel(s)+" "+s.OriginForm+" "+s.ProjectName+" "+s.Title), filter) {
 			continue
 		}
 		rows = append(rows, s)
@@ -182,12 +189,16 @@ func (m *Manager) listPage(step int) string {
 		}
 		for i, old := range m.allRefs {
 			r, ok := refreshed[old.ID]
-			if !ok || r.Access != old.Access || r.Workdir != old.Workdir || r.ProviderID != old.ProviderID {
+			if !ok || r.Access != old.Access || r.Workdir != old.Workdir || r.ProviderID != old.ProviderID || r.OriginForm != old.OriginForm {
 				m.shortMap = nil
 				m.allRefs = nil
 				return "会话或权限已变化，请重新发送「列表」。"
 			}
-			m.allRefs[i] = r
+			// A number authorizes stopping only the last run actually shown
+			// for that number. Never refresh an off-screen page's RunID.
+			if i/pageSize == target {
+				m.allRefs[i] = r
+			}
 		}
 	}
 	m.page = target
@@ -196,7 +207,7 @@ func (m *Manager) listPage(step int) string {
 func (m *Manager) fresh(ref SessionRef) (SessionRef, bool) {
 	if live, ok := m.backend.(LiveBackend); ok {
 		cur, found := live.ResolveSession(ref.ID)
-		if !found || cur.Access == "hidden" || cur.ProviderID != ref.ProviderID || (ref.Workdir != "" && cur.Workdir != ref.Workdir && cur.Access != "locked") {
+		if !found || cur.Access == "hidden" || cur.ProviderID != ref.ProviderID || (ref.OriginForm != "" && ref.OriginForm != cur.OriginForm) || (ref.Workdir != "" && cur.Workdir != ref.Workdir && cur.Access != "locked") {
 			return SessionRef{}, false
 		}
 		return cur, true
@@ -235,17 +246,17 @@ func (m *Manager) active() (SessionRef, bool) {
 	if st.ActiveSessionID == "" || m.suspended {
 		return SessionRef{}, false
 	}
-	ref, ok := m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir})
+	ref, ok := m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir, OriginForm: st.ActiveOrigin})
 	if !ok || ref.Access == "locked" {
 		return ref, ok
 	}
 	if ref.Workdir != st.ActiveWorkdir || ref.ProviderID != st.ActiveProvider {
 		return SessionRef{}, false
 	}
-	if ref.ID != st.ActiveSessionID {
+	if ref.ID != st.ActiveSessionID || ref.OriginForm != st.ActiveOrigin {
 		// The backend has matched the native history to a canonical Bridge ID.
 		// Keep reply archives, approvals and the Studio status on that ID too.
-		if err := m.store.Update(func(s *PersistedState) { s.ActiveSessionID = ref.ID }); err != nil {
+		if err := m.store.Update(func(s *PersistedState) { s.ActiveSessionID, s.ActiveOrigin = ref.ID, ref.OriginForm }); err != nil {
 			return SessionRef{}, false
 		}
 	}
@@ -261,6 +272,7 @@ func (m *Manager) clearTarget() error {
 	return m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ""
 		s.ActiveProvider = ""
+		s.ActiveOrigin = ""
 		s.ActiveTitle = ""
 		s.ActiveWorkdir = ""
 	})
@@ -280,6 +292,7 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	if err := m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ref.ID
 		s.ActiveProvider = ref.ProviderID
+		s.ActiveOrigin = ref.OriginForm
 		s.ActiveTitle = ref.Title
 		s.ActiveWorkdir = ref.Workdir
 	}); err != nil {

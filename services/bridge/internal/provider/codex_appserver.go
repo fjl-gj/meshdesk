@@ -571,6 +571,9 @@ func (c *codexAppServerClient) runTurn(
 		}
 		return TurnResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return TurnResult{}, err
+	}
 	if threadID != reqThreadID {
 		release, err := reserveNativeTurn(&c.nativeTurns, threadID, req.PermissionMode)
 		if err != nil {

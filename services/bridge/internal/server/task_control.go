@@ -47,7 +47,13 @@ func (a taskActor) removable(level accessLevel, q QueuedTurn) bool {
 
 func (s *Server) canStop(a taskActor, level accessLevel, d *discovery.SessionDetail, run *detachedRun) bool {
 	return run != nil && run.cancel != nil && run.provider == d.ProviderID && pathKey(run.dir) == pathKey(d.Workdir) &&
+		(run.provider != "antigravity" || run.origin == "" || run.origin == d.OriginForm) &&
 		a.manages(level, run.source, run.device, run.binding, run.tg)
+}
+
+func (q QueuedTurn) matches(d *discovery.SessionDetail) bool {
+	return q.provider == d.ProviderID && pathKey(q.dir) == pathKey(d.Workdir) &&
+		(q.origin == "" || q.origin == d.OriginForm) && (q.nativeID == "" || q.nativeID == d.RemoteSessionID)
 }
 
 func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionDetail) map[string]any {
@@ -56,7 +62,7 @@ func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionD
 	defer s.mu.RUnlock()
 	run := s.runs[d.ID]
 	if run == nil && d.RemoteSessionID != "" {
-		run = s.runs[runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID)]
+		run = s.runs[runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID, d.OriginForm)]
 	}
 	if run != nil && run.provider == d.ProviderID && pathKey(run.dir) == pathKey(d.Workdir) {
 		state["hasLiveRun"], state["runId"], state["canCancel"] = true, run.runID, s.canStop(a, level, d, run)
@@ -64,7 +70,7 @@ func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionD
 	var visible []QueuedTurn
 	for _, list := range [][]QueuedTurn{s.interrupted[d.ID], s.queues[d.ID]} {
 		for _, q := range list {
-			if q.provider != "" && (q.provider != d.ProviderID || pathKey(q.dir) != pathKey(d.Workdir)) {
+			if q.provider != "" && !q.matches(d) {
 				continue
 			}
 			q.CanRemove = a.removable(level, q)
@@ -77,7 +83,7 @@ func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionD
 
 func (s *Server) cancelTask(a taskActor, d *discovery.SessionDetail, expected string) (int, bool) {
 	_, level := s.policy().resolve(d.Workdir)
-	run := s.getRun(d.ID, runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID))
+	run := s.getRun(d.ID, runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID, d.OriginForm))
 	if run == nil && level == control && expected == "" {
 		return 200, false
 	}
@@ -103,7 +109,7 @@ func (s *Server) withdraw(a taskActor, d *discovery.SessionDetail, qid string) (
 	filter := func(items []QueuedTurn) []QueuedTurn {
 		var keep []QueuedTurn
 		for _, q := range items {
-			if (qid == "" || q.ID == qid) && q.provider == d.ProviderID && pathKey(q.dir) == pathKey(d.Workdir) && a.removable(level, q) {
+			if (qid == "" || q.ID == qid) && q.matches(d) && a.removable(level, q) {
 				removed++
 				continue
 			}
@@ -140,7 +146,7 @@ func (s *Server) withdraw(a taskActor, d *discovery.SessionDetail, qid string) (
 	}
 	s.mu.Unlock()
 	for _, q := range old {
-		if q.tg.Own() && (qid == "" || q.ID == qid) && q.provider == d.ProviderID && pathKey(q.dir) == pathKey(d.Workdir) && a.manages(level, q.Source, q.device, q.binding, q.tg) {
+		if q.tg.Own() && (qid == "" || q.ID == qid) && q.matches(d) && a.manages(level, q.Source, q.device, q.binding, q.tg) {
 			go s.tgBot.Notify(q.tg, q.ID, q.Source, "cancelled", "")
 		}
 	}
@@ -163,7 +169,12 @@ func (s *Server) taskAction(w http.ResponseWriter, r *http.Request, id string, l
 	}
 	a := httpActor(r, local)
 	if queue {
-		status, n := s.withdraw(a, d, strings.TrimSpace(r.URL.Query().Get("qid")))
+		qid := strings.TrimSpace(r.URL.Query().Get("qid"))
+		if qid == "" {
+			reply(http.StatusConflict, map[string]string{"error": "请刷新队列并指定需要撤回的消息"})
+			return
+		}
+		status, n := s.withdraw(a, d, qid)
 		if status != 200 {
 			msg := "仅可撤回自己尚未执行的排队消息，请刷新"
 			if status == 503 {
@@ -192,9 +203,9 @@ func (s *Server) taskAction(w http.ResponseWriter, r *http.Request, id string, l
 	reply(200, map[string]bool{"cancelled": stopped})
 }
 
-func (b *chatBackend) stopBound(a taskActor, id, provider, dir, runID string, queue bool) bool {
+func (b *chatBackend) stopBound(a taskActor, id, provider, dir, origin, runID string, queue bool) bool {
 	d, ok := b.s.loadAnySession(id)
-	if !ok || d.ProviderID != provider || pathKey(d.Workdir) != pathKey(dir) {
+	if !ok || d.ProviderID != provider || pathKey(d.Workdir) != pathKey(dir) || (origin != "" && origin != d.OriginForm) {
 		return false
 	}
 	if queue {
@@ -205,14 +216,14 @@ func (b *chatBackend) stopBound(a taskActor, id, provider, dir, runID string, qu
 	return ok
 }
 func (b *chatBackend) StopWeixin(ctx context.Context, ref messaging.Session, queue bool) bool {
-	return ctx != nil && ctx.Err() == nil && b.stopBound(taskActor{wx: ctx}, ref.ID, ref.ProviderID, ref.Workdir, ref.RunID, queue)
+	return ctx != nil && ctx.Err() == nil && b.stopBound(taskActor{wx: ctx}, ref.ID, ref.ProviderID, ref.Workdir, ref.OriginForm, ref.RunID, queue)
 }
 func (b *chatBackend) StopTelegram(job *telegrambot.Job, runID string, queue bool) bool {
 	if job == nil || !job.Grant.CanChat() {
 		return false
 	}
 	t := job.Target
-	return b.stopBound(taskActor{tg: job}, t.ID, t.Provider, t.Dir, runID, queue)
+	return b.stopBound(taskActor{tg: job}, t.ID, t.Provider, t.Dir, t.OriginForm, runID, queue)
 }
 
 func (s *Server) revokeDeviceTasks(device string) {

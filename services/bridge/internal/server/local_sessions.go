@@ -75,8 +75,7 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if len(parts) == 3 && parts[1] == "queue" && parts[2] == "flush" && r.Method == http.MethodPost {
-		go s.tryAdvanceQueue(s.canonicalSessionID(id))
-		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		s.flushQueueRequest(w, r, id, true)
 		return
 	}
 	writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -85,6 +84,7 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProviderID     string `json:"providerId"`
+		OriginForm     string `json:"originForm"`
 		Title          string `json:"title"`
 		Workdir        string `json:"workdir"`
 		Model          string `json:"model"`
@@ -98,6 +98,11 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 	pid := strings.TrimSpace(body.ProviderID)
 	if _, ok := s.registry.Get(pid); !ok {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
+		return
+	}
+	origin, err := s.sessionOrigin(pid, body.OriginForm)
+	if err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	level := chat
@@ -128,6 +133,7 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		wtBranch = wt.Branch
 	}
 	var opts store.SessionOptions
+	opts.OriginForm = origin
 	opts.WorktreeBranch = wtBranch
 	if strings.TrimSpace(body.PermissionMode) != "" {
 		opts.PermissionMode = NormalizePermissionMode(body.PermissionMode)
@@ -234,7 +240,7 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleLocalStreamSession(w http.ResponseWriter, r *http.Request, id string) {
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
 	}
 	s.pipeRunToPlainSSE(w, r, s.getRun(id, remoteID))
 }
@@ -259,7 +265,7 @@ func (s *Server) handleLocalSetPermission(w http.ResponseWriter, r *http.Request
 func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request, id string) {
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
 	}
 	run := s.getRun(id, remoteID)
 	if expected := r.URL.Query().Get("runId"); expected != "" && (run == nil || run.runID != expected) {

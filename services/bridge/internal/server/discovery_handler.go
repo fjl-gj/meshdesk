@@ -83,7 +83,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		row := &rows[i]
 		run := s.runs[row.ID]
 		if run == nil && row.RemoteSessionID != "" {
-			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
+			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
 		if run != nil {
 			row.Running, row.RunID, row.Outcome = true, run.runID, ""
@@ -91,7 +91,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		}
 		result, ok := last[row.ID]
 		if !ok && row.RemoteSessionID != "" {
-			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
+			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
 		if ok && !row.Running {
 			row.RunID, row.Outcome = result.RunID, result.Outcome
@@ -188,8 +188,8 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	canonicalRows(local)
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
-		if local[i].RemoteSessionID != "" {
-			localByRemote[runAlias(local[i].ProviderID, local[i].Workdir, local[i].RemoteSessionID)] = i
+		if local[i].RemoteSessionID != "" && local[i].Workdir != "" {
+			localByRemote[runAlias(local[i].ProviderID, local[i].Workdir, local[i].RemoteSessionID, local[i].OriginForm)] = i
 		}
 	}
 
@@ -198,8 +198,14 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	for _, b := range s.store.List() {
 		b.Workdir = canonicalDir(b.Workdir)
 		if b.RemoteSessionID != "" {
-			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID)]; ok {
+			if b.ProviderID == "antigravity" && b.OriginForm == "" {
+				b.OriginForm, _ = discovery.ResolveAntigravityOrigin(s.brainDir, b.RemoteSessionID)
+			}
+			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID, b.OriginForm)]; ok {
 				s.applyBridgeIdentity(&all[idx], b.ID)
+				if b.OriginForm != "" {
+					all[idx].OriginForm = b.OriginForm
+				}
 				if b.UpdatedAt.After(all[idx].UpdatedAt) {
 					all[idx].UpdatedAt = b.UpdatedAt
 				}
@@ -234,7 +240,13 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)
 		}
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	s.applyNativeOrder(all)
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].UpdatedAt.Equal(all[j].UpdatedAt) {
+			return all[i].ID < all[j].ID
+		}
+		return all[i].UpdatedAt.After(all[j].UpdatedAt)
+	})
 	dirs := catalogDirs(all)
 	s.mu.Lock()
 	s.sessionDirs = dirs
@@ -253,7 +265,7 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	copy := *d
 	copy.Workdir = canonicalDir(d.Workdir)
 	s.resolveLogicalSession(&copy)
-	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID)) {
+	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID, copy.OriginForm)) {
 		copy.Running = true
 	}
 	return &copy, true
@@ -298,6 +310,13 @@ func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 	if !ok {
 		return nil, false
 	}
+	if sess.ProviderID == "antigravity" && sess.RemoteSessionID != "" && sess.OriginForm == "" {
+		form, err := discovery.ResolveAntigravityOrigin(s.brainDir, sess.RemoteSessionID)
+		if err == discovery.ErrAmbiguousAntigravitySession {
+			return nil, false
+		}
+		sess.OriginForm = form
+	}
 	proj := filepath.Base(strings.TrimRight(sess.Workdir, `/\`))
 	if proj == "" || proj == "." {
 		proj = "未分组"
@@ -322,21 +341,24 @@ func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 
 func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !strings.HasPrefix(id, "agy_") {
-		if sess, ok := s.loadAnySession(id); ok && sess.ProviderID == "antigravity" {
-			key := nativeID(sess.ProviderID, sess.RemoteSessionID)
-			// Artifacts require a positive match, even if a turn could proceed
-			// while the local transcript is temporarily unavailable.
-			if local, found := s.readSession(key); key != "" && found && sameThread(sess.SessionSummary, local.SessionSummary) {
-				id = key
-			}
-		}
-	}
-	if !strings.HasPrefix(id, "agy_") {
+	sess, ok := s.loadAnySession(id)
+	if !ok || sess.ProviderID != "antigravity" || sess.OriginForm == "" || sess.RemoteSessionID == "" {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "artifacts only available for Antigravity sessions"})
 		return
 	}
-	sessDir, err := discovery.AntigravitySessionDir(s.brainDir, strings.TrimPrefix(id, "agy_"))
+	key := nativeID(sess.ProviderID, sess.RemoteSessionID, sess.OriginForm)
+	// An artifact always requires a positive match to the same project and
+	// data root. Never search a sibling history if a file disappears.
+	local, found := s.readSession(key)
+	if key == "" || !found || !sameThread(sess.SessionSummary, local.SessionSummary) {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "会话已变化，请重新选择"})
+		return
+	}
+	if _, err := s.projectDir(local.Workdir, view); err != nil {
+		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	sessDir, err := discovery.AntigravitySessionDir(s.brainDir, strings.TrimPrefix(key, "agy_"))
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 		return
@@ -353,12 +375,11 @@ func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	if body.Limit <= 0 || body.Limit > 1024*1024 {
 		body.Limit = 512 * 1024
 	}
-	full, err := discovery.ResolveSafeArtifactPath(sessDir, body.Path)
-	if err != nil {
+	if _, err := discovery.ResolveSafeArtifactPath(sessDir, body.Path); err != nil {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
-	f, err := os.Open(full)
+	f, err := os.OpenInRoot(sessDir, filepath.FromSlash(body.Path))
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "artifact not found"})
 		return

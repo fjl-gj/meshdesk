@@ -15,7 +15,7 @@ func (b *chatBackend) StartTurn(ctx context.Context, ref weixinbot.SessionRef, p
 		return false, ctx.Err()
 	}
 	sess, ok := b.s.loadAnySession(ref.ID)
-	if !ok || sess.ProviderID != ref.ProviderID || pathKey(sess.Workdir) != pathKey(ref.Workdir) {
+	if !ok || sess.ProviderID != ref.ProviderID || pathKey(sess.Workdir) != pathKey(ref.Workdir) || (ref.OriginForm != "" && ref.OriginForm != sess.OriginForm) {
 		return false, fmt.Errorf("会话目标已变化，请重新选择")
 	}
 	prov, ok := b.s.registry.Get(sess.ProviderID)
@@ -38,7 +38,7 @@ func (b *chatBackend) StopSession(sessionID string) bool {
 	}
 	remoteID := ""
 	if sess, ok := b.s.loadAnySession(sessionID); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
 	}
 	if run := b.s.getRun(sessionID, remoteID); run != nil && run.cancel != nil {
 		run.cancel()

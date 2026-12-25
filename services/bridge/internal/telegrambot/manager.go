@@ -46,9 +46,11 @@ type Settings struct {
 	Approval     bool     `json:"approval"`
 	Language     string   `json:"language"`
 }
-type Target struct{ ID, Provider, Dir string }
+type Target struct{ ID, Provider, Dir, OriginForm string }
 
-func target(s messaging.Session) Target { return Target{s.ID, s.ProviderID, s.Workdir} }
+func target(s messaging.Session) Target {
+	return Target{ID: s.ID, Provider: s.ProviderID, Dir: s.Workdir, OriginForm: s.OriginForm}
+}
 
 type persisted struct {
 	Receipts           []*receipt      `json:",omitempty"`
@@ -865,12 +867,25 @@ func (m *Manager) process(c *connection, u update) error {
 		}
 		st.Receipts = append(st.Receipts, rec)
 	}
+	closing := u.Callback == nil && validMessage && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
+	var closed Target
+	var previousResults []*resultNotice
+	if closing {
+		closed = st.Threads[msg.Thread]
+		delete(st.Threads, msg.Thread)
+		previousResults = slices.Clone(st.Results)
+		m.pruneResultsLocked()
+	}
 	st.Offset, st.LastUpdate = u.ID+1, now.Unix()
 	// Commit the deduplication cursor before any side effects. Do not replay
 	// uncertain executions after a crash.
 	if m.save() != nil {
 		if rec != nil {
 			st.Receipts = st.Receipts[:len(st.Receipts)-1]
+		}
+		if closing {
+			st.Threads[msg.Thread] = closed
+			st.Results = previousResults
 		}
 		st.Offset, st.LastUpdate, st.OwnerName = off, last, name
 		return errors.New("storage")
@@ -896,11 +911,11 @@ func (m *Manager) process(c *connection, u update) error {
 		return nil
 	}
 	if len(msg.Closed) > 0 {
-		delete(st.Threads, msg.Thread)
 		delete(m.paused, msg.Thread)
-		m.pruneResultsLocked()
-		if m.save() != nil {
-			m.problem = "storage"
+		for key, button := range m.actions {
+			if button.thread == msg.Thread {
+				delete(m.actions, key)
+			}
 		}
 		return nil
 	}

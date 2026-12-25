@@ -60,7 +60,7 @@ func (b *chatBackend) ResolveSession(id string) (messaging.Session, bool) {
 		info = p.Info()
 	}
 	if row.ProjectAccess != "locked" {
-		if run := b.s.getRun(row.ID, runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)); run != nil {
+		if run := b.s.getRun(row.ID, runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)); run != nil {
 			row.RunID, row.Running = run.runID, true
 		}
 		b.s.mu.RLock()
@@ -82,7 +82,7 @@ func (b *chatBackend) ListProviders() []string {
 		return nil
 	}
 	var out []string
-	for _, info := range b.s.registry.ListInfo() {
+	for _, info := range b.s.registry.ListEnabledInfo() {
 		if info.Available {
 			out = append(out, info.ID)
 		}
@@ -91,6 +91,34 @@ func (b *chatBackend) ListProviders() []string {
 }
 
 func (b *chatBackend) CreateSession(providerID, workdir, title string) (messaging.Session, error) {
+	return b.CreateSessionWithOrigin(providerID, workdir, title, "")
+}
+
+func (b *chatBackend) ProviderOrigins() map[string][]string {
+	out := make(map[string][]string)
+	for _, info := range b.s.registry.ListEnabledInfo() {
+		if !info.Available {
+			continue
+		}
+		if info.HasDesktop {
+			out[info.ID] = append(out[info.ID], "desktop")
+		}
+		if info.HasCLI {
+			out[info.ID] = append(out[info.ID], "cli")
+		}
+	}
+	return out
+}
+
+func (s *Server) sessionOrigin(providerID, requested string) (string, error) {
+	p, ok := s.registry.Get(providerID)
+	if !ok {
+		return "", fmt.Errorf("未知智能体 %q", providerID)
+	}
+	return provider.SessionOrigin(p.Info(), requested)
+}
+
+func (b *chatBackend) CreateSessionWithOrigin(providerID, workdir, title, requested string) (messaging.Session, error) {
 	if b.s.registry == nil {
 		return messaging.Session{}, fmt.Errorf("provider registry unavailable")
 	}
@@ -102,11 +130,15 @@ func (b *chatBackend) CreateSession(providerID, workdir, title string) (messagin
 	if !info.Available {
 		return messaging.Session{}, fmt.Errorf("智能体 %s 尚未在本机就绪", info.Name)
 	}
+	origin, err := provider.SessionOrigin(info, requested)
+	if err != nil {
+		return messaging.Session{}, err
+	}
 	safeDir, err := b.s.newSessionDir(workdir, chat)
 	if err != nil {
 		return messaging.Session{}, err
 	}
-	sess, err := b.s.store.CreateSession(providerID, strings.TrimSpace(title), safeDir, "", store.SessionOptions{})
+	sess, err := b.s.store.CreateSession(providerID, strings.TrimSpace(title), safeDir, "", store.SessionOptions{OriginForm: origin})
 	if err != nil {
 		return messaging.Session{}, fmt.Errorf("会话未保存，请检查电脑端存储")
 	}
@@ -116,6 +148,7 @@ func (b *chatBackend) CreateSession(providerID, workdir, title string) (messagin
 		ID:          sess.ID,
 		ProviderID:  sess.ProviderID,
 		ProviderLbl: info.Name,
+		OriginForm:  sess.OriginForm,
 		ProjectName: filepath.Base(safeDir),
 		Workdir:     safeDir,
 		Title:       sess.Title,
@@ -125,7 +158,7 @@ func (b *chatBackend) CreateSession(providerID, workdir, title string) (messagin
 
 func (b *chatBackend) History(ref messaging.Session, n int, last bool) (string, error) {
 	d, ok := b.s.loadAnySession(ref.ID)
-	if !ok || d.ProviderID != ref.ProviderID || pathKey(d.Workdir) != pathKey(ref.Workdir) {
+	if !ok || d.ProviderID != ref.ProviderID || pathKey(d.Workdir) != pathKey(ref.Workdir) || (ref.OriginForm != "" && d.OriginForm != ref.OriginForm) {
 		return "", fmt.Errorf("会话已变化，请重新选择")
 	}
 	if _, err := b.s.projectDir(d.Workdir, view); err != nil {
@@ -170,7 +203,7 @@ func (s *Server) notifyChatResult(run *detachedRun, sess *discovery.SessionDetai
 	reply, outcome := run.answer, run.outcome
 	run.mu.Unlock()
 	if wx != nil && run.notify != nil {
-		ref := messaging.Session{ID: run.id, Workdir: sess.Workdir, ProviderID: sess.ProviderID}
+		ref := messaging.Session{ID: run.id, Workdir: sess.Workdir, ProviderID: sess.ProviderID, OriginForm: sess.OriginForm}
 		go wx.NotifyResult(run.notify, ref, run.source == "weixin", outcome, reply, time.Since(run.started))
 	}
 	if run.tg != nil {

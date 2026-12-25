@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -248,6 +249,9 @@ func (s *SessionStore) appendMessageWithTrace(
 		CreatedAt: now,
 	})
 	if remoteID != "" {
+		if err := s.checkRemoteLocked(&sess, remoteID); err != nil {
+			return err
+		}
 		sess.RemoteSessionID = remoteID
 	}
 	sess.UpdatedAt = now
@@ -269,8 +273,44 @@ func (s *SessionStore) SetOriginForm(sessionID, originForm string) error {
 	if sess.OriginForm == originForm {
 		return nil
 	}
+	if sess.OriginForm != "" {
+		return errors.New("session origin already bound")
+	}
 	sess.OriginForm = originForm
 	return s.commitLocked(sessionID, &sess)
+}
+
+func workspaceKey(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	if runtime.GOOS == "windows" {
+		dir = strings.ToLower(dir)
+	}
+	return filepath.Clean(dir)
+}
+
+// Check and commit under the same store lock, including the message append
+// path. A runtime label is not a distinct history for shared stores (Codex).
+func (s *SessionStore) checkRemoteLocked(sess *Session, remote string) error {
+	if sess.RemoteSessionID != "" {
+		if sess.RemoteSessionID != remote {
+			return errors.New("session already bound to another native thread")
+		}
+		return nil
+	}
+	for _, other := range s.sessions {
+		if other.ID == sess.ID || other.ProviderID != sess.ProviderID || other.RemoteSessionID != remote {
+			continue
+		}
+		if sess.ProviderID == "antigravity" && sess.OriginForm != "" && other.OriginForm != "" && sess.OriginForm != other.OriginForm {
+			continue
+		}
+		if workspaceKey(other.Workdir) == workspaceKey(sess.Workdir) {
+			return errors.New("native thread already bound to another session")
+		}
+	}
+	return nil
 }
 
 func (s *SessionStore) SetRemoteSessionID(sessionID, remoteID string) error {
@@ -286,6 +326,9 @@ func (s *SessionStore) SetRemoteSessionID(sessionID, remoteID string) error {
 	sess := *original
 	if sess.RemoteSessionID == remoteID {
 		return nil
+	}
+	if err := s.checkRemoteLocked(&sess, remoteID); err != nil {
+		return err
 	}
 	sess.RemoteSessionID = remoteID
 	sess.UpdatedAt = time.Now()

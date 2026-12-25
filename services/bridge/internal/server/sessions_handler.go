@@ -68,9 +68,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	origin := provider.NormalizePreferredRuntime(body.OriginForm)
-	if origin == "" {
-		origin = provider.GetProviderPref(body.ProviderID).PreferredRuntime
+	origin, err := s.sessionOrigin(body.ProviderID, body.OriginForm)
+	if err != nil {
+		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
 	sess, err := s.store.CreateSession(body.ProviderID, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model), store.SessionOptions{OriginForm: origin})
 	if err != nil {
@@ -116,7 +117,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
-	if access == control && sess.RemoteSessionID != "" {
+	if access == control && sess.RemoteSessionID != "" && r.URL.Query().Get("resolveOnly") != "1" {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir, sess.OriginForm)
 	}
 	sliced.ID = r.PathValue("id")
@@ -141,7 +142,7 @@ func (s *Server) deleteIdleSession(id string) (int, string) {
 	if !ok {
 		return 404, "只能删除由 Bridge 创建的会话"
 	}
-	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID)
+	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID, sess.OriginForm)
 	s.mu.RLock()
 	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.activeRuns[id] > 0
 	queued := len(s.queues[id]) + len(s.interrupted[id])
@@ -197,21 +198,41 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 	if !s.matchesTurnTarget(sess) || pathKey(canonicalDir(workdir)) != pathKey(canonicalDir(sess.Workdir)) {
 		return nil, false, nil
 	}
+	policy := s.policy()
+	dir, required := policy.resolve(workdir)
+	if required < chat || pathKey(dir) != pathKey(canonicalDir(sess.Workdir)) || (binding != nil && binding.Err() != nil) {
+		return nil, false, nil
+	}
+	if sess.Source == "bridge" && sess.RemoteSessionID == "" && sess.OriginForm == "" && nativePrefixes[sess.ProviderID] != "" {
+		origin, err := s.sessionOrigin(sess.ProviderID, "")
+		if err != nil || (origin == "" && sess.ProviderID == "antigravity") {
+			return nil, false, nil
+		}
+		snapshot := *sess
+		snapshot.OriginForm = origin
+		sess = &snapshot
+	}
 	if sess.Source == "bridge" {
 		s.sessionGate.Lock()
 		defer s.sessionGate.Unlock()
-		if !s.store.Has(id) {
+		current, exists := s.store.Get(id)
+		if !exists || current.ProviderID != sess.ProviderID || current.RemoteSessionID != sess.RemoteSessionID ||
+			(current.OriginForm != "" && current.OriginForm != sess.OriginForm) || pathKey(canonicalDir(current.Workdir)) != pathKey(canonicalDir(workdir)) {
+			return nil, false, nil
+		}
+		if current.OriginForm == "" && sess.OriginForm != "" && s.store.SetOriginForm(id, sess.OriginForm) != nil {
 			return nil, false, nil
 		}
 	}
 	workdir = canonicalDir(workdir)
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	if job == nil {
-		job = s.tgBot.Observe(telegrambot.Target{ID: id, Provider: sess.ProviderID, Dir: workdir})
+		job = s.tgBot.Observe(telegrambot.Target{ID: id, Provider: sess.ProviderID, Dir: workdir, OriginForm: sess.OriginForm})
 	}
-	run := newDetachedRun(id, runAlias(sess.ProviderID, workdir, sess.RemoteSessionID), prompt, cancel)
+	run := newDetachedRun(id, runAlias(sess.ProviderID, workdir, sess.RemoteSessionID, sess.OriginForm), prompt, cancel)
 	run.dir, run.provider, run.source, run.nativeID, run.binding = workdir, sess.ProviderID, source, sess.RemoteSessionID, binding
-	run.required = s.turnAccess(workdir)
+	run.origin = sess.OriginForm
+	run.required = required
 	if source == "mobile" && len(device) > 0 {
 		run.device = device[0]
 	}
@@ -231,11 +252,12 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 	}
 	registered, qSnap := s.tryRegisterRunOrEnqueue(run, &QueuedTurn{
 		dir: workdir, provider: sess.ProviderID, binding: binding, notify: run.notify, tg: job, ceiling: run.required, device: run.device,
+		origin: run.origin, nativeID: run.nativeID,
 		Prompt:          prompt,
 		Model:           model,
 		ReasoningEffort: effort,
 		Source:          source,
-	})
+	}, policy.epoch)
 	if !registered {
 		cancel()
 		return nil, len(qSnap) > 0, qSnap
@@ -283,7 +305,7 @@ func (s *Server) launchDetachedTurn(
 					return false
 				}
 			}
-			if _, a := s.policy().resolve(workdir); a < run.required || runCtx.Err() != nil || (run.binding != nil && run.binding.Err() != nil) {
+			if path, a := s.policy().resolve(workdir); a < run.required || pathKey(path) != pathKey(workdir) || runCtx.Err() != nil || (run.binding != nil && run.binding.Err() != nil) || !s.tgBot.TopicCurrent(run.tg) {
 				run.finish(provider.StreamEvent{Type: "error", Text: "授权或连接已变化，任务已取消", Outcome: "cancelled"})
 				return false
 			}
@@ -367,6 +389,26 @@ func (s *Server) launchDetachedTurn(
 				defer s.captureSessionCheckpointAsync(id, "Turn 完成自动快照")
 			}
 		}
+		if sess.Source == "bridge" && sess.RemoteSessionID == "" && sess.OriginForm != "" && nativePrefixes[sess.ProviderID] != "" {
+			if _, err := s.sessionOrigin(sess.ProviderID, sess.OriginForm); err != nil {
+				run.finish(provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: "failed"})
+				return
+			}
+		}
+		// A provider may announce a native id before returning its result.
+		// Reject any second, conflicting identity before publishing its data.
+		acceptNative := func(raw string) bool {
+			if raw != "" && (sess.Source == "bridge" || sess.RemoteSessionID != "") {
+				if err := s.bindNativeRun(run, raw); err != nil {
+					cancel()
+					return false
+				}
+			}
+			s.mu.RLock()
+			failed := run.bindFailed
+			s.mu.RUnlock()
+			return !failed
+		}
 		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
 			PermissionMode: mode,
 			Approve: func(ctx context.Context, req provider.ApprovalPrompt) (bool, error) {
@@ -383,11 +425,8 @@ func (s *Server) launchDetachedTurn(
 			Model:           model,
 			ReasoningEffort: effort,
 		}, func(evt provider.StreamEvent) {
-			if sess.Source == "bridge" && evt.Type == "session" && evt.RemoteSessionID != "" {
-				s.bindNativeRun(run, evt.RemoteSessionID)
-				if s.store.SetRemoteSessionID(id, evt.RemoteSessionID) != nil {
-					run.publish(provider.StreamEvent{Type: "status", Text: "会话关联尚未保存，请检查电脑端存储"})
-				}
+			if !acceptNative(evt.RemoteSessionID) {
+				return
 			}
 			if evt.Type == "thought" && evt.Text != "" {
 				traceMu.Lock()
@@ -411,12 +450,9 @@ func (s *Server) launchDetachedTurn(
 			}
 			run.publish(evt)
 		})
-		if sess.Source == "bridge" && res.RemoteSessionID != "" {
-			s.bindNativeRun(run, res.RemoteSessionID)
-			if saveErr := s.store.SetRemoteSessionID(id, res.RemoteSessionID); saveErr != nil && err == nil {
-				run.finish(provider.StreamEvent{Type: "error", Text: "任务已执行，但会话关联未保存，请核对结果，勿重复执行"})
-				return
-			}
+		if !acceptNative(res.RemoteSessionID) {
+			run.finish(provider.StreamEvent{Type: "error", Text: "会话关联冲突或保存失败，已暂停后续任务。请核对原生会话，勿重复执行", Outcome: "failed"})
+			return
 		}
 		if err == nil {
 			err = runCtx.Err()
@@ -464,31 +500,37 @@ func (s *Server) launchDetachedTurn(
 }
 
 func (s *Server) tryAdvanceQueue(id string) {
+	s.advanceQueue(id, nil, "")
+}
+
+func (s *Server) advanceQueue(id string, actor *taskActor, qid string) bool {
 	if len(s.listQueue(id)) == 0 {
-		return
+		return false
 	}
 	sess, ok := s.loadAnySession(id)
-	if !ok {
-		s.removeQueuedTurn(id, "")
-		return
+	if !ok || sess.ID != id {
+		return false
 	}
 	prov, ok := s.registry.Get(sess.ProviderID)
 	if !ok {
-		return
+		return false
 	}
-	workdir, err := s.projectDir(sess.Workdir, chat)
-	if err != nil {
-		s.removeQueuedTurn(id, "")
-		return
+	policy := s.policy()
+	workdir, required := policy.resolve(sess.Workdir)
+	if required < chat || pathKey(workdir) != pathKey(sess.Workdir) {
+		return false
 	}
-	required := s.turnAccess(workdir)
-	alias := runAlias(sess.ProviderID, workdir, sess.RemoteSessionID)
+	if actor != nil && (qid == "" || !s.matchesTurnTarget(sess)) {
+		return false
+	}
+	alias := runAlias(sess.ProviderID, workdir, sess.RemoteSessionID, sess.OriginForm)
 	var runCtx context.Context
 	var cancel context.CancelFunc
 	run, next, acquired := s.tryPopQueueAndRegisterRun(id, alias, func(q QueuedTurn) *detachedRun {
 		runCtx, cancel = context.WithTimeout(context.Background(), 30*time.Minute)
 		run := newDetachedRun(id, alias, q.Prompt, cancel)
 		run.device = q.device
+		run.origin = sess.OriginForm
 		run.required = required
 		run.tg = q.tg
 		if q.ceiling == chat {
@@ -496,24 +538,33 @@ func (s *Server) tryAdvanceQueue(id string) {
 		}
 		run.dir, run.provider, run.source, run.nativeID, run.binding, run.notify = workdir, sess.ProviderID, q.Source, sess.RemoteSessionID, q.binding, q.notify
 		return run
+	}, func(q QueuedTurn) bool {
+		return s.policyEpoch == policy.epoch && (actor == nil || (q.ID == qid && !q.Interrupted && q.matches(sess) && actor.removable(required, q)))
 	})
 	if !acquired {
-		return
+		if cancel != nil {
+			cancel()
+		}
+		return false
 	}
-	wrongTarget := !s.matchesTurnTarget(sess) || (next.tg.Own() && (s.canonicalSessionID(next.tg.Target.ID) != id || next.tg.Target.Provider != sess.ProviderID || pathKey(next.tg.Target.Dir) != pathKey(workdir)))
-	if wrongTarget || pathKey(next.dir) != pathKey(workdir) || next.provider != sess.ProviderID || (next.binding != nil && next.binding.Err() != nil) {
+	wrongTarget := !s.matchesTurnTarget(sess) || (next.tg.Own() && (s.canonicalSessionID(next.tg.Target.ID) != id || next.tg.Target.Provider != sess.ProviderID || pathKey(next.tg.Target.Dir) != pathKey(workdir) || (next.tg.Target.OriginForm != "" && next.tg.Target.OriginForm != sess.OriginForm)))
+	if wrongTarget || !next.matches(sess) ||
+		(next.binding != nil && next.binding.Err() != nil) {
 		cancel()
 		run.finish(provider.StreamEvent{Type: "error", Text: "会话目标已变化，已取消排队消息", Outcome: "cancelled"})
 		s.unregisterRun(run)
 		s.notifyChatResult(run, sess)
-		go s.tryAdvanceQueue(id)
-		return
+		if actor == nil {
+			go s.tryAdvanceQueue(id)
+		}
+		return false
 	}
 	model := next.Model
 	if model == "" {
 		model = sess.Model
 	}
 	s.launchDetachedTurn(runCtx, cancel, run, id, sess, prov, workdir, next.Prompt, model, next.ReasoningEffort)
+	return true
 }
 
 func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
@@ -664,16 +715,28 @@ func (s *Server) handleDeleteQueue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFlushQueue(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	go s.tryAdvanceQueue(s.canonicalSessionID(id))
-	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{"ok": true})
+	s.flushQueueRequest(w, r, r.PathValue("id"), false)
+}
+
+func (s *Server) flushQueueRequest(w http.ResponseWriter, r *http.Request, id string, local bool) {
+	actor := httpActor(r, local)
+	qid := strings.TrimSpace(r.URL.Query().Get("qid"))
+	code, data := http.StatusOK, map[string]any{"ok": true}
+	if !s.advanceQueue(s.canonicalSessionID(id), &actor, qid) {
+		code, data = http.StatusConflict, map[string]any{"error": "队首任务已变化、无法操作或仍有任务运行，请刷新后重试"}
+	}
+	if local {
+		writePlainJSON(w, code, data)
+		return
+	}
+	writeEncryptedJSON(w, r, code, data)
 }
 
 func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	remoteID := ""
 	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
+		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
 	}
 	run := s.getRun(id, remoteID)
 	s.pipeRunToEncryptedSSE(w, r, run)

@@ -21,6 +21,21 @@ type Job struct {
 
 func (j *Job) Own() bool { return j != nil && j.RequestID != "" }
 
+// A topic can be closed while a turn waits for a workspace or approval.
+// Validate it again before execution without tying an ordinary private
+// chat to whichever session the owner may have selected in the meantime.
+func (m *Manager) TopicCurrent(j *Job) bool {
+	if !j.Own() || j.Thread == 0 {
+		return true
+	}
+	if m == nil || !j.Grant.CanChat() {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state.Settings.Topics && m.state.Threads[j.Thread] == j.Target && j.Grant == m.Capture(j.Target.Dir)
+}
+
 // Re-check after acquiring the wire, not only before waiting for it. A late
 // queue/progress edit cannot overwrite completion or cross a revoked binding.
 func (m *Manager) sendJob(c *connection, j *Job, th, edit int64, text string, k keyboard, final bool) (int64, error) {
@@ -40,6 +55,13 @@ func (m *Manager) submit(c *connection, th int64, t Target, prompt string, rec *
 	if !ok || !s.CanChat || !m.permitted(t.Dir, true) {
 		m.sendReceiptLocked(c, rec)
 		return
+	}
+	if th > 0 {
+		t = target(s)
+		if !m.pinThread(th, t) {
+			m.sendReceiptLocked(c, rec)
+			return
+		}
 	}
 	job := m.Observe(t)
 	if job == nil {

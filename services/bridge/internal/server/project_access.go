@@ -332,13 +332,6 @@ func (s *Server) accessChanged() {
 }
 
 // A running control turn cannot downgrade its provider sandbox in place.
-func (s *Server) turnAccess(dir string) accessLevel {
-	if _, a := s.policy().resolve(dir); a == control {
-		return control
-	}
-	return chat
-}
-
 func (s *Server) createdSession(sess *store.Session) any {
 	_, a := s.policy().resolve(sess.Workdir)
 	return struct {
@@ -386,7 +379,7 @@ func (s *Server) visibleSessions(rows []discovery.SessionSummary) []discovery.Se
 			if title == "" {
 				title = "需授权项目目录"
 			}
-			row = discovery.SessionSummary{ID: row.ID, ProjectName: row.ProjectName, ProviderID: row.ProviderID, Source: row.Source, Title: title}
+			row = discovery.SessionSummary{ID: row.ID, ProjectName: row.ProjectName, ProviderID: row.ProviderID, Source: row.Source, OriginForm: row.OriginForm, Title: title}
 		}
 		row.ProjectAccess = a.String()
 		if a < control {
@@ -394,6 +387,7 @@ func (s *Server) visibleSessions(rows []discovery.SessionSummary) []discovery.Se
 		}
 		out = append(out, row)
 	}
+	compactNativeRanks(out)
 	return out
 }
 
@@ -401,7 +395,7 @@ func neededAccess(method, action string) accessLevel {
 	if (method == http.MethodGet && (action == "" || action == "stream")) || action == "artifact" {
 		return view
 	}
-	if action == "messages" || action == "upload" || action == "cancel" || (action == "queue" && method == http.MethodDelete) {
+	if action == "messages" || action == "upload" || action == "cancel" || action == "queue/flush" || (action == "queue" && method == http.MethodDelete) {
 		return chat
 	}
 	return control
@@ -424,6 +418,8 @@ func (s *Server) authorizeSession(w http.ResponseWriter, r *http.Request, id, ac
 				msg = reason
 			}
 		}
+	} else if s.ambiguousNative(id) {
+		code, msg = http.StatusConflict, discovery.ErrAmbiguousAntigravitySession.Error()
 	} else if action == "stream" && s.getRun(id, "") == nil {
 		// Preserve the terminal idle event for an already deleted session.
 		return true

@@ -184,6 +184,54 @@ func TestTelegramTopicSidebarAndFallback(t *testing.T) {
 
 type aliasBackend struct{ *backend }
 
+type originBackend struct{ *backend }
+
+func (b *originBackend) CreateSessionWithOrigin(p, dir, title, origin string) (messaging.Session, error) {
+	s, err := b.CreateSession(p, dir, title)
+	s.OriginForm = origin
+	b.rows[len(b.rows)-1] = s
+	return s, err
+}
+
+func TestTelegramTopicPinsOriginAndNewSession(t *testing.T) {
+	h := paired(t, true)
+	m := h.m
+	m.mu.Lock()
+	m.backend = &originBackend{h.b}
+	h.b.rows[0].OriginForm = "cli"
+	m.state.Threads[99] = Target{ID: "a", Provider: "agent", Dir: "a"}
+	m.mu.Unlock()
+	th := h.open(t, 4, h.b.rows[0])
+	if th != 99 || m.state.Threads[th].OriginForm != "cli" {
+		t.Fatal("legacy topic lost canonical origin")
+	}
+	key := h.button(t, th, action{kind: "create", arg: "agent", target: Target{Dir: "a", Provider: "agent", OriginForm: "desktop"}})
+	_ = m.process(h.c, pressed(5, th, key))
+	last := h.b.rows[len(h.b.rows)-1]
+	other := m.threadOf(target(last))
+	if last.OriginForm != "desktop" || other == 0 || other == th {
+		t.Fatal("new topic did not retain independent source")
+	}
+	h.b.rows[0].OriginForm = "desktop"
+	_ = m.process(h.c, incoming(6, th, "stale source"))
+	_ = m.process(h.c, incoming(7, other, "valid"))
+	if len(h.b.jobs) != 1 || h.b.jobs[0].Thread != other || h.b.jobs[0].Target.OriginForm != "desktop" {
+		t.Fatal("topic crossed origin")
+	}
+	j := h.b.jobs[0]
+	if !m.TopicCurrent(j) {
+		t.Fatal("valid topic rejected")
+	}
+	closed := incoming(8, other, "")
+	closed.Message.Closed = []byte("{}")
+	if err := m.process(h.c, closed); err != nil {
+		t.Fatal(err)
+	}
+	if m.TopicCurrent(j) || m.state.Threads[th].ID == "" {
+		t.Fatal("closed topic stayed executable or affected another topic")
+	}
+}
+
 func (b *aliasBackend) ResolveSession(id string) (messaging.Session, bool) {
 	if id == "native" {
 		id = "a"

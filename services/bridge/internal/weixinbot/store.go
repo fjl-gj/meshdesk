@@ -18,6 +18,7 @@ type PersistedState struct {
 	UpdatesBuf       string    `json:"updates_buf,omitempty"`
 	ActiveSessionID  string    `json:"active_session_id,omitempty"`
 	ActiveProvider   string    `json:"active_provider,omitempty"`
+	ActiveOrigin     string    `json:"active_origin,omitempty"`
 	ActiveTitle      string    `json:"active_title,omitempty"`
 	ActiveWorkdir    string    `json:"active_workdir,omitempty"`
 	LastContextToken string    `json:"last_context_token,omitempty"`

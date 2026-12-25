@@ -60,8 +60,7 @@ func DefaultAntigravityBrainDir() string {
 }
 
 func antigravityOriginFromBrainDir(brainDir string) string {
-	low := strings.ToLower(filepath.ToSlash(brainDir))
-	if strings.Contains(low, "antigravity-cli") {
+	if strings.EqualFold(filepath.Base(filepath.Dir(filepath.Clean(brainDir))), "antigravity-cli") {
 		return "cli"
 	}
 	return "desktop"
@@ -82,14 +81,15 @@ func siblingAntigravityCLIBrainDir(brainDir string) string {
 func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 	out := listAntigravityFromDir(brainDir, limit)
 	if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
-		seen := make(map[string]bool, len(out))
+		seen := make(map[string]string, len(out))
 		for _, item := range out {
-			seen[item.ID] = true
+			seen[item.RemoteSessionID] = item.Workdir
 		}
 		for _, item := range listAntigravityFromDir(cliDir, limit) {
-			if !seen[item.ID] {
-				out = append(out, item)
+			if dir, ok := seen[item.RemoteSessionID]; ok && dir == item.Workdir && sameTranscript(brainDir, cliDir, item.RemoteSessionID) {
+				continue
 			}
+			out = append(out, item)
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 		if limit > 0 && len(out) > limit {
@@ -124,7 +124,7 @@ func listAntigravityFromDir(brainDir string, limit int) []SessionSummary {
 				updatedAt = trInfo.ModTime()
 			}
 			out = append(out, SessionSummary{
-				ID:              "agy_" + r.ID,
+				ID:              AntigravityID(r.ID, origin),
 				ProviderID:      "antigravity",
 				ProjectName:     r.ProjectName,
 				Title:           title,
@@ -180,7 +180,7 @@ func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 		}
 		arts := ScanArtifacts(c.dir)
 		out = append(out, SessionSummary{
-			ID:              "agy_" + c.id,
+			ID:              AntigravityID(c.id, antigravityOriginFromBrainDir(brainDir)),
 			ProviderID:      "antigravity",
 			Title:           title,
 			ProjectName:     "未分组",
@@ -281,18 +281,92 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 	return msgs, title, model
 }
 
-// Artifacts and transcript must always resolve to the same native session.
-func AntigravitySessionDir(brainDir, rawID string) (string, error) {
+var ErrAmbiguousAntigravitySession = errors.New("该会话在桌面端和 CLI 中均存在，请刷新列表并重新选择来源")
+
+// Only the public ID includes the data root. The provider and its database
+// always use the original, unmodified conversation ID.
+func AntigravityID(rawID, origin string) string {
+	if origin == "desktop" || origin == "cli" {
+		return "agy_~" + origin + "~" + rawID
+	}
+	return "agy_" + rawID
+}
+
+func transcriptInfo(brain, id string) (os.FileInfo, error) {
+	return os.Stat(filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl"))
+}
+
+func sameTranscript(a, b, id string) bool {
+	left, err := transcriptInfo(a, id)
+	right, err2 := transcriptInfo(b, id)
+	return err == nil && err2 == nil && os.SameFile(left, right)
+}
+
+// ResolveAntigravityOrigin upgrades legacy unqualified IDs only when a
+// transcript exists and the two data roots do not disagree.
+func ResolveAntigravityOrigin(brainDir, suffix string) (string, error) {
+	dir, err := AntigravitySessionDir(brainDir, suffix)
+	if err != nil {
+		return "", err
+	}
+	if _, err := transcriptInfo(filepath.Dir(dir), filepath.Base(dir)); err != nil {
+		return "", err
+	}
+	return antigravityOriginFromBrainDir(filepath.Dir(dir)), nil
+}
+
+// A legacy bookmark can only select a unique history. Never silently fall
+// back to a sibling root when an explicitly selected transcript disappears.
+func AntigravitySessionDir(brainDir, suffix string) (string, error) {
+	rawID, form := suffix, ""
+	for _, origin := range []string{"desktop", "cli"} {
+		if id, ok := strings.CutPrefix(suffix, "~"+origin+"~"); ok {
+			rawID, form = id, origin
+			break
+		}
+	}
 	if brainDir == "" || rawID == "" || rawID == "." || !filepath.IsLocal(rawID) || strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
 		return "", errors.New("invalid session id")
 	}
-	dir := filepath.Join(brainDir, rawID)
-	if _, err := os.Stat(filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")); os.IsNotExist(err) {
-		if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
-			dir = filepath.Join(cliDir, rawID)
+	primary := antigravityOriginFromBrainDir(brainDir)
+	if form == primary || primary == "cli" {
+		if form != "" && form != primary {
+			return "", os.ErrNotExist
+		}
+		return filepath.Join(brainDir, rawID), nil
+	}
+	cli := siblingAntigravityCLIBrainDir(brainDir)
+	if cli == "" {
+		if form == "cli" {
+			return "", os.ErrNotExist
+		}
+		return filepath.Join(brainDir, rawID), nil
+	}
+	left, err := transcriptInfo(brainDir, rawID)
+	right, cliErr := transcriptInfo(cli, rawID)
+	if err == nil && cliErr == nil && os.SameFile(left, right) {
+		a, _ := queryAntigravitySummaryByID(brainDir, rawID)
+		b, _ := queryAntigravitySummaryByID(cli, rawID)
+		if a.Workdir == b.Workdir {
+			return filepath.Join(brainDir, rawID), nil
 		}
 	}
-	return dir, nil
+	if form == "cli" {
+		return filepath.Join(cli, rawID), nil
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if cliErr != nil && !os.IsNotExist(cliErr) {
+		return "", cliErr
+	}
+	if err == nil && cliErr == nil {
+		return "", ErrAmbiguousAntigravitySession
+	}
+	if cliErr == nil {
+		return filepath.Join(cli, rawID), nil
+	}
+	return filepath.Join(brainDir, rawID), nil
 }
 
 func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
@@ -301,6 +375,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 		return nil, err
 	}
 	brainDir = filepath.Dir(dir)
+	rawID = filepath.Base(dir)
 	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
 	info, err := os.Stat(tr)
 	if err != nil {
@@ -327,7 +402,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	arts := ScanArtifacts(dir)
 	return &SessionDetail{
 		SessionSummary: SessionSummary{
-			ID:              "agy_" + rawID,
+			ID:              AntigravityID(rawID, antigravityOriginFromBrainDir(brainDir)),
 			ProviderID:      "antigravity",
 			ProjectName:     proj,
 			Title:           title,

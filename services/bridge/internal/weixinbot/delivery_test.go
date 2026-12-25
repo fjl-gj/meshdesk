@@ -67,6 +67,64 @@ type stopFixture struct {
 	stops []string
 }
 
+func TestWeixinPageCannotRefreshUnseenTask(t *testing.T) {
+	m, b := makeRouter(t)
+	for i := 0; i < pageSize; i++ {
+		b.sessions = append(b.sessions, SessionRef{ID: fmt.Sprint(i), ProviderID: "codex", Access: "chat", CanChat: true, Title: fmt.Sprint(i)})
+	}
+	b.sessions[0].RunID = "A"
+	if first := issue(m, "列表"); !strings.Contains(first, "[1]") {
+		t.Fatal(first)
+	}
+	if seen, ok := m.resolveStopIndex(1); !ok || seen.RunID != "A" {
+		t.Fatal("initial run")
+	}
+	b.sessions[0].RunID = "B"
+	if _, ok := m.resolveStopIndex(1); ok {
+		t.Fatal("old number stopped successor")
+	}
+	if page := issue(m, "下一页"); strings.Contains(page, "[1]") || !strings.Contains(page, "[7]") {
+		t.Fatal(page)
+	}
+	if _, ok := m.resolveStopIndex(1); ok {
+		t.Fatal("offscreen run silently refreshed")
+	}
+	issue(m, "上一页")
+	if seen, ok := m.resolveStopIndex(1); !ok || seen.RunID != "B" {
+		t.Fatal("redisplayed run unavailable")
+	}
+}
+
+type originFixture struct{ *liveFixture }
+
+func (b *originFixture) CreateSessionWithOrigin(p, dir, title, origin string) (SessionRef, error) {
+	s, err := b.CreateSession(p, dir, title)
+	s.OriginForm, b.sessions[0].OriginForm = origin, origin
+	return s, err
+}
+
+func TestWeixinNewSessionFollowsSource(t *testing.T) {
+	m, b := makeRouter(t)
+	m.backend = &originFixture{b}
+	b.sessions[0].ProviderID, b.sessions[0].OriginForm = "antigravity", "cli"
+	if list := issue(m, "列表"); !strings.Contains(list, "CLI") {
+		t.Fatal(list)
+	}
+	issue(m, "切 1")
+	issue(m, "新建")
+	if st := m.store.Get(); st.ActiveProvider != "antigravity" || st.ActiveWorkdir != "one/same" || st.ActiveOrigin != "cli" {
+		t.Fatal("new session lost scope")
+	}
+	issue(m, "新建 antigravity desktop")
+	if m.store.Get().ActiveOrigin != "desktop" {
+		t.Fatal("explicit origin ignored")
+	}
+	b.sessions[0].OriginForm = "cli"
+	if _, ok := m.active(); ok {
+		t.Fatal("stale target crossed sources")
+	}
+}
+
 func (b *stopFixture) StopWeixin(ctx context.Context, r SessionRef, queue bool) bool {
 	b.stops = append(b.stops, fmt.Sprintf("%s-%s-%t", r.ID, r.RunID, queue))
 	return true

@@ -13,10 +13,11 @@ import (
 // Never reconstruct grant contexts or automatically replay uncertain work.
 type savedTurn struct {
 	QueuedTurn
-	Session  string
-	Provider string
-	Dir      string
-	Device   string
+	Session          string
+	Provider         string
+	Origin, NativeID string
+	Dir              string
+	Device           string
 }
 
 func (s *Server) loadQueueLocked(path string) {
@@ -38,6 +39,7 @@ func (s *Server) loadQueueLocked(path string) {
 		}
 		q := entry.QueuedTurn
 		q.provider, q.dir, q.device, q.Interrupted = entry.Provider, entry.Dir, entry.Device, true
+		q.origin, q.nativeID = entry.Origin, entry.NativeID
 		s.interrupted[entry.Session] = append(s.interrupted[entry.Session], q)
 	}
 }
@@ -52,13 +54,13 @@ func (s *Server) saveQueueLocked() bool {
 	}
 	list := make([]savedTurn, 0)
 	add := func(id string, q QueuedTurn) {
-		list = append(list, savedTurn{QueuedTurn: q, Session: id, Provider: q.provider, Dir: q.dir, Device: q.device})
+		list = append(list, savedTurn{QueuedTurn: q, Session: id, Provider: q.provider, Dir: q.dir, Device: q.device, Origin: q.origin, NativeID: q.nativeID})
 	}
 	for id, run := range s.runs {
 		if id != run.id {
 			continue
 		}
-		add(id, QueuedTurn{ID: run.runID, Prompt: run.prompt, CreatedAt: run.started, Source: run.source, WasRunning: true, dir: run.dir, provider: run.provider, device: run.device})
+		add(id, QueuedTurn{ID: run.runID, Prompt: run.prompt, CreatedAt: run.started, Source: run.source, WasRunning: true, dir: run.dir, provider: run.provider, device: run.device, origin: run.origin, nativeID: run.nativeID})
 	}
 	for _, group := range []map[string][]QueuedTurn{s.interrupted, s.queues} {
 		for id, items := range group {

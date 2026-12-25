@@ -27,6 +27,8 @@ type detachedRun struct {
 	device                string
 	tg                    *telegrambot.Job
 	dir, provider, source string
+	origin                string
+	bindFailed            bool // protected by s.mu
 	required              accessLevel
 	started               time.Time
 	binding, notify       context.Context
@@ -206,6 +208,17 @@ func (s *Server) unregisterRun(run *detachedRun) {
 	if run.remoteID != "" && s.runs[run.remoteID] == run {
 		delete(s.runs, run.remoteID)
 	}
+	if run.bindFailed && len(s.queues[run.id]) > 0 {
+		if s.interrupted == nil {
+			s.interrupted = make(map[string][]QueuedTurn)
+		}
+		for _, item := range s.queues[run.id] {
+			item.Interrupted = true
+			item.tg, item.binding, item.notify = nil, nil, nil
+			s.interrupted[run.id] = append(s.interrupted[run.id], item)
+		}
+		delete(s.queues, run.id)
+	}
 	s.saveQueueLocked()
 	s.mu.Unlock()
 	s.emitHubEvent(HubEvent{
@@ -272,9 +285,9 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 // active run. If idle, it registers run and emits session_started. If busy and
 // qItem is non-nil, it appends qItem to the server queue under the same lock
 // and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
-func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (registered bool, queueSnap []QueuedTurn) {
+func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn, policyEpoch ...uint64) (registered bool, queueSnap []QueuedTurn) {
 	s.mu.Lock()
-	if s.restoringLocked(run.dir) {
+	if s.restoringLocked(run.dir) || (len(policyEpoch) > 0 && s.policyEpoch != policyEpoch[0]) || (run.binding != nil && run.binding.Err() != nil) {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -348,6 +361,7 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn) (r
 func (s *Server) tryPopQueueAndRegisterRun(
 	id, remoteID string,
 	makeRun func(QueuedTurn) *detachedRun,
+	checks ...func(QueuedTurn) bool,
 ) (*detachedRun, QueuedTurn, bool) {
 	s.mu.Lock()
 	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) {
@@ -360,6 +374,12 @@ func (s *Server) tryPopQueueAndRegisterRun(
 		return nil, QueuedTurn{}, false
 	}
 	head := q[0]
+	for _, check := range checks {
+		if !check(head) {
+			s.mu.Unlock()
+			return nil, QueuedTurn{}, false
+		}
+	}
 	remCount := len(q) - 1
 	if len(q) == 1 {
 		delete(s.queues, id)
@@ -403,27 +423,57 @@ func (s *Server) tryPopQueueAndRegisterRun(
 }
 
 // Native IDs are only aliases within their provider and working directory.
-func runAlias(provider, dir, remote string) string {
+func runAlias(provider, dir, remote string, origin ...string) string {
 	if remote == "" || provider == "" {
 		return remote
 	}
+	if provider == "antigravity" && len(origin) > 0 {
+		provider += "\x00" + origin[0]
+	}
 	return provider + "\x00" + pathKey(dir) + "\x00" + remote
 }
-func (s *Server) bindNativeRun(run *detachedRun, raw string) {
+func (s *Server) bindNativeRun(run *detachedRun, raw string) error {
 	if raw == "" {
-		return
+		return nil
 	}
-	alias := runAlias(run.provider, run.dir, raw)
+	alias := runAlias(run.provider, run.dir, raw, run.origin)
+	s.sessionGate.Lock()
+	defer s.sessionGate.Unlock()
+	// A provider can report a previously issued ID on session creation.
+	// Check the native project before writing a first association.
+	foreign := false
+	if run.remoteID == "" && s.store != nil {
+		if key := nativeID(run.provider, raw, run.origin); key != "" {
+			if local, ok := s.readSession(key); ok && local.Workdir != "" {
+				foreign = pathKey(canonicalDir(local.Workdir)) != pathKey(canonicalDir(run.dir)) ||
+					(run.provider == "antigravity" && local.OriginForm != run.origin)
+			}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) {
-		return
+	if foreign || run.bindFailed || s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) ||
+		(run.remoteID != "" && run.remoteID != alias) || strings.ContainsRune(raw, 0) {
+		run.bindFailed = true
+		return fmt.Errorf("native thread conflict")
 	}
-	if run.remoteID != "" && s.runs[run.remoteID] == run {
-		delete(s.runs, run.remoteID)
+	if run.remoteID == alias && run.nativeID == raw {
+		return nil
+	}
+	// The in-memory claim and its durable mapping must either both succeed
+	// or both stay untouched. Never retarget an existing session.
+	if s.store == nil {
+		run.bindFailed = true
+		return fmt.Errorf("session store unavailable")
+	}
+	if err := s.store.SetRemoteSessionID(run.id, raw); err != nil {
+		run.bindFailed = true
+		return err
 	}
 	run.nativeID, run.remoteID = raw, alias
 	s.runs[alias] = run
+	s.sessionsAt = time.Time{}
+	return nil
 }
 func (s *Server) approvalRun(id, providerID string) (*detachedRun, bool) {
 	s.mu.RLock()

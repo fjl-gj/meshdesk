@@ -23,6 +23,8 @@ type SessionSummary struct {
 	ProviderID         string    `json:"providerId"`
 	ProjectName        string    `json:"projectName"`
 	ProjectKey         string    `json:"projectKey,omitempty"`
+	ProjectOrder       *int      `json:"projectOrder,omitempty"`
+	ThreadOrder        *int      `json:"threadOrder,omitempty"`
 	Title              string    `json:"title"`
 	Workdir            string    `json:"workdir"`
 	Model              string    `json:"model,omitempty"`

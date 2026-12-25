@@ -135,6 +135,11 @@ func (p *CodexProvider) RunTurn(
 			fallbacks = append(fallbacks, "gpt-6-sol")
 		}
 		for _, candModel := range fallbacks {
+			if req.RemoteSessionID == "" && res.RemoteSessionID != "" {
+				// The unsupported model may already have created a thread.
+				// Retry on that same thread, never create a second one.
+				req.RemoteSessionID = res.RemoteSessionID
+			}
 			if candModel == "" && failedModel == "" {
 				continue
 			}

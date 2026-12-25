@@ -95,6 +95,7 @@ type Server struct {
 	adbCachedAt       time.Time
 	adbRefreshing     bool
 	sessionsFetchMu   sync.Mutex
+	sidebars          nativeOrderCache // protected by sessionsFetchMu
 	sessionsCache     []discovery.SessionSummary
 	sessionsAt        time.Time
 	sessionsCachePath string

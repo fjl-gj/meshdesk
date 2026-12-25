@@ -126,7 +126,27 @@ func (m *Manager) resolve(t Target) (messaging.Session, bool) {
 	s, ok := m.backend.ResolveSession(t.ID)
 	// ResolveSession may return a canonical Bridge ID for a former native
 	// alias. Never accept a different workspace or provider as an alias.
-	return s, ok && s.ID != "" && s.ProviderID == t.Provider && s.Workdir == t.Dir && s.Access != "locked" && s.Access != "hidden"
+	return s, ok && s.ID != "" && s.ProviderID == t.Provider && s.Workdir == t.Dir &&
+		(t.OriginForm == "" || t.OriginForm == s.OriginForm) && s.Access != "locked" && s.Access != "hidden"
+}
+
+// A legacy topic can acquire a canonical ID only via the backend's unique
+// lookup. Persist the new scope before sending any prompt to that topic.
+func (m *Manager) pinThread(th int64, t Target) bool {
+	old := m.state.Threads[th]
+	if th == 0 || old == t {
+		return true
+	}
+	s, ok := m.resolve(old)
+	if !ok || target(s) != t {
+		return false
+	}
+	m.state.Threads[th] = t
+	if m.save() != nil {
+		m.state.Threads[th] = old
+		return false
+	}
+	return true
 }
 func (m *Manager) threadOf(t Target) int64 {
 	if m.state.Settings.Level == "notify" {
@@ -164,7 +184,7 @@ func (m *Manager) selected(thread int64) Target {
 	return m.current
 }
 func (m *Manager) header(s messaging.Session) string {
-	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(m.project(s.Workdir), 36), short(s.ProviderID, 28), m.tag(target(s)), short(s.Title, 55))
+	return fmt.Sprintf("💻 %s · P%d · %s · %s\n%s · %s", short(m.backend.DeviceName(), 32), slices.Index(m.state.Settings.Dirs, s.Workdir)+1, short(m.project(s.Workdir), 36), m.providerLabel(short(s.ProviderID, 28), s.OriginForm), m.tag(target(s)), short(s.Title, 55))
 }
 func (m *Manager) chatHint() string {
 	if m.state.Settings.Level == "notify" {
@@ -240,7 +260,7 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
-		return func() { m.current = Target{}; m.providers(c, thread, t.Dir) }, nil
+		return func() { m.current = Target{}; m.providers(c, thread, t) }, nil
 	case "/subscribe", "订阅", "/unsubscribe", "取消订阅":
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
@@ -385,17 +405,17 @@ func (m *Manager) click(c *connection, q *callback) {
 	case "history":
 		m.history(c, th, a.target)
 	case "providers":
-		m.providers(c, th, a.target.Dir)
+		m.providers(c, th, a.target)
 	case "create":
 		if !m.permitted(a.target.Dir, true) || !slices.Contains(m.backend.ListProviders(), a.arg) {
 			m.pauseTarget(th)
 			m.invalid(c, th)
 			return
 		}
-		s, err := m.backend.CreateSession(a.arg, a.target.Dir, m.tr("Telegram 新会话", "Telegram session"))
-		if err != nil || s.Workdir != a.target.Dir || s.ProviderID != a.arg {
+		s, err := messaging.NewSession(m.backend, a.arg, a.target.Dir, m.tr("Telegram 新会话", "Telegram session"), a.target.OriginForm)
+		if err != nil || s.Workdir != a.target.Dir || s.ProviderID != a.arg || (a.target.OriginForm != "" && s.OriginForm != a.target.OriginForm) {
 			m.pauseTarget(th)
-			m.invalid(c, th)
+			m.send(c, th, 0, m.tr("新建失败，请检查来源、项目权限和智能体可用性。", "Cannot create a session. Check the source, project access and agent availability."), keyboard{m.nav(th)})
 			return
 		}
 		m.open(c, th, target(s))
@@ -437,7 +457,7 @@ func (m *Manager) list(c *connection, th int64, a action) {
 				if a.kind == "running" && !s.Running && s.Queue == 0 || a.kind == "pending" && !s.Pending {
 					continue
 				}
-				if !strings.Contains(strings.ToLower(s.ProjectName+" "+s.Title+" "+s.ProviderID), needle) {
+				if !strings.Contains(strings.ToLower(s.ProjectName+" "+s.Title+" "+m.providerLabel(s.ProviderID, s.OriginForm)+" "+s.OriginForm), needle) {
 					continue
 				}
 				icon := "💬"
@@ -486,15 +506,45 @@ func (m *Manager) list(c *connection, th int64, a action) {
 	k = append(k, m.nav(th))
 	m.send(c, th, 0, fmt.Sprintf("💻 %s · %s (%d)", short(m.backend.DeviceName(), 36), heading, len(choices)), k)
 }
-func (m *Manager) providers(c *connection, th int64, dir string) {
+func (m *Manager) providers(c *connection, th int64, selection Target) {
+	dir := selection.Dir
+	if selection.ID != "" {
+		s, ok := m.resolve(selection)
+		if !ok {
+			m.pauseTarget(th)
+			m.invalid(c, th)
+			return
+		}
+		selection = target(s)
+	}
 	if !m.permitted(dir, true) {
 		m.pauseTarget(th)
 		m.invalid(c, th)
 		return
 	}
 	var k keyboard
+	var origins map[string][]string
+	if b, ok := m.backend.(interface{ ProviderOrigins() map[string][]string }); ok {
+		origins = b.ProviderOrigins()
+	}
 	for _, id := range m.backend.ListProviders() {
-		k = append(k, []button{m.button(th, id, action{kind: "create", arg: id, target: Target{Dir: dir}})})
+		forms := origins[id]
+		if len(forms) == 0 {
+			form := ""
+			if selection.Provider == id {
+				form = selection.OriginForm
+			}
+			forms = []string{form}
+		}
+		var row []button
+		for _, form := range forms {
+			label := m.providerLabel(id, form)
+			if selection.Provider == id && form == selection.OriginForm {
+				label = "✓ " + label
+			}
+			row = append(row, m.button(th, label, action{kind: "create", arg: id, target: Target{Dir: dir, Provider: id, OriginForm: form}}))
+		}
+		k = append(k, row)
 	}
 	m.send(c, th, 0, short(m.project(dir), 40)+" · "+m.tr("选择智能体，新建会话", "Select an agent to create a session"), append(k, m.nav(th)))
 }
@@ -538,15 +588,18 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 		m.invalid(c, th)
 		return
 	}
+	t = target(s)
 	dest := m.threadOf(t)
-	if dest != 0 {
-		t = m.state.Threads[dest]
+	if dest != 0 && !m.pinThread(dest, t) {
+		m.pauseTarget(th)
+		m.invalid(c, th)
+		return
 	}
 	if m.state.Settings.Topics && dest == 0 {
 		var topic struct {
 			ID int64 `json:"message_thread_id"`
 		}
-		title := fmt.Sprintf("%s · %s · %s", m.tag(target(s)), short(m.project(t.Dir), 22), short(s.Title, 28))
+		title := fmt.Sprintf("%s · %s · %s · %s", m.tag(target(s)), short(m.project(t.Dir), 22), m.providerLabel(short(s.ProviderID, 14), s.OriginForm), short(s.Title, 28))
 		revision := m.revision
 		err := m.callLocked(c, "createForumTopic", params{"chat_id": m.state.Owner, "name": title}, &topic)
 		if !m.live(c) || revision != m.revision {

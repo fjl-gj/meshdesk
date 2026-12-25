@@ -12,25 +12,42 @@ func (m *Manager) handleNewSession(args []string) string {
 	if m.backend == nil {
 		return "服务未就绪"
 	}
-	prov := "codex"
-	workdir := ""
+	prov, origin, workdir := "", "", ""
 	if len(args) >= 1 && strings.TrimSpace(args[0]) != "" {
 		prov = strings.ToLower(strings.TrimSpace(args[0]))
+		args = args[1:]
 	}
-	if len(args) >= 2 {
-		workdir = strings.TrimSpace(strings.Join(args[1:], " "))
-	} else {
+	if len(args) > 0 {
+		switch strings.ToLower(args[0]) {
+		case "desktop", "桌面端", "桌面":
+			origin, args = "desktop", args[1:]
+		case "cli":
+			origin, args = "cli", args[1:]
+		}
+		workdir = strings.TrimSpace(strings.Join(args, " "))
+	}
+	if workdir == "" {
 		current, ok := m.active()
 		if !ok || current.Workdir == "" || !current.CanChat {
 			m.clearTarget()
 			return "请先从「列表」选择可对话的项目，或发送「新建 codex 项目完整路径」。"
 		}
 		workdir = current.Workdir
+		if prov == "" {
+			prov = current.ProviderID
+		}
+		if prov == current.ProviderID && origin == "" {
+			origin = current.OriginForm
+		}
 	}
-	ref, err := m.backend.CreateSession(prov, workdir, "微信新建 · "+prov)
+	ref, err := messaging.NewSession(m.backend, prov, workdir, "微信新建 · "+prov, origin)
 	if err != nil {
 		m.clearTarget()
 		return fmt.Sprintf("新建会话失败，已暂停转发。%v", err)
+	}
+	if ref.ProviderID != prov || (origin != "" && ref.OriginForm != origin) {
+		m.clearTarget()
+		return "新会话来源已变化，请重新选择。"
 	}
 	return m.selectTarget(ref)
 }
