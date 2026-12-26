@@ -396,7 +396,7 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 						if msg.Error != nil {
 							c.confirmStopLocked(guard) // The original start was rejected.
 						} else {
-							guard.turn = codexTurnID(msg.Result)
+							c.bindStopLocked(guard, codexTurnID(msg.Result))
 						}
 					}
 				}
@@ -458,8 +458,8 @@ func (c *codexAppServerClient) routeProcessEvent(cmd *exec.Cmd, method string, p
 	}
 	if method == "turn/completed" {
 		c.pendingMu.Lock()
-		if guard := c.stopGuards[id]; guard != nil && guard.cmd == cmd && guard.turn != "" && guard.turn == codexTurnID(params) {
-			c.confirmStopLocked(guard)
+		if guard := c.stopGuards[id]; guard != nil && guard.cmd == cmd {
+			c.recordTerminalLocked(guard, codexTurnID(params))
 		}
 		c.pendingMu.Unlock()
 	}
@@ -655,7 +655,7 @@ func (c *codexAppServerClient) runTurn(
 	ctx context.Context,
 	req TurnRequest,
 	emit func(StreamEvent),
-) (TurnResult, error) {
+) (result TurnResult, resultErr error) {
 	cwd := strings.TrimSpace(req.Workdir)
 	if cwd == "" {
 		cwd, _ = os.Getwd()
@@ -721,15 +721,6 @@ func (c *codexAppServerClient) runTurn(
 	c.loadedMu.Unlock()
 	guard := &codexStopGuard{cmd: cmd, thread: threadID, done: make(chan struct{})}
 	defer c.detachGuard(guard)
-	defer c.releaseThreadAfterTurn(cmd, threadID)
-	// A session callback can revoke a binding or cancel the turn. Install
-	// ownership and cleanup before exposing the native ID to the caller.
-	if reqThreadID == "" {
-		emit(StreamEvent{Type: "session", RemoteSessionID: threadID})
-	}
-	if err := ctx.Err(); err != nil {
-		return TurnResult{}, err
-	}
 
 	var (
 		turnMu    sync.Mutex
@@ -860,14 +851,48 @@ func (c *codexAppServerClient) runTurn(
 			}
 		}
 	}}
+	terminalResult := func() (TurnResult, error) {
+		turnMu.Lock()
+		defer turnMu.Unlock()
+		err := turnErr
+		if ctx.Err() != nil && errors.Is(err, ErrCodexInterrupted) {
+			err = fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+		return TurnResult{AssistantText: strings.TrimSpace(fullText.String()), RemoteSessionID: threadID}, err
+	}
 	c.subMu.Lock()
 	c.subs[threadID] = events.receive
 	c.subMu.Unlock()
 	defer func() {
+		// Keep the subscription until unsubscribe finishes. A late start
+		// response can now identify a buffered completion before we return.
+		c.releaseThreadAfterTurn(cmd, threadID)
 		c.subMu.Lock()
 		delete(c.subs, threadID)
 		c.subMu.Unlock()
+		if errors.Is(resultErr, ErrCodexStopUnconfirmed) {
+			c.pendingMu.Lock()
+			id := guard.turn
+			c.pendingMu.Unlock()
+			if id != "" && events.id == "" {
+				_ = events.bind(id)
+			}
+			select {
+			case <-doneCh:
+				result, resultErr = terminalResult()
+			default:
+			}
+		}
 	}()
+
+	// A session callback can revoke a binding or cancel the turn. Install
+	// ownership and cleanup before exposing the native ID to the caller.
+	if reqThreadID == "" {
+		emit(StreamEvent{Type: "session", RemoteSessionID: threadID})
+	}
+	if err := ctx.Err(); err != nil {
+		return TurnResult{}, err
+	}
 
 	approvalCtx, endApprovals := context.WithCancel(ctx)
 	turn := &codexApprovalTurn{ctx: approvalCtx, mode: req.PermissionMode, approve: req.Approve, thread: threadID, ready: make(chan struct{})}
@@ -937,7 +962,7 @@ func (c *codexAppServerClient) runTurn(
 		return unconfirmed(errors.New("codex turn/start returned no unambiguous turn ID"))
 	}
 	c.pendingMu.Lock()
-	guard.turn = turnID
+	c.bindStopLocked(guard, turnID)
 	c.pendingMu.Unlock()
 	if err := events.bind(turnID); err != nil {
 		c.interrupt(cmd, threadID, turnID)
@@ -980,14 +1005,7 @@ func (c *codexAppServerClient) runTurn(
 		}
 	}
 
-	turnMu.Lock()
-	out := strings.TrimSpace(fullText.String())
-	err = turnErr
-	turnMu.Unlock()
-	if ctx.Err() != nil && errors.Is(err, ErrCodexInterrupted) {
-		err = fmt.Errorf("%w: %w", err, ctx.Err())
-	}
-	return TurnResult{AssistantText: out, RemoteSessionID: threadID}, err
+	return terminalResult()
 }
 
 func (c *codexAppServerClient) interrupt(cmd *exec.Cmd, threadID, turnID string) error {
