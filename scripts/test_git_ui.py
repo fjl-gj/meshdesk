@@ -1,0 +1,197 @@
+"""Offline Studio Git interactions. Use the real drawer and defer simulated replies."""
+import json
+import unittest
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+if __package__:
+    from .ui_browser import launch_browser
+else:
+    from ui_browser import launch_browser
+
+ASSETS = Path(__file__).resolve().parents[1] / 'services/bridge/internal/server/ui_assets'
+TARGET = dict(providerId='codex', workdir='/one/app', originForm='desktop',
+              canonicalSessionId='canonical', projectAccess='control')
+
+
+class StudioGit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = launch_browser(pw)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = p = self.browser.new_page(service_workers='block')
+        self.addCleanup(p.close)
+        p.set_default_timeout(8000)
+        self.errors, self.prompts = [], []
+        p.on('pageerror', lambda error: self.errors.append(str(error)))
+
+        def confirm(dialog):
+            self.prompts.append(dialog.message)
+            dialog.accept()
+
+        p.on('dialog', confirm)
+        html = (ASSETS / 'index.html').read_text(encoding='utf8')
+        toggle = next(line for line in html.splitlines() if 'id="deskDiffToggleBtn"' in line)
+        pane = html[html.index('<div class="wb-drawer-body" id="wbDiffPane"'):
+                    html.index('<div class="wb-drawer-body" id="wbTermPane"')]
+        fixture = '<meta charset="utf-8">' + toggle + '<aside id="deskDiffDrawer">' + pane + '</aside>'
+        p.route('**/*', lambda r: r.fulfill(content_type='text/html', body=fixture)
+                if r.request.url == 'https://studio.test/' else r.abort())
+        p.goto('https://studio.test/')
+        p.add_style_tag(path=ASSETS / 'style.css')
+        p.evaluate("""() => {
+          window.writes = []; window.diffs = []; window.toasts = []; window.pending = {};
+          window.showToast = msg => toasts.push(msg);
+          window.fetch = async (url, options = {}) => {
+            const {pathname,searchParams} = new URL(url,location.href);
+            if (pathname === '/local/keep-awake') return {json:async()=>({})};
+            const action = pathname.split('/').pop();
+            const reply = (status,body) => ({ok:status===200,status,json:async()=>body});
+            if (action === 'status') return reply(200,structuredClone(snapshot));
+            if (action === 'diff') {
+              diffs.push({pathname, query:Object.fromEntries(searchParams)});
+              if (!window.holdDiff) return reply(200,{diff:'+'+searchParams.get('path')});
+            } else {
+              writes.push({pathname,method:options.method,body:JSON.parse(options.body)});
+            }
+            return new Promise(resolve => pending[action]=(status,body)=>resolve(reply(status,body)));
+          };
+        }""")
+        p.add_script_tag(path=ASSETS / 'workbench_ui.js')
+        self.toggle = p.locator('#deskDiffToggleBtn')
+        self.rows = p.locator('#wbGitFileList .wb-file-row')
+        self.discard = self.rows.locator('button')
+        self.diff = p.locator('#wbGitDiffCode')
+        self.message = p.locator('#wbCommitMsg')
+        self.commit = p.locator('#wbCommitBtn')
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def open_project(self, files, target=TARGET):
+        # Reuse the alias and canonical id so a project change alone must
+        # invalidate the old file list and all outstanding callbacks.
+        self.page.evaluate("""([files,target]) => {
+          window.snapshot = {isGitRepo:true, workdir:target.workdir, files, branch:'develop'};
+          onWorkbenchSessionChange({...target,id:'alias',expectedTarget:target});
+        }""", [files, target])
+        self.toggle.click()
+        self.rows.first.wait_for()
+
+    def test_exact_paths_in_list_diff_and_discard(self):
+        p = self.page
+        paths = ['doc', ' doc', 'doc ', 'a b', 'a  b', 'dir/ a', 'dir/it\'s "#&?+<img>.md']
+        files = [dict(path=path, version=f'v{i}', status='M') for i, path in enumerate(paths)]
+        files[-1].update(status='A', untracked=True)
+        self.open_project(files)
+        labels = self.rows.locator('.wb-fpath')
+        expected = [json.dumps(path) if i in (1, 2, 5, 6) else path for i, path in enumerate(paths)]
+        self.assertEqual(labels.all_text_contents(), expected)
+        self.assertEqual(labels.nth(4).evaluate('el=>getComputedStyle(el).whiteSpace'), 'pre')
+        for i, path in enumerate(paths):
+            labels.nth(i).click()
+            self.assertEqual(self.diff.text_content(), '+' + path)
+            self.assertEqual(p.evaluate('diffs.at(-1)'), dict(pathname='/local/sessions/alias/git/diff',
+                             query=dict(path=path, untracked='1' if i == 6 else '0', version=f'v{i}')))
+        self.assertEqual(p.locator('#deskDiffDrawer img').count(), 0)
+        self.discard.last.evaluate('el=>{window.previous=el}')
+        self.discard.last.click()
+        p.evaluate('previous.click(); wbCommitAll()')
+        self.assertTrue(self.commit.is_disabled())
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn('永久删除未跟踪文件 ' + expected[-1], self.prompts[0])
+        self.assertEqual(p.evaluate('writes'), [dict(pathname='/local/sessions/alias/git/discard',
+                         method='POST', body=dict(path=paths[-1], untracked=True, version='v6',
+                                                  expectedTarget=TARGET))])
+        p.evaluate("pending.discard(200,{})")
+        self.rows.first.wait_for()
+        self.assertIn(expected[-1], p.evaluate('toasts[0]'))
+
+    def test_commit_reviewed_versions_and_ignore_late_results_in_another_project(self):
+        p = self.page
+        files = [dict(path='same', status='M', version='m'),
+                 dict(path=' same', status='A', version='a'),
+                 dict(path='new', originalPath='old ', status='R', version='r')]
+        self.open_project(files)
+        self.assertEqual(self.rows.last.locator('.wb-fpath').text_content(), '"old " → new')
+        self.assertEqual(self.discard.evaluate_all('items=>items.map(b=>b.disabled)'), [False, True, True])
+        p.evaluate("snapshot.files[0].version='unreviewed'; window.holdDiff=true; wbRefreshGitPanel(true)")
+        self.rows.first.locator('.wb-fpath').click()
+        self.message.fill('  reviewed files  ')
+        self.commit.click()
+        p.evaluate('wbCommitAll()')
+        self.assertTrue(self.commit.is_disabled())
+        self.assertEqual(p.evaluate('writes'), [dict(pathname='/local/sessions/alias/git/commit',
+                         method='POST', body=dict(message='reviewed files', stageAll=True,
+                                                  versions={f['path']: f['version'] for f in files},
+                                                  expectedTarget=TARGET))])
+        self.open_project([dict(path='B', version='b')], dict(TARGET, workdir='/other/app'))
+        self.assertEqual(self.message.input_value(), '')
+        self.message.fill('B message')
+        p.evaluate('window.holdDiff=false')
+        self.rows.first.locator('.wb-fpath').click()
+        p.evaluate("""pending.diff(200,{diff:'+late A'}); pending.commit(200,{commitHash:'late A'})""")
+        self.assertEqual(self.diff.text_content(), '+B')
+        self.assertEqual(self.message.input_value(), 'B message')
+        self.assertEqual(p.evaluate('toasts'), [])
+        self.assertTrue(self.commit.is_enabled())
+
+    def test_conflict_requires_another_review_and_explicit_retry(self):
+        p = self.page
+        self.open_project([dict(path=' tracked ', status='M', version='old')])
+        self.discard.first.evaluate('el=>{window.previous=el}')
+        self.discard.first.click()
+        self.assertEqual(p.evaluate('writes[0].body'), dict(path=' tracked ', untracked=False,
+                         version='old', expectedTarget=TARGET))
+        p.evaluate("snapshot.files[0].version='new'; pending.discard(409,{error:'stale snapshot'})")
+        self.rows.first.wait_for()
+        p.evaluate('previous.click()')
+        self.assertEqual(p.evaluate('toasts'), ['stale snapshot'])
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.assertEqual(len(self.prompts), 1)
+        self.message.fill('keep me')
+        self.commit.click()
+        self.assertEqual(p.evaluate('writes[1].body.versions'), {' tracked ': 'new'})
+        p.evaluate("pending.commit(409,{error:'review again'})")
+        self.rows.first.wait_for()
+        self.assertEqual(p.evaluate('toasts'), ['stale snapshot', 'review again'])
+        self.assertEqual(self.message.input_value(), 'keep me')
+        self.assertEqual(p.evaluate('writes.length'), 2)
+
+    def test_unversioned_listing_permissions_and_project_mismatch(self):
+        p = self.page
+        self.open_project([dict(path='known', version='v'), dict(path='legacy')])
+        self.assertTrue(self.commit.is_disabled())
+        self.assertEqual(self.discard.evaluate_all('items=>items.map(b=>b.disabled)'), [True, True])
+        self.message.fill('blocked')
+        p.evaluate('wbCommitAll()')
+        self.rows.last.locator('.wb-fpath').click()
+        self.assertEqual(self.diff.text_content(), '+legacy')
+        self.assertNotIn('version', p.evaluate('diffs[0].query'))
+        p.evaluate("snapshot.files.pop(); wbRefreshGitPanel(false)")
+        self.assertTrue(self.commit.is_enabled())
+        self.discard.first.evaluate('el=>{window.previous=el}')
+        p.evaluate("snapshot.workdir='/elsewhere'; wbRefreshGitPanel(false)")
+        self.assertEqual(self.rows.count(), 0)
+        self.assertTrue(self.commit.is_disabled())
+        self.assertIn('项目已变化', p.locator('#wbGitBranchBar').text_content())
+        p.evaluate("previous.click(); snapshot.workdir='/one/app'; wbRefreshGitPanel(false)")
+        self.discard.first.evaluate('el=>{window.previous=el}')
+        p.evaluate("""target => {
+          onWorkbenchSessionChange({...target,id:'alias',expectedTarget:target});
+          previous.click(); wbCommitAll();
+        }""", dict(TARGET, projectAccess='chat'))
+        self.assertTrue(self.toggle.is_hidden())
+        self.assertTrue(self.commit.is_disabled())
+        self.assertEqual(self.rows.count(), 0)
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(p.evaluate('writes'), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -209,9 +209,9 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 	case sub == "/git/diff" && r.Method == http.MethodGet:
 		p := r.URL.Query().Get("path")
 		untracked := r.URL.Query().Get("untracked") == "1"
-		diff, truncated, derr := collectGitFileDiff(r.Context(), dir, p, untracked)
+		diff, truncated, code, derr := reviewedGitDiff(r.Context(), dir, p, r.URL.Query().Get("version"), untracked)
 		if derr != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": derr.Error()})
+			writePlainJSON(w, code, map[string]string{"error": derr.Error()})
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"path": p, "diff": diff, "truncated": truncated})

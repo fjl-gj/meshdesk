@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,11 +18,13 @@ import (
 )
 
 type GitFileChange struct {
-	Path      string `json:"path"`
-	Status    string `json:"status"` // M | A | D | R | ?
-	Added     int    `json:"added"`
-	Deleted   int    `json:"deleted"`
-	Untracked bool   `json:"untracked"`
+	OriginalPath string `json:"originalPath,omitempty"`
+	Version      string `json:"version"`
+	Path         string `json:"path"`
+	Status       string `json:"status"` // M | A | D | R | ?
+	Added        int    `json:"added"`
+	Deleted      int    `json:"deleted"`
+	Untracked    bool   `json:"untracked"`
 }
 
 type GitStatusResult struct {
@@ -31,10 +35,15 @@ type GitStatusResult struct {
 }
 
 func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitInput(ctx, dir, nil, args...)
+}
+
+func runGitInput(ctx context.Context, dir string, input io.Reader, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := procutil.HideWindow(exec.CommandContext(cctx, "git", args...))
 	cmd.Dir = dir
+	cmd.Stdin = input
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -50,94 +59,44 @@ func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) 
 }
 
 func validateRelGitPath(rel string) (string, error) {
-	clean := strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")
-	clean = filepath.ToSlash(clean)
-	if clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "-") {
+	clean := strings.ReplaceAll(rel, "\\", "/")
+	if clean == "." || !fs.ValidPath(clean) || !filepath.IsLocal(clean) || strings.HasPrefix(clean, "-") || strings.ContainsRune(clean, '\x00') {
 		return "", fmt.Errorf("invalid relative path")
-	}
-	if strings.Contains(clean, "..") || strings.Contains(clean, "\x00") {
-		return "", fmt.Errorf("path traversal rejected")
 	}
 	return clean, nil
 }
 
-func collectGitStatus(ctx context.Context, dir string) GitStatusResult {
-	res := GitStatusResult{Workdir: dir, Files: []GitFileChange{}}
-	if strings.TrimSpace(dir) == "" {
-		return res
-	}
-	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
-		return res
-	}
-	res.IsGitRepo = true
-	if br, err := runGitCmd(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		res.Branch = strings.TrimSpace(br)
-	}
+func exactGitPath(name string) bool {
+	clean, err := validateRelGitPath(name)
+	return err == nil && clean == name
+}
 
-	// Collect per-file added/deleted line counts for tracked changes (staged + unstaged).
+func collectGitStatus(ctx context.Context, dir string) GitStatusResult {
+	res := gitSnapshot(ctx, dir, nil)
+	if len(res.Files) == 0 {
+		return res
+	}
+	// Numstat -z keeps spaces, tabs and non-ASCII paths exactly as listed.
 	stats := make(map[string][2]int)
 	for _, args := range [][]string{
-		{"diff", "--relative", "--numstat", "--", "."},
-		{"diff", "--cached", "--relative", "--numstat", "--", "."},
+		{"diff", "--relative", "--no-renames", "--numstat", "-z", "--", "."},
+		{"diff", "--cached", "--relative", "--no-renames", "--numstat", "-z", "--", "."},
 	} {
 		out, _ := runGitCmd(ctx, dir, args...)
-		for _, ln := range strings.Split(out, "\n") {
-			parts := strings.Split(ln, "\t")
-			if len(parts) < 3 {
+		for _, ln := range strings.Split(out, "\x00") {
+			fields := strings.SplitN(ln, "\t", 3)
+			if len(fields) != 3 {
 				continue
 			}
-			a, _ := strconv.Atoi(parts[0])
-			d, _ := strconv.Atoi(parts[1])
-			p := filepath.ToSlash(strings.TrimSpace(parts[2]))
-			cur := stats[p]
-			stats[p] = [2]int{cur[0] + a, cur[1] + d}
+			a, _ := strconv.Atoi(fields[0])
+			d, _ := strconv.Atoi(fields[1])
+			cur := stats[fields[2]]
+			stats[fields[2]] = [2]int{cur[0] + a, cur[1] + d}
 		}
 	}
-
-	prefix, err := runGitCmd(ctx, dir, "rev-parse", "--show-prefix")
-	if err != nil {
-		return res
-	}
-	prefix = strings.TrimRight(prefix, "\r\n")
-	porcelain, err := runGitCmd(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--", ".")
-	if err != nil {
-		return res
-	}
-	entries := strings.Split(porcelain, "\x00")
-	for i := 0; i < len(entries); i++ {
-		ln := entries[i]
-		if len(ln) < 4 {
-			continue
-		}
-		xy := ln[:2]
-		// Porcelain -z gives repository-relative names, destination first.
-		if strings.ContainsAny(xy, "RC") {
-			i++
-		}
-		if !strings.HasPrefix(ln[3:], prefix) {
-			continue
-		}
-		normPath := filepath.ToSlash(strings.TrimPrefix(ln[3:], prefix))
-		st := "M"
-		untracked := xy == "??"
-		switch {
-		case untracked:
-			st = "?"
-		case strings.Contains(xy, "A"):
-			st = "A"
-		case strings.Contains(xy, "D"):
-			st = "D"
-		case strings.Contains(xy, "R"):
-			st = "R"
-		}
-		cnt := stats[normPath]
-		res.Files = append(res.Files, GitFileChange{
-			Path:      normPath,
-			Status:    st,
-			Added:     cnt[0],
-			Deleted:   cnt[1],
-			Untracked: untracked,
-		})
+	for i, file := range res.Files {
+		cnt := stats[file.Path]
+		res.Files[i].Added, res.Files[i].Deleted = cnt[0], cnt[1]
 	}
 	return res
 }
@@ -158,31 +117,55 @@ func (s *Server) resolveSessionGitDir(id string) (string, error) {
 	return dir, nil
 }
 
-func resolveSafeAbsChild(dir, rel string) (string, string, error) {
-	clean, err := validateRelGitPath(rel)
+func reviewedGitDiff(ctx context.Context, dir, path, version string, untracked bool) (string, bool, int, error) {
+	if version == "" && untracked {
+		// A legacy flag is not authority to read ignored files or Git metadata.
+		listed := false
+		for _, file := range gitSnapshot(ctx, dir, map[string]bool{}).Files {
+			if file.Path == path && file.Untracked {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			return "", false, http.StatusConflict, errGitReview
+		}
+	}
+	diff, truncated, err := collectGitFileDiff(ctx, dir, path, untracked)
+	// Confirm the preview still describes the listed version before sending.
+	if version != "" {
+		if _, check := reviewedGitFile(ctx, dir, path, version, untracked); check != nil {
+			return "", false, http.StatusConflict, check
+		}
+	}
 	if err != nil {
-		return "", "", err
+		return "", false, http.StatusBadRequest, err
 	}
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return "", "", err
-	}
-	target := filepath.Clean(filepath.Join(absDir, filepath.FromSlash(clean)))
-	prefix := absDir + string(os.PathSeparator)
-	if !strings.HasPrefix(target, prefix) {
-		return "", "", fmt.Errorf("path escapes workdir")
-	}
-	return clean, target, nil
+	return diff, truncated, http.StatusOK, nil
 }
 
-func collectGitFileDiff(ctx context.Context, dir, rel string, untracked bool) (string, bool, error) {
-	clean, target, err := resolveSafeAbsChild(dir, rel)
-	if err != nil {
-		return "", false, err
+func collectGitFileDiff(ctx context.Context, dir, clean string, untracked bool) (string, bool, error) {
+	if !exactGitPath(clean) {
+		return "", false, fmt.Errorf("invalid relative path")
 	}
 	const maxBytes = 200 * 1024
 	if untracked {
-		data, err := os.ReadFile(target)
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return "", false, err
+		}
+		defer root.Close()
+		name := filepath.FromSlash(clean)
+		fi, err := root.Lstat(name)
+		if err != nil || !fi.Mode().IsRegular() {
+			return "", false, fmt.Errorf("无法预览该文件")
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return "", false, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 		if err != nil {
 			return "", false, err
 		}
@@ -192,7 +175,7 @@ func collectGitFileDiff(ctx context.Context, dir, rel string, untracked bool) (s
 			truncated = true
 		}
 		if bytes.IndexByte(data, 0) >= 0 {
-			return fmt.Sprintf("Binary file %s (%d bytes)", clean, len(data)), truncated, nil
+			return fmt.Sprintf("Binary file %s (%d bytes)", clean, fi.Size()), truncated, nil
 		}
 		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 		var b strings.Builder
@@ -218,34 +201,37 @@ func collectGitFileDiff(ctx context.Context, dir, rel string, untracked bool) (s
 	return diff, truncated, nil
 }
 
-func discardGitFile(ctx context.Context, dir, rel string, untracked bool) error {
-	clean, target, err := resolveSafeAbsChild(dir, rel)
-	if err != nil {
-		return err
+func discardReviewedGitFile(ctx context.Context, dir string, file GitFileChange) error {
+	if file.Status == "A" || file.Status == "R" {
+		return fmt.Errorf("暂存的新增或重命名文件请在 Git 中处理，未更改文件或暂存区")
 	}
-	if untracked {
-		return os.Remove(target)
-	}
-	if _, err := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "HEAD", "--", clean); err != nil {
-		_, _ = runGitCmd(ctx, dir, "--literal-pathspecs", "reset", "HEAD", "--", clean)
-		if _, err2 := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "--", clean); err2 != nil {
-			return err2
+	if file.Untracked {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
 		}
+		defer root.Close()
+		return root.Remove(filepath.FromSlash(file.Path))
 	}
-	return nil
+	// Never fall back to reset: a failed checkout of a staged addition
+	// or rename would then silently unstage the user's changes.
+	_, err := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "HEAD", "--", file.Path)
+	return err
 }
 
 type discardRequest struct {
+	Version        string        `json:"version"`
 	Path           string        `json:"path"`
 	Untracked      bool          `json:"untracked"`
 	ExpectedTarget *promptTarget `json:"expectedTarget"`
 }
 
 type commitRequest struct {
-	Message        string        `json:"message"`
-	Paths          []string      `json:"paths"`
-	StageAll       bool          `json:"stageAll"`
-	ExpectedTarget *promptTarget `json:"expectedTarget"`
+	Versions       map[string]string `json:"versions"`
+	Message        string            `json:"message"`
+	Paths          []string          `json:"paths"`
+	StageAll       bool              `json:"stageAll"`
+	ExpectedTarget *promptTarget     `json:"expectedTarget"`
 }
 
 func (s *Server) gitTargetCurrent(r *http.Request, local bool, id, dir string, target *promptTarget) bool {
@@ -264,7 +250,15 @@ func (s *Server) discardSessionGit(r *http.Request, local bool, id, dir string, 
 		return http.StatusConflict, err
 	}
 	defer release()
-	if err := discardGitFile(r.Context(), dir, body.Path, body.Untracked); err != nil {
+	file, err := reviewedGitFile(r.Context(), dir, body.Path, body.Version, body.Untracked)
+	if err != nil {
+		return http.StatusConflict, err
+	}
+	// A project can lose control permission while hashing the working copy.
+	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
+		return http.StatusConflict, fmt.Errorf("%s", changedTarget)
+	}
+	if err := discardReviewedGitFile(r.Context(), dir, file); err != nil {
 		return http.StatusBadRequest, err
 	}
 	return http.StatusOK, nil
@@ -279,7 +273,14 @@ func (s *Server) commitSessionGit(r *http.Request, local bool, id, dir string, b
 		return "", http.StatusConflict, err
 	}
 	defer release()
-	hash, err := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+	files, err := gitSelection(r.Context(), dir, body.Paths, body.StageAll, body.Versions)
+	if err != nil {
+		return "", http.StatusConflict, err
+	}
+	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
+		return "", http.StatusConflict, fmt.Errorf("%s", changedTarget)
+	}
+	hash, err := commitReviewedGitChanges(r.Context(), dir, body.Message, files)
 	if err != nil {
 		return "", http.StatusBadRequest, err
 	}
@@ -305,6 +306,7 @@ func (s *Server) handleSessionGitDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Version   string `json:"version"`
 		Path      string `json:"path"`
 		Untracked bool   `json:"untracked"`
 	}
@@ -312,9 +314,9 @@ func (s *Server) handleSessionGitDiff(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	diff, truncated, err := collectGitFileDiff(r.Context(), dir, body.Path, body.Untracked)
+	diff, truncated, code, err := reviewedGitDiff(r.Context(), dir, body.Path, body.Version, body.Untracked)
 	if err != nil {
-		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeEncryptedJSON(w, r, code, map[string]string{"error": err.Error()})
 		return
 	}
 	writeEncryptedJSON(w, r, http.StatusOK, map[string]any{
@@ -344,7 +346,7 @@ func (s *Server) handleSessionGitDiscard(w http.ResponseWriter, r *http.Request)
 	writeEncryptedJSON(w, r, http.StatusOK, res)
 }
 
-func commitGitChanges(ctx context.Context, dir, message string, paths []string, stageAll bool) (string, error) {
+func commitReviewedGitChanges(ctx context.Context, dir, message string, files []GitFileChange) (string, error) {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
 		return "", fmt.Errorf("提交说明不能为空")
@@ -352,57 +354,36 @@ func commitGitChanges(ctx context.Context, dir, message string, paths []string, 
 	if len([]rune(msg)) > 500 {
 		return "", fmt.Errorf("提交说明不能超过 500 字")
 	}
-	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
-		return "", fmt.Errorf("当前目录不是 Git 仓库")
+	if len(files) == 0 {
+		return "", errGitReview
 	}
-	// A repository may contain several independent MeshDesk workspaces.
-	// Both staging and committing must be scoped, including an existing index.
-	selected, stage := []string{"."}, []string{"."}
-	if len(paths) > 0 {
-		selected, stage = nil, nil
-		chosen := make(map[string]bool)
-		for _, raw := range paths {
-			clean, abs, err := resolveSafeAbsChild(dir, raw)
-			if err != nil {
-				return "", err
-			}
-			chosen[clean] = true
-			selected = append(selected, clean)
-			// commit --only takes deletions from HEAD, even when already
-			// removed from the index and no longer known to git add.
-			if _, err := os.Lstat(abs); !os.IsNotExist(err) {
-				stage = append(stage, clean)
-			}
+	// Commit --only uses the working copy and HEAD, preserving unrelated
+	// staged changes. Only previously untracked paths need git add.
+	var selected, stage []string
+	for _, file := range files {
+		selected = append(selected, file.Path)
+		if file.OriginalPath != "" {
+			selected = append(selected, file.OriginalPath)
 		}
-		// The UI shows the destination of a staged rename. Also include
-		// its deleted source, never another project or a recreated file.
-		status, err := runGitCmd(ctx, dir, "diff", "--cached", "--relative", "--name-status", "--find-renames", "-z", "--", ".")
-		if err != nil {
-			return "", err
+		if file.Untracked {
+			stage = append(stage, file.Path)
 		}
-		fields := strings.Split(status, "\x00")
-		for i := 0; i+1 < len(fields); i += 2 {
-			if strings.HasPrefix(fields[i], "R") && i+2 < len(fields) {
-				from, to := fields[i+1], fields[i+2]
-				if chosen[to] && !chosen[from] && filepath.IsLocal(from) {
-					if _, err := os.Lstat(filepath.Join(dir, from)); os.IsNotExist(err) {
-						selected = append(selected, from)
-					}
-				}
-				i++
-			}
-		}
-	} else if !stageAll {
-		return "", fmt.Errorf("请至少选择一个待提交文件")
+	}
+	// Pass exact NUL-delimited names on stdin, including for stage-all;
+	// never broaden the selection to "." or hit Windows argv limits.
+	apply := func(names []string, args ...string) error {
+		input := strings.NewReader(strings.Join(names, "\x00") + "\x00")
+		opts := append([]string{"--literal-pathspecs"}, args...)
+		opts = append(opts, "--pathspec-from-file=-", "--pathspec-file-nul")
+		_, err := runGitInput(ctx, dir, input, opts...)
+		return err
 	}
 	if len(stage) > 0 {
-		args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, stage...)
-		if _, err := runGitCmd(ctx, dir, args...); err != nil {
+		if err := apply(stage, "add"); err != nil {
 			return "", err
 		}
 	}
-	args := append([]string{"--literal-pathspecs", "commit", "--only", "-m", msg, "--"}, selected...)
-	if _, err := runGitCmd(ctx, dir, args...); err != nil {
+	if err := apply(selected, "commit", "--only", "-m", msg); err != nil {
 		return "", err
 	}
 	hash, _ := runGitCmd(ctx, dir, "rev-parse", "--short", "HEAD")

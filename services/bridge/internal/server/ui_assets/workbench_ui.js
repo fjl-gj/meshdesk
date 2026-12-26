@@ -2,6 +2,7 @@
   let curSess = null;
   let panelVersion = 0, diffVersion = 0;
   const canControl = () => curSess?.id && (!curSess.projectAccess || curSess.projectAccess === 'control');
+  let gitFiles = [], statusVersion = 0, gitWriting = false;
   let drawerOpen = false;
   let drawerTab = 'diff';
   let sessListCollapsed = localStorage.getItem('meshdesk_sess_list_collapsed') === '1';
@@ -33,6 +34,9 @@
         curSess?.expectedTarget?.canonicalSessionId !== sess?.expectedTarget?.canonicalSessionId ||
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
+      gitWriting = false;
+      resetGitList();
+      if ($('deskDiffToggleBtn')) $('deskDiffToggleBtn').textContent = '工作区';
       clearTimeout(atTimer);
       atFiles = []; termCwd = ''; termRunId = '';
       for (const id of ['wbGitFileList','wbGitDiffCode','wbCheckpointList','wbGitBranchBar','deskTermOut','deskTermCwd','deskAtMenu']) {
@@ -118,86 +122,154 @@
     }).join('');
   }
 
+  function displayPath(file) {
+    const label = p => /(^|\/)\s|\s(\/|$)|[\x00-\x1f"\\]/.test(p) ? JSON.stringify(p) : p;
+    return file.originalPath ? label(file.originalPath) + ' → ' + label(file.path) : label(file.path);
+  }
+
+  function gitDir(path) {
+    return /^(?:[a-z]:[\\/]|\\\\)/i.test(path)
+      ? path.replaceAll('\\', '/').toLowerCase().replace(/\/+$/, '') : path;
+  }
+
+  function resetGitList() {
+    ++statusVersion;
+    ++diffVersion;
+    gitFiles = [];
+    $('wbGitFileList')?.replaceChildren();
+    $('wbGitDiffCode')?.replaceChildren();
+    if ($('wbCommitBtn')) $('wbCommitBtn').disabled = true;
+  }
+
+  const gitWritable = () => canControl() && !gitWriting &&
+    curSess.expectedTarget?.projectAccess === 'control' && gitFiles.length &&
+    gitFiles.every(f => f.version);
+
   window.wbRefreshGitPanel = async function (badgeOnly) {
-    const view = panelVersion;
-    if (!canControl()) return;
+    // Never replace the user's reviewed snapshot on a background session refresh.
+    if (!canControl() || gitWriting || (badgeOnly && drawerOpen)) return;
+    if (!badgeOnly) resetGitList();
+    const request = ++statusVersion;
+    const btn = $('deskDiffToggleBtn');
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/git/status');
-      if (!r.ok) return;
       const d = await r.json();
-      if (view !== panelVersion) return;
-      const files = Array.isArray(d.files) ? d.files : [];
+      if (request !== statusVersion) return;
+      if (!r.ok) throw Error(d.error || '无法读取 Git 状态');
+      if (d.isGitRepo && (!d.workdir || gitDir(d.workdir) !== gitDir(curSess.workdir))) {
+        throw Error('项目已变化，请重新打开会话');
+      }
+      const files = d.isGitRepo && Array.isArray(d.files) ? d.files : [];
       const add = files.reduce((a, f) => a + (f.added || 0), 0);
       const del = files.reduce((a, f) => a + (f.deleted || 0), 0);
-      const btn = $('deskDiffToggleBtn');
       if (btn) {
         btn.innerHTML = d.isGitRepo && files.length
           ? `工作区 <strong>${files.length}</strong> <span class="wb-add">+${add}</span> <span class="wb-del">-${del}</span>`
           : '工作区';
       }
-      if (badgeOnly && !drawerOpen) return;
+      if (badgeOnly) return;
+      gitFiles = files;
+      const writable = gitWritable();
+      if ($('wbCommitBtn')) $('wbCommitBtn').disabled = !writable;
       const bar = $('wbGitBranchBar');
       if (bar) {
         bar.innerHTML = d.isGitRepo
           ? `<span>⎇ ${esc(d.branch || 'HEAD')}${d.isWorktree ? ' (Worktree)' : ''}</span>${d.isWorktree ? `<button class="link-btn" type="button" onclick="wbCleanupWorktree()">清理 Worktree</button>` : ''}`
           : '<span>当前目录非 Git 仓库</span>';
+        if (files.length && !writable) bar.append(' · 仅可查看，请核对权限或更新 Studio');
       }
       const listEl = $('wbGitFileList');
       if (listEl) {
-        listEl.innerHTML = !files.length
-          ? '<div class="muted" style="padding:10px;font-size:12px">工作区干净，暂无未提交改动</div>'
-          : files.map(f => `
-            <div class="wb-file-row" onclick="wbOpenFileDiff('${esc(f.path)}', ${f.untracked ? 'true' : 'false'})">
-              <span class="wb-fstat">${esc(f.status || 'M')}</span>
-              <span class="wb-fpath mono" title="${esc(f.path)}">${esc(f.path)}</span>
-              <span class="wb-fnum mono"><i class="wb-add">+${f.added || 0}</i> <i class="wb-del">-${f.deleted || 0}</i></span>
-              <button class="link-btn" type="button" title="撤销改动" onclick="event.stopPropagation();wbDiscardFile('${esc(f.path)}', ${f.untracked ? 'true' : 'false'})">撤销</button>
-            </div>`).join('');
+        if (!files.length && d.isGitRepo) listEl.textContent = '工作区干净，暂无未提交改动';
+        for (const file of files) {
+          const row = document.createElement('div');
+          row.className = 'wb-file-row';
+          row.innerHTML = '<span class="wb-fstat"></span><span class="wb-fpath mono"></span>' +
+            '<span class="wb-fnum mono"><i class="wb-add"></i> <i class="wb-del"></i></span>' +
+            '<button class="link-btn" type="button">撤销</button>';
+          row.querySelector('.wb-fstat').textContent = file.status || 'M';
+          const path = row.querySelector('.wb-fpath');
+          path.style.whiteSpace = 'pre';
+          path.textContent = path.title = displayPath(file);
+          row.querySelector('.wb-add').textContent = '+' + (file.added || 0);
+          row.querySelector('.wb-del').textContent = '-' + (file.deleted || 0);
+          row.onclick = () => openFileDiff(file);
+          const discard = row.querySelector('button');
+          const staged = file.status === 'R' || (file.status === 'A' && !file.untracked);
+          discard.disabled = !writable || staged;
+          discard.title = staged ? '请在 Git 中处理已暂存的新增或重命名文件' : '撤销改动';
+          discard.onclick = e => { e.stopPropagation(); discardFile(file); };
+          listEl.append(row);
+        }
       }
       if (drawerTab === 'checkpoints') window.wbLoadCheckpoints();
-    } catch (_) {}
+    } catch (e) {
+      if (request !== statusVersion) return;
+      if (btn) btn.textContent = '工作区';
+      if (!badgeOnly && $('wbGitBranchBar')) $('wbGitBranchBar').textContent = e.message;
+    }
   };
 
-  window.wbOpenFileDiff = async function (relPath, untracked) {
-    const view = panelVersion, diff = ++diffVersion;
-    if (!canControl()) return;
+  async function openFileDiff(file) {
+    if (!canControl() || gitWriting || !gitFiles.includes(file)) return;
+    const diff = ++diffVersion;
     const el = $('wbGitDiffCode');
-    if (el) el.innerHTML = '<span class="muted">加载 Diff 中...</span>';
+    if (el) el.textContent = '加载 Diff 中...';
+    const query = new URLSearchParams({path: file.path, untracked: file.untracked ? '1' : '0'});
+    if (file.version) query.set('version', file.version);
     try {
-      const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/diff?path=${encodeURIComponent(relPath)}&untracked=${untracked ? '1' : '0'}`);
+      const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/git/diff?' + query);
       const d = await r.json();
-      if (diff !== diffVersion || view !== panelVersion) return;
-      if (el) el.innerHTML = r.ok ? renderDiffLines(d.diff || '') : `<span class="wb-del">${esc(d.error || '加载失败')}</span>`;
-    } catch (e) { if (view === panelVersion && diff === diffVersion && el) el.textContent = String(e); }
-  };
+      if (diff !== diffVersion || !el) return;
+      if (r.ok) el.innerHTML = renderDiffLines(d.diff || '');
+      else el.textContent = d.error || '加载失败，请刷新';
+    } catch (e) { if (diff === diffVersion && el) el.textContent = String(e); }
+  }
 
-  window.wbDiscardFile = async function (relPath, untracked) {
+  async function writeGit(action, body, done) {
+    if (!gitWritable()) return;
     const view = panelVersion;
-    if (!canControl() || !confirm('确认撤销文件改动：' + relPath + ' ？')) return;
-    const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/discard`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: relPath, untracked, expectedTarget: curSess.expectedTarget }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (view !== panelVersion) return;
-    if (!r.ok) { window.showToast?.(d.error || '撤销失败'); return; }
-    if (r.ok) { if (window.showToast) window.showToast('已撤销：' + relPath); window.wbRefreshGitPanel(false); }
-  };
+    gitWriting = true;
+    resetGitList();
+    if ($('wbGitFileList')) $('wbGitFileList').textContent = '处理中…';
+    try {
+      const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/git/' + action, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, expectedTarget: curSess.expectedTarget }),
+      });
+      const d = await r.json();
+      if (view !== panelVersion) return;
+      if (r.ok) done(d);
+      else window.showToast?.(d.error || '操作失败，请重新核对文件');
+    } catch (_) {
+      if (view === panelVersion) window.showToast?.('操作结果未确认，请重新核对工作区');
+    } finally {
+      if (view === panelVersion) {
+        gitWriting = false;
+        window.wbRefreshGitPanel(false);
+      }
+    }
+  }
 
-  window.wbCommitAll = async function () {
-    const view = panelVersion;
-    if (!canControl()) return;
+  function discardFile(file) {
+    if (!gitWritable() || !gitFiles.includes(file)) return;
+    const name = displayPath(file);
+    if (!confirm((file.untracked ? '永久删除未跟踪文件 ' : '撤销文件改动 ') + name + '？')) return;
+    return writeGit('discard', {path: file.path, untracked: !!file.untracked, version: file.version},
+      () => window.showToast?.('已撤销：' + name));
+  }
+
+  window.wbCommitAll = function () {
+    if (!gitWritable()) return;
     const inp = $('wbCommitMsg');
-    const msg = (inp?.value || '').trim();
-    if (!msg) { if (window.showToast) window.showToast('请输入提交说明'); return; }
-    const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/commit`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg, stageAll: true, expectedTarget: curSess.expectedTarget }),
+    const raw = inp?.value || '';
+    const message = raw.trim();
+    if (!message) { window.showToast?.('请输入提交说明'); return; }
+    const versions = Object.fromEntries(gitFiles.map(f => [f.path, f.version]));
+    return writeGit('commit', { message, stageAll: true, versions }, d => {
+      if (inp?.value === raw) inp.value = '';
+      window.showToast?.('提交成功 (' + (d.commitHash || '') + ')');
     });
-    const d = await r.json().catch(() => ({}));
-    if (view !== panelVersion) return;
-    if (!r.ok) { if (window.showToast) window.showToast(d.error || '提交失败'); return; }
-    if (inp) inp.value = '';
-    if (window.showToast) window.showToast('提交成功 (' + (d.commitHash || '') + ')');
-    window.wbRefreshGitPanel(false);
   };
 
   window.wbLoadCheckpoints = async function () {

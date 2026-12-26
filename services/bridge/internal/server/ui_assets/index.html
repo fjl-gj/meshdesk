@@ -169,7 +169,7 @@
               <pre class="wb-diff-code mono" id="wbGitDiffCode">选择上方文件查看红绿行级 Diff</pre>
               <div class="wb-commit-bar">
                 <input id="wbCommitMsg" placeholder="提交说明（如 fix: repair login）" />
-                <button class="btn primary sm" type="button" onclick="wbCommitAll()">一键提交</button>
+                <button class="btn primary sm" id="wbCommitBtn" type="button" onclick="wbCommitAll()" disabled>一键提交</button>
               </div>
             </div>
             <div class="wb-drawer-body" id="wbTermPane" style="display:none">

@@ -76,7 +76,7 @@ func TestProjectGitUnconfirmedWriter(t *testing.T) {
 			if err := os.WriteFile(path, []byte(client), 0600); err != nil {
 				t.Fatal(err)
 			}
-			discard := map[string]any{"path": name, "untracked": true}
+			discard := map[string]any{"path": name, "untracked": true, "version": gitTestVersion(t, dir, name)}
 			if got := postGitFixture(t, s, i == 1, other, "git/discard", discard); got != want {
 				t.Fatalf("%s discard status=%d want %d", client, got, want)
 			}
@@ -86,7 +86,7 @@ func TestProjectGitUnconfirmedWriter(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "main.txt"), []byte(client), 0600); err != nil {
 				t.Fatal(err)
 			}
-			commit := map[string]any{"message": "fixture", "paths": []string{"main.txt"}}
+			commit := map[string]any{"message": "fixture", "paths": []string{"main.txt"}, "versions": map[string]string{"main.txt": gitTestVersion(t, dir, "main.txt")}}
 			if got := postGitFixture(t, s, i == 1, other, "git/commit", commit); got != want {
 				t.Fatalf("%s commit status=%d want %d", client, got, want)
 			}
