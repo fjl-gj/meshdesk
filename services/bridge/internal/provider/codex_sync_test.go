@@ -37,7 +37,7 @@ func TestNativeCodexThreadScopeAndStartup(t *testing.T) {
 			loaded:      map[string]*codexLoadedThread{"busy": {scope: newCodexThreadScope(dir, test.from), lastUsed: time.Now()}},
 			activeTurns: map[string]int{"busy": 1},
 		}
-		if id, err := c.ensureThread(context.Background(), "busy", test.workdir, "", test.to, func(StreamEvent) {}); err == nil || id != "" {
+		if id, err := c.ensureThread(context.Background(), c.cmd, "busy", test.workdir, "", test.to, func(StreamEvent) {}); err == nil || id != "" {
 			t.Error("cached thread reused across scopes")
 		}
 	}
@@ -122,7 +122,7 @@ func TestCodexReleaseThreadAfterTurnRespectsConcurrentTurns(t *testing.T) {
 		subs:        make(map[string]func(string, json.RawMessage)),
 	}
 	// Finishing t1 while t2 is still active must evict t1 only and preserve t2.
-	c.releaseThreadAfterTurn("t1")
+	c.releaseThreadAfterTurn(c.cmd, "t1")
 	if _, ok := c.loaded["t1"]; ok {
 		t.Fatalf("expected t1 to be evicted immediately after turn end")
 	}
@@ -130,7 +130,7 @@ func TestCodexReleaseThreadAfterTurnRespectsConcurrentTurns(t *testing.T) {
 		t.Fatalf("expected concurrent t2 to remain active")
 	}
 	// Finishing t2 clears both activeTurns and loaded cleanly.
-	c.releaseThreadAfterTurn("t2")
+	c.releaseThreadAfterTurn(c.cmd, "t2")
 	if len(c.loaded) != 0 || len(c.activeTurns) != 0 {
 		t.Fatalf("expected empty loaded/activeTurns after all turns finish, got loaded=%d active=%d", len(c.loaded), len(c.activeTurns))
 	}

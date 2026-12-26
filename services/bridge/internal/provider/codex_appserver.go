@@ -30,6 +30,8 @@ type codexRPCMsg struct {
 type codexAppServerClient struct {
 	bin string
 
+	// mu serializes startup/reset. Changes to cmd also take writeMu and
+	// pendingMu, so readers and writers can check ownership independently.
 	mu      sync.Mutex
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
@@ -39,6 +41,7 @@ type codexAppServerClient struct {
 	pendingMu     sync.Mutex
 	pending       map[int64]chan codexRPCMsg
 	pendingClosed bool
+	exited        chan struct{}
 
 	nativeTurns sync.Map
 	approvals   sync.Map // thread id -> *codexApprovalTurn, only while turn/start is active
@@ -109,14 +112,19 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	// A command identifies one generation. Publish it together with its
+	// writer and waiters; the reader must never wait for mu during initialize.
+	c.writeMu.Lock()
+	c.pendingMu.Lock()
 	c.cmd = cmd
 	c.stdin = stdin
-	c.pendingMu.Lock()
+	c.exited = make(chan struct{})
 	c.pendingClosed = false
 	c.pendingMu.Unlock()
+	c.writeMu.Unlock()
 	go c.readLoop(cmd, stdout)
 
-	_, err = c.callLocked(ctx, "initialize", map[string]any{
+	_, err = c.call(ctx, cmd, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "meshdesk",
 			"version": "0.10.8",
@@ -129,7 +137,7 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 		}
 		return fmt.Errorf("codex app-server initialize failed: %w", err)
 	}
-	_ = c.sendJSON(map[string]any{
+	_ = c.sendJSON(cmd, map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "initialized",
 	})
@@ -138,30 +146,46 @@ func (c *codexAppServerClient) ensureStarted(ctx context.Context) error {
 
 func (c *codexAppServerClient) resetLocked() {
 	c.writeMu.Lock()
+	c.pendingMu.Lock()
+	cmd := c.cmd
+	reaped := c.pendingClosed
+	c.cmd = nil
+	c.closeWaitersLocked()
+	c.pendingMu.Unlock()
 	if c.stdin != nil {
 		_ = c.stdin.Close()
 		c.stdin = nil
 	}
 	c.writeMu.Unlock()
-	if c.cmd != nil && c.cmd.Process != nil {
-		if err := procutil.KillProcessTree(c.cmd.Process.Pid); err != nil {
-			_ = c.cmd.Process.Kill()
+	if !reaped && cmd != nil && cmd.Process != nil {
+		if err := procutil.KillProcessTree(cmd.Process.Pid); err != nil {
+			_ = cmd.Process.Kill()
 		}
 	}
-	c.cmd = nil
 	c.loadedMu.Lock()
 	clear(c.loaded)
 	c.loadedMu.Unlock()
 }
 
-func (c *codexAppServerClient) callIfRunning(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	c.mu.Lock()
-	running := c.cmd != nil && c.cmd.Process != nil
-	c.mu.Unlock()
-	if !running {
-		return nil, nil
+// Called under pendingMu, before the next process can publish its waiters.
+func (c *codexAppServerClient) closeWaitersLocked() {
+	if c.pendingClosed {
+		return
 	}
-	return c.callLocked(ctx, method, params)
+	c.pendingClosed = true
+	if c.exited != nil {
+		close(c.exited)
+	}
+	for id, ch := range c.pending {
+		close(ch)
+		delete(c.pending, id)
+	}
+}
+
+func (c *codexAppServerClient) process() (*exec.Cmd, <-chan struct{}) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return c.cmd, c.exited
 }
 
 func (c *codexAppServerClient) releaseIfIdle() {
@@ -181,7 +205,7 @@ func (c *codexAppServerClient) releaseIfIdle() {
 // releaseThreadAfterTurn unsubscribes threadID immediately when its turn finishes and
 // stops the idle app-server process once no active turns remain, so Codex Desktop never
 // hits "already has an active writer / 已在另一个应用中打开".
-func (c *codexAppServerClient) releaseThreadAfterTurn(threadID string) {
+func (c *codexAppServerClient) releaseThreadAfterTurn(cmd *exec.Cmd, threadID string) {
 	c.loadedMu.Lock()
 	if c.activeTurns[threadID] <= 1 {
 		delete(c.activeTurns, threadID)
@@ -197,9 +221,9 @@ func (c *codexAppServerClient) releaseThreadAfterTurn(threadID string) {
 	if stillBusy {
 		return
 	}
-	if threadID != "" {
+	if threadID != "" && cmd != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, _ = c.callIfRunning(ctx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+		_, _ = c.call(ctx, cmd, "thread/unsubscribe", map[string]any{"threadId": threadID})
 		cancel()
 	}
 	c.releaseIfIdle()
@@ -207,6 +231,7 @@ func (c *codexAppServerClient) releaseThreadAfterTurn(threadID string) {
 
 func (c *codexAppServerClient) reapIdleThreads(maxIdle time.Duration) {
 	now := time.Now()
+	cmd, _ := c.process()
 	c.loadedMu.Lock()
 	var stale []string
 	for tid, st := range c.loaded {
@@ -218,7 +243,7 @@ func (c *codexAppServerClient) reapIdleThreads(maxIdle time.Duration) {
 	c.loadedMu.Unlock()
 	for _, tid := range stale {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, _ = c.callIfRunning(ctx, "thread/unsubscribe", map[string]any{"threadId": tid})
+		_, _ = c.call(ctx, cmd, "thread/unsubscribe", map[string]any{"threadId": tid})
 		cancel()
 	}
 	c.releaseIfIdle()
@@ -236,7 +261,7 @@ func shutdownCodexAppServer() {
 	c.mu.Unlock()
 }
 
-func (c *codexAppServerClient) sendJSON(v any) error {
+func (c *codexAppServerClient) sendJSON(cmd *exec.Cmd, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -244,18 +269,21 @@ func (c *codexAppServerClient) sendJSON(v any) error {
 	raw = append(raw, '\n')
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.stdin == nil {
+	if c.stdin == nil || cmd == nil || cmd != c.cmd {
 		return fmt.Errorf("codex app-server stdin closed")
 	}
 	_, err = c.stdin.Write(raw)
 	return err
 }
 
-func (c *codexAppServerClient) callLocked(ctx context.Context, method string, params any) (json.RawMessage, error) {
+func (c *codexAppServerClient) call(ctx context.Context, cmd *exec.Cmd, method string, params any) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id := c.nextID.Add(1)
 	ch := make(chan codexRPCMsg, 1)
 	c.pendingMu.Lock()
-	if c.pendingClosed {
+	if cmd == nil || cmd != c.cmd || c.pendingClosed {
 		c.pendingMu.Unlock()
 		return nil, fmt.Errorf("codex app-server connection closed")
 	}
@@ -274,7 +302,7 @@ func (c *codexAppServerClient) callLocked(ctx context.Context, method string, pa
 		"method":  method,
 		"params":  params,
 	}
-	if err := c.sendJSON(req); err != nil {
+	if err := c.sendJSON(cmd, req); err != nil {
 		return nil, err
 	}
 	select {
@@ -291,13 +319,6 @@ func (c *codexAppServerClient) callLocked(ctx context.Context, method string, pa
 	}
 }
 
-func (c *codexAppServerClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	if err := c.ensureStarted(ctx); err != nil {
-		return nil, err
-	}
-	return c.callLocked(ctx, method, params)
-}
-
 func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 	readJSONLines(r, func(line string) {
 		var msg codexRPCMsg
@@ -307,7 +328,9 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 		if len(msg.ID) > 0 && msg.Method != "" {
 			active, _ := c.approvals.Load(extractThreadID(msg.Params))
 			turn, _ := active.(*codexApprovalTurn)
-			go c.handleServerRequest(msg, turn)
+			if current, _ := c.process(); cmd == current {
+				go c.handleServerRequest(cmd, msg, turn)
+			}
 			return
 		}
 		if len(msg.ID) > 0 && msg.Method == "" {
@@ -315,7 +338,7 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			if json.Unmarshal(msg.ID, &id) == nil {
 				c.pendingMu.Lock()
 				ch, ok := c.pending[id]
-				if ok {
+				if ok && c.cmd == cmd {
 					delete(c.pending, id)
 					select {
 					case ch <- msg:
@@ -327,7 +350,7 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 			return
 		}
 		if msg.Method != "" {
-			c.routeThreadEvent(msg.Method, msg.Params)
+			c.routeProcessEvent(cmd, msg.Method, msg.Params)
 		}
 
 	})
@@ -335,54 +358,53 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 	// Unblock any waiter (including initialize inside ensureStarted holding c.mu)
 	// BEFORE acquiring c.mu so an early process exit never deadlocks until timeout.
 	c.pendingMu.Lock()
-	c.pendingClosed = true
-	for id, ch := range c.pending {
-		close(ch)
-		delete(c.pending, id)
+	if c.cmd != cmd {
+		c.pendingMu.Unlock()
+		return
 	}
+	c.closeWaitersLocked()
 	c.pendingMu.Unlock()
 	c.mu.Lock()
 	if c.cmd == cmd {
 		c.resetLocked()
 	}
 	c.mu.Unlock()
-	c.subMu.RLock()
-	subsCopy := make([]func(string, json.RawMessage), 0, len(c.subs))
-	for _, cb := range c.subs {
-		subsCopy = append(subsCopy, cb)
-	}
-	c.subMu.RUnlock()
-	for _, cb := range subsCopy {
-		cb("_closed", nil)
-	}
 }
 
 func (c *codexAppServerClient) routeThreadEvent(method string, params json.RawMessage) {
+	cmd, _ := c.process()
+	c.routeProcessEvent(cmd, method, params)
+}
+
+func (c *codexAppServerClient) routeProcessEvent(cmd *exec.Cmd, method string, params json.RawMessage) {
 	id := extractThreadID(params)
 	if id == "" {
 		return
 	}
 	c.subMu.RLock()
 	defer c.subMu.RUnlock()
+	if current, _ := c.process(); cmd != current {
+		return
+	}
 	if cb := c.subs[id]; cb != nil {
 		cb(method, params)
 	}
 }
 
-func (c *codexAppServerClient) handleServerRequest(msg codexRPCMsg, turn *codexApprovalTurn) {
+func (c *codexAppServerClient) handleServerRequest(cmd *exec.Cmd, msg codexRPCMsg, turn *codexApprovalTurn) {
 	switch msg.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
 		if turn != nil && turn.allow(msg) {
 			decision = "accept"
 		}
-		_ = c.sendJSON(map[string]any{
+		_ = c.sendJSON(cmd, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      json.RawMessage(msg.ID),
 			"result":  map[string]any{"decision": decision},
 		})
 	default:
-		_ = c.sendJSON(map[string]any{
+		_ = c.sendJSON(cmd, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      json.RawMessage(msg.ID),
 			"error":   map[string]any{"code": -32601, "message": "unsupported server request"},
@@ -401,6 +423,9 @@ func extractThreadID(raw json.RawMessage) string {
 		return ""
 	}
 	if resp.Thread.ID != "" {
+		if resp.ThreadID != "" && resp.ThreadID != resp.Thread.ID {
+			return ""
+		}
 		return resp.Thread.ID
 	}
 	return resp.ThreadID
@@ -439,6 +464,7 @@ func newCodexThreadScope(cwd, mode string) codexThreadScope {
 
 func (c *codexAppServerClient) ensureThread(
 	ctx context.Context,
+	cmd *exec.Cmd,
 	threadID, cwd, model, permissionMode string,
 	emit func(StreamEvent),
 ) (string, error) {
@@ -460,7 +486,7 @@ func (c *codexAppServerClient) ensureThread(
 		if cachedCopy != nil && !busy && (cachedCopy.scope != scope || isCodexThreadStale(defaultCodexSessionsDir(), threadID, cachedCopy)) {
 			emit(StreamEvent{Type: "status", Text: "正在刷新 Codex 会话和执行权限..."})
 			unsubCtx, unsubCancel := context.WithTimeout(ctx, 3*time.Second)
-			_, unsubErr := c.callIfRunning(unsubCtx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+			_, unsubErr := c.call(unsubCtx, cmd, "thread/unsubscribe", map[string]any{"threadId": threadID})
 			unsubCancel()
 			if unsubErr != nil && cachedCopy.scope != scope {
 				return "", fmt.Errorf("无法切换 Codex 执行权限: %w", unsubErr)
@@ -489,24 +515,14 @@ func (c *codexAppServerClient) ensureThread(
 		if model != "" {
 			params["model"] = model
 		}
-		res, err := c.call(ctx, "thread/resume", params)
+		res, err := c.call(ctx, cmd, "thread/resume", params)
 		if err != nil {
 			return "", formatCodexResumeErr(err)
 		}
 		if tid := extractThreadID(res); tid != "" && tid != threadID {
 			return "", fmt.Errorf("Codex 返回的线程编号与请求不一致，已停止发送")
 		}
-		fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
-		c.loadedMu.Lock()
-		c.loaded[threadID] = &codexLoadedThread{
-			scope:     scope,
-			lastUsed:  time.Now(),
-			filePath:  fp,
-			diskMtime: mtime,
-			diskSize:  sz,
-		}
-		c.loadedMu.Unlock()
-		return threadID, nil
+		return c.cacheThread(cmd, threadID, scope)
 	}
 	emit(StreamEvent{Type: "status", Text: "正在创建 Codex 会话..."})
 	params := map[string]any{
@@ -517,7 +533,7 @@ func (c *codexAppServerClient) ensureThread(
 	if model != "" {
 		params["model"] = model
 	}
-	res, err := c.call(ctx, "thread/start", params)
+	res, err := c.call(ctx, cmd, "thread/start", params)
 	if err != nil {
 		return "", err
 	}
@@ -525,8 +541,16 @@ func (c *codexAppServerClient) ensureThread(
 	if threadID == "" {
 		return "", fmt.Errorf("codex thread/start returned empty threadId")
 	}
+	return c.cacheThread(cmd, threadID, scope)
+}
+
+func (c *codexAppServerClient) cacheThread(cmd *exec.Cmd, threadID string, scope codexThreadScope) (string, error) {
 	fp, mtime, sz := probeCodexSessionDisk(defaultCodexSessionsDir(), threadID, "")
 	c.loadedMu.Lock()
+	defer c.loadedMu.Unlock()
+	if current, _ := c.process(); current != cmd {
+		return "", fmt.Errorf("codex app-server connection changed")
+	}
 	c.loaded[threadID] = &codexLoadedThread{
 		scope:     scope,
 		lastUsed:  time.Now(),
@@ -534,7 +558,6 @@ func (c *codexAppServerClient) ensureThread(
 		diskMtime: mtime,
 		diskSize:  sz,
 	}
-	c.loadedMu.Unlock()
 	return threadID, nil
 }
 
@@ -586,7 +609,18 @@ func (c *codexAppServerClient) runTurn(
 		c.loadedMu.Unlock()
 		c.releaseIfIdle()
 	}()
-	threadID, err := c.ensureThread(ctx, reqThreadID, cwd, model, req.PermissionMode, emit)
+	if err := ctx.Err(); err != nil {
+		if reqThreadID != "" {
+			cmd, _ := c.process()
+			c.releaseThreadAfterTurn(cmd, reqThreadID)
+		}
+		return TurnResult{}, err
+	}
+	if err := c.ensureStarted(ctx); err != nil {
+		return TurnResult{}, err
+	}
+	cmd, exited := c.process()
+	threadID, err := c.ensureThread(ctx, cmd, reqThreadID, cwd, model, req.PermissionMode, emit)
 	if err != nil {
 		if reqThreadID != "" && req.PermissionMode == "full_access" && strings.Contains(err.Error(), "占用写入锁") {
 			emit(StreamEvent{Type: "status", Text: "检测到桌面端占用锁，尝试通过 codex queue 排队投递..."})
@@ -608,7 +642,7 @@ func (c *codexAppServerClient) runTurn(
 	c.loadedMu.Lock()
 	c.activeTurns[threadID]++
 	c.loadedMu.Unlock()
-	defer c.releaseThreadAfterTurn(threadID)
+	defer c.releaseThreadAfterTurn(cmd, threadID)
 	// A session callback can revoke a binding or cancel the turn. Install
 	// ownership and cleanup before exposing the native ID to the caller.
 	if reqThreadID == "" {
@@ -624,21 +658,11 @@ func (c *codexAppServerClient) runTurn(
 		deltaSeen = make(map[string]bool)
 		lastItem  string
 		turnErr   string
-		doneOnce  sync.Once
 	)
 	doneCh := make(chan struct{})
-	finish := func() { doneOnce.Do(func() { close(doneCh) }) }
 
-	c.subMu.Lock()
-	c.subs[threadID] = func(method string, params json.RawMessage) {
+	events := codexTurnEvents{deliver: func(method string, params json.RawMessage) {
 		switch method {
-		case "_closed":
-			turnMu.Lock()
-			if turnErr == "" {
-				turnErr = "codex app-server 进程意外退出，请重试"
-			}
-			turnMu.Unlock()
-			finish()
 		case "item/agentMessage/delta":
 			var d struct {
 				ItemID string `json:"itemId"`
@@ -736,7 +760,7 @@ func (c *codexAppServerClient) runTurn(
 				}
 				turnMu.Unlock()
 			}
-			finish()
+			close(doneCh)
 		case "error":
 			var er struct {
 				Message string `json:"message"`
@@ -747,7 +771,9 @@ func (c *codexAppServerClient) runTurn(
 				turnMu.Unlock()
 			}
 		}
-	}
+	}}
+	c.subMu.Lock()
+	c.subs[threadID] = events.receive
 	c.subMu.Unlock()
 	defer func() {
 		c.subMu.Lock()
@@ -775,46 +801,42 @@ func (c *codexAppServerClient) runTurn(
 	}
 
 	emit(StreamEvent{Type: "status", Text: "Codex 正在思考..."})
-	turnRes, err := c.call(ctx, "turn/start", turnParams)
+	turnRes, err := c.call(ctx, cmd, "turn/start", turnParams)
 	if err != nil && ctx.Err() == nil {
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "not found") || strings.Contains(lower, "not loaded") {
 			c.loadedMu.Lock()
 			delete(c.loaded, threadID)
 			c.loadedMu.Unlock()
-			if _, rerr := c.ensureThread(ctx, threadID, cwd, model, req.PermissionMode, emit); rerr == nil {
-				turnRes, err = c.call(ctx, "turn/start", turnParams)
+			if _, rerr := c.ensureThread(ctx, cmd, threadID, cwd, model, req.PermissionMode, emit); rerr == nil {
+				turnRes, err = c.call(ctx, cmd, "turn/start", turnParams)
 			}
 		}
 	}
 	if err != nil {
 		return TurnResult{RemoteSessionID: threadID}, err
 	}
-	var started struct {
-		TurnID string `json:"turnId"`
-		Turn   struct {
-			ID string `json:"id"`
-		} `json:"turn"`
-	}
-	_ = json.Unmarshal(turnRes, &started)
-	turnID := started.Turn.ID
+	turnID := codexTurnID(turnRes)
 	if turnID == "" {
-		turnID = started.TurnID
+		return TurnResult{RemoteSessionID: threadID}, fmt.Errorf("codex turn/start returned no unambiguous turn ID")
+	}
+	if err := events.bind(turnID); err != nil {
+		c.interrupt(cmd, threadID, turnID)
+		return TurnResult{RemoteSessionID: threadID}, err
 	}
 	turn.id = turnID
 	close(turn.ready)
 
 	select {
 	case <-doneCh:
-	case <-ctx.Done():
-		if turnID != "" {
-			_ = c.sendJSON(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      c.nextID.Add(1),
-				"method":  "turn/interrupt",
-				"params":  map[string]any{"threadId": threadID, "turnId": turnID},
-			})
+	case <-exited:
+		select {
+		case <-doneCh: // The reader processed a matching completion before EOF.
+		default:
+			return TurnResult{RemoteSessionID: threadID}, fmt.Errorf("codex app-server 进程意外退出，请重试")
 		}
+	case <-ctx.Done():
+		c.interrupt(cmd, threadID, turnID)
 		turnMu.Lock()
 		out := strings.TrimSpace(fullText.String())
 		turnMu.Unlock()
@@ -829,4 +851,13 @@ func (c *codexAppServerClient) runTurn(
 		return TurnResult{AssistantText: out, RemoteSessionID: threadID}, fmt.Errorf("%s", errText)
 	}
 	return TurnResult{AssistantText: out, RemoteSessionID: threadID}, nil
+}
+
+func (c *codexAppServerClient) interrupt(cmd *exec.Cmd, threadID, turnID string) {
+	_ = c.sendJSON(cmd, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      c.nextID.Add(1),
+		"method":  "turn/interrupt",
+		"params":  map[string]any{"threadId": threadID, "turnId": turnID},
+	})
 }
