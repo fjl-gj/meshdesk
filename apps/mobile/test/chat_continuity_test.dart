@@ -241,6 +241,56 @@ void main() {
     mgr.revokeSession('A');
   });
 
+  for (final interrupted in [true, false]) {
+    testWidgets(
+      'targeted stop waits for terminal outcome (interrupted=$interrupted)',
+      (tester) async {
+        final live = row('A', run: 'r1', mine: true);
+        mgr.syncDetails(live);
+        mgr.attachLiveStream(client: client, session: live);
+        final st = mgr.stateOf('A');
+        final stream = client.streams.single;
+        stream.add(
+          const BridgeStreamEvent(type: 'delta', text: 'partial', runId: 'r1'),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+          await mgr.stop('A', client: client, expectedRunId: 'r1'),
+          isTrue,
+        );
+        mgr.syncDetails(live);
+        expect(st.streaming, isTrue);
+        expect(st.canCancel, isFalse);
+        expect(
+          await mgr.stop('A', client: client, expectedRunId: 'r1'),
+          isFalse,
+        );
+        expect(client.cancelled, ['r1']);
+        stream.add(
+          BridgeStreamEvent(
+            type: 'error',
+            runId: 'r1',
+            text: interrupted ? 'interrupted' : 'stop unconfirmed',
+            outcome: interrupted ? 'cancelled' : 'failed',
+          ),
+        );
+        await stream.close();
+        await tester.pump();
+        expect(st.streaming, isFalse);
+        expect(st.cancelling, isFalse);
+        expect(
+          st.messages.single.content,
+          contains(interrupted ? 'partial' : 'stop unconfirmed'),
+        );
+        expect(st.messages.single.content, isNot('partial'));
+        expect(client.sent, isEmpty);
+        mgr.syncDetails(row('A', run: 'r2', mine: true));
+        expect(st.canCancel, isTrue);
+        mgr.revokeSession('A');
+      },
+    );
+  }
+
   testWidgets('the same run resumes in one bubble without another POST', (tester) async {
     final first = row('A', run: 'r1', mine: true);
     mgr.syncDetails(first);
@@ -505,6 +555,81 @@ void main() {
     expect(prefs.get(nativePairedKey), 'paired');
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('native-upgrade merged identities prefer the paired draft', (
+    tester,
+  ) async {
+    await upgrade();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(nativeOldKey, 'legacy pending');
+    await prefs.setString(nativePairedKey, 'paired pending');
+    AgentSession merged(String id) => AgentSession.fromJson({
+      ...nativeDetail(alias: id).toSummaryJson(),
+      'remoteSessionId': 'demo',
+      'canonicalSessionId': 'bridge-key',
+    });
+    final current = merged('bridge-key');
+    client.aliasReply = (id) async => merged(id);
+    await tester.pumpWidget(chat(initial: current, sessions: [current]));
+    BridgeEventBus.forDevice(client.device.id).disconnect();
+    await tester.pump();
+    client.checks.single.complete(current);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(confirm));
+    await tester.pumpAndSettle();
+    expect(find.text('paired pending'), findsOneWidget);
+    expect(prefs.get(nativePairedKey), isNull);
+    expect(prefs.get(nativeOldKey), 'legacy pending');
+    expect(
+      prefs.get('meshdesk_draft_md1:fixture-chat:bridge-key:pair:device-A'),
+      'paired pending',
+    );
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final mode in ['typing', 'release', 'permission', 'timeout']) {
+    testWidgets('native-upgrade delayed confirmation while $mode', (
+      tester,
+    ) async {
+      await upgrade();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(nativePairedKey, 'keep this one');
+      client.aliasReply = (id) async => nativeDetail(alias: id);
+      await openNative(tester);
+      await tester.tap(find.byKey(recover));
+      await tester.pumpAndSettle();
+      final result = Completer<AgentSession>();
+      client.aliasReply = (_) => result.future;
+      await tester.tap(find.byKey(confirm));
+      await tester.pumpAndSettle();
+      expect(client.aliasCalls.length, 2);
+      if (mode == 'typing') {
+        await tester.enterText(find.byType(TextField), 'typed meanwhile');
+      }
+      if (mode == 'release') SessionStreamManager.release(client.device.id);
+      if (mode == 'timeout') {
+        result.completeError(TimeoutException('offline'));
+      } else {
+        result.complete(
+          nativeDetail(
+            alias: nativeOldId,
+            level: mode == 'permission' ? 'view' : 'chat',
+          ),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(prefs.get(nativePairedKey), 'keep this one');
+      expect(find.text('keep this one'), findsNothing);
+      if (mode == 'typing') {
+        expect(find.text('typed meanwhile'), findsOneWidget);
+      }
+      expect(client.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('+85 draft stays private until confirmation and migrates only the matched key', (
     tester,

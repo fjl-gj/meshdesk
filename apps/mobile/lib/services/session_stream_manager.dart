@@ -91,7 +91,10 @@ class ActiveSessionState {
   bool loadedOnce = false;
   bool streaming = false;
   bool _sendsCompletion = false;
-  bool cancelling = false;
+  bool _cancelInFlight = false;
+  String _stopRequestedRun = '';
+  bool get cancelling =>
+      _cancelInFlight || (streaming && liveRunId.isNotEmpty && _stopRequestedRun == liveRunId);
   String liveRunId = '';
   bool canCancel = false;
   // Earlier development builds already provided precise controls without
@@ -374,19 +377,28 @@ class SessionStreamManager extends ChangeNotifier {
     final runId = st.liveRunId;
     if (client != null) {
       if (!st.canCancel || runId.trim().isEmpty) return false;
-      st.cancelling = true;
+      st._cancelInFlight = true;
       try {
         if (!await client.cancelSession(sessionId, runId: runId)) return false;
       } catch (_) {
         return false;
       } finally {
-        st.cancelling = false;
+        st._cancelInFlight = false;
       }
     }
     if (_released ||
         st.recoveryEpoch != epoch ||
         st._sub != subscription ||
         st.liveRunId != runId) {
+      return true;
+    }
+    if (client != null && subscription != null && st.streaming) {
+      // A successful stop request does not establish the provider's outcome.
+      // Keep this exact subscription for its final event, including errors.
+      st._stopRequestedRun = runId;
+      st.canCancel = false;
+      st.statusHint = S.t('已请求停止，等待任务结果…', 'Stop requested. Waiting for the result…');
+      _emitSession(sessionId, immediate: true);
       return true;
     }
     st.recoveryEpoch++;
@@ -452,6 +464,7 @@ class SessionStreamManager extends ChangeNotifier {
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';
       st.canCancel = full.running &&
+          st._stopRequestedRun != st.liveRunId &&
           full.canSend &&
           full.supportsRunControl &&
           st.liveRunId.isNotEmpty &&
@@ -844,6 +857,7 @@ class SessionStreamManager extends ChangeNotifier {
             st._submitting = false;
             if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
             st.canCancel =
+                st._stopRequestedRun != st.liveRunId &&
                 evt.type != 'queued' &&
                 evt.type != 'error' &&
                 evt.type != 'done' &&
@@ -889,13 +903,7 @@ class SessionStreamManager extends ChangeNotifier {
                 hadError = true;
                 outcome = evt.outcome.isEmpty ? TaskOutcome.failed : TaskOutcome.parse(evt.outcome);
                 st.statusHint = null;
-                _replaceLast(
-                  st,
-                  assistantId,
-                  'error',
-                  evt.text ?? S.t('执行失败', 'Execution failed'),
-                  now,
-                );
+                _showTurnError(st, assistantId, evt, buf, now);
               case 'done':
                 st.statusHint = null;
             }
@@ -1163,6 +1171,7 @@ class SessionStreamManager extends ChangeNotifier {
             if (evt.runId.isNotEmpty && st.liveRunId != evt.runId) {
               st.liveRunId = evt.runId;
               st.canCancel =
+                  st._stopRequestedRun != evt.runId &&
                   session.canSend &&
                   session.runId == evt.runId &&
                   session.supportsRunControl &&
@@ -1222,13 +1231,7 @@ class SessionStreamManager extends ChangeNotifier {
               case 'error':
                 hadError = true;
                 st.statusHint = null;
-                _replaceLast(
-                  st,
-                  assistantId,
-                  'error',
-                  evt.text ?? S.t('执行失败', 'Execution failed'),
-                  now,
-                );
+                _showTurnError(st, assistantId, evt, buf, now);
               case 'done':
                 st.statusHint = null;
             }
@@ -1363,6 +1366,21 @@ class SessionStreamManager extends ChangeNotifier {
       }
     }
     list.add(ToolTraceStep(toolName: toolName, detail: norm, timestamp: DateTime.now()));
+  }
+
+  void _showTurnError(
+    ActiveSessionState st,
+    String id,
+    BridgeStreamEvent event,
+    StringBuffer partial,
+    DateTime time,
+  ) {
+    if (event.outcome == 'cancelled' && partial.isNotEmpty) {
+      final label = S.t('【任务已中断，仅保留部分回复】', '[Interrupted · partial reply]');
+      _replaceLast(st, id, 'assistant', '$label\n\n$partial', time);
+      return;
+    }
+    _replaceLast(st, id, 'error', event.text ?? S.t('执行失败', 'Execution failed'), time);
   }
 
   void _replaceLast(ActiveSessionState st, String id, String role, String content, DateTime ts) {
