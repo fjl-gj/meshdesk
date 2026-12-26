@@ -11,10 +11,13 @@ from verify_android_release import LAST_TEST_BUILD, RELEASE_CERT, android_versio
 class AndroidRelease(unittest.TestCase):
     def test_rejects_wrong_build_even_with_matching_identity_and_version(self):
         signer = f"Signer #1 certificate SHA-256 digest: {RELEASE_CERT}"
-        for code in (0, 85, 87, 88, 90):
+        planned = LAST_TEST_BUILD + 1
+        for code in (0, 85, 87, 88, LAST_TEST_BUILD, planned + 1):
             info = f"package: name='com.meshdesk.app' versionCode='{code}' versionName='0.12.22'\nnative-code: 'arm64-v8a'"
             with self.subTest(code=code), self.assertRaises(ValueError):
-                verify_release(signer, info, "0.12.22", 89)
+                verify_release(signer, info, "0.12.22", planned)
+        info = f"package: name='com.meshdesk.app' versionCode='{planned}' versionName='0.12.22'\nnative-code: 'arm64-v8a'"
+        verify_release(signer, info, "0.12.22", planned)
 
     def test_release_exceeds_signed_test_and_previous_release_builds(self):
         version = "0.12.22"
