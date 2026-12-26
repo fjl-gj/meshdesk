@@ -336,6 +336,7 @@ class PWALayout(unittest.TestCase):
             });
             BridgeApi.sendMessageStream = (h,id,body,cb,signal) => {
                 posts++;
+                window.submitted = body;
                 return BridgeApi.attachStream(h,id,cb,signal);
             };
             BridgeApi.cancelSession = async (h,id,r) => {stops.push(r);return {cancelled:true}};
@@ -357,12 +358,78 @@ class PWALayout(unittest.TestCase):
         p = self._open_stop_fixture('')
         p.locator('#chatInput').fill('submit once')
         p.locator('#btnChatSend').click()
+        self.assertEqual(p.evaluate('submitted.expectedTarget'), {
+            'providerId': 'codex', 'originForm': '', 'canonicalSessionId': 'A',
+            'workdir': '/mock', 'projectAccess': 'control',
+        })
         p.evaluate("reply({type:'queued',text:'已加入电脑端发送队列'})")
         self._refresh_run('')
         self._refresh_run('')
         self.assertTrue(p.locator('#btnChatSend').is_visible())
         p.evaluate('closeStream()')
         self.assertEqual(p.evaluate('[posts,!!testChat.state.streaming]'), [1, False])
+
+    def _delay_stop(self, p):
+        p.evaluate("""() => {
+            testChat.BridgeApi.cancelSession = async (h,id,r) => {
+                stops.push(r);
+                return new Promise((resolve, reject) => {
+                    window.finishStop = cancelled => resolve({cancelled});
+                    window.failStop = () => reject(new TypeError('network failed'));
+                });
+            };
+        }""")
+        p.locator('#btnChatStop').click()
+        p.wait_for_function("testChat.state.streaming?.stopping")
+
+    def test_refused_stop_preserves_latest_permission(self):
+        p = self._open_stop_fixture()
+        button = p.locator('#btnChatStop')
+        for refresh in (False, True):
+            for action in ('finishStop(false)', 'failStop()'):
+                with self.subTest(refresh=refresh, action=action):
+                    self._delay_stop(p)
+                    if refresh:
+                        self._refresh_run('a')
+                    self.assertFalse(button.is_visible())
+                    p.evaluate(action)
+                    p.wait_for_function("!testChat.state.streaming.stopping")
+                    self.assertTrue(button.is_visible() and button.is_enabled())
+        self._delay_stop(p)
+        p.evaluate("window.level = 'view'")
+        self._refresh_run('a')
+        p.evaluate("failStop()")
+        self.assertFalse(button.is_visible())
+        self.assertTrue(p.locator('#chatInput').is_disabled())
+        self.assertEqual(p.evaluate('stops'), ['a'] * 5)
+
+    def test_stop_response_across_reconnect_idle_and_switch(self):
+        p = self._open_stop_fixture()
+        self._delay_stop(p)
+        p.evaluate('drop()')
+        p.wait_for_function('calls === 2')
+        p.evaluate('finishStop(true)')
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        self._refresh_run('')
+        self.assertTrue(p.locator('#ackStopWarning').is_visible())
+        self._refresh_run('b')
+        self._delay_stop(p)
+        self._refresh_run('c')
+        p.evaluate('finishStop(true)')
+        self.assertTrue(p.locator('#btnChatStop').is_visible())
+        self.assertTrue(p.locator('#ackStopWarning').is_visible())
+        self._delay_stop(p)
+        self._refresh_run('')
+        p.evaluate('finishStop(false)')
+        self.assertTrue(p.locator('#btnChatSend').is_visible())
+        self.assertTrue(p.locator('#ackStopWarning').is_visible())
+        self._refresh_run('d')
+        self._delay_stop(p)
+        p.evaluate("window.run='different';testChat.openChat('B')")
+        p.evaluate('finishStop(true)')
+        self.assertTrue(p.locator('#btnChatStop').is_visible())
+        self.assertFalse(p.locator('#ackStopWarning').is_visible())
+        self.assertEqual(p.evaluate('[stops,posts]'), [['a','b','c','d'],0])
 
     def test_stop_survives_reconnect_but_not_a_new_run(self):
         p = self._open_stop_fixture()
@@ -508,6 +575,47 @@ class PWALayout(unittest.TestCase):
         self.assertEqual(field.input_value(), 'new draft')
         p.evaluate('testChat.openChat("canonical")')
         self.assertEqual(field.input_value(), 'new draft')
+
+    def test_changed_project_keeps_rejected_draft_at_original_access(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+          const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+          state.hosts = [{id:'one'}];
+          switchActiveHost('one');
+          window.dir = '/A';
+          window.access = 'chat';
+          window.sent = [];
+          BridgeApi.sessionDetail = async (h,id) => ({
+            session:{id, providerId:'codex', workdir:dir, originForm:'desktop', projectAccess:access},
+            canonicalSessionId:'shared', hasLiveRun:false
+          });
+          BridgeApi.sessions = async () => ({sessions:[]});
+          BridgeApi.providers = async () => ({providers:[]});
+          BridgeApi.sendMessageStream = async (h,id,body) => {
+            sent.push(body.expectedTarget);
+            throw Error('project changed');
+          };
+          await openChat('alias');
+        }""")
+        field = p.locator('#chatInput')
+        field.fill('private to A')
+        p.evaluate("window.dir='/B';window.access='control'")
+        p.locator('#btnChatSend').click()
+        p.wait_for_function('!testChat.state.activeSession')
+        p.evaluate("testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertEqual(p.evaluate('sent.length'), 1)
+        p.evaluate("window.dir='/A';testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), 'private to A')
+        p.locator('#btnChatSend').click()
+        p.wait_for_function('sent.length===2 && !testChat.state.streaming')
+        self.assertEqual(p.evaluate('sent'), [dict(providerId='codex', workdir='/A',
+                         originForm='desktop', canonicalSessionId='shared', projectAccess='chat')] * 2)
+        field.fill('')
+        field.fill('explicitly new')
+        p.locator('#btnChatSend').click()
+        self.assertEqual(p.evaluate('sent[2].projectAccess'), 'control')
 
     def test_queue_snapshot_and_drafts_across_origins(self):
         p = self.page

@@ -343,6 +343,18 @@ function scrollChatBottom() {
 let chatVersion = 0, detailRequest, composerKey;
 const drafts = new Map();
 const failedDrafts = new Map();
+// A refresh, recovery or return to a project cannot silently grant a
+// chat-only draft control access. Clearing the field starts a new draft.
+let chatOnlyDraft = false;
+function captureDraft() {
+  return {text: $('chatInput').value, chatOnly: chatOnlyDraft || state.activeSession?.projectAccess !== 'control'};
+}
+function restoreDraft(draft) {
+  chatOnlyDraft = !!draft?.chatOnly;
+  const input = $('chatInput');
+  input.value = draft?.text || '';
+  input.dispatchEvent(new Event('input'));
+}
 // The stream can be replaced while its stop request is still outstanding.
 // Scope the intent to the paired host, project, native origin and run.
 const stopRequests = new Map();
@@ -415,15 +427,17 @@ async function removeQueued(e) {
 
 function leaveChat(keepDraft = true) {
   ++chatVersion;
+  if (keepDraft && composerKey && canSend(state.activeSession)) {
+    const draft = captureDraft();
+    if (draft.text) drafts.set(composerKey, draft);
+    else drafts.delete(composerKey);
+  }
+  chatOnlyDraft = false;
   if (!keepDraft) stopRequests.delete(composerKey);
   detailRequest?.abort();
   state.chatAbort?.abort();
   state.chatAbort = state.streaming = state.activeSession = null;
   const input = $('chatInput');
-  if (keepDraft && composerKey) {
-    if (input.value) drafts.set(composerKey, input.value);
-    else drafts.delete(composerKey);
-  }
   composerKey = null;
   input.value = '';
   input.disabled = true;
@@ -458,8 +472,7 @@ async function openChat(sessionId) {
     setChatStreamingUI(false);
     renderQueue();
     showRecovery();
-    $('chatInput').value = drafts.get(composerKey) || '';
-    $('chatInput').dispatchEvent(new Event('input'));
+    if (canSend(state.activeSession)) restoreDraft(drafts.get(composerKey));
     $('chatTitle').textContent = res.session.title || '会话';
     const provName = state.providerMap[res.session.providerId]?.name || res.session.providerId;
     const originTag = res.session.originForm === 'desktop' ? 'Desktop' : (res.session.originForm === 'cli' ? 'CLI' : '');
@@ -490,11 +503,23 @@ async function reloadActiveSession(finished = null) {
     const res = await BridgeApi.sessionDetail(h, sid, 80, ac.signal);
     if (ac.signal.aborted) return;
     const next = sessionDetail(res);
-    if (!canView(next) || next.id !== sid || chatKey(h, next) !== composerKey) {
+    if (!canView(next) || next.id !== sid) {
       drafts.delete(composerKey);
       failedDrafts.delete(composerKey);
       leaveChat(false);
       return;
+    }
+    if (chatKey(h, next) !== composerKey) {
+      leaveChat();
+      toast('会话项目或来源已变化，请重新选择原会话');
+      return;
+    }
+    if (!canSend(next)) {
+      drafts.delete(composerKey);
+      failedDrafts.delete(composerKey);
+      restoreDraft(null);
+    } else if ($('chatInput').value && next.projectAccess !== 'control') {
+      chatOnlyDraft = true;
     }
     const previous = state.streaming;
     const awaitingSend = pending && previous === pending && !previous.terminal &&
@@ -517,8 +542,9 @@ async function reloadActiveSession(finished = null) {
       old?.abort();
     }
     if (state.streaming) {
-      state.streaming.canCancel = stopRequests.get(composerKey)?.runId !== next.runId &&
-        state.streaming.runId === next.runId && next.canCancel;
+      // Keep the latest server permission separate from the pending request.
+      // A failed stop must not require another refresh to restore the button.
+      state.streaming.canCancel = state.streaming.runId === next.runId && next.canCancel;
     }
     setChatStreamingUI(!!state.streaming, $('chatStatus').textContent);
     renderQueue();
@@ -559,8 +585,7 @@ function applyStreamEvent(evt) {
       return;
     }
     state.streaming.runId = evt.runId;
-    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop &&
-      stopRequests.get(composerKey)?.runId !== evt.runId;
+    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop;
     setChatStreamingUI(true);
   }
   if (['done', 'error', 'queued', 'idle'].includes(evt.type)) {
@@ -592,7 +617,7 @@ async function attachActiveStream(sessionId, retry = true) {
   state.chatAbort = ac;
   const stopRequested = stopRequests.get(composerKey)?.runId === state.activeSession.runId;
   state.streaming = { thought: '', text: '', toolSteps: [], status: '正在同步实时输出...',
-    runId: state.activeSession.runId, stopRequested, canCancel: !stopRequested && state.activeSession.canCancel };
+    runId: state.activeSession.runId, stopRequested, canCancel: state.activeSession.canCancel };
   setChatStreamingUI(true, '实时同步中...');
   let interrupted = false;
   try { await BridgeApi.attachStream(h, sessionId, streamHandler(ac), ac.signal); }
@@ -629,7 +654,7 @@ async function stopActiveRun() {
     if (stopRequests.get(key) !== stop || stop.unconfirmed) return;
     stopRequests.delete(key);
     if (composerKey === key && state.streaming?.runId === runId) {
-      if (state.streaming !== stream) state.streaming.canCancel = !!state.activeSession?.canCancel;
+      state.streaming.stopRequested = false;
       toast(err.message || '停止未确认，请核对电脑端任务状态');
       setChatStreamingUI(true, '停止未确认，继续同步');
     }
@@ -643,12 +668,13 @@ async function sendChatPrompt(e) {
   e.preventDefault();
   const h = activeHost();
   const sess = state.activeSession;
-  const raw = $('chatInput').value;
-  const prompt = raw.trim();
+  const draft = captureDraft();
+  const prompt = draft.text.trim();
   if (!h || !canSend(sess) || !prompt || state.streaming || $('chatInput').disabled || composerKey !== chatKey(h, sess)) return;
   drafts.delete(composerKey);
   detailRequest?.abort();
   $('chatInput').value = '';
+  chatOnlyDraft = false;
   $('chatInput').style.height = 'auto';
   sess.messages = [...(sess.messages || []), { role: 'user', content: prompt }];
   state.streaming = { thought: '', text: '', toolSteps: [], status: '已加密发送，等待智能体响应...',
@@ -664,6 +690,10 @@ async function sendChatPrompt(e) {
   try {
     await BridgeApi.sendMessageStream(h, sess.id, {
       prompt,
+      expectedTarget: {
+        providerId: sess.providerId, workdir: sess.workdir || '', originForm: sess.originForm || '',
+        canonicalSessionId: sess.canonicalSessionId || sess.id, projectAccess: draft.chatOnly ? 'chat' : 'control',
+      },
       model: $('chatModel').value || '',
       reasoningEffort: $('chatEffort').style.display !== 'none' ? $('chatEffort').value : '',
     }, evt => {
@@ -678,10 +708,9 @@ async function sendChatPrompt(e) {
       // A lost acknowledgement is not proof of failed delivery. Keep an
       // editable copy and never replay the POST automatically.
       if (!$('chatInput').value) {
-        $('chatInput').value = raw;
-        $('chatInput').dispatchEvent(new Event('input'));
+        restoreDraft(draft);
       } else {
-        failedDrafts.set(composerKey, raw);
+        failedDrafts.set(composerKey, draft);
         showRecovery();
       }
       toast('发送未确认，草稿已保留。重发前请先核对会话');
@@ -995,17 +1024,20 @@ function bindEvents() {
   $('btnChatGit').addEventListener('click', openGitModal);
   $('chatModel').addEventListener('change', updateChatEffortOptions);
   $('chatForm').addEventListener('submit', sendChatPrompt);
-  $('chatInput').addEventListener('input', (e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; });
+  $('chatInput').addEventListener('input', (e) => {
+    chatOnlyDraft = !!e.target.value && (chatOnlyDraft || state.activeSession?.projectAccess !== 'control');
+    e.target.style.height = 'auto';
+    e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px';
+  });
   $('btnChatStop').addEventListener('click', stopActiveRun);
   $('chatQueue').addEventListener('click', removeQueued);
   $('recoverPrompt').addEventListener('click', () => {
-    const raw = failedDrafts.get(composerKey);
-    if (!raw || !canSend(state.activeSession)) return;
+    const draft = failedDrafts.get(composerKey);
+    if (!draft || !canSend(state.activeSession)) return;
     const input = $('chatInput');
-    if (input.value) failedDrafts.set(composerKey, input.value);
+    if (input.value) failedDrafts.set(composerKey, captureDraft());
     else failedDrafts.delete(composerKey);
-    input.value = raw;
-    input.dispatchEvent(new Event('input'));
+    restoreDraft(draft);
     input.focus();
     showRecovery();
   });
