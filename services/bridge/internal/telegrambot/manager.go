@@ -133,7 +133,7 @@ type Manager struct {
 	replies                                    map[int64]Target
 	lastSend                                   time.Time
 	volatile                                   bool
-	routingDirty                               bool // failed cursor write, with revoked routes retained in memory
+	routingDirty                               bool // cursor or route revocation awaiting a durable write
 }
 
 func nonce() string {
@@ -774,10 +774,7 @@ func (m *Manager) poll(c *connection) {
 			m.mu.Unlock()
 			return
 		}
-		offset := m.state.Offset
-		if m.state.LastUpdate > 0 && time.Now().Unix()-m.state.LastUpdate >= 7*86400 {
-			offset = 0
-		}
+		offset := m.state.nextOffset(time.Now().Unix())
 		deadline := m.until
 		// Retry the local state independently of the network. Telegram may
 		// have expired the update by the time polling succeeds again.
@@ -834,8 +831,25 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 		return err
 	}
 	m.mu.Lock()
-	if m.live(c) && !m.routingDirty {
+	if !m.live(c) {
+		m.mu.Unlock()
+		return nil
+	}
+	if !m.routingDirty {
 		m.problem = ""
+	}
+	// A preceding reply can block or its cursor write can fail. Revoke all
+	// authenticated closures under the same lock as TopicCurrent before either
+	// can happen. The first successful save persists the revocations, but only
+	// process advances the durable cursor or executes a command.
+	now := time.Now().Unix()
+	next := m.state.nextOffset(now)
+	for _, u := range batch {
+		if u.ID < next {
+			continue
+		}
+		next = u.ID + 1
+		m.revokeClosedTopicLocked(u, now)
 	}
 	m.mu.Unlock()
 	for _, u := range batch {
@@ -847,6 +861,39 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 	m.retryReceipts(c)
 	return nil
 }
+
+func (st *persisted) nextOffset(now int64) int64 {
+	if st.LastUpdate > 0 && now-st.LastUpdate >= 7*86400 {
+		return 0
+	}
+	return st.Offset
+}
+
+func (st *persisted) validEnvelope(msg *message, now int64) bool {
+	return msg != nil && msg.Date <= now+30 && msg.Date >= st.Since &&
+		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
+}
+
+func (m *Manager) revokeClosedTopicLocked(u update, now int64) {
+	msg := u.Message
+	st := &m.state
+	if u.Callback != nil || !st.validEnvelope(msg, now) || msg.From.ID != st.Owner ||
+		msg.Thread <= 0 || len(msg.Closed) == 0 || msg.Closed[0] != '{' || st.Threads[msg.Thread].ID == "" {
+		return
+	}
+	delete(st.Paused, msg.Thread)
+	delete(st.Threads, msg.Thread)
+	m.pruneResultsLocked()
+	for key, button := range m.actions {
+		if button.thread == msg.Thread {
+			delete(m.actions, key)
+		}
+	}
+	if m.file != "" && !m.volatile {
+		m.routingDirty = true
+	}
+}
+
 func (m *Manager) process(c *connection, u update) error {
 	c.route.Lock()
 	defer c.route.Unlock()
@@ -857,17 +904,13 @@ func (m *Manager) process(c *connection, u update) error {
 	}
 	st := &m.state
 	now := time.Now()
-	if now.Unix()-st.LastUpdate >= 7*86400 {
-		st.Offset = 0
-	}
-	if u.ID < st.Offset {
+	if u.ID < st.nextOffset(now.Unix()) {
 		return nil
 	}
 	msg := u.Message
 	// Closing a topic or leaving a selection must still revoke its route
 	// after a long outage. Only fresh messages may initiate an action.
-	validEnvelope := msg != nil && msg.Date <= now.Unix()+30 && msg.Date >= st.Since &&
-		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
+	validEnvelope := st.validEnvelope(msg, now.Unix())
 	validMessage := validEnvelope && msg.Date >= now.Unix()-300
 	off, last, name := st.Offset, st.LastUpdate, st.OwnerName
 	if st.Settings.FollowStudio && st.Owner != 0 && ((validMessage && msg.From.ID == st.Owner) || (u.Callback != nil && m.ownerCallback(u.Callback))) {
@@ -902,19 +945,7 @@ func (m *Manager) process(c *connection, u update) error {
 	} else if rec != nil {
 		st.Receipts = append(st.Receipts, rec)
 	}
-	closing := u.Callback == nil && validEnvelope && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
-	if closing {
-		// Revoke under the same lock used by TopicCurrent. Never restore a
-		// known-closed target while waiting to retry a failed cursor write.
-		delete(st.Paused, msg.Thread)
-		delete(st.Threads, msg.Thread)
-		m.pruneResultsLocked()
-		for key, button := range m.actions {
-			if button.thread == msg.Thread {
-				delete(m.actions, key)
-			}
-		}
-	}
+	m.revokeClosedTopicLocked(u, now.Unix())
 	st.Offset, st.LastUpdate = u.ID+1, now.Unix()
 	// Commit the deduplication cursor before any side effects. Do not replay
 	// uncertain executions after a crash.
@@ -934,7 +965,7 @@ func (m *Manager) process(c *connection, u update) error {
 		}
 		return nil
 	}
-	if closing || !validMessage {
+	if !validMessage || len(msg.Closed) != 0 {
 		return nil
 	}
 	text := strings.TrimSpace(msg.Text)
