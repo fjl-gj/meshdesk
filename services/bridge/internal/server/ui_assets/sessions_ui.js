@@ -7,7 +7,9 @@
   let activeAccess = 'locked';
   let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
   const drafts = new Map();
+  const retainedDrafts = new Map();
   let draftKey = '';
+  let chatOnlyDraft = false;
   let promptTarget = null;
   function sessionTarget(s, canonical) {
     return {providerId:s.providerId, workdir:s.workdir, originForm:s.originForm || '',
@@ -15,13 +17,64 @@
   }
   const targetKey = t => JSON.stringify([t.providerId, t.workdir, t.originForm, t.canonicalSessionId]);
   const canChat = () => activeAccess === 'control' || activeAccess === 'chat';
+  function captureDraft(input) {
+    return {text:input.value, chatOnly:chatOnlyDraft || activeAccess !== 'control'};
+  }
+  function restoreDraft(input, draft) {
+    input.value = draft?.text || '';
+    chatOnlyDraft = !!draft?.chatOnly;
+  }
   function rememberDraft(input) {
     if (!draftKey || !input || !canChat()) return;
-    if (input.value) drafts.set(draftKey, {text:input.value, access:promptTarget.projectAccess});
+    if (input.value) drafts.set(draftKey, captureDraft(input));
     else drafts.delete(draftKey);
   }
+  // Store requests before POST. Changing views invalidates the reader, but
+  // each receipt still belongs to one request in the original project.
+  function retainDraft(key, draft) {
+    if (!retainedDrafts.has(key)) retainedDrafts.set(key, new Set());
+    retainedDrafts.get(key).add(draft);
+  }
+  function discardDraft(key, draft) {
+    const items = retainedDrafts.get(key);
+    if (!items?.delete(draft)) return;
+    if (!items.size) retainedDrafts.delete(key);
+    if (draftKey === key) showRecovery();
+  }
+  function recoverableDraft() {
+    for (const draft of retainedDrafts.get(draftKey) || []) {
+      if (draft.pendingView !== viewVersion) return draft;
+    }
+  }
+  function showRecovery() {
+    let button = document.getElementById('deskRecoverPrompt');
+    const visible = canChat() && !!recoverableDraft();
+    if (!button && visible) {
+      button = document.createElement('button');
+      button.id = 'deskRecoverPrompt';
+      button.type = 'button';
+      button.className = 'link-btn';
+      button.textContent = tr('切换至保留的草稿 · 重发前请核对会话', 'Switch to saved draft · Check the chat before resending');
+      button.onclick = () => {
+        const input = document.getElementById('deskChatInput');
+        const draft = recoverableDraft();
+        if (!input || !canChat() || !draft) return;
+        if (input.value) retainDraft(draftKey, captureDraft(input));
+        discardDraft(draftKey, draft);
+        restoreDraft(input, draft);
+        if (activeAccess === 'chat') chatOnlyDraft = true;
+        input.focus();
+      };
+      document.getElementById('deskQueueBox')?.after(button);
+    }
+    if (button) button.hidden = !visible;
+  }
+  document.addEventListener('input', e => {
+    if (e.target.id === 'deskChatInput') chatOnlyDraft = !!e.target.value && (chatOnlyDraft || activeAccess !== 'control');
+  });
   function setAccess(level) {
     activeAccess = level;
+    showRecovery();
     const input = document.getElementById('deskChatInput');
     if (input) {
       input.disabled = !canChat();
@@ -651,6 +704,7 @@
   window.openDesktopSession = async function (id, silent = false, retry = true) {
     if (silent && id !== activeSessId) return;
     const version = ++fetchVersion;
+    const previousKey = id === activeSessId ? draftKey : '';
     const input = document.getElementById('deskChatInput');
     if (!silent || activeSessId !== id) {
       ++viewVersion;
@@ -661,7 +715,7 @@
       canonicalId = id;
       closeLiveES();
       setAccess('locked');
-      if (input) input.value = '';
+      if (input) restoreDraft(input, null);
       deskMsgs = []; deskQueue = [];
       renderQueue(); renderMsgs(); setLiveState(false,'');
       document.getElementById('deskChatTitle').textContent = '正在打开会话…';
@@ -672,6 +726,13 @@
     window.renderDesktopSessions();
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=30');
+      if (id !== activeSessId || version !== fetchVersion) return;
+      if (previousKey && [401,403,404].includes(r.status)) {
+        drafts.delete(previousKey);
+        retainedDrafts.delete(previousKey);
+        draftKey = '';
+        throw new Error(tr('会话不可用，请刷新列表', 'Session unavailable. Refresh the list.'));
+      }
       const d = await r.json();
       if (id !== activeSessId || version !== fetchVersion) return;
       if (!r.ok || d.session?.id !== id) throw new Error(d.error || '会话不可用，请刷新列表');
@@ -682,20 +743,25 @@
         throw new Error(tr('会话项目或来源已改变，请重新选择','The project or source changed. Select the session again.'));
       }
       canonicalId = target.canonicalSessionId;
-      if (silent && draftKey && key !== draftKey) {
+      const writable = ['chat','control'].includes(target.projectAccess);
+      if (silent && draftKey && (key !== draftKey || (canChat() && !writable))) {
         ++viewVersion;
         closeLiveES();
       }
       const restore = !canChat() || key !== draftKey;
-      if (input && draftKey && canChat() && (restore || ['locked','view'].includes(s.projectAccess))) {
+      if (input && draftKey && canChat() && (restore || !writable)) {
         rememberDraft(input);
         input.value = '';
       }
-      const originalAccess = restore ? drafts.get(key)?.access : promptTarget?.projectAccess;
       draftKey = key;
-      if (restore && input) input.value = ['chat','control'].includes(target.projectAccess) ? drafts.get(key)?.text || '' : '';
-      // A background refresh must never upgrade an existing chat-only draft.
-      if (input?.value && originalAccess === 'chat' && target.projectAccess === 'control') target.projectAccess = 'chat';
+      if (!writable) {
+        drafts.delete(key);
+        retainedDrafts.delete(key);
+      }
+      if (restore && input) restoreDraft(input, drafts.get(key));
+      // Cap only the current draft, leaving new messages and task controls
+      // on the latest server permission.
+      if (input?.value && target.projectAccess !== 'control') chatOnlyDraft = true;
       promptTarget = Object.freeze(target);
       setAccess(target.projectAccess);
       document.getElementById('deskChatTitle').textContent = s.title || id;
@@ -811,22 +877,34 @@
     const prompt = input?.value.trim();
     const id = activeSessId;
     if (!id || !prompt || !promptTarget || !canChat() || (steer && (activeAccess !== 'control' || !runId || cancelling))) return;
-    const expectedTarget = promptTarget;
+    const key = draftKey;
+    const draft = captureDraft(input);
+    if (steer && draft.chatOnly) return window.toast?.(tr('此草稿仅可对话，请使用发送', 'This draft is chat-only. Use Send.'));
+    const expectedTarget = draft.chatOnly ? {...promptTarget, projectAccess:'chat'} : promptTarget;
     const route = steer ? '/steer?runId=' + encodeURIComponent(runId) : '/messages';
     let view = steer ? ++viewVersion : viewVersion;
     const current = () => view === viewVersion && id === activeSessId && draftKey === targetKey(expectedTarget);
     ++fetchVersion;
     const change = ++queueVersion;
-    input.value = ''; drafts.delete(draftKey);
+    draft.pendingView = view;
+    retainDraft(key, draft);
+    restoreDraft(input, null);
+    drafts.delete(key);
+    showRecovery();
     const wasLive = liveStreaming && !steer;
     if (!wasLive) {closeLiveES(); updateRunControls('', false); setLiveState(true,'正在发送…');}
     let ownsStream = false;
+    let rejected = false;
     try {
       const resp = await fetch('/local/sessions/' + encodeURIComponent(id) + route, {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt, expectedTarget}),
       });
+      if (!resp.ok) {
+        rejected = true;
+        throw new Error((await resp.json().catch(() => ({}))).error || '发送失败');
+      }
+      discardDraft(key, draft);
       if (!current()) {await resp.body?.cancel(); return;}
-      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || '发送失败');
       if (resp.status === 202) {
         const d = await resp.json();
         if (!current()) return;
@@ -874,10 +952,23 @@
         }
       }
     } catch(err) {
+      if (retainedDrafts.get(key)?.has(draft)) {
+        draft.pendingView = null;
+        if (key === draftKey && canChat()) {
+          if (current() && !input.value) {
+            discardDraft(key, draft);
+            restoreDraft(input, draft);
+          } else showRecovery();
+        } else if (rejected && !drafts.has(key)) {
+          // Only an explicit rejection may populate an inactive composer.
+          // Unknown delivery stays available for manual recovery instead.
+          discardDraft(key, draft);
+          drafts.set(key, draft);
+        }
+      }
       if (!current()) return;
-      if (!wasLive) setLiveState(false,'');
-      if(!input.value && !ownsStream) input.value=prompt;
-      window.toast?.(err.message);
+      if (!wasLive && !runId && !liveES) setLiveState(false,'');
+      window.toast?.(rejected || ownsStream ? err.message : tr('发送未确认，重发前请核对会话', 'Send unconfirmed. Check the chat before resending.'));
     } finally {
       if (current() && ownsStream) {
         setLiveState(false,'');
@@ -982,6 +1073,8 @@
           }
           hubConnected = true;
           if (evt.type === 'project_access_changed') {
+            // The event is host-wide. Reopen locks the composer immediately
+            // and checks access before restoring or purging this chat's drafts.
             if(activeSessId) window.openDesktopSession(activeSessId);
             window.loadDesktopSessions(false);
             window.loadDesktopApprovals();

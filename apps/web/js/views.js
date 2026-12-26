@@ -414,10 +414,18 @@ export function renderGitStatus(root, res) {
     return;
   }
   root.innerHTML = `<div class="muted mono" style="font-size:12px">分支：${escHtml(res.branch || 'HEAD')} · ${files.length} 个变更文件</div>` +
-    files.map((f) => `<div class="diff-file" data-action="open-diff-file" data-path="${escHtml(f.path)}" data-untracked="${f.untracked ? '1' : '0'}">
-      <span class="mono truncate">${escHtml(f.status || 'M')} ${escHtml(f.path)}</span>
+    files.map((f) => `<div class="diff-file" data-action="open-diff-file" data-untracked="${f.untracked ? '1' : '0'}">
+      <span class="mono truncate" style="white-space:pre"></span>
       <span class="mono muted">+${f.added || 0} -${f.deleted || 0}</span>
     </div>`).join('') + `<div id="diffCodeArea"></div>`;
+  const label = p => /(^|\/)\s|\s(\/|$)|[\x00-\x1f"\\]/.test(p) ? JSON.stringify(p) : p;
+  root.querySelectorAll('.diff-file').forEach((row, i) => {
+    const file = files[i];
+    row.dataset.path = file.path;
+    row.dataset.version = file.version || '';
+    const from = file.originalPath ? label(file.originalPath) + ' → ' : '';
+    row.firstElementChild.textContent = (file.status || 'M') + ' ' + from + label(file.path);
+  });
 }
 
 export function renderAccountCard(root, acct, hostCount) {

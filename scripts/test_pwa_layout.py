@@ -617,6 +617,104 @@ class PWALayout(unittest.TestCase):
         p.locator('#btnChatSend').click()
         self.assertEqual(p.evaluate('sent[2].projectAccess'), 'control')
 
+    def test_refresh_before_rejection_keeps_each_draft_with_its_project(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+          const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+          state.hosts = [{id:'one'}]; switchActiveHost('one');
+          window.dir = '/A'; window.access = 'chat'; window.sent = []; window.receipts = [];
+          BridgeApi.sessionDetail = async (h,id) => ({
+            session:{id,providerId:'antigravity',workdir:dir,originForm:'desktop',projectAccess:access},
+            canonicalSessionId:'shared',hasLiveRun:false
+          });
+          BridgeApi.sessions = async () => ({sessions:[]});
+          BridgeApi.providers = async () => ({providers:[]});
+          BridgeApi.sendMessageStream = (h,id,body,onEvent) => {
+            sent.push(body);
+            return new Promise((resolve,reject) => receipts.push(ok => {
+              if (!ok) return reject(Error('offline'));
+              onEvent({type:'queued'}); resolve();
+            }));
+          };
+          await openChat('alias');
+        }""")
+        field = p.locator('#chatInput')
+        send = p.locator('#btnChatSend')
+        recover = p.locator('#recoverPrompt')
+        field.fill('  from A  ')
+        send.click()
+        p.evaluate("window.dir='/B'")
+        p.locator('#btnChatRefresh').click()
+        p.wait_for_function('!testChat.state.activeSession')
+        p.evaluate("receipts[0](false); testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.dir='/A'; window.access='control'; testChat.openChat('alias')")
+        self.assertEqual(p.evaluate('sent.length'), 1)
+        recover.click()
+        self.assertEqual(field.input_value(), '  from A  ')
+        send.click()
+        self.assertEqual(p.evaluate('sent[1].expectedTarget.projectAccess'), 'chat')
+
+        # Newer input survives two detached requests and their reverse-order
+        # replies. A late acceptance only removes its own copy.
+        p.evaluate("testChat.openChat('alias')")
+        field.fill('accepted')
+        send.click()
+        p.evaluate("testChat.openChat('alias')")
+        field.fill('new draft')
+        p.evaluate("receipts[2](true); receipts[1](false)")
+        self.assertEqual(field.input_value(), 'new draft')
+        recover.click()
+        self.assertEqual(field.input_value(), '  from A  ')
+        recover.click()
+        self.assertEqual(field.input_value(), 'new draft')
+        self.assertEqual(p.evaluate("sent.map(s=>s.expectedTarget.workdir)"), ['/A'] * 3)
+
+        # Revocation also invalidates a still-pending receipt and any backups.
+        send.click()
+        p.evaluate("window.access='view'; testChat.openChat('alias')")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[3](false); window.access='control'; testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('sent.length'), 4)
+
+    def test_git_preview_matches_exact_row_and_ignores_late_reply(self):
+        p = self.page
+        p.evaluate("""async () => {
+            const {state, BridgeApi, openChat, switchActiveHost} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            const session = {id:'same', providerId:'codex', workdir:'/a', projectAccess:'control'};
+            BridgeApi.sessionDetail = async () => ({session});
+            BridgeApi.gitStatus = async () => ({isGitRepo:true, workdir:'/a', files:[
+                {path:' draft.txt', untracked:true, version:'before'},
+                {path:'draft.txt', originalPath:'old', status:'R', version:'after'},
+            ]});
+            window.reads = [];
+            BridgeApi.gitDiff = (h,id,path,untracked,version) => {
+                reads.push([id,path,untracked,version]);
+                if (untracked) return new Promise(resolve => window.finishOld = resolve);
+                return Promise.resolve({diff:'+latest'});
+            };
+            await openChat('same');
+            document.querySelector('#btnChatGit').click();
+        }""")
+        files = p.locator('#diffBody .diff-file')
+        files.first.wait_for()
+        self.assertIn('" draft.txt"', files.first.text_content())
+        self.assertIn('old → draft.txt', files.last.text_content())
+        files.first.click()
+        files.last.click()
+        p.wait_for_function("document.querySelector('#diffCodeArea').textContent.includes('latest')")
+        p.evaluate("() => finishOld({diff:'+stale'})")
+        self.assertEqual(p.evaluate("reads"), [
+            ['same', ' draft.txt', True, 'before'], ['same', 'draft.txt', False, 'after'],
+        ])
+        self.assertIn('latest', p.locator('#diffCodeArea').text_content())
+
     def test_queue_snapshot_and_drafts_across_origins(self):
         p = self.page
         p.wait_for_function('!!window.testChat')

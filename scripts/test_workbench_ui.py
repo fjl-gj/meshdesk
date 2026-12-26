@@ -229,6 +229,126 @@ class Workbench(unittest.TestCase):
         }""")
         self.assertEqual(page.locator('#deskBtnSend').inner_text(),'发送')
 
+    def open_draft_fixture(self):
+        p = self.page
+        p.route('**/*', lambda r: r.fulfill(body='<meta charset="utf-8">', content_type='text/html'))
+        p.goto('https://studio.test/')
+        p.set_content('<textarea id="deskChatInput"></textarea>' +
+                      ''.join('<div id="desk'+name+'"></div>' for name in
+                              ('ChatTitle', 'ChatAvatar', 'ChatMeta', 'ChatMsgs', 'QueueBox', 'BtnSend')))
+        p.evaluate("""() => {
+          window.EventSource = class {
+            constructor(url) { if (url.startsWith('/local/events')) window.hub = this; }
+            close() {}
+          };
+          window.dir = '/A'; window.access = 'chat'; window.posts = []; window.receipts = [];
+          window.fetch = async (url,opts) => {
+            if (url.endsWith('/messages')) {
+              posts.push(JSON.parse(opts.body));
+              return new Promise((resolve,reject) => receipts.push(status => {
+                if (!status) return reject(Error('offline'));
+                resolve({ok:status===202, status, json:async()=>({error:'project changed'})});
+              }));
+            }
+            if (window.denied) return {ok:false,status:403};
+            const session = {id:'alias',providerId:'antigravity',originForm:'desktop',
+                             workdir:dir,projectAccess:access,messages:[]};
+            return {ok:true,json:async()=>({session,canonicalSessionId:'shared',hasLiveRun:false})};
+          };
+        }""")
+        p.add_script_tag(path=ASSETS / 'sessions_ui.js')
+        p.evaluate("openDesktopSession('alias')")
+        return p.locator('#deskChatInput'), p.locator('#deskRecoverPrompt')
+
+    def test_policy_broadcast_rechecks_before_restoring_unsent_and_pending_drafts(self):
+        p = self.page
+        field, recover = self.open_draft_fixture()
+        p.evaluate("""() => {
+          reconnectHubEvents();
+          window.loadDesktopApprovals = window.loadDesktopSessions = () => {};
+          window.policyEvent = () => hub.onmessage({data:JSON.stringify({type:'project_access_changed'})});
+        }""")
+        field.fill('pending in A')
+        p.evaluate('() => { window.sending = sendDesktopChat() }')
+        field.fill('newer in A')
+        # The notification has no project ID. A may still be writable.
+        p.evaluate("window.access='control'; policyEvent()")
+        p.wait_for_function('!deskChatInput.disabled')
+        p.evaluate("receipts[0](409); sending")
+        self.assertEqual(field.input_value(), 'newer in A')
+        self.assertTrue(recover.is_visible())
+        recover.click()
+        self.assertEqual(field.input_value(), 'pending in A')
+        self.assertEqual(p.evaluate('posts.length'), 1)
+        # A real denial must invalidate both copies, even after reauthorization.
+        p.evaluate("window.denied=true; policyEvent()")
+        p.wait_for_function("deskChatTitle.textContent === '会话不可用'")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("window.denied=false; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+
+    def test_rejected_draft_survives_both_refresh_orders_without_access_upgrade(self):
+        p = self.page
+        field, recover = self.open_draft_fixture()
+        for early in (True, False):
+            with self.subTest(refresh_first=early):
+                p.evaluate("window.access='chat'; openDesktopSession('alias')")
+                field.fill('  from A  ')
+                count = p.evaluate('posts.length')
+                p.evaluate("() => { window.sending=sendDesktopChat(); window.dir='/B' }")
+                if early:
+                    p.evaluate("openDesktopSession('alias', true)")
+                p.evaluate("receipts.at(-1)(409); sending")
+                p.evaluate("openDesktopSession('alias')")
+                self.assertEqual(field.input_value(), '')
+                self.assertFalse(recover.is_visible())
+                p.evaluate("window.dir='/A'; window.access='control'; openDesktopSession('alias')")
+                self.assertEqual(p.evaluate('posts.length'), count + 1)
+                self.assertEqual(field.input_value(), '  from A  ')
+                p.evaluate("window.sending=sendDesktopChat(); receipts.at(-1)(202); sending")
+                self.assertEqual(p.evaluate('posts.at(-1).expectedTarget.projectAccess'), 'chat')
+                self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('posts.map(s=>s.expectedTarget.workdir)'), ['/A'] * 4)
+
+    def test_concurrent_send_receipts_preserve_new_drafts_and_respect_revocation(self):
+        p = self.page
+        field, recover = self.open_draft_fixture()
+        for text in ('offline', 'rejected', 'accepted'):
+            field.fill(text)
+            p.evaluate('() => { sendDesktopChat() }')
+        p.evaluate("window.dir='/B'; openDesktopSession('alias')")
+        p.evaluate("receipts[2](202); receipts[0](0)")
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(field.input_value(), '')
+        p.evaluate("window.dir='/A'; window.access='control'; openDesktopSession('alias')")
+        field.fill('new draft')
+        p.evaluate('receipts[1](409)')
+        self.assertEqual(field.input_value(), 'new draft')
+        for text in ('offline', 'rejected', 'new draft'):
+            recover.click()
+            self.assertEqual(field.input_value(), text)
+        self.assertEqual(p.evaluate('posts.length'), 3)
+        p.evaluate('() => { window.sending=sendDesktopChat() }')
+        self.assertEqual(p.evaluate('posts[3].expectedTarget.projectAccess'), 'control')
+        p.evaluate("window.access='view'; openDesktopSession('alias', true)")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[3](409); sending")
+        p.evaluate("window.access='control'; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('posts.length'), 4)
+
+        field.fill('before revocation')
+        p.evaluate('() => { window.sending=sendDesktopChat() }')
+        field.fill('unsent')
+        p.evaluate("window.denied=true; openDesktopSession('alias', true)")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[4](409); sending")
+        p.evaluate("window.denied=false; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+
     def test_bulk_withdraw_uses_displayed_ids_and_keeps_new_tasks(self):
         page = self.page
         page.route('**/*', lambda r: r.fulfill(body='<meta charset="utf-8">', content_type='text/html'))

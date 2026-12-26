@@ -212,8 +212,8 @@ export const BridgeApi = {
   decideApproval: (host, id, approved) =>
     signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { decision: approved ? 'approve' : 'reject' }),
   gitStatus: (host, id) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/git/status`),
-  gitDiff: (host, id, path = '', untracked = false) =>
-    signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked }),
+  gitDiff: (host, id, path = '', untracked = false, version = '') =>
+    signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked, version }),
   terminalExec: (host, cwd, command, runId, onEvent, signal) =>
     openEncryptedSSE(host, 'POST', '/api/v1/terminal/exec', { cwd, command, runId }, onEvent, signal),
   terminalCancel: (host, runId) =>

@@ -1,5 +1,5 @@
-import { createAccountController } from './account_ui.js?v=15';
-import { BridgeApi, pairHost } from './api.js?v=14';
+import { createAccountController } from './account_ui.js?v=16';
+import { BridgeApi, pairHost } from './api.js?v=15';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
@@ -10,7 +10,7 @@ import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
   projectDirKey, renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
   canView, canSend, canControl,
-} from './views.js?v=13';
+} from './views.js?v=14';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -342,7 +342,29 @@ function scrollChatBottom() {
 // Bind the composer and all asynchronous callbacks to one view.
 let chatVersion = 0, detailRequest, composerKey;
 const drafts = new Map();
-const failedDrafts = new Map();
+// Keep each POST with its original composer until an acknowledgement arrives.
+// Cancelling a reader on navigation does not prove the POST was rejected.
+const retainedDrafts = new Map();
+function retainDraft(key, draft) {
+  if (!retainedDrafts.has(key)) retainedDrafts.set(key, new Set());
+  retainedDrafts.get(key).add(draft);
+}
+function discardDraft(key, draft) {
+  const items = retainedDrafts.get(key);
+  if (!items?.delete(draft)) return;
+  if (!items.size) retainedDrafts.delete(key);
+  if (composerKey === key) showRecovery();
+}
+function recoverableDraft() {
+  for (const draft of retainedDrafts.get(composerKey) || []) {
+    if (!draft.signal || draft.signal.aborted) return draft;
+  }
+}
+function clearComposer(key) {
+  drafts.delete(key);
+  retainedDrafts.delete(key);
+  stopRequests.delete(key);
+}
 // A refresh, recovery or return to a project cannot silently grant a
 // chat-only draft control access. Clearing the field starts a new draft.
 let chatOnlyDraft = false;
@@ -368,7 +390,7 @@ function reconcileStop(session) {
 }
 const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id, s.originForm || '']);
 function clearHostDrafts(id) {
-  for (const map of [drafts, failedDrafts, stopRequests]) {
+  for (const map of [drafts, retainedDrafts, stopRequests]) {
     for (const key of map.keys()) if (JSON.parse(key)[0] === id) map.delete(key);
   }
 }
@@ -388,7 +410,7 @@ function sessionDetail(res) {
 }
 
 function showRecovery() {
-  $('recoverPrompt').hidden = !canSend(state.activeSession) || !failedDrafts.has(composerKey);
+  $('recoverPrompt').hidden = !canSend(state.activeSession) || !recoverableDraft();
 }
 
 function renderQueue() {
@@ -433,7 +455,7 @@ function leaveChat(keepDraft = true) {
     else drafts.delete(composerKey);
   }
   chatOnlyDraft = false;
-  if (!keepDraft) stopRequests.delete(composerKey);
+  if (!keepDraft) clearComposer(composerKey);
   detailRequest?.abort();
   state.chatAbort?.abort();
   state.chatAbort = state.streaming = state.activeSession = null;
@@ -442,7 +464,7 @@ function leaveChat(keepDraft = true) {
   input.value = '';
   input.disabled = true;
   input.style.height = 'auto';
-  closeModal('diffModal');
+  clearGitModal();
   $('diffBody').replaceChildren();
   $('chatMessages').replaceChildren();
   $('chatView').classList.remove('open');
@@ -463,6 +485,7 @@ async function openChat(sessionId) {
   try {
     const res = await BridgeApi.sessionDetail(h, sessionId, 80, ac.signal);
     if (version !== chatVersion || ac.signal.aborted) return;
+    if (res.session?.id === sessionId && !canSend(res.session)) clearComposer(chatKey(h, sessionDetail(res)));
     if (res.session?.id !== sessionId || !canView(res.session)) {
       throw new Error('会话已变化，请重新选择');
     }
@@ -504,8 +527,6 @@ async function reloadActiveSession(finished = null) {
     if (ac.signal.aborted) return;
     const next = sessionDetail(res);
     if (!canView(next) || next.id !== sid) {
-      drafts.delete(composerKey);
-      failedDrafts.delete(composerKey);
       leaveChat(false);
       return;
     }
@@ -515,8 +536,7 @@ async function reloadActiveSession(finished = null) {
       return;
     }
     if (!canSend(next)) {
-      drafts.delete(composerKey);
-      failedDrafts.delete(composerKey);
+      clearComposer(composerKey);
       restoreDraft(null);
     } else if ($('chatInput').value && next.projectAccess !== 'control') {
       chatOnlyDraft = true;
@@ -530,6 +550,7 @@ async function reloadActiveSession(finished = null) {
       next.canCancel = canSend(next) && next.targetedStop && previous.canCancel;
     }
     state.activeSession = next;
+    if (!canControl(next)) clearGitModal();
     reconcileStop(next);
     // A fresh snapshot may already describe the next queued task even if
     // the previous stream ended normally. Never replay a POST to attach.
@@ -560,8 +581,6 @@ async function reloadActiveSession(finished = null) {
     return next;
   } catch (err) {
     if (!ac.signal.aborted && [401,403,404].includes(err.status)) {
-      drafts.delete(composerKey);
-      failedDrafts.delete(composerKey);
       leaveChat(false);
       toast(err.message);
     }
@@ -685,7 +704,9 @@ async function sendChatPrompt(e) {
   const ac = new AbortController();
   state.chatAbort = ac;
   setChatStreamingUI(true, '思考中...');
-  let accepted = false;
+  const key = composerKey;
+  draft.signal = ac.signal;
+  retainDraft(key, draft);
   const onEvent = streamHandler(ac);
   try {
     await BridgeApi.sendMessageStream(h, sess.id, {
@@ -697,24 +718,26 @@ async function sendChatPrompt(e) {
       model: $('chatModel').value || '',
       reasoningEffort: $('chatEffort').style.display !== 'none' ? $('chatEffort').value : '',
     }, evt => {
-      if (evt.type !== 'error' || evt.runId) accepted = true;
+      if (evt.type !== 'error' || evt.runId) discardDraft(key, draft);
       onEvent(evt);
     }, ac.signal);
   } catch (err) {
     if (!ac.signal.aborted && state.chatAbort === ac) toast(err.message || '发送失败');
   } finally {
-    if (state.chatAbort !== ac) return;
-    if (!accepted && canSend(state.activeSession)) {
-      // A lost acknowledgement is not proof of failed delivery. Keep an
-      // editable copy and never replay the POST automatically.
-      if (!$('chatInput').value) {
+    // A late completion can only settle its own copy, never re-create one
+    // cleared on revocation or write into a newer composer.
+    if (retainedDrafts.get(key)?.has(draft)) {
+      draft.signal = null;
+      if (state.chatAbort === ac && canSend(state.activeSession) && !$('chatInput').value) {
+        discardDraft(key, draft);
         restoreDraft(draft);
-      } else {
-        failedDrafts.set(composerKey, draft);
-        showRecovery();
       }
-      toast('发送未确认，草稿已保留。重发前请先核对会话');
+      if (key === composerKey && canSend(state.activeSession)) {
+        showRecovery();
+        toast('发送未确认，草稿已保留。重发前请先核对会话');
+      }
     }
+    if (state.chatAbort !== ac) return;
     const finished = { runId: state.streaming?.runId, retry: !ac.signal.aborted };
     state.chatAbort = null;
     state.streaming = null;
@@ -724,19 +747,30 @@ async function sendChatPrompt(e) {
   }
 }
 
+let gitRequest = 0;
+function clearGitModal() {
+  ++gitRequest;
+  closeModal('diffModal');
+  $('diffBody').replaceChildren();
+}
+
 async function openGitModal() {
   const h = activeHost();
   const sess = state.activeSession;
-  const version = chatVersion;
-  if (!h || !sess) return;
+  if (!h || !canControl(sess)) return;
+  const request = ++gitRequest;
   $('diffTitle').textContent = 'Git 变更';
   $('diffBody').innerHTML = '<div class="muted">正在读取工作区变更...</div>';
   openModal('diffModal');
   try {
     const res = await BridgeApi.gitStatus(h, sess.id);
-    if (version === chatVersion) renderGitStatus($('diffBody'), res);
+    if (request !== gitRequest) return;
+    if (res.isGitRepo && (!res.workdir || projectDirKey(res) !== projectDirKey(sess))) {
+      throw Error('项目已变化，请重新打开会话');
+    }
+    renderGitStatus($('diffBody'), res);
   } catch (err) {
-    if (version !== chatVersion) return;
+    if (request !== gitRequest) return;
     $('diffBody').innerHTML = `<div class="callout">${escHtml(err.message || '读取失败')}</div>`;
   }
 }
@@ -1032,11 +1066,11 @@ function bindEvents() {
   $('btnChatStop').addEventListener('click', stopActiveRun);
   $('chatQueue').addEventListener('click', removeQueued);
   $('recoverPrompt').addEventListener('click', () => {
-    const draft = failedDrafts.get(composerKey);
+    const draft = recoverableDraft();
     if (!draft || !canSend(state.activeSession)) return;
     const input = $('chatInput');
-    if (input.value) failedDrafts.set(composerKey, captureDraft());
-    else failedDrafts.delete(composerKey);
+    if (input.value) retainDraft(composerKey, captureDraft());
+    discardDraft(composerKey, draft);
     restoreDraft(draft);
     input.focus();
     showRecovery();
@@ -1221,12 +1255,14 @@ async function onDelegatedClick(e) {
       buttons.forEach((b) => { b.disabled = false; });
       if (epoch === state.hostEpoch) await refreshApprovals();
     }
-  } else if (act === 'open-diff-file' && h && state.activeSession) {
+  } else if (act === 'open-diff-file' && h && canControl(state.activeSession) && $('diffBody').contains(el)) {
+    const request = ++gitRequest;
     const area = $('diffCodeArea'); area.innerHTML = '<div class="muted">加载差异中...</div>';
     try {
-      const res = await BridgeApi.gitDiff(h, state.activeSession.id, el.dataset.path, el.dataset.untracked === '1');
+      const res = await BridgeApi.gitDiff(h, state.activeSession.id, el.dataset.path, el.dataset.untracked === '1', el.dataset.version);
+      if (request !== gitRequest) return;
       area.innerHTML = `<pre class="diff-pre">${renderDiffLines(res.diff || '(无差异内容)')}</pre>`;
-    } catch (err) { area.innerHTML = `<div class="callout">${escHtml(err.message || '读取 Diff 失败')}</div>`; }
+    } catch (err) { if (request === gitRequest) area.innerHTML = `<div class="callout">${escHtml(err.message || '读取 Diff 失败')}</div>`; }
   }
 }
 
