@@ -58,6 +58,15 @@ class _Fixture extends DirectBridgeClient {
       );
 
   final calls = <String>[];
+  final aliasCalls = <String>[];
+  Future<AgentSession> Function(String)? aliasReply;
+
+  @override
+  Future<AgentSession> resolveSessionAlias(String id) {
+    aliasCalls.add(id);
+    return aliasReply!(id);
+  }
+
   final checks = <Completer<AgentSession>>[];
   final streams = <StreamController<BridgeStreamEvent>>[];
   final cancelled = <String>[];
@@ -355,6 +364,147 @@ void main() {
     client.checks.single.complete(row('A'));
     await tester.pumpAndSettle();
   }
+
+  const nativeOldId = 'agy_demo';
+  const nativeOldKey = 'meshdesk_draft_md1:fixture-chat:$nativeOldId';
+  const nativePairedKey = '$nativeOldKey:pair:device-A';
+  const nativeCurrentKey = 'meshdesk_draft_md1:fixture-chat:agy_~cli~demo:pair:device-A';
+
+  AgentSession nativeDetail({
+    String origin = 'cli',
+    String? alias,
+    String dir = '/work/app',
+    String level = 'chat',
+  }) {
+    final current = 'agy_~$origin~demo';
+    return AgentSession.fromJson({
+      ...row(alias ?? current, origin: origin, dir: dir, level: level).toSummaryJson(),
+      'remoteSessionId': 'demo',
+      'canonicalSessionId': current,
+    });
+  }
+
+  Future<void> openNative(WidgetTester tester, {String origin = 'cli'}) async {
+    final target = nativeDetail(origin: origin);
+    await tester.pumpWidget(chat(initial: target, sessions: [target]));
+    BridgeEventBus.forDevice(client.device.id).disconnect();
+    await tester.pump();
+    client.checks.single.complete(target);
+    await tester.pumpAndSettle();
+  }
+
+  for (final original in [nativeOldKey, nativePairedKey]) {
+    final paired = original == nativePairedKey;
+    testWidgets('native-upgrade ${paired ? 'paired' : '+85'} draft follows a verified alias', (
+      tester,
+    ) async {
+      await upgrade();
+      if (paired) {
+        // The new app can also pair for the first time with an old Studio.
+        client = _Fixture('device-A', client.device.copyWith(legacyDrafts: false));
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(original, 'original draft');
+      client.aliasReply = (id) async => nativeDetail(alias: id);
+      await openNative(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(prefs.get(original), 'original draft');
+      expect(find.text('original draft'), findsNothing);
+      expect(find.byKey(recover), findsOneWidget);
+      await tester.tap(find.byKey(recover));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(confirm));
+      await tester.pumpAndSettle();
+      expect(find.text('original draft'), findsOneWidget);
+      expect(prefs.get(nativeCurrentKey), 'original draft');
+      expect(prefs.get(original), isNull);
+      expect(client.aliasCalls, [nativeOldId, nativeOldId]);
+      expect(client.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final conflict in ['ambiguous', 'project', 'origin', 'read-only', 'canonical', 'native']) {
+    testWidgets('native-upgrade rejects a mismatched alias ($conflict)', (tester) async {
+      await upgrade();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(nativeOldKey, 'held back');
+      client.aliasReply = (id) async {
+        if (conflict == 'ambiguous') {
+          throw const SessionRequestException(409, BridgeFailure.transport);
+        }
+        return AgentSession.fromJson({
+          ...nativeDetail(
+            alias: id,
+            origin: conflict == 'origin' ? 'desktop' : 'cli',
+            dir: conflict == 'project' ? '/other/app' : '/work/app',
+            level: conflict == 'read-only' ? 'view' : 'chat',
+          ).toSummaryJson(),
+          'remoteSessionId': conflict == 'native' ? 'other' : 'demo',
+          'canonicalSessionId': conflict == 'canonical' ? 'another-thread' : 'agy_~cli~demo',
+        });
+      };
+      await openNative(tester);
+      expect(client.aliasCalls, [nativeOldId]);
+      expect(find.byKey(recover), findsNothing);
+      expect(find.text('held back'), findsNothing);
+      expect(prefs.get(nativeOldKey), 'held back');
+      expect(prefs.get(nativeCurrentKey), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('native-upgrade rechecks a desktop alias when confirming recovery', (tester) async {
+    await upgrade();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(nativePairedKey, 'held back');
+    client.aliasReply = (id) async => nativeDetail(alias: id, origin: 'desktop');
+    await openNative(tester, origin: 'desktop');
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    client.aliasReply = (id) async => throw const SessionAccessDenied();
+    await tester.tap(find.byKey(confirm));
+    await tester.pumpAndSettle();
+    expect(client.aliasCalls, [nativeOldId, nativeOldId]);
+    expect(find.byKey(recover), findsNothing);
+    expect(find.text('held back'), findsNothing);
+    expect(prefs.get(nativePairedKey), 'held back');
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('native-upgrade does not block typing or replace a new draft', (tester) async {
+    await upgrade();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(nativeOldKey, 'old');
+    final answer = Completer<AgentSession>();
+    client.aliasReply = (_) => answer.future;
+    await openNative(tester);
+    expect(client.aliasCalls, [nativeOldId]);
+    await tester.enterText(find.byType(TextField), 'new');
+    await tester.pump(const Duration(milliseconds: 600));
+    answer.complete(nativeDetail(alias: nativeOldId));
+    await tester.pumpAndSettle();
+    expect(find.text('new'), findsOneWidget);
+    expect(find.byKey(recover), findsNothing);
+    expect(prefs.get(nativeOldKey), 'old');
+    expect(prefs.get(nativeCurrentKey), 'new');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('native-upgrade never searches another pairing or stale unbound key', (tester) async {
+    await upgrade();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(nativeOldKey, 'old');
+    await prefs.setString(nativePairedKey, 'paired');
+    client = _Fixture('device-B', client.device.copyWith(clientDeviceId: 'device-B'));
+    await openNative(tester);
+    expect(client.aliasCalls, isEmpty);
+    expect(find.byKey(recover), findsNothing);
+    expect(prefs.get(nativeOldKey), 'old');
+    expect(prefs.get(nativePairedKey), 'paired');
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('+85 draft stays private until confirmation and migrates only the matched key', (
     tester,

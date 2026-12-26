@@ -111,7 +111,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _loadingOlder = false;
   bool _stickToBottom = true;
   bool _restoringDraft = false;
-  bool _hasLegacyDraft = false;
+  ({String key, String? alias, bool paired})? _olderDraft;
   int _lastMsgCount = 0;
   Listenable? _sessionListenable;
   Timer? _draftDebounce;
@@ -126,8 +126,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _storageId(String sessionId) =>
       '${SessionLink(sessionId, widget.client.device.id).encode()}:pair:${Uri.encodeComponent(widget.client.device.clientDeviceId ?? 'legacy')}';
   String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
-  String get _legacyDraftKey =>
-      'meshdesk_draft_${SessionLink(_session.id, widget.client.device.id).encode()}';
+  String _unpairedDraftKey(String id) =>
+      'meshdesk_draft_${SessionLink(id, widget.client.device.id).encode()}';
 
   List<ModelOption> get _currentModels {
     for (final p in widget.providers) {
@@ -272,6 +272,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _recheckAccess() {
     if (_mgr.released) return;
     _viewVersion++;
+    _olderDraft = null;
     _restoringDraft = false;
     _liveFollowTimer?.cancel();
     _liveFollowInFlight = false;
@@ -533,7 +534,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _restoringDraft = false;
     setState(() {
       _session = next;
-      _hasLegacyDraft = false;
+      _olderDraft = null;
       _accessDenied = !next.canView;
       _accessPending = !_accessDenied;
       _accessError = null;
@@ -604,18 +605,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     try {
       final prefs = await SharedPreferences.getInstance();
       final d = prefs.getString(key) ?? '';
-      final device = widget.client.device;
-      // A +85 key identifies the host and session, but has no pairing ID.
-      // Never treat another pairing's newer key as a legacy session.
-      if (_current(version) &&
-          key == _draftKey &&
-          device.legacyDrafts &&
-          device.hasE2ee &&
-          !_session.id.contains(':pair:') &&
-          prefs.get(_legacyDraftKey) is String &&
-          prefs.getString(_legacyDraftKey)!.isNotEmpty) {
-        setState(() => _hasLegacyDraft = true);
-      }
       if (_current(version) && key == _draftKey && _inputCtrl.text == before) {
         _inputCtrl.text = d;
         _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
@@ -625,27 +614,97 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  // A single visible match does not rule out a hidden CLI or desktop twin.
+  // Ask Studio to resolve the old link, both before offering and on acceptance.
+  Future<bool> _matchesDraftAlias(String id) async {
+    try {
+      final detail = await widget.client.resolveSessionAlias(id);
+      return detail.id == id &&
+          detail.providerId == 'antigravity' &&
+          detail.projectAccess.isNotEmpty &&
+          detail.canSend &&
+          detail.remoteSessionId == _session.remoteSessionId &&
+          detail.canonicalSessionId == _session.canonicalSessionId &&
+          detail.origin == _session.origin &&
+          detail.workdir == _session.workdir;
+    } catch (_) {
+      // An unavailable, ambiguous or inaccessible link leaves both keys intact.
+      return false;
+    }
+  }
+
+  Future<void> _findOlderDraft() async {
+    final device = widget.client.device;
+    if (!device.hasE2ee || !_writable || _session.id.contains(':pair:')) return;
+    final view = _viewVersion;
+    final key = _draftKey;
+    bool current() => _current(view) && _writable && key == _draftKey;
+    final prefs = await SharedPreferences.getInstance();
+    bool saved(String k) => prefs.get(k) is String && prefs.getString(k)!.isNotEmpty;
+    if (!current() || saved(key)) return;
+    final previous = _unpairedDraftKey(_session.id);
+    if (device.legacyDrafts && saved(previous)) {
+      setState(() => _olderDraft = (key: previous, alias: null, paired: false));
+      return;
+    }
+
+    final raw = _session.remoteSessionId ?? '';
+    final alias = 'agy_$raw';
+    if (_session.providerId != 'antigravity' ||
+        _session.origin.isEmpty ||
+        _session.workdir.isEmpty ||
+        _session.canonicalSessionId.isEmpty ||
+        _session.projectAccess.isEmpty ||
+        _session.id == alias ||
+        !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(raw)) {
+      return;
+    }
+    // Either Studio or Go may have been upgraded first. Never enumerate
+    // drafts from other pairings or infer a target by stripping its prefix.
+    final pairedKey = 'meshdesk_draft_${_storageId(alias)}';
+    final paired = saved(pairedKey);
+    final source = paired ? pairedKey : _unpairedDraftKey(alias);
+    if (!paired && (!device.legacyDrafts || !saved(source))) return;
+    if (await _matchesDraftAlias(alias) && current() && !saved(key) && saved(source)) {
+      setState(() => _olderDraft = (key: source, alias: alias, paired: paired));
+    }
+  }
+
   Future<void> _recoverLegacyDraft() async {
     final view = _viewVersion;
     final key = _draftKey;
-    final legacyKey = _legacyDraftKey;
+    final source = _olderDraft;
+    if (source == null) return;
+    final legacyKey = source.key;
     bool eligible() =>
         _current(view) &&
         _writable &&
-        _hasLegacyDraft &&
+        _olderDraft == source &&
+        widget.client.device.hasE2ee &&
+        (source.paired || widget.client.device.legacyDrafts) &&
         key == _draftKey &&
         _pendingImage == null &&
         _inputCtrl.text.isEmpty;
     if (!eligible()) return;
-    final target = '${widget.client.device.name} · ${_session.title}';
+    final target = [widget.client.device.name, _session.origin, _session.workdir, _session.title]
+        .where((s) => s.isNotEmpty)
+        .join(' · ');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(S.t('找回旧版草稿？', 'Recover an older draft?')),
-        content: Text(S.t(
-          '旧版草稿未记录配对身份。请确认是你的草稿，恢复后请核对内容再发送。\n\n$target',
-          'The older draft has no pairing ID. Only restore your own draft and review it before sending.\n\n$target',
-        )),
+        content: Text(
+          source.paired
+              ? S.t(
+                  '此草稿来自原会话。恢复后请核对内容再发送。\n\n$target',
+                  'Review the draft from the original chat before sending.\n\n$target',
+                )
+              : S.t(
+                  '旧版草稿未记录配对身份。请确认是你的草稿，恢复后请核对内容再发送。\n\n$target',
+                  'The older draft has no pairing ID. Only restore your own draft and review it before sending.\n\n$target',
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -660,6 +719,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true || !eligible()) return;
+    final alias = source.alias;
+    if (alias != null && !await _matchesDraftAlias(alias)) {
+      if (mounted && eligible()) {
+        setState(() => _olderDraft = null);
+        final message = S.t(
+          '无法核对原会话，草稿已保留。请刷新后重试。',
+          'Could not verify the original chat. Draft kept. Refresh and retry.',
+        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     if (!eligible() || (prefs.getString(key) ?? '').isNotEmpty) return;
     final draft = prefs.get(legacyKey);
@@ -677,7 +748,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         key == _draftKey &&
         prefs.get(key) == draft &&
         prefs.get(legacyKey) == draft) {
-      setState(() => _hasLegacyDraft = false);
+      setState(() => _olderDraft = null);
       await prefs.remove(legacyKey);
     }
   }
@@ -748,6 +819,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _failAccess(Object error) {
     if (!mounted || _mgr.released) return;
     ++_viewVersion;
+    _olderDraft = null;
     ++_historyVersion;
     _checkingView = null;
     _liveFollowTimer?.cancel();
@@ -812,8 +884,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _accessPending = false;
       _accessDenied = false;
       _accessError = null;
+      _olderDraft = null;
       if (full.canSend) {
         _pendingImage ??= _images.remove(_draftKey);
+        unawaited(_findOlderDraft());
       } else {
         _images.remove(_draftKey);
         _pendingImage = null;
@@ -1342,7 +1416,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     ? _session.remoteSessionId
                                     : null,
                               ),
-                            if (_writable && _hasLegacyDraft && _pendingImage == null)
+                            if (_writable && _olderDraft != null && _pendingImage == null)
                               ValueListenableBuilder<TextEditingValue>(
                                 valueListenable: _inputCtrl,
                                 builder: (context, value, child) => value.text.isEmpty
