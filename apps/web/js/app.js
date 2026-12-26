@@ -1,5 +1,5 @@
 import { createAccountController } from './account_ui.js?v=15';
-import { BridgeApi, pairHost } from './api.js?v=13';
+import { BridgeApi, pairHost } from './api.js?v=14';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
@@ -317,18 +317,21 @@ function updateChatEffortOptions() {
 function setChatStreamingUI(active, label = '') {
   const s = state.activeSession;
   const writable = canSend(s);
+  const stop = stopRequests.get(composerKey);
+  $('ackStopWarning').hidden = !writable || !stop?.unconfirmed;
   $('chatInput').disabled = !writable;
   $('chatInput').placeholder = !s ? '正在加载…' : writable ? '输入指令发送给电脑端智能体...' : '此项目仅可查看';
   $('btnChatGit').style.display = canControl(s) ? '' : 'none';
   $('chatModel').disabled = $('chatEffort').disabled = !writable;
   $('btnChatSend').style.display = !active && writable ? 'flex' : 'none';
   const stream = state.streaming;
-  $('btnChatStop').style.display = active && writable && stream?.runId && stream.canCancel ? 'flex' : 'none';
+  const awaitingStop = stream?.runId && stream.runId === stop?.runId;
+  $('btnChatStop').style.display = active && writable && stream?.runId && stream.canCancel && !awaitingStop ? 'flex' : 'none';
   $('taskCompatibility').hidden = !writable || !(
     (active && !s.targetedStop) || s.queue?.some(q => !q.id || typeof q.canRemove !== 'boolean'));
   $('btnChatStop').disabled = !!state.streaming?.stopping;
   $('chatStatus').style.display = active ? 'inline' : 'none';
-  $('chatStatus').textContent = label || '生成中...';
+  $('chatStatus').textContent = awaitingStop ? '正在确认停止结果…' : label || '生成中...';
 }
 
 function scrollChatBottom() {
@@ -340,9 +343,20 @@ function scrollChatBottom() {
 let chatVersion = 0, detailRequest, composerKey;
 const drafts = new Map();
 const failedDrafts = new Map();
+// The stream can be replaced while its stop request is still outstanding.
+// Scope the intent to the paired host, project, native origin and run.
+const stopRequests = new Map();
+function reconcileStop(session) {
+  const stop = stopRequests.get(composerKey);
+  if (!stop || stop.unconfirmed || (session.running && session.runId === stop.runId)) return;
+  // Idle confirms that the run left the queue, not how it ended. Do not
+  // let a late callback render output over another task.
+  stop.unconfirmed = true;
+  if (canSend(session)) toast('停止结果未确认，请在电脑端核对，避免重复执行');
+}
 const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id, s.originForm || '']);
 function clearHostDrafts(id) {
-  for (const map of [drafts, failedDrafts]) {
+  for (const map of [drafts, failedDrafts, stopRequests]) {
     for (const key of map.keys()) if (JSON.parse(key)[0] === id) map.delete(key);
   }
 }
@@ -401,6 +415,7 @@ async function removeQueued(e) {
 
 function leaveChat(keepDraft = true) {
   ++chatVersion;
+  if (!keepDraft) stopRequests.delete(composerKey);
   detailRequest?.abort();
   state.chatAbort?.abort();
   state.chatAbort = state.streaming = state.activeSession = null;
@@ -439,6 +454,7 @@ async function openChat(sessionId) {
     }
     state.activeSession = sessionDetail(res);
     composerKey = chatKey(h, state.activeSession);
+    reconcileStop(state.activeSession);
     setChatStreamingUI(false);
     renderQueue();
     showRecovery();
@@ -481,7 +497,7 @@ async function reloadActiveSession(finished = null) {
       return;
     }
     const previous = state.streaming;
-    const awaitingSend = pending && previous === pending &&
+    const awaitingSend = pending && previous === pending && !previous.terminal &&
       (!previous.runId || previous.runId !== next.runId);
     if (awaitingSend && previous.runId) {
       next.running = true;
@@ -489,18 +505,19 @@ async function reloadActiveSession(finished = null) {
       next.canCancel = canSend(next) && next.targetedStop && previous.canCancel;
     }
     state.activeSession = next;
+    reconcileStop(next);
     // A fresh snapshot may already describe the next queued task even if
     // the previous stream ended normally. Never replay a POST to attach.
     const idle = res.hasLiveRun === false ||
       (res.hasLiveRun == null && res.session.running === false);
     const replaced = previous?.runId && next.running && next.runId && previous.runId !== next.runId;
-    if (previous && !awaitingSend && (idle || replaced)) {
+    if (previous && !awaitingSend && (idle || replaced || previous.terminal)) {
       const old = state.chatAbort;
       state.streaming = state.chatAbort = null;
       old?.abort();
     }
     if (state.streaming) {
-      state.streaming.canCancel = !state.streaming.stopRequested &&
+      state.streaming.canCancel = stopRequests.get(composerKey)?.runId !== next.runId &&
         state.streaming.runId === next.runId && next.canCancel;
     }
     setChatStreamingUI(!!state.streaming, $('chatStatus').textContent);
@@ -542,7 +559,17 @@ function applyStreamEvent(evt) {
       return;
     }
     state.streaming.runId = evt.runId;
-    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop;
+    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop &&
+      stopRequests.get(composerKey)?.runId !== evt.runId;
+    setChatStreamingUI(true);
+  }
+  if (['done', 'error', 'queued', 'idle'].includes(evt.type)) {
+    state.streaming.terminal = true;
+    state.streaming.canCancel = false;
+    if ((evt.type === 'done' || evt.type === 'error') && evt.runId &&
+        stopRequests.get(composerKey)?.runId === evt.runId) {
+      stopRequests.delete(composerKey);
+    }
     setChatStreamingUI(true);
   }
   if (evt.type === 'thought') { state.streaming.thought += evt.text || ''; setChatStreamingUI(true, '思考中...'); }
@@ -563,8 +590,9 @@ async function attachActiveStream(sessionId, retry = true) {
   if (state.chatAbort) state.chatAbort.abort();
   const ac = new AbortController();
   state.chatAbort = ac;
+  const stopRequested = stopRequests.get(composerKey)?.runId === state.activeSession.runId;
   state.streaming = { thought: '', text: '', toolSteps: [], status: '正在同步实时输出...',
-    runId: state.activeSession.runId, canCancel: state.activeSession.canCancel };
+    runId: state.activeSession.runId, stopRequested, canCancel: !stopRequested && state.activeSession.canCancel };
   setChatStreamingUI(true, '实时同步中...');
   let interrupted = false;
   try { await BridgeApi.attachStream(h, sessionId, streamHandler(ac), ac.signal); }
@@ -581,19 +609,27 @@ async function stopActiveRun() {
   const h = activeHost(), s = state.activeSession, stream = state.streaming, ac = state.chatAbort;
   if (!h || !canSend(s) || !stream?.runId || !stream.canCancel || stream.stopping || !ac || composerKey !== chatKey(h, s)) return;
   const runId = stream.runId;
+  const key = composerKey;
+  if (stopRequests.get(key)?.runId === runId) return;
+  const stop = {runId};
+  stopRequests.set(key, stop);
   stream.stopping = true;
   setChatStreamingUI(true, '正在请求停止…');
   try {
     const result = await BridgeApi.cancelSession(h, s.id, runId);
-    if (state.streaming !== stream || stream.runId !== runId) return;
+    if (stopRequests.get(key) !== stop) return;
     if (result?.cancelled !== true) throw new Error('停止未确认，请核对电脑端任务状态');
+    if (state.streaming !== stream || stream.runId !== runId) return;
     // The host accepted a targeted stop. Keep listening for the actual
     // outcome, including an interruption that could not be confirmed.
     stream.stopRequested = true;
     stream.canCancel = false;
     setChatStreamingUI(true, '已请求停止，等待任务结果…');
   } catch (err) {
-    if (state.streaming === stream && stream.runId === runId) {
+    if (stopRequests.get(key) !== stop || stop.unconfirmed) return;
+    stopRequests.delete(key);
+    if (composerKey === key && state.streaming?.runId === runId) {
+      if (state.streaming !== stream) state.streaming.canCancel = !!state.activeSession?.canCancel;
       toast(err.message || '停止未确认，请核对电脑端任务状态');
       setChatStreamingUI(true, '停止未确认，继续同步');
     }
@@ -952,6 +988,10 @@ function bindEvents() {
     leaveChat();
   });
   $('btnChatRefresh').addEventListener('click', () => reloadActiveSession());
+  $('ackStopWarning').addEventListener('click', () => {
+    if (stopRequests.get(composerKey)?.unconfirmed) stopRequests.delete(composerKey);
+    $('ackStopWarning').hidden = true;
+  });
   $('btnChatGit').addEventListener('click', openGitModal);
   $('chatModel').addEventListener('change', updateChatEffortOptions);
   $('chatForm').addEventListener('submit', sendChatPrompt);

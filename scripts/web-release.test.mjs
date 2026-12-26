@@ -8,6 +8,24 @@ import { accountResetPassword } from '../apps/web/js/account.js';
 
 const json = (data) => Response.json(data);
 
+test('session terminal frames settle without a transport EOF', { timeout: 5000 }, async (t) => {
+  const host = {
+    deviceId: 'browser', baseUrl: 'https://pc.example.invalid',
+    sharedKey: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'),
+  };
+  let terminal, cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: terminal })}\n\n`)); },
+    cancel() { cancelled++; },
+  })));
+  for (terminal of ['queued', 'done', 'error', 'idle']) {
+    const events = [];
+    await BridgeApi.attachStream(host, 'A', e => events.push(e.type));
+    assert.deepEqual(events, [terminal]);
+  }
+  assert.equal(cancelled, 4);
+});
+
 test('PWA approval decisions use the Bridge contract for the selected host', async (t) => {
   const host = {
     deviceId: 'browser', baseUrl: 'https://pc.example.invalid',

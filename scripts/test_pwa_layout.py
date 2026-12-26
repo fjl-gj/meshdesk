@@ -315,6 +315,89 @@ class PWALayout(unittest.TestCase):
         self.assertEqual(p.locator('#toast').text_content(), '停止结果未确认')
         self.assertEqual(p.evaluate('[posts,aborted]'), [1, False])
 
+    def _open_stop_fixture(self, run='a'):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async runId => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'host'}];
+            switchActiveHost('host');
+            Object.assign(window, {run:runId, stops:[], calls:0, posts:0, level:'control'});
+            BridgeApi.sessionDetail = async (h,id) => ({
+                session:{id,providerId:'codex',projectAccess:level,messages:[],title:id,workdir:'/mock'},
+                taskControlVersion:2, hasLiveRun:!!run, runId:run, canCancel:!!run
+            });
+            BridgeApi.attachStream = (h,id,cb,signal) => new Promise((resolve,reject) => {
+                calls++;
+                window.reply = cb;
+                window.closeStream = resolve;
+                window.drop = () => reject(Error('offline'));
+                signal.addEventListener('abort', () => resolve());
+            });
+            BridgeApi.sendMessageStream = (h,id,body,cb,signal) => {
+                posts++;
+                return BridgeApi.attachStream(h,id,cb,signal);
+            };
+            BridgeApi.cancelSession = async (h,id,r) => {stops.push(r);return {cancelled:true}};
+            BridgeApi.sessions = async () => ({sessions:[]});
+            BridgeApi.providers = async () => ({providers:[]});
+            await openChat('A');
+        }""", run)
+        return p
+
+    def _refresh_run(self, run):
+        self.page.evaluate("""r => {
+            window.run = r;
+            window.before = testChat.state.activeSession;
+            document.getElementById('btnChatRefresh').click();
+        }""", run)
+        self.page.wait_for_function('testChat.state.activeSession !== before')
+
+    def test_queue_receipt_before_eof(self):
+        p = self._open_stop_fixture('')
+        p.locator('#chatInput').fill('submit once')
+        p.locator('#btnChatSend').click()
+        p.evaluate("reply({type:'queued',text:'已加入电脑端发送队列'})")
+        self._refresh_run('')
+        self._refresh_run('')
+        self.assertTrue(p.locator('#btnChatSend').is_visible())
+        p.evaluate('closeStream()')
+        self.assertEqual(p.evaluate('[posts,!!testChat.state.streaming]'), [1, False])
+
+    def test_stop_survives_reconnect_but_not_a_new_run(self):
+        p = self._open_stop_fixture()
+        p.locator('#btnChatStop').click()
+        p.wait_for_function("testChat.state.streaming?.stopRequested")
+        self._refresh_run('a')
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        p.evaluate('drop()')
+        p.wait_for_function("calls===2")
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        p.evaluate("document.querySelector('#btnChatStop').click()")
+        self.assertEqual(p.evaluate('stops'), ['a'])
+        self._refresh_run('b')
+        self.assertTrue(p.locator('#btnChatStop').is_visible())
+        p.evaluate("window.level='view'")
+        self._refresh_run('b')
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        self.assertTrue(p.locator('#chatInput').is_disabled())
+
+    def test_unconfirmed_stop_after_idle_stays_with_original_chat(self):
+        p = self._open_stop_fixture()
+        p.locator('#btnChatStop').click()
+        p.wait_for_function("testChat.state.streaming?.stopRequested")
+        self._refresh_run('')
+        p.evaluate("reply({type:'error',outcome:'failed',text:'old-result',runId:'a'})")
+        self.assertIn('未确认', p.locator('#toast').text_content())
+        self.assertTrue(p.locator('#ackStopWarning').is_visible())
+        p.evaluate("testChat.openChat('B')")
+        self.assertFalse(p.locator('#ackStopWarning').is_visible())
+        p.evaluate("testChat.openChat('A')")
+        p.locator('#ackStopWarning').click()
+        self._refresh_run('')
+        self.assertFalse(p.locator('#ackStopWarning').is_visible())
+        self.assertEqual(p.evaluate('posts'), 0)
+
     def test_legacy_task_controls_and_run_rollover(self):
         p = self.page
         p.wait_for_function('!!window.testChat')

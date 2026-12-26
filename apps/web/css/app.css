@@ -245,7 +245,15 @@ html, body { margin: 0; height: 100%; background: var(--outer-bg); color: var(--
 #chatQueue { max-height: min(24dvh, 140px); overflow: auto; font-size: 12px; }
 #chatQueue .bar-title-row { justify-content: space-between; }
 #chatQueue button, #recoverPrompt { color: var(--brand-start); flex-shrink: 0; padding: 6px; }
-#nsProjectField[hidden], #chatQueue[hidden], #recoverPrompt[hidden] { display: none; }
+#ackStopWarning {
+  padding: 8px 12px;
+  color: var(--brand-start);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: start;
+  white-space: normal;
+}
+#nsProjectField[hidden], #chatQueue[hidden], #recoverPrompt[hidden], #ackStopWarning[hidden] { display: none; }
 
 .term-hub-row { display: flex; align-items: center; gap: 11px; padding: 11px 2px; cursor: pointer; }
 .term-out { flex: 1; margin: 0 14px; padding: 12px; background: #0c0c0f; color: #e4e4e7; border: 1px solid var(--border); border-radius: 14px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }

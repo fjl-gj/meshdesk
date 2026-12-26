@@ -141,11 +141,11 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
   const dec = new TextDecoder();
   let buf = '';
   const sessionStream = pathWithQuery.startsWith('/api/v1/sessions/');
-  let next = 1, terminal = false;
+  let next = 1;
   while (true) {
     const { done, value } = await reader.read();
     if (done) {
-      if (sessionStream && !terminal) throw new Error('输出中断，请核对会话状态');
+      if (sessionStream) throw new Error('输出中断，请核对会话状态');
       break;
     }
     buf += dec.decode(value, { stream: true });
@@ -168,9 +168,14 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
               if (evt.seq !== next || !Number.isSafeInteger(through) || through < next) throw new Error();
               next = through + 1;
             }
-            terminal = ['done','error','idle','queued'].includes(evt.type);
           }
           onEvent(evt);
+          // Bridge sends a single queued receipt without a run ID. Like the
+          // other session terminal frames it is conclusive even if EOF stalls.
+          if (sessionStream && ['done', 'error', 'idle', 'queued'].includes(evt.type)) {
+            reader.cancel().catch(() => {});
+            return;
+          }
         } catch {
           if (sessionStream) {
             await reader.cancel().catch(() => {});
