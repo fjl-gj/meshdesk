@@ -125,12 +125,31 @@ func (s *Server) canonicalSessionID(id string) string {
 	return id
 }
 
+// Check the pinned index independently of transcript availability. A
+// Bridge-created or gateway session can predate indexing. A discovered
+// session must still have a positive match to its original workspace.
+func (s *Server) matchesAntigravityProject(origin, raw, dir string, allowUnindexed bool) bool {
+	want := pathKey(canonicalDir(dir))
+	indexed, err := discovery.AntigravitySessionWorkspace(s.brainDir, origin, raw)
+	if err != nil || want == "" || (indexed == "" && !allowUnindexed) || (indexed != "" && pathKey(canonicalDir(indexed)) != want) {
+		return false
+	}
+	if other := discovery.AntigravityMirrorOrigin(s.brainDir, origin, raw); other != "" {
+		mirror, err := discovery.AntigravitySessionWorkspace(s.brainDir, other, raw)
+		return err == nil && (mirror == "" || pathKey(canonicalDir(mirror)) == want)
+	}
+	return true
+}
+
 func (s *Server) matchesTurnTarget(d *discovery.SessionDetail) bool {
-	if d.Source != "bridge" || d.RemoteSessionID == "" {
+	if d.RemoteSessionID == "" {
 		return true
 	}
-	if d.ProviderID == "antigravity" && d.OriginForm != "desktop" && d.OriginForm != "cli" {
-		return false
+	if d.ProviderID == "antigravity" {
+		return s.matchesAntigravityProject(d.OriginForm, d.RemoteSessionID, d.Workdir, d.Source == "bridge")
+	}
+	if d.Source != "bridge" {
+		return true
 	}
 	key := nativeID(d.ProviderID, d.RemoteSessionID, d.OriginForm)
 	if key == "" {

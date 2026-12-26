@@ -18,7 +18,7 @@ import (
 // session may precede its transcript and index. A missing row is therefore
 // different from a database that exists but could not be checked.
 func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
-	if brainDir == "" || id == "" || (origin != "cli" && origin != "desktop") {
+	if brainDir == "" || !validAntigravityID(id) || (origin != "cli" && origin != "desktop") {
 		return "", fmt.Errorf("invalid Antigravity identity")
 	}
 	root := filepath.Dir(filepath.Clean(brainDir))
@@ -54,6 +54,9 @@ func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
 		return "", fmt.Errorf("not an active root conversation")
 	}
 	dir, _ := parseWorkspaceURIs(uris.String)
+	if dir == "" {
+		return "", fmt.Errorf("indexed conversation has no usable workspace")
+	}
 	return dir, nil
 }
 

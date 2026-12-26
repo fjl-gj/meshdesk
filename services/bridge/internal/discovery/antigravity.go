@@ -266,6 +266,26 @@ func sameTranscript(a, b, id string) bool {
 	return err == nil && err2 == nil && os.SameFile(left, right)
 }
 
+func validAntigravityID(id string) bool {
+	return id != "" && id != "." && filepath.IsLocal(id) && !strings.Contains(id, "..") && !strings.ContainsAny(id, "/\\\x00")
+}
+
+// AntigravityMirrorOrigin reports a second name for the same physical
+// transcript. A matching ID alone never joins independent histories.
+func AntigravityMirrorOrigin(brainDir, origin, id string) string {
+	if brainDir == "" || !validAntigravityID(id) || (origin != "desktop" && origin != "cli") {
+		return ""
+	}
+	cli := siblingAntigravityCLIBrainDir(brainDir)
+	if cli == "" || !sameTranscript(brainDir, cli, id) {
+		return ""
+	}
+	if origin == "desktop" {
+		return "cli"
+	}
+	return "desktop"
+}
+
 // ResolveAntigravityOrigin upgrades legacy unqualified IDs only when a
 // transcript exists and the two data roots do not disagree.
 func ResolveAntigravityOrigin(brainDir, suffix string) (string, error) {
@@ -289,7 +309,7 @@ func AntigravitySessionDir(brainDir, suffix string) (string, error) {
 			break
 		}
 	}
-	if brainDir == "" || rawID == "" || rawID == "." || !filepath.IsLocal(rawID) || strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
+	if brainDir == "" || !validAntigravityID(rawID) {
 		return "", errors.New("invalid session id")
 	}
 	primary := antigravityOriginFromBrainDir(brainDir)

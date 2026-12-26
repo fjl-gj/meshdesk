@@ -143,8 +143,9 @@ func (s *Server) deleteIdleSession(id string) (int, string) {
 		return 404, "只能删除由 Bridge 创建的会话"
 	}
 	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID, sess.OriginForm)
+	mirror := s.mirrorAlias(alias)
 	s.mu.RLock()
-	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.gatewayBusyLocked(alias) || s.activeRuns[id] > 0
+	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.gatewayBusyLocked(alias) || s.mirrorBusyLocked(mirror) || s.activeRuns[id] > 0
 	queued := len(s.queues[id]) + len(s.interrupted[id])
 	restoring := s.restoring[id] != ""
 	s.mu.RUnlock()
@@ -299,6 +300,15 @@ func (s *Server) launchDetachedTurn(
 			defer stop()
 		}
 		valid := func() bool {
+			// Admission may predate an approval, a writer wait or a snapshot.
+			// Re-read the native identity before trusting the original grant.
+			if sess.ProviderID == "antigravity" && !s.matchesTurnTarget(sess) {
+				s.mu.Lock()
+				run.pauseQueue = true
+				s.mu.Unlock()
+				run.finish(provider.StreamEvent{Type: "error", Text: "无法确认原生会话的项目或来源，后续任务已暂停，请刷新后重新选择", Outcome: "cancelled"})
+				return false
+			}
 			if run.device != "" && s.auth != nil {
 				if _, ok := s.auth.SharedKey(run.device); !ok {
 					run.finish(provider.StreamEvent{Type: "error", Text: "设备已解除绑定", Outcome: "cancelled"})

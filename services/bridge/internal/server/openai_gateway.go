@@ -228,19 +228,17 @@ func (s *Server) claimGatewayNative(run *detachedRun, provID, origin, raw string
 	if strings.ContainsRune(raw, 0) {
 		return fmt.Errorf("无效的会话标识")
 	}
-	if provID == "antigravity" {
-		dir, err := discovery.AntigravitySessionWorkspace(s.brainDir, origin, raw)
-		if err != nil || (dir != "" && pathKey(canonicalDir(dir)) != pathKey(run.dir)) {
-			return fmt.Errorf("无法确认会话与当前项目匹配，请核对原会话或使用新的会话键")
-		}
+	if provID == "antigravity" && !s.matchesAntigravityProject(origin, raw, run.dir, true) {
+		return fmt.Errorf("无法确认会话与当前项目匹配，请核对原会话或使用新的会话键")
 	}
 	alias := runAlias(provID, run.dir, raw, origin)
+	mirror := s.mirrorAlias(alias)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run.remoteID == alias {
 		return nil
 	}
-	if run.remoteID != "" || s.runs[alias] != nil || s.gatewayBusyLocked(alias) {
+	if run.remoteID != "" || s.runs[alias] != nil || s.gatewayBusyLocked(alias) || s.mirrorBusyLocked(mirror) {
 		return fmt.Errorf("原生会话已变化或正在使用，请稍后重试")
 	}
 	// Do not slip between unregistering the previous turn and starting the
@@ -255,7 +253,7 @@ func (s *Server) claimGatewayNative(run *detachedRun, provID, origin, raw string
 				item.nativeID = row.RemoteSessionID
 			}
 		}
-		if runAlias(provID, item.dir, item.nativeID, item.origin) == alias {
+		if queued := runAlias(provID, item.dir, item.nativeID, item.origin); queued == alias || (mirror != "" && queued == mirror) {
 			return fmt.Errorf("原生会话已有排队任务，请稍后重试")
 		}
 	}

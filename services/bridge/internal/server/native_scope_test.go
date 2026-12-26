@@ -146,6 +146,7 @@ func TestNativeScopeBridgeMergeAndPermissions(t *testing.T) {
 
 func TestNativeBindingsClaimOnceAndShareOnlyRealThreads(t *testing.T) {
 	s, _, a, _, _ := newPolicyFixture(t)
+	s.brainDir = filepath.Join(t.TempDir(), "antigravity", "brain")
 	if runAlias("codex", a, "shared", "cli") != runAlias("codex", a, "shared", "desktop") {
 		t.Fatal("shared Codex split by launch program")
 	}

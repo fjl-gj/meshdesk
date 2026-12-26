@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 )
@@ -29,6 +30,7 @@ type detachedRun struct {
 	dir, provider, source string
 	origin                string
 	bindFailed            bool // protected by s.mu
+	pauseQueue            bool // protected by s.mu; previous turn outcome is uncertain
 	required              accessLevel
 	started               time.Time
 	binding, notify       context.Context
@@ -208,7 +210,7 @@ func (s *Server) unregisterRun(run *detachedRun) {
 	if run.remoteID != "" && s.runs[run.remoteID] == run {
 		delete(s.runs, run.remoteID)
 	}
-	if run.bindFailed && len(s.queues[run.id]) > 0 {
+	if (run.bindFailed || run.pauseQueue) && len(s.queues[run.id]) > 0 {
 		if s.interrupted == nil {
 			s.interrupted = make(map[string][]QueuedTurn)
 		}
@@ -286,8 +288,9 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 // qItem is non-nil, it appends qItem to the server queue under the same lock
 // and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
 func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn, policyEpoch ...uint64) (registered bool, queueSnap []QueuedTurn) {
+	mirror := s.mirrorAlias(run.remoteID)
 	s.mu.Lock()
-	if s.gatewayBusyLocked(run.remoteID) || s.restoringLocked(run.dir) || (len(policyEpoch) > 0 && s.policyEpoch != policyEpoch[0]) || (run.binding != nil && run.binding.Err() != nil) {
+	if s.mirrorBusyLocked(mirror) || s.gatewayBusyLocked(run.remoteID) || s.restoringLocked(run.dir) || (len(policyEpoch) > 0 && s.policyEpoch != policyEpoch[0]) || (run.binding != nil && run.binding.Err() != nil) {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -363,8 +366,9 @@ func (s *Server) tryPopQueueAndRegisterRun(
 	makeRun func(QueuedTurn) *detachedRun,
 	checks ...func(QueuedTurn) bool,
 ) (*detachedRun, QueuedTurn, bool) {
+	mirror := s.mirrorAlias(remoteID)
 	s.mu.Lock()
-	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) || s.gatewayBusyLocked(remoteID) {
+	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) || s.gatewayBusyLocked(remoteID) || s.mirrorBusyLocked(mirror) {
 		s.mu.Unlock()
 		return nil, QueuedTurn{}, false
 	}
@@ -432,27 +436,49 @@ func runAlias(provider, dir, remote string, origin ...string) string {
 	}
 	return provider + "\x00" + pathKey(dir) + "\x00" + remote
 }
+
+// Resolve before taking s.mu. A physical mirror shares exclusion only,
+// never the subscription, queue ownership or cancellation target.
+func (s *Server) mirrorAlias(alias string) string {
+	rest, ok := strings.CutPrefix(alias, "antigravity\x00")
+	if !ok {
+		return ""
+	}
+	origin, rest, _ := strings.Cut(rest, "\x00")
+	dir, raw, _ := strings.Cut(rest, "\x00")
+	if other := discovery.AntigravityMirrorOrigin(s.brainDir, origin, raw); other != "" {
+		return runAlias("antigravity", dir, raw, other)
+	}
+	return ""
+}
+
+func (s *Server) mirrorBusyLocked(mirror string) bool {
+	return mirror != "" && (s.runs[mirror] != nil || s.gatewayBusyLocked(mirror))
+}
+
 func (s *Server) bindNativeRun(run *detachedRun, raw string) error {
 	if raw == "" {
 		return nil
 	}
 	alias := runAlias(run.provider, run.dir, raw, run.origin)
+	mirror := s.mirrorAlias(alias)
 	s.sessionGate.Lock()
 	defer s.sessionGate.Unlock()
 	// A provider can report a previously issued ID on session creation.
 	// Check the native project before writing a first association.
 	foreign := false
-	if run.remoteID == "" && s.store != nil {
+	if run.provider == "antigravity" {
+		foreign = !s.matchesAntigravityProject(run.origin, raw, run.dir, true)
+	} else if run.remoteID == "" && s.store != nil {
 		if key := nativeID(run.provider, raw, run.origin); key != "" {
 			if local, ok := s.readSession(key); ok && local.Workdir != "" {
-				foreign = pathKey(canonicalDir(local.Workdir)) != pathKey(canonicalDir(run.dir)) ||
-					(run.provider == "antigravity" && local.OriginForm != run.origin)
+				foreign = pathKey(canonicalDir(local.Workdir)) != pathKey(canonicalDir(run.dir))
 			}
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if foreign || run.bindFailed || s.gatewayBusyLocked(alias) || s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) ||
+	if foreign || run.bindFailed || s.gatewayBusyLocked(alias) || s.mirrorBusyLocked(mirror) || s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) ||
 		(run.remoteID != "" && run.remoteID != alias) || strings.ContainsRune(raw, 0) {
 		run.bindFailed = true
 		return fmt.Errorf("native thread conflict")
