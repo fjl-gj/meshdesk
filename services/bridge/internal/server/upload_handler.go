@@ -36,9 +36,10 @@ func pruneOldUploads(dir string) {
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		FileName string `json:"fileName"`
-		DataB64  string `json:"dataB64"`
-		Workdir  string `json:"workdir"`
+		FileName       string        `json:"fileName"`
+		DataB64        string        `json:"dataB64"`
+		Workdir        string        `json:"workdir"`
+		ExpectedTarget *promptTarget `json:"expectedTarget"`
 	}
 	if err := readEncryptedJSON(r, &body); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -69,6 +70,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		safe, err := s.projectDir(sess.Workdir, chat)
 		if err != nil {
 			writeEncryptedJSON(w, r, 403, map[string]string{"error": err.Error()})
+			return
+		}
+		if (baseDir != "" && pathKey(baseDir) != pathKey(safe)) ||
+			!s.pinPrompt(httpActor(r, false), id, sess, body.ExpectedTarget, chat) || !s.matchesTurnTarget(sess) {
+			writeEncryptedJSON(w, r, http.StatusConflict, map[string]string{"error": changedTarget})
 			return
 		}
 		baseDir, allowedDirs = safe, []string{safe}

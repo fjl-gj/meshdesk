@@ -13,10 +13,11 @@ import (
 var checkpointRef = regexp.MustCompile(`^refs/meshdesk/checkpoints/[a-zA-Z0-9._-]+/[0-9]+$`)
 
 type restoreRequest struct {
-	Ref     string   `json:"ref"`
-	Version string   `json:"version"`
-	Mode    string   `json:"mode"`
-	Paths   []string `json:"paths"`
+	ExpectedTarget *promptTarget `json:"expectedTarget"`
+	Ref            string        `json:"ref"`
+	Version        string        `json:"version"`
+	Mode           string        `json:"mode"`
+	Paths          []string      `json:"paths"`
 }
 type restorePreview struct {
 	Version                  string   `json:"version"`
@@ -50,14 +51,24 @@ func (s *Server) restoringLocked(dir string) bool {
 }
 
 func (s *Server) reserveRestore(id, dir string) (func(), error) {
+	return s.reserveWorkspaceChange(id, dir, true)
+}
+
+// Manual Git operations must fail fast, never run a stale discard or commit
+// after waiting behind another edit. A restore excludes readers as well.
+func (s *Server) reserveWorkspaceChange(id, dir string, restore bool) (func(), error) {
 	s.sessionGate.Lock()
 	defer s.sessionGate.Unlock()
-	current, err := s.resolveSessionGitDir(id)
-	if err != nil || pathKey(current) != pathKey(dir) {
-		return nil, fmt.Errorf("会话或工作目录已变化，请重新打开")
-	}
-	if _, err = s.projectDir(current, control); err != nil {
+	dir, err := s.projectDir(dir, control)
+	if err != nil {
 		return nil, err
+	}
+	// Worktree creation/removal belongs to a repository, not a session.
+	if id != "" || restore {
+		current, err := s.resolveSessionGitDir(id)
+		if err != nil || pathKey(current) != pathKey(dir) {
+			return nil, fmt.Errorf("会话或工作目录已变化，请重新打开")
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -67,25 +78,50 @@ func (s *Server) reserveRestore(id, dir string) (func(), error) {
 	// A native writer may outlive its HTTP request or detached run.
 	for writer := range s.writers {
 		if overlapsWorkspace(writer.dir, dir) {
-			return nil, fmt.Errorf("请等待工作区写入结束后再恢复快照")
+			return nil, fmt.Errorf("工作区仍有写入任务，请等待任务结束后刷新重试")
 		}
 	}
 	for r := range s.gwTurns {
-		if overlapsWorkspace(r.dir, dir) {
+		if (restore || r.required == control) && overlapsWorkspace(r.dir, dir) {
 			return nil, fmt.Errorf("该工作区有网关任务运行，请等待结束")
 		}
 	}
 	for _, r := range s.runs {
-		if r.id == id || overlapsWorkspace(r.dir, dir) {
+		if (restore || r.required == control) && ((id != "" && r.id == id) || overlapsWorkspace(r.dir, dir)) {
 			return nil, fmt.Errorf("该工作区有任务运行，请等待结束")
 		}
 	}
 	for sid, queue := range s.queues {
 		for _, q := range queue {
-			if sid == id || overlapsWorkspace(q.dir, dir) {
+			if (restore || q.ceiling == control) && ((id != "" && sid == id) || overlapsWorkspace(q.dir, dir)) {
 				return nil, fmt.Errorf("该工作区有排队任务，请先处理")
 			}
 		}
+	}
+	if !restore {
+		// Join the provider's writer queue under the same lock as admission.
+		// A later provider must wait, while status and diff stay available.
+		if s.writers == nil {
+			s.writers = make(map[*detachedRun]chan struct{})
+		}
+		if s.activeRuns == nil {
+			s.activeRuns = make(map[string]int)
+		}
+		writer := &detachedRun{id: id, dir: dir, required: control}
+		done := make(chan struct{})
+		s.writers[writer] = done
+		if id != "" {
+			s.activeRuns[id]++ // Pin the session against deletion during the mutation.
+		}
+		return func() {
+			s.mu.Lock()
+			delete(s.writers, writer)
+			close(done)
+			s.mu.Unlock()
+			if id != "" {
+				s.markRunEnd(id, "")
+			}
+		}, nil
 	}
 	if s.restoring == nil {
 		s.restoring = make(map[string]string)

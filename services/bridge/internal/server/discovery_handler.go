@@ -40,13 +40,6 @@ func (s *Server) markRunEnd(id, remoteID string) {
 	s.mu.Unlock()
 }
 
-func (s *Server) isSessionActive(id, remoteID string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return (id != "" && s.activeRuns[id] > 0) ||
-		(remoteID != "" && s.activeRuns[remoteID] > 0)
-}
-
 func (s *Server) invalidateSessionsCache() {
 	s.mu.Lock()
 	s.sessionsAt = time.Time{}
@@ -85,7 +78,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		if run == nil && row.RemoteSessionID != "" {
 			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
-		if run != nil {
+		if run.matchesRow(*row) {
 			row.Running, row.RunID, row.Outcome = true, run.runID, ""
 			continue
 		}
@@ -93,7 +86,7 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		if !ok && row.RemoteSessionID != "" {
 			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
-		if ok && !row.Running {
+		if ok && !row.Running && result.matchesRow(*row) {
 			row.RunID, row.Outcome = result.RunID, result.Outcome
 		}
 	}
@@ -108,7 +101,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
-			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+			cached[i].PermissionMode = s.permissionMode(permissionKey(cached[i]))
 		}
 		return s.filterAntigravityRows(cached)
 	}
@@ -125,7 +118,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
-			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+			cached[i].PermissionMode = s.permissionMode(permissionKey(cached[i]))
 		}
 		return s.filterAntigravityRows(cached)
 	}
@@ -238,7 +231,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		all[i].ProjectKey = projectKey(all[i].Workdir, projects)
 		all[i].HasPendingApproval = pendingSet[all[i].ID]
 		if all[i].PermissionMode == "" {
-			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)
+			all[i].PermissionMode = s.permissionMode(permissionKey(all[i]))
 		}
 	}
 	s.applyNativeOrder(all)
@@ -274,7 +267,7 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 			RemoteSessionID: copy.RemoteSessionID, OriginForm: copy.OriginForm,
 		}}, true
 	}
-	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID, copy.OriginForm)) {
+	if run := s.getRun(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID, copy.OriginForm)); run.matchesRow(copy.SessionSummary) {
 		copy.Running = true
 	}
 	return &copy, true

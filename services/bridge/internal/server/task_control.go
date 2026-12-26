@@ -58,8 +58,7 @@ func (a taskActor) removable(level accessLevel, q QueuedTurn) bool {
 }
 
 func (s *Server) canStop(a taskActor, level accessLevel, d *discovery.SessionDetail, run *detachedRun) bool {
-	return run != nil && run.cancel != nil && run.provider == d.ProviderID && pathKey(run.dir) == pathKey(d.Workdir) &&
-		(run.provider != "antigravity" || run.origin == "" || run.origin == d.OriginForm) &&
+	return run.matchesRow(d.SessionSummary) && run.cancel != nil &&
 		a.manages(level, run.source, run.device, run.binding, run.tg)
 }
 
@@ -76,7 +75,7 @@ func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionD
 	if run == nil && d.RemoteSessionID != "" {
 		run = s.runs[runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID, d.OriginForm)]
 	}
-	if run != nil && run.provider == d.ProviderID && pathKey(run.dir) == pathKey(d.Workdir) {
+	if run.matchesRow(d.SessionSummary) {
 		state["hasLiveRun"], state["runId"], state["canCancel"] = true, run.runID, s.canStop(a, level, d, run)
 	}
 	var visible []QueuedTurn

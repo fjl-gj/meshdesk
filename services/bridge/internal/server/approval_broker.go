@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
@@ -37,7 +38,7 @@ type approvalWaiter struct {
 type approvalBroker struct {
 	mu      sync.Mutex
 	pending map[string]*approvalWaiter
-	modes   map[string]string // sessionId -> supervised | auto_edits | full_access
+	modes   map[string]string // permissionKey -> supervised | auto_edits | full_access
 	seq     atomic.Int64
 }
 
@@ -59,11 +60,39 @@ func NormalizePermissionMode(raw string) string {
 	}
 }
 
+// Bridge UUIDs have a fixed project. Native IDs may be reused across
+// workspace indexes, so their in-memory overrides must include the scope.
+func permissionKey(row discovery.SessionSummary) string {
+	if !nativeLink(row.ID, row.ProviderID) {
+		return row.ID
+	}
+	if row.Workdir == "" {
+		return ""
+	}
+	return row.ID + "\x00" + row.OriginForm + "\x00" + pathKey(row.Workdir)
+}
+
+func (s *Server) permissionKeyForID(id string) string {
+	id = strings.TrimSpace(id)
+	for _, prefix := range nativePrefixes {
+		if strings.HasPrefix(id, prefix) {
+			if d, ok := s.loadAnySession(id); ok {
+				return permissionKey(d.SessionSummary)
+			}
+			return ""
+		}
+	}
+	return id
+}
+
 func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
+	return s.setPermissionMode(s.permissionKeyForID(sessID), mode)
+}
+
+func (s *Server) setPermissionMode(id, mode string) string {
 	norm := NormalizePermissionMode(mode)
-	id := s.canonicalSessionID(strings.TrimSpace(sessID))
 	if id == "" {
-		return norm
+		return ""
 	}
 	b := s.approvals()
 	b.mu.Lock()
@@ -76,7 +105,10 @@ func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
 }
 
 func (s *Server) GetSessionPermissionMode(sessID string) string {
-	id := s.canonicalSessionID(strings.TrimSpace(sessID))
+	return s.permissionMode(s.permissionKeyForID(sessID))
+}
+
+func (s *Server) permissionMode(id string) string {
 	if id == "" {
 		return "supervised"
 	}
@@ -153,12 +185,14 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 			sessID = active.id
 		}
 	}
+	modeKey := sessID
 	if s.store != nil && sessID != "" {
 		d, ok := s.loadAnySession(sessID)
-		if !ok || (req.ProviderID != "" && req.ProviderID != d.ProviderID) {
+		if !ok || (req.ProviderID != "" && req.ProviderID != d.ProviderID) || (owner != nil && !owner.matchesRow(d.SessionSummary)) {
 			return false, fmt.Errorf("审批与当前会话不匹配")
 		}
 		dir = d.Workdir
+		modeKey = permissionKey(d.SessionSummary)
 	}
 	if s.store != nil {
 		checkDir := s.projectDir
@@ -169,7 +203,7 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 			return false, err
 		}
 	}
-	mode := s.GetSessionPermissionMode(sessID)
+	mode := s.permissionMode(modeKey)
 	if mode == "full_access" {
 		return true, nil
 	}

@@ -29,15 +29,15 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		result["turnCursor"] = cursor
 		if len(turns) > 0 {
-			allowed := map[string]bool{}
+			allowed := map[string]discovery.SessionSummary{}
 			for _, row := range rows {
 				if parseAccess(row.ProjectAccess) >= view {
-					allowed[row.ID] = true
+					allowed[row.ID] = row
 				}
 			}
 			filtered := turns[:0]
 			for _, t := range turns {
-				if allowed[t.SessionID] {
+				if row, ok := allowed[t.SessionID]; ok && t.matchesRow(row) {
 					filtered = append(filtered, t)
 				}
 			}
@@ -122,6 +122,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		go s.registry.WarmSession(sess.ProviderID, sess.RemoteSessionID, sess.Workdir, sess.OriginForm)
 	}
 	sliced.ID = r.PathValue("id")
+	s.rememberNativeTarget(httpActor(r, false), sliced.ID, sess, access)
 	state := s.taskState(httpActor(r, false), access, sess)
 	state["session"] = sliced
 	writeEncryptedJSON(w, r, http.StatusOK, state)
@@ -202,6 +203,9 @@ func (s *Server) dispatchChatTurn(id string, sess *discovery.SessionDetail, prov
 	}
 	policy := s.policy()
 	dir, required := policy.resolve(workdir)
+	if sess.ProjectAccess == "chat" {
+		required = min(required, chat)
+	}
 	if required < chat || pathKey(dir) != pathKey(canonicalDir(sess.Workdir)) || (binding != nil && binding.Err() != nil) {
 		return nil, false, nil
 	}
@@ -389,7 +393,7 @@ func (s *Server) launchDetachedTurn(
 				return
 			}
 			if sess.ProviderID == "codex" {
-				mode = s.GetSessionPermissionMode(id)
+				mode = s.permissionMode(permissionKey(sess.SessionSummary))
 			}
 			if err := s.capturePreTurnCheckpoint(runCtx, id, workdir); err != nil {
 				run.finish(provider.StreamEvent{Type: "error", Text: "无法建立修改前恢复点，请检查 Git 工作区和磁盘权限"})
@@ -722,13 +726,13 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, 403, map[string]string{"error": err.Error()})
 		return
 	}
-	var body struct {
-		Prompt          string `json:"prompt"`
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
+	var body promptBody
 	if err := readEncryptedJSON(r, &body); err != nil || strings.TrimSpace(body.Prompt) == "" {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+		return
+	}
+	if !s.pinPrompt(httpActor(r, false), id, sess, body.ExpectedTarget, chat) {
+		writeEncryptedJSON(w, r, http.StatusConflict, map[string]string{"error": changedTarget})
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
@@ -790,14 +794,20 @@ func (s *Server) flushQueueRequest(w http.ResponseWriter, r *http.Request, id st
 	writeEncryptedJSON(w, r, code, data)
 }
 
-func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
+func (s *Server) sessionStream(id string) *detachedRun {
+	sess, ok := s.loadAnySession(id)
+	if !ok {
+		return nil
 	}
-	run := s.getRun(id, remoteID)
-	s.pipeRunToEncryptedSSE(w, r, run)
+	run := s.getRun(sess.ID, runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm))
+	if !run.matchesRow(sess.SessionSummary) {
+		return nil
+	}
+	return run
+}
+
+func (s *Server) handleStreamSession(w http.ResponseWriter, r *http.Request) {
+	s.pipeRunToEncryptedSSE(w, r, s.sessionStream(r.PathValue("id")))
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {

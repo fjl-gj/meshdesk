@@ -133,7 +133,8 @@ class Workbench(unittest.TestCase):
           };
           window.posts = [];
           window.toast = msg => window.toastMessage = msg;
-          window.state = {session:{id:'A', running:true, projectAccess:'chat', messages:[]}, hasLiveRun:false};
+          window.state = {session:{id:'A', running:true, providerId:'codex', originForm:'desktop',
+            workdir:'/one/app', projectAccess:'chat', messages:[]}, hasLiveRun:false};
           window.fetch = async (url, opts) => {
             if (opts?.method) posts.push([opts.method, url]);
             if (opts?.method === 'DELETE') state.queue = [];
@@ -201,6 +202,7 @@ class Workbench(unittest.TestCase):
           const mock=window.fetch;
           window.fetch=async (url, opts) => {
             if (url.endsWith('/messages')) {
+              window.requestBody = JSON.parse(opts.body);
               const body=new ReadableStream({start(c){window.writer=c;}});
               return new Response(body, {headers:{'X-MeshDesk-Run-ID':'new','X-MeshDesk-Can-Cancel':'true'}});
             }
@@ -214,6 +216,10 @@ class Workbench(unittest.TestCase):
           window.sent=sendDesktopChat();
         }""")
         page.wait_for_function("deskBtnStop.style.display === 'inline-flex'")
+        self.assertEqual(page.evaluate('requestBody.expectedTarget'), {
+            'providerId':'codex', 'originForm':'desktop', 'workdir':'/one/app',
+            'canonicalSessionId':'bridgeA', 'projectAccess':'chat',
+        })
         page.evaluate('cancelDesktopChat()')
         self.assertEqual(page.evaluate("posts[2]"), ['POST','/local/sessions/A/cancel?runId=new'])
         page.evaluate("""() => {
@@ -296,7 +302,9 @@ class Workbench(unittest.TestCase):
         page.evaluate("onWorkbenchSessionChange({id:'A',projectAccess:'read'})")
         page.evaluate(start)
         self.assertEqual(previews, [])
-        page.evaluate("onWorkbenchSessionChange({id:'A',projectAccess:'control'})")
+        target = dict(providerId='codex', workdir='/one/app', originForm='desktop',
+                      canonicalSessionId='bridgeA', projectAccess='control')
+        page.evaluate("expectedTarget=>onWorkbenchSessionChange({id:'A',projectAccess:'control',expectedTarget})", target)
         page.evaluate(start)
         dialog = page.locator('dialog[open]')
         self.assertEqual(dialog.locator('img').count(), 0)
@@ -318,7 +326,8 @@ class Workbench(unittest.TestCase):
         page.once('dialog', lambda d: d.accept())
         dialog.locator('[value=selected]').click()
         page.wait_for_function("window.toastText.includes('已恢复')")
-        self.assertEqual(writes, [dict(ref='ref', mode='selected', version='t:w:i', paths=['second.txt'])])
+        self.assertEqual(writes, [dict(ref='ref', mode='selected', version='t:w:i',
+                                      paths=['second.txt'], expectedTarget=target)])
         page.evaluate(start)
         page.evaluate("onWorkbenchSessionChange({id:'B',projectAccess:'control'})")
         dialog.locator('[value=overlay]').click()

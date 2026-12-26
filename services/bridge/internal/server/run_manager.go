@@ -16,12 +16,28 @@ import (
 
 // Retain terminal metadata only, to reconcile a missed event after reconnect.
 type turnResult struct {
-	alias     string
-	SessionID string `json:"sessionId"`
-	RemoteID  string `json:"remoteSessionId,omitempty"`
-	RunID     string `json:"runId"`
-	Outcome   string `json:"outcome"`
-	cursor    int64
+	provider, dir, origin string
+	alias                 string
+	SessionID             string `json:"sessionId"`
+	RemoteID              string `json:"remoteSessionId,omitempty"`
+	RunID                 string `json:"runId"`
+	Outcome               string `json:"outcome"`
+	cursor                int64
+}
+
+// The public ID can be reused after an external workspace move. A task
+// belongs only to the project and provider through which it was started.
+func sameTurnScope(provider, dir, origin, otherProvider, otherDir, otherOrigin string) bool {
+	return provider == otherProvider && pathKey(dir) == pathKey(otherDir) &&
+		(origin == otherOrigin || (provider != "antigravity" && (origin == "" || otherOrigin == "")))
+}
+
+func (r *detachedRun) matchesRow(row discovery.SessionSummary) bool {
+	return r != nil && sameTurnScope(r.provider, r.dir, r.origin, row.ProviderID, row.Workdir, row.OriginForm)
+}
+
+func (t turnResult) matchesRow(row discovery.SessionSummary) bool {
+	return sameTurnScope(t.provider, t.dir, t.origin, row.ProviderID, row.Workdir, row.OriginForm)
 }
 
 type detachedRun struct {
@@ -204,6 +220,7 @@ func (s *Server) unregisterRun(run *detachedRun) {
 			cursor = s.recentRuns[n-1].cursor + 1
 		}
 		s.recentRuns = append(s.recentRuns, turnResult{
+			provider: run.provider, dir: run.dir, origin: run.origin,
 			SessionID: run.id, RemoteID: run.nativeID, alias: run.remoteID, RunID: run.runID, Outcome: outcome, cursor: cursor,
 		})
 	}
@@ -303,7 +320,16 @@ func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn, po
 		active = s.runs[run.remoteID]
 	}
 	if active != nil {
+		if !sameTurnScope(active.provider, active.dir, active.origin, run.provider, run.dir, run.origin) {
+			s.mu.Unlock()
+			return false, nil
+		}
 		run.id = active.id
+	}
+	if q := s.queues[run.id]; len(q) > 0 && q[0].provider != "" &&
+		!sameTurnScope(q[0].provider, q[0].dir, q[0].origin, run.provider, run.dir, run.origin) {
+		s.mu.Unlock()
+		return false, nil
 	}
 	busy := active != nil || len(s.queues[run.id]) > 0
 	if busy {

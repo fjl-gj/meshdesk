@@ -216,32 +216,25 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"path": p, "diff": diff, "truncated": truncated})
 	case sub == "/git/discard" && r.Method == http.MethodPost:
-		var body struct {
-			Path      string `json:"path"`
-			Untracked bool   `json:"untracked"`
-		}
+		var body discardRequest
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 			return true
 		}
-		if derr := discardGitFile(r.Context(), dir, body.Path, body.Untracked); derr != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": derr.Error()})
+		if code, derr := s.discardSessionGit(r, true, id, dir, body); derr != nil {
+			writePlainJSON(w, code, map[string]string{"error": derr.Error()})
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, collectGitStatus(r.Context(), dir))
 	case sub == "/git/commit" && r.Method == http.MethodPost:
-		var body struct {
-			Message  string   `json:"message"`
-			Paths    []string `json:"paths"`
-			StageAll bool     `json:"stageAll"`
-		}
+		var body commitRequest
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 			return true
 		}
-		hash, cerr := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+		hash, code, cerr := s.commitSessionGit(r, true, id, dir, body)
 		if cerr != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": cerr.Error()})
+			writePlainJSON(w, code, map[string]string{"error": cerr.Error()})
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "commitHash": hash, "status": collectGitStatus(r.Context(), dir)})
@@ -249,10 +242,24 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 		writePlainJSON(w, http.StatusOK, map[string]any{"checkpoints": listGitCheckpoints(r.Context(), dir, id)})
 	case sub == "/checkpoints" && r.Method == http.MethodPost:
 		var body struct {
-			Summary string `json:"summary"`
+			Summary        string        `json:"summary"`
+			ExpectedTarget *promptTarget `json:"expectedTarget"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.ContentLength != 0 && json.NewDecoder(r.Body).Decode(&body) != nil {
+			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+			return true
+		}
+		if !s.gitTargetCurrent(r, true, id, dir, body.ExpectedTarget) {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
+			return true
+		}
+		release, err := s.reserveWorkspaceChange(id, dir, false)
+		if err != nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return true
+		}
 		cp, cerr := captureGitCheckpoint(r.Context(), dir, id, body.Summary)
+		release()
 		if cerr != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": cerr.Error()})
 			return true
@@ -262,6 +269,10 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 		var req restoreRequest
 		if json.NewDecoder(r.Body).Decode(&req) != nil || !strings.HasPrefix(req.Ref, "refs/meshdesk/checkpoints/"+safeCheckpointSessionKey(id)+"/") {
 			writePlainJSON(w, 400, map[string]string{"error": "请选择本会话的快照"})
+			return true
+		}
+		if !s.gitTargetCurrent(r, true, id, dir, req.ExpectedTarget) {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
 			return true
 		}
 		if sub == "/checkpoints/preview" {

@@ -69,6 +69,7 @@ type Server struct {
 	runs              map[string]*detachedRun
 	writers           map[*detachedRun]chan struct{} // overlapping workspaces, including queued writers
 	recentRuns        []turnResult
+	legacyTargets     map[legacyTargetKey]promptTarget // native details shown to clients without target-aware sends
 	queues            map[string][]QueuedTurn
 	interrupted       map[string][]QueuedTurn // display only, never eligible for execution
 	queuePath         string

@@ -29,6 +29,8 @@
 
   window.onWorkbenchSessionChange = function (sess) {
     if (curSess?.id !== sess?.id || curSess?.workdir !== sess?.workdir ||
+        curSess?.providerId !== sess?.providerId ||
+        curSess?.expectedTarget?.canonicalSessionId !== sess?.expectedTarget?.canonicalSessionId ||
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
       clearTimeout(atTimer);
@@ -61,13 +63,18 @@
     if (!canControl() || curSess.providerId !== 'codex') return;
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(curSess.id) + '/permission', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, expectedTarget: curSess.expectedTarget }),
       });
       if (view !== panelVersion) return;
       if (r.ok) {
         curSess.permissionMode = mode;
         const lbl = mode === 'full_access' ? '全自动模式' : mode === 'auto_edits' ? '自动编辑模式' : '审批模式';
         if (window.showToast) window.showToast('当前会话已切换为：' + lbl);
+      } else {
+        const d = await r.json().catch(() => ({}));
+        if (view !== panelVersion) return;
+        if ($('deskPermSel')) $('deskPermSel').value = curSess.permissionMode || 'supervised';
+        window.showToast?.(d.error || '切换权限失败');
       }
     } catch (_) {}
   };
@@ -165,10 +172,14 @@
   };
 
   window.wbDiscardFile = async function (relPath, untracked) {
+    const view = panelVersion;
     if (!canControl() || !confirm('确认撤销文件改动：' + relPath + ' ？')) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/discard`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: relPath, untracked }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: relPath, untracked, expectedTarget: curSess.expectedTarget }),
     });
+    const d = await r.json().catch(() => ({}));
+    if (view !== panelVersion) return;
+    if (!r.ok) { window.showToast?.(d.error || '撤销失败'); return; }
     if (r.ok) { if (window.showToast) window.showToast('已撤销：' + relPath); window.wbRefreshGitPanel(false); }
   };
 
@@ -179,7 +190,7 @@
     const msg = (inp?.value || '').trim();
     if (!msg) { if (window.showToast) window.showToast('请输入提交说明'); return; }
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/git/commit`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg, stageAll: true }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg, stageAll: true, expectedTarget: curSess.expectedTarget }),
     });
     const d = await r.json().catch(() => ({}));
     if (view !== panelVersion) return;
@@ -213,20 +224,24 @@
   };
 
   window.wbCreateCheckpoint = async function () {
+    const view = panelVersion;
     if (!canControl()) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: '手动快照' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: '手动快照', expectedTarget: curSess.expectedTarget }),
     });
+    const d = await r.json().catch(() => ({}));
+    if (view !== panelVersion) return;
+    if (!r.ok) { window.showToast?.(d.error || '创建快照失败'); return; }
     if (r.ok) { if (window.showToast) window.showToast('已创建隐藏 Git 快照'); window.wbLoadCheckpoints(); }
   };
 
   window.wbRevertCheckpoint = async function (ref) {
     if (!canControl()) return;
-    const view = panelVersion, id = curSess.id;
+    const view = panelVersion, id = curSess.id, expectedTarget = curSess.expectedTarget;
     const current = () => view === panelVersion && curSess?.id === id && canControl();
     const call = async (action, data) => {
       const res = await fetch(`/local/sessions/${encodeURIComponent(id)}/checkpoints/${action}`, {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, ...data}),
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, ...data, expectedTarget}),
       });
       const result = await res.json();
       if (!res.ok) throw new Error((result.error || '操作未完成') + (result.backup ? '。备份 ' + result.backup : ''));
@@ -271,20 +286,21 @@
           window.wbRefreshGitPanel(false);
           window.wbLoadCheckpoints();
         }
-      } catch (err) { window.showToast?.(err.message); }
+      } catch (err) { if (current()) window.showToast?.(err.message); }
     });
     modal.showModal();
   };
 
   window.wbCleanupWorktree = async function () {
-    if (!curSess?.workdir || !confirm('确认移除当前隔离 Worktree 工作区？')) return;
+    const view = panelVersion;
+    if (!canControl() || !curSess?.workdir || !confirm('确认移除当前隔离 Worktree 工作区？')) return;
     const repoDir = curSess.workdir.split(/[\\/]\.meshdesk-worktrees[\\/]/)[0];
     const r = await fetch('/local/git/worktrees', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workdir: repoDir, worktreePath: curSess.workdir, force: true }),
     });
     const d = await r.json().catch(() => ({}));
-    if (window.showToast) window.showToast(r.ok ? '已清理隔离 Worktree' : (d.error || '清理失败'));
+    if (view === panelVersion) window.showToast?.(r.ok ? '已清理隔离 Worktree' : (d.error || '清理失败'));
   };
 
   window.wbToggleTerminal = function (force) {

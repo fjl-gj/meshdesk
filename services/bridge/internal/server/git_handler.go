@@ -77,8 +77,8 @@ func collectGitStatus(ctx context.Context, dir string) GitStatusResult {
 	// Collect per-file added/deleted line counts for tracked changes (staged + unstaged).
 	stats := make(map[string][2]int)
 	for _, args := range [][]string{
-		{"diff", "--numstat"},
-		{"diff", "--cached", "--numstat"},
+		{"diff", "--relative", "--numstat", "--", "."},
+		{"diff", "--cached", "--relative", "--numstat", "--", "."},
 	} {
 		out, _ := runGitCmd(ctx, dir, args...)
 		for _, ln := range strings.Split(out, "\n") {
@@ -94,21 +94,30 @@ func collectGitStatus(ctx context.Context, dir string) GitStatusResult {
 		}
 	}
 
-	porcelain, err := runGitCmd(ctx, dir, "status", "--porcelain=v1", "-uall")
+	prefix, err := runGitCmd(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return res
 	}
-	for _, ln := range strings.Split(porcelain, "\n") {
+	prefix = strings.TrimRight(prefix, "\r\n")
+	porcelain, err := runGitCmd(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--", ".")
+	if err != nil {
+		return res
+	}
+	entries := strings.Split(porcelain, "\x00")
+	for i := 0; i < len(entries); i++ {
+		ln := entries[i]
 		if len(ln) < 4 {
 			continue
 		}
 		xy := ln[:2]
-		rawPath := strings.TrimSpace(ln[3:])
-		if idx := strings.Index(rawPath, " -> "); idx >= 0 {
-			rawPath = strings.TrimSpace(rawPath[idx+4:])
+		// Porcelain -z gives repository-relative names, destination first.
+		if strings.ContainsAny(xy, "RC") {
+			i++
 		}
-		rawPath = strings.Trim(rawPath, `"`)
-		normPath := filepath.ToSlash(rawPath)
+		if !strings.HasPrefix(ln[3:], prefix) {
+			continue
+		}
+		normPath := filepath.ToSlash(strings.TrimPrefix(ln[3:], prefix))
 		st := "M"
 		untracked := xy == "??"
 		switch {
@@ -195,10 +204,10 @@ func collectGitFileDiff(ctx context.Context, dir, rel string, untracked bool) (s
 		}
 		return b.String(), truncated, nil
 	}
-	diff, err := runGitCmd(ctx, dir, "diff", "HEAD", "--", clean)
+	diff, err := runGitCmd(ctx, dir, "--literal-pathspecs", "diff", "--relative", "HEAD", "--", clean)
 	if err != nil || strings.TrimSpace(diff) == "" {
-		u, _ := runGitCmd(ctx, dir, "diff", "--", clean)
-		c, _ := runGitCmd(ctx, dir, "diff", "--cached", "--", clean)
+		u, _ := runGitCmd(ctx, dir, "--literal-pathspecs", "diff", "--relative", "--", clean)
+		c, _ := runGitCmd(ctx, dir, "--literal-pathspecs", "diff", "--relative", "--cached", "--", clean)
 		diff = strings.TrimSpace(u + "\n" + c)
 	}
 	truncated := false
@@ -217,13 +226,64 @@ func discardGitFile(ctx context.Context, dir, rel string, untracked bool) error 
 	if untracked {
 		return os.Remove(target)
 	}
-	if _, err := runGitCmd(ctx, dir, "checkout", "HEAD", "--", clean); err != nil {
-		_, _ = runGitCmd(ctx, dir, "reset", "HEAD", "--", clean)
-		if _, err2 := runGitCmd(ctx, dir, "checkout", "--", clean); err2 != nil {
+	if _, err := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "HEAD", "--", clean); err != nil {
+		_, _ = runGitCmd(ctx, dir, "--literal-pathspecs", "reset", "HEAD", "--", clean)
+		if _, err2 := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "--", clean); err2 != nil {
 			return err2
 		}
 	}
 	return nil
+}
+
+type discardRequest struct {
+	Path           string        `json:"path"`
+	Untracked      bool          `json:"untracked"`
+	ExpectedTarget *promptTarget `json:"expectedTarget"`
+}
+
+type commitRequest struct {
+	Message        string        `json:"message"`
+	Paths          []string      `json:"paths"`
+	StageAll       bool          `json:"stageAll"`
+	ExpectedTarget *promptTarget `json:"expectedTarget"`
+}
+
+func (s *Server) gitTargetCurrent(r *http.Request, local bool, id, dir string, target *promptTarget) bool {
+	d, ok := s.loadAnySession(id)
+	return ok && pathKey(canonicalDir(d.Workdir)) == pathKey(dir) && s.pinPrompt(httpActor(r, local), id, d, target, control)
+}
+
+// Reserve only after decoding the request. Revalidate the session and its
+// control permission, and release before writing any response to the client.
+func (s *Server) discardSessionGit(r *http.Request, local bool, id, dir string, body discardRequest) (int, error) {
+	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
+		return http.StatusConflict, fmt.Errorf("%s", changedTarget)
+	}
+	release, err := s.reserveWorkspaceChange(id, dir, false)
+	if err != nil {
+		return http.StatusConflict, err
+	}
+	defer release()
+	if err := discardGitFile(r.Context(), dir, body.Path, body.Untracked); err != nil {
+		return http.StatusBadRequest, err
+	}
+	return http.StatusOK, nil
+}
+
+func (s *Server) commitSessionGit(r *http.Request, local bool, id, dir string, body commitRequest) (string, int, error) {
+	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
+		return "", http.StatusConflict, fmt.Errorf("%s", changedTarget)
+	}
+	release, err := s.reserveWorkspaceChange(id, dir, false)
+	if err != nil {
+		return "", http.StatusConflict, err
+	}
+	defer release()
+	hash, err := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+	if err != nil {
+		return "", http.StatusBadRequest, err
+	}
+	return hash, http.StatusOK, nil
 }
 
 func (s *Server) handleSessionGitStatus(w http.ResponseWriter, r *http.Request) {
@@ -271,16 +331,13 @@ func (s *Server) handleSessionGitDiscard(w http.ResponseWriter, r *http.Request)
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	var body struct {
-		Path      string `json:"path"`
-		Untracked bool   `json:"untracked"`
-	}
+	var body discardRequest
 	if err := readEncryptedJSON(r, &body); err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := discardGitFile(r.Context(), dir, body.Path, body.Untracked); err != nil {
-		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	if code, err := s.discardSessionGit(r, false, id, dir, body); err != nil {
+		writeEncryptedJSON(w, r, code, map[string]string{"error": err.Error()})
 		return
 	}
 	res := collectGitStatus(r.Context(), dir)
@@ -298,27 +355,54 @@ func commitGitChanges(ctx context.Context, dir, message string, paths []string, 
 	if _, err := runGitCmd(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil {
 		return "", fmt.Errorf("当前目录不是 Git 仓库")
 	}
+	// A repository may contain several independent MeshDesk workspaces.
+	// Both staging and committing must be scoped, including an existing index.
+	selected, stage := []string{"."}, []string{"."}
 	if len(paths) > 0 {
-		cleanPaths := make([]string, 0, len(paths))
+		selected, stage = nil, nil
+		chosen := make(map[string]bool)
 		for _, raw := range paths {
-			clean, _, err := resolveSafeAbsChild(dir, raw)
+			clean, abs, err := resolveSafeAbsChild(dir, raw)
 			if err != nil {
 				return "", err
 			}
-			cleanPaths = append(cleanPaths, clean)
+			chosen[clean] = true
+			selected = append(selected, clean)
+			// commit --only takes deletions from HEAD, even when already
+			// removed from the index and no longer known to git add.
+			if _, err := os.Lstat(abs); !os.IsNotExist(err) {
+				stage = append(stage, clean)
+			}
 		}
-		args := append([]string{"add", "-A", "--"}, cleanPaths...)
+		// The UI shows the destination of a staged rename. Also include
+		// its deleted source, never another project or a recreated file.
+		status, err := runGitCmd(ctx, dir, "diff", "--cached", "--relative", "--name-status", "--find-renames", "-z", "--", ".")
+		if err != nil {
+			return "", err
+		}
+		fields := strings.Split(status, "\x00")
+		for i := 0; i+1 < len(fields); i += 2 {
+			if strings.HasPrefix(fields[i], "R") && i+2 < len(fields) {
+				from, to := fields[i+1], fields[i+2]
+				if chosen[to] && !chosen[from] && filepath.IsLocal(from) {
+					if _, err := os.Lstat(filepath.Join(dir, from)); os.IsNotExist(err) {
+						selected = append(selected, from)
+					}
+				}
+				i++
+			}
+		}
+	} else if !stageAll {
+		return "", fmt.Errorf("请至少选择一个待提交文件")
+	}
+	if len(stage) > 0 {
+		args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, stage...)
 		if _, err := runGitCmd(ctx, dir, args...); err != nil {
 			return "", err
 		}
-	} else if stageAll {
-		if _, err := runGitCmd(ctx, dir, "add", "-A"); err != nil {
-			return "", err
-		}
-	} else {
-		return "", fmt.Errorf("请至少选择一个待提交文件")
 	}
-	if _, err := runGitCmd(ctx, dir, "commit", "-m", msg); err != nil {
+	args := append([]string{"--literal-pathspecs", "commit", "--only", "-m", msg, "--"}, selected...)
+	if _, err := runGitCmd(ctx, dir, args...); err != nil {
 		return "", err
 	}
 	hash, _ := runGitCmd(ctx, dir, "rev-parse", "--short", "HEAD")
@@ -332,18 +416,14 @@ func (s *Server) handleSessionGitCommit(w http.ResponseWriter, r *http.Request) 
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	var body struct {
-		Message  string   `json:"message"`
-		Paths    []string `json:"paths"`
-		StageAll bool     `json:"stageAll"`
-	}
+	var body commitRequest
 	if err := readEncryptedJSON(r, &body); err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	hash, err := commitGitChanges(r.Context(), dir, body.Message, body.Paths, body.StageAll)
+	hash, code, err := s.commitSessionGit(r, false, id, dir, body)
 	if err != nil {
-		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeEncryptedJSON(w, r, code, map[string]string{"error": err.Error()})
 		return
 	}
 	res := collectGitStatus(r.Context(), dir)

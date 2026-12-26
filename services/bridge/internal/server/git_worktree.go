@@ -85,6 +85,28 @@ func listGitWorktrees(ctx context.Context, repoDir string) ([]GitWorktreeInfo, e
 	return list, nil
 }
 
+func (s *Server) reserveWorktree(ctx context.Context, repoDir string) (string, func(), error) {
+	top, err := runGitCmd(ctx, repoDir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil, fmt.Errorf("当前目录不是 Git 仓库")
+	}
+	root, err := s.explicitDir(strings.TrimSpace(top), control)
+	if err != nil {
+		return "", nil, err
+	}
+	release, err := s.reserveWorkspaceChange("", root, false)
+	return root, release, err
+}
+
+func (s *Server) createWorkspaceTree(ctx context.Context, dir, branch string) (GitWorktreeInfo, error) {
+	root, release, err := s.reserveWorktree(ctx, dir)
+	if err != nil {
+		return GitWorktreeInfo{}, err
+	}
+	defer release()
+	return createGitWorktree(ctx, root, branch)
+}
+
 func createGitWorktree(ctx context.Context, repoDir, branchRaw string) (GitWorktreeInfo, error) {
 	topOut, err := runGitCmd(ctx, repoDir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -196,7 +218,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
 		}
-		wt, err := createGitWorktree(r.Context(), safeDir, body.Branch)
+		wt, err := s.createWorkspaceTree(r.Context(), safeDir, body.Branch)
 		if err != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -217,7 +239,18 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := removeGitWorktree(r.Context(), safeDir, body.WorktreePath, body.Force); err != nil {
+		root, release, err := s.reserveWorktree(r.Context(), safeDir)
+		if err != nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		defer release()
+		target, err := s.explicitDir(body.WorktreePath, control)
+		if err != nil || pathKey(filepath.Dir(target)) != pathKey(filepath.Join(root, ".meshdesk-worktrees")) {
+			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "工作区不属于当前项目"})
+			return
+		}
+		if err := removeGitWorktree(r.Context(), root, target, body.Force); err != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}

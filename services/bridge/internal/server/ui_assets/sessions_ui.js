@@ -8,7 +8,18 @@
   let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
   const drafts = new Map();
   let draftKey = '';
+  let promptTarget = null;
+  function sessionTarget(s, canonical) {
+    return {providerId:s.providerId, workdir:s.workdir, originForm:s.originForm || '',
+      canonicalSessionId:canonical || s.id, projectAccess:s.projectAccess || 'chat'};
+  }
+  const targetKey = t => JSON.stringify([t.providerId, t.workdir, t.originForm, t.canonicalSessionId]);
   const canChat = () => activeAccess === 'control' || activeAccess === 'chat';
+  function rememberDraft(input) {
+    if (!draftKey || !input || !canChat()) return;
+    if (input.value) drafts.set(draftKey, {text:input.value, access:promptTarget.projectAccess});
+    else drafts.delete(draftKey);
+  }
   function setAccess(level) {
     activeAccess = level;
     const input = document.getElementById('deskChatInput');
@@ -643,8 +654,9 @@
     const input = document.getElementById('deskChatInput');
     if (!silent || activeSessId !== id) {
       ++viewVersion;
-      if (draftKey && input && canChat()) drafts.set(draftKey,input.value);
+      rememberDraft(input);
       draftKey = '';
+      promptTarget = null;
       activeSessId = id;
       canonicalId = id;
       closeLiveES();
@@ -664,16 +676,28 @@
       if (id !== activeSessId || version !== fetchVersion) return;
       if (!r.ok || d.session?.id !== id) throw new Error(d.error || '会话不可用，请刷新列表');
       const s = d.session;
-      canonicalId = d.canonicalSessionId || id;
-      const key = JSON.stringify([s.providerId, s.workdir, s.originForm, canonicalId]);
+      const target = sessionTarget(s, d.canonicalSessionId);
+      const key = targetKey(target);
+      if (silent && promptTarget && promptTarget.workdir !== target.workdir) {
+        throw new Error(tr('会话项目或来源已改变，请重新选择','The project or source changed. Select the session again.'));
+      }
+      canonicalId = target.canonicalSessionId;
+      if (silent && draftKey && key !== draftKey) {
+        ++viewVersion;
+        closeLiveES();
+      }
       const restore = !canChat() || key !== draftKey;
       if (input && draftKey && canChat() && (restore || ['locked','view'].includes(s.projectAccess))) {
-        drafts.set(draftKey,input.value);
+        rememberDraft(input);
         input.value = '';
       }
+      const originalAccess = restore ? drafts.get(key)?.access : promptTarget?.projectAccess;
       draftKey = key;
-      setAccess(s.projectAccess || 'control');
-      if (restore && canChat() && input) input.value = drafts.get(key) || '';
+      if (restore && input) input.value = ['chat','control'].includes(target.projectAccess) ? drafts.get(key)?.text || '' : '';
+      // A background refresh must never upgrade an existing chat-only draft.
+      if (input?.value && originalAccess === 'chat' && target.projectAccess === 'control') target.projectAccess = 'chat';
+      promptTarget = Object.freeze(target);
+      setAccess(target.projectAccess);
       document.getElementById('deskChatTitle').textContent = s.title || id;
       const avatarEl = document.getElementById('deskChatAvatar');
       if (avatarEl) {
@@ -714,10 +738,11 @@
         closeLiveES();
         setLiveState(false, s.running ? tr('原生会话近期有活动，正在自动刷新','Recent native activity · refreshing') : '');
       }
-      if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange(s);
+      if (typeof window.onWorkbenchSessionChange === 'function') window.onWorkbenchSessionChange({...s, projectAccess:activeAccess, expectedTarget:promptTarget});
     } catch (err) {
       if (version !== fetchVersion || activeSessId !== id) return;
       ++viewVersion;
+      rememberDraft(input);
       closeLiveES(); setAccess('locked'); setLiveState(false,'');
       if(input) input.value = '';
       deskMsgs=[]; deskQueue=[]; renderQueue();
@@ -736,9 +761,10 @@
       const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=1');
       const d = await r.json();
       if (view !== viewVersion || change !== queueVersion || !liveStreaming || runId !== expected) return;
-      if (!r.ok || d.session?.id !== id || (d.session.projectAccess && d.session.projectAccess !== activeAccess) ||
+      if (!r.ok || d.session?.id !== id || targetKey(sessionTarget(d.session,d.canonicalSessionId)) !== draftKey ||
+          (d.session.projectAccess && d.session.projectAccess !== activeAccess) ||
           (expected && (!d.hasLiveRun || expected !== d.runId))) {
-        await window.openDesktopSession(id);
+        await window.openDesktopSession(id,true);
         return;
       }
       deskQueue = d.queue || [];
@@ -784,10 +810,11 @@
     const input = document.getElementById('deskChatInput');
     const prompt = input?.value.trim();
     const id = activeSessId;
-    if (!id || !prompt || !canChat() || (steer && (activeAccess !== 'control' || !runId || cancelling))) return;
+    if (!id || !prompt || !promptTarget || !canChat() || (steer && (activeAccess !== 'control' || !runId || cancelling))) return;
+    const expectedTarget = promptTarget;
     const route = steer ? '/steer?runId=' + encodeURIComponent(runId) : '/messages';
     let view = steer ? ++viewVersion : viewVersion;
-    const current = () => view === viewVersion && id === activeSessId;
+    const current = () => view === viewVersion && id === activeSessId && draftKey === targetKey(expectedTarget);
     ++fetchVersion;
     const change = ++queueVersion;
     input.value = ''; drafts.delete(draftKey);
@@ -796,7 +823,7 @@
     let ownsStream = false;
     try {
       const resp = await fetch('/local/sessions/' + encodeURIComponent(id) + route, {
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt}),
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt, expectedTarget}),
       });
       if (!current()) {await resp.body?.cancel(); return;}
       if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || '发送失败');
