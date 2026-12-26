@@ -461,7 +461,7 @@ async function openChat(sessionId) {
   }
 }
 
-async function reloadActiveSession() {
+async function reloadActiveSession(finished = null) {
   const h = activeHost();
   const sid = state.activeSession?.id;
   if (!h || !sid) return;
@@ -478,6 +478,14 @@ async function reloadActiveSession() {
       return;
     }
     state.activeSession = next;
+    const previous = state.streaming;
+    // A fresh snapshot may already describe the next queued task even if
+    // the previous stream ended normally. Never replay a POST to attach.
+    if (previous?.runId && next.running && next.runId && previous.runId !== next.runId) {
+      const old = state.chatAbort;
+      state.streaming = state.chatAbort = null;
+      old?.abort();
+    }
     if (state.streaming) {
       state.streaming.canCancel = state.streaming.runId === next.runId && next.canCancel;
     }
@@ -486,6 +494,12 @@ async function reloadActiveSession() {
     showRecovery();
     renderChatMessages($('chatMessages'), res.session.messages || [], state.streaming);
     scrollChatBottom();
+    if (next.running && !state.streaming) {
+      const changed = next.runId && next.runId !== finished?.runId;
+      // Retry the same interrupted subscription at most once. A normal
+      // completion followed by a stale snapshot must not spin.
+      if (changed || finished?.retry) attachActiveStream(sid, !!changed);
+    }
     return next;
   } catch (err) {
     if (!ac.signal.aborted && [401,403,404].includes(err.status)) {
@@ -542,14 +556,11 @@ async function attachActiveStream(sessionId, retry = true) {
   try { await BridgeApi.attachStream(h, sessionId, streamHandler(ac), ac.signal); }
   catch { interrupted = !ac.signal.aborted; }
   if (state.chatAbort !== ac) return;
-  const reconnect = interrupted || state.streaming?.rolledOver;
+  const finished = { runId: state.streaming?.runId, retry: retry && (interrupted || state.streaming?.rolledOver) };
   state.chatAbort = null;
   state.streaming = null;
   setChatStreamingUI(false);
-  const restored = await reloadActiveSession();
-  if (reconnect && retry && restored?.running && restored === state.activeSession && !state.streaming) {
-    attachActiveStream(sessionId, false);
-  }
+  await reloadActiveSession(finished);
 }
 
 async function stopActiveRun() {
@@ -621,13 +632,11 @@ async function sendChatPrompt(e) {
       }
       toast('发送未确认，草稿已保留。重发前请先核对会话');
     }
+    const finished = { runId: state.streaming?.runId, retry: !ac.signal.aborted };
     state.chatAbort = null;
     state.streaming = null;
     setChatStreamingUI(false);
-    const restored = await reloadActiveSession();
-    if (restored?.running && restored === state.activeSession && !state.streaming && !ac.signal.aborted) {
-      attachActiveStream(sess.id, false);
-    }
+    await reloadActiveSession(finished);
     refreshSessions(true);
   }
 }
@@ -924,7 +933,7 @@ function bindEvents() {
   $('btnChatBack').addEventListener('click', () => {
     leaveChat();
   });
-  $('btnChatRefresh').addEventListener('click', reloadActiveSession);
+  $('btnChatRefresh').addEventListener('click', () => reloadActiveSession());
   $('btnChatGit').addEventListener('click', openGitModal);
   $('chatModel').addEventListener('change', updateChatEffortOptions);
   $('chatForm').addEventListener('submit', sendChatPrompt);

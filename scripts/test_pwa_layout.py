@@ -161,6 +161,56 @@ class PWALayout(unittest.TestCase):
         for button in ['#btnChatGit', '#btnChatStop', '#btnChatSend']:
             self.assertFalse(p.locator(button).is_visible())
 
+    def check_next_run(self, started):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async started => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            window.calls = 0;
+            window.run = started ? 'first' : '';
+            BridgeApi.sessionDetail = async (h,id) => ({
+              session:{id,title:id,projectAccess:'control',providerId:'codex',running:!!run},
+              taskControlVersion:2,hasLiveRun:!!run,canCancel:!!run,runId:run
+            });
+            BridgeApi.attachStream = (h,id,cb,signal) => new Promise(done => {
+              calls++;
+              const runId = run;
+              window.finish = () => {cb({type:'done',runId}); done()};
+              signal.addEventListener('abort',done);
+            });
+            BridgeApi.sessions=async()=>({sessions:[]});
+            BridgeApi.providers=async()=>({providers:[]});
+            await openChat('session');
+        }""", started)
+        if started:
+            self.assertTrue(p.locator('#btnChatStop').is_visible())
+            p.evaluate("window.run='next';finish()")
+        else:
+            p.evaluate("window.run='next';document.querySelector('#btnChatRefresh').click()")
+        p.wait_for_function("testChat.state.activeSession.runId==='next'")
+        self.assertEqual(p.evaluate("testChat.state.streaming?.runId"), 'next')
+        self.assertTrue(p.locator('#btnChatStop').is_visible())
+        self.assertFalse(p.locator('#btnChatSend').is_visible())
+        self.assertEqual(p.evaluate('calls'), 2 if started else 1)
+        p.evaluate("document.querySelector('#btnChatRefresh').click()")
+        self.assertEqual(p.evaluate('calls'), 2 if started else 1)
+        # A changed run replaces an attached one even if its end event was lost.
+        p.evaluate("window.run='last';document.querySelector('#btnChatRefresh').click()")
+        p.wait_for_function("testChat.state.streaming?.runId === 'last'")
+        self.assertEqual(p.evaluate('calls'), 3 if started else 2)
+        # A stale detail response after a normal end must not start a loop.
+        p.evaluate("finish()")
+        p.wait_for_function("testChat.state.streaming === null")
+        self.assertEqual(p.evaluate('calls'), 3 if started else 2)
+
+    def test_normal_completion_reattaches_next_run(self):
+        self.check_next_run(True)
+
+    def test_refresh_reattaches_externally_started_run(self):
+        self.check_next_run(False)
+
     def test_legacy_task_controls_and_run_rollover(self):
         p = self.page
         p.wait_for_function('!!window.testChat')
