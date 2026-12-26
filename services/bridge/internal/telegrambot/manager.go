@@ -65,6 +65,7 @@ type persisted struct {
 	TopicError         string `json:",omitempty"`
 	Settings           Settings
 	Threads            map[int64]Target
+	Paused             map[int64]bool `json:",omitempty"`
 	Subscriptions      map[string]time.Time
 	Offset             int64
 	LastUpdate         int64
@@ -129,7 +130,6 @@ type Manager struct {
 	actions                                    map[string]action
 	tags                                       map[string]Target
 	current                                    Target
-	paused                                     map[int64]bool
 	replies                                    map[int64]Target
 	lastSend                                   time.Time
 	volatile                                   bool
@@ -304,6 +304,7 @@ func (m *Manager) syncStudioLocked(projects []Project) {
 	for id, t := range m.state.Threads {
 		if !keep(t.Dir) {
 			delete(m.state.Threads, id)
+			delete(m.state.Paused, id)
 		}
 	}
 	for d := range m.state.Subscriptions {
@@ -510,6 +511,7 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 		}
 	}
 	m.state.Threads = make(map[int64]Target)
+	m.state.Paused = make(map[int64]bool)
 	m.state.Results = slices.Clone(old.Results)
 	if modeChanged || old.Settings.Level != s.Level {
 		m.state.Results = nil
@@ -517,6 +519,9 @@ func (m *Manager) Configure(revision string, s Settings, resetTopics bool) error
 	for id, t := range old.Threads {
 		if !resetTopics && slices.Contains(s.Dirs, t.Dir) && m.Capture(t.Dir) != nil {
 			m.state.Threads[id] = t
+			if old.Paused[id] {
+				m.state.Paused[id] = true
+			}
 		}
 	}
 	m.pruneResultsLocked()
@@ -534,7 +539,6 @@ func (m *Manager) resetRouting(c *connection, modeChanged bool) {
 	m.revision = nonce()
 	if modeChanged {
 		clear(m.replies)
-		clear(m.paused)
 		m.state.Results = nil
 		if gs := m.grants.Load(); gs != nil {
 			for _, g := range *gs {
@@ -553,7 +557,6 @@ func (m *Manager) prepare(api *client) {
 	m.revision = nonce()
 	m.actions = make(map[string]action)
 	m.tags = make(map[string]Target)
-	m.paused = make(map[int64]bool)
 	m.replies = make(map[int64]Target)
 	if m.state.Owner > 0 {
 		m.updateGrants(c)
@@ -635,6 +638,7 @@ func (m *Manager) Revoke(allowed func(string) bool) {
 		for k, t := range m.state.Threads {
 			if m.Capture(t.Dir) == nil {
 				delete(m.state.Threads, k)
+				delete(m.state.Paused, k)
 			}
 		}
 		for d := range m.state.Subscriptions {
@@ -844,8 +848,11 @@ func (m *Manager) process(c *connection, u update) error {
 		return nil
 	}
 	msg := u.Message
-	validMessage := msg != nil && msg.Date >= now.Unix()-300 && msg.Date <= now.Unix()+30 && msg.Date >= st.Since &&
+	// Topic closure is a state change, not a command. Offline time must not
+	// turn a close into a no-op. Still require the current pairing and owner.
+	validEnvelope := msg != nil && msg.Date <= now.Unix()+30 && msg.Date >= st.Since &&
 		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
+	validMessage := validEnvelope && msg.Date >= now.Unix()-300
 	off, last, name := st.Offset, st.LastUpdate, st.OwnerName
 	if st.Settings.FollowStudio && st.Owner != 0 && ((validMessage && msg.From.ID == st.Owner) || (u.Callback != nil && m.ownerCallback(u.Callback))) {
 		m.syncStudioLocked(m.backend.Projects())
@@ -860,7 +867,9 @@ func (m *Manager) process(c *connection, u update) error {
 	}
 	var deliver func()
 	var rec *receipt
-	if u.Callback == nil && validMessage && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
+	if u.Callback != nil {
+		deliver = m.planClick(c, u.Callback)
+	} else if validMessage && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
 		deliver, rec = m.planRoute(c, msg, strings.TrimSpace(msg.Text))
 	}
 	oldOverflow := st.Overflow
@@ -877,11 +886,14 @@ func (m *Manager) process(c *connection, u update) error {
 	} else if rec != nil {
 		st.Receipts = append(st.Receipts, rec)
 	}
-	closing := u.Callback == nil && validMessage && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
+	closing := u.Callback == nil && validEnvelope && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
 	var closed Target
+	var wasPaused bool
 	var previousResults []*resultNotice
 	if closing {
 		closed = st.Threads[msg.Thread]
+		wasPaused = st.Paused[msg.Thread]
+		delete(st.Paused, msg.Thread)
 		delete(st.Threads, msg.Thread)
 		previousResults = slices.Clone(st.Results)
 		m.pruneResultsLocked()
@@ -896,13 +908,26 @@ func (m *Manager) process(c *connection, u update) error {
 		}
 		if closing {
 			st.Threads[msg.Thread] = closed
+			if wasPaused {
+				st.Paused[msg.Thread] = true
+			}
 			st.Results = previousResults
 		}
 		st.Offset, st.LastUpdate, st.OwnerName = off, last, name
 		return errors.New("storage")
 	}
-	if q := u.Callback; q != nil {
-		m.click(c, q)
+	if u.Callback != nil {
+		if deliver != nil {
+			deliver()
+		}
+		return nil
+	}
+	if closing {
+		for key, button := range m.actions {
+			if button.thread == msg.Thread {
+				delete(m.actions, key)
+			}
+		}
 		return nil
 	}
 	if !validMessage {
@@ -919,15 +944,6 @@ func (m *Manager) process(c *connection, u update) error {
 		return nil
 	}
 	if msg.From.ID != st.Owner {
-		return nil
-	}
-	if len(msg.Closed) > 0 {
-		delete(m.paused, msg.Thread)
-		for key, button := range m.actions {
-			if button.thread == msg.Thread {
-				delete(m.actions, key)
-			}
-		}
 		return nil
 	}
 	if deliver != nil {

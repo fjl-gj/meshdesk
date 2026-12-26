@@ -216,8 +216,8 @@ func (m *Manager) home(c *connection, thread int64) {
 	m.send(c, thread, 0, text, k)
 }
 
-// Build a route without sending anything. A task receipt and the consumed
-// update cursor must reach disk together before any external side effect.
+// Build a route without sending anything. Receipts and input pauses reach
+// disk with the consumed update cursor before any external side effect.
 func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *receipt) {
 	thread := msg.Thread
 	if thread != 0 && m.selected(thread).ID == "" {
@@ -260,7 +260,8 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
 		}
-		return func() { m.current = Target{}; m.providers(c, thread, t) }, nil
+		m.pauseTarget(thread)
+		return func() { m.providers(c, thread, t) }, nil
 	case "/subscribe", "订阅", "/unsubscribe", "取消订阅":
 		if t.ID == "" {
 			return func() { m.list(c, thread, action{kind: "projects"}) }, nil
@@ -277,7 +278,7 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 	}
 	if kind != "" {
 		return func() {
-			if m.paused[thread] || kind == "invalid" || index != "" || (msg.Reply != nil && msg.Reply.ID != thread) {
+			if m.state.Paused[thread] || kind == "invalid" || index != "" || (msg.Reply != nil && msg.Reply.ID != thread) {
 				m.send(c, thread, 0, m.tr("未执行。请进入目标会话，直接发送「停止」或「清空队列」。", "Nothing changed. Select a session and send /stop or /clearqueue directly."), nil)
 				return
 			}
@@ -285,9 +286,10 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		}, nil
 	}
 	if isSwitch(cmd) {
-		return func() { m.pauseTarget(thread); m.list(c, thread, action{kind: "list"}) }, nil
+		m.pauseTarget(thread)
+		return func() { m.list(c, thread, action{kind: "list"}) }, nil
 	}
-	if m.paused[thread] {
+	if m.state.Paused[thread] {
 		return func() { m.invalid(c, thread) }, nil
 	}
 	if cmd == "发送" || cmd == "/send" {
@@ -312,7 +314,10 @@ func (m *Manager) pauseTarget(th int64) {
 	} else if m.state.Threads[th].ID != "" {
 		// Do not delete the topic mapping or move the original job's
 		// notifications. Only direct input is paused until re-selection.
-		m.paused[th] = true
+		if m.state.Paused == nil {
+			m.state.Paused = make(map[int64]bool)
+		}
+		m.state.Paused[th] = true
 	}
 }
 
@@ -373,22 +378,27 @@ func (m *Manager) ownerCallback(q *callback) bool {
 		msg.Chat.Type == "private" && msg.Chat.ID == m.state.Owner && msg.From.ID == m.state.Bot.ID
 }
 
-func (m *Manager) click(c *connection, q *callback) {
+func (m *Manager) planClick(c *connection, q *callback) func() {
 	msg := q.Message
 	if !m.ownerCallback(q) {
-		return
+		return nil
 	}
 	a, ok := m.actions[q.Data]
 	if !ok || time.Now().After(a.expires) || a.thread != msg.Thread {
 		m.pauseTarget(msg.Thread)
-		_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
-		return
+		return func() {
+			_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID, "text": m.tr("按钮已失效，请用 /menu 刷新", "Expired. Use /menu to refresh.")}, nil)
+		}
 	}
-	delete(m.actions, q.Data)
 	if a.kind == "create" || a.kind == "providers" || a.kind == "open" {
-		// Disarm before the acknowledgement, including all error paths.
 		m.current = Target{}
+		m.pauseTarget(msg.Thread)
 	}
+	return func() { m.click(c, q, a) }
+}
+
+func (m *Manager) click(c *connection, q *callback, a action) {
+	delete(m.actions, q.Data)
 	revision := m.revision
 	_ = m.callLocked(c, "answerCallbackQuery", params{"callback_query_id": q.ID}, nil)
 	if !m.live(c) || revision != m.revision {
@@ -612,8 +622,10 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 		}
 		dest = topic.ID
 		m.state.Threads[dest] = t
+		m.pauseTarget(dest)
 		if m.save() != nil {
 			delete(m.state.Threads, dest)
+			delete(m.state.Paused, dest)
 			m.pauseTarget(th)
 			m.invalid(c, th)
 			return
@@ -635,13 +647,20 @@ func (m *Manager) open(c *connection, th int64, t Target) {
 			return
 		}
 		m.pauseTarget(th)
-		m.pauseTarget(dest)
 		if dest != 0 && th != dest {
 			m.send(c, th, 0, m.tr("无法送达原话题。请在 Studio 重置话题映射后重新选择。", "Original topic unavailable. Reset topic links in Studio and select again."), nil)
 		}
 		return
 	}
-	delete(m.paused, dest)
+	if m.state.Paused[dest] {
+		delete(m.state.Paused, dest)
+		if m.save() != nil {
+			m.state.Paused[dest] = true
+			m.problem = "storage"
+			m.invalid(c, dest)
+			return
+		}
+	}
 	m.remember(id, t)
 	if dest == 0 {
 		m.current = t
