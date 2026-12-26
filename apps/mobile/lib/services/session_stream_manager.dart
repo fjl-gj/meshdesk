@@ -25,6 +25,7 @@ class QueuedPrompt {
     required this.id,
     required this.rawText,
     this.image,
+    this.target,
     this.model,
     this.reasoningEffort,
     this.canRemove = true,
@@ -36,6 +37,7 @@ class QueuedPrompt {
   final String id;
   final String rawText;
   final PickedImage? image;
+  final SessionTarget? target;
   final String? model;
   final String? reasoningEffort;
   final bool canRemove;
@@ -91,7 +93,7 @@ class ActiveSessionState {
   bool loadedOnce = false;
   bool streaming = false;
   bool _sendsCompletion = false;
-  bool _cancelInFlight = false;
+  Object? _pendingCancel;
   String _stopRequestedRun = '';
   // The server history may contain only the question. A local stop result
   // belongs to this device/session and run, never to the next assistant reply.
@@ -101,18 +103,14 @@ class ActiveSessionState {
   (String, String, String, String)? _stopScope;
 
   void _bindSession(AgentSession session) {
-    final scope = (
-      session.providerId,
-      session.workdir,
-      session.origin,
-      session.canonicalSessionId.isEmpty ? session.id : session.canonicalSessionId,
-    );
+    final scope = session.sendTarget.scope;
     if (!session.canSend || _stopScope != scope) _clearStops();
     _stopScope = scope;
     _lastSession = session;
   }
 
   void _clearStops() {
+    _pendingCancel = null;
     _stopRequestedRun = '';
     _stopScope = null;
     if (_stopNotices.isNotEmpty) messages.removeWhere(isStopNotice);
@@ -138,10 +136,12 @@ class ActiveSessionState {
     }
   }
 
-  bool get cancelling =>
-      _cancelInFlight || (streaming && liveRunId.isNotEmpty && _stopRequestedRun == liveRunId);
+  bool get cancelling => liveRunId.isNotEmpty && _stopRequestedRun == liveRunId;
   String liveRunId = '';
-  bool canCancel = false;
+  // A refresh may change ownership while a stop is awaiting its HTTP reply.
+  bool _cancelAllowed = false;
+  bool get canCancel => _cancelAllowed && !cancelling;
+  set canCancel(bool allowed) => _cancelAllowed = allowed;
   // Earlier development builds already provided precise controls without
   // advertising a version. Missing identifiers or rights never imply consent.
   bool get needsControlUpgrade {
@@ -436,13 +436,24 @@ class SessionStreamManager extends ChangeNotifier {
     final runId = st.liveRunId;
     if (client != null) {
       if (!st.canCancel || runId.trim().isEmpty) return false;
-      st._cancelInFlight = true;
+      // The stream can reconnect, finish, or roll over before the POST returns.
+      // Record the intent on the run, not on the lifetime of this subscription.
+      final pending = st._pendingCancel = Object();
+      st._stopRequestedRun = runId;
+      _emitSession(sessionId, immediate: true);
+      var accepted = false;
       try {
-        if (!await client.cancelSession(sessionId, runId: runId)) return false;
+        accepted = await client.cancelSession(sessionId, runId: runId);
       } catch (_) {
+        // Leave a newer task or an already reconciled result untouched.
+      }
+      if (_released || _states[sessionId] != st || st._pendingCancel != pending) return accepted;
+      st._pendingCancel = null;
+      if (st._stopRequestedRun != runId) return accepted;
+      if (!accepted) {
+        st._stopRequestedRun = '';
+        _emitSession(sessionId, immediate: true);
         return false;
-      } finally {
-        st._cancelInFlight = false;
       }
     }
     if (_released ||
@@ -454,8 +465,6 @@ class SessionStreamManager extends ChangeNotifier {
     if (client != null && subscription != null && st.streaming) {
       // A successful stop request does not establish the provider's outcome.
       // Keep this exact subscription for its final event, including errors.
-      st._stopRequestedRun = runId;
-      st.canCancel = false;
       st.statusHint = S.t('已请求停止，等待任务结果…', 'Stop requested. Waiting for the result…');
       _emitSession(sessionId, immediate: true);
       return true;
@@ -519,6 +528,11 @@ class SessionStreamManager extends ChangeNotifier {
 
   void syncDetails(AgentSession full) {
     final st = stateOf(full.id);
+    if (st._stopScope != null && st._stopScope != full.sendTarget.scope) {
+      // An external index may reuse a session id in a different project.
+      // Invalidate pending uploads, old subscriptions and local queue entries.
+      revokeSession(full.id);
+    }
     st.accessFailure = null;
     st._bindSession(full);
     // A disconnected subscription can miss the terminal event. The idle
@@ -540,7 +554,6 @@ class SessionStreamManager extends ChangeNotifier {
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';
       st.canCancel = full.running &&
-          st._stopRequestedRun != st.liveRunId &&
           full.canSend &&
           full.supportsRunControl &&
           st.liveRunId.isNotEmpty &&
@@ -663,12 +676,15 @@ class SessionStreamManager extends ChangeNotifier {
     if (st.queue.isEmpty) return;
     final session = st._lastSession;
     if (c == null || session == null || !session.canSend) return;
+    final target = st.queue.first.target;
+    if (target != null && target.scope != session.sendTarget.scope) return;
     final next = st.queue.removeAt(0);
     _emitSession(sessionId, immediate: true);
     await sendPrompt(
       client: c,
       session: session,
       rawText: next.rawText,
+      queuedTarget: target,
       image: next.image,
       model: next.model,
       reasoningEffort: next.reasoningEffort,
@@ -780,6 +796,7 @@ class SessionStreamManager extends ChangeNotifier {
           await for (final evt in client.streamPrompt(
             session.id,
             rawText,
+            expectedTarget: session.sendTarget,
             model: model,
             reasoningEffort: reasoningEffort,
           )) {
@@ -815,6 +832,7 @@ class SessionStreamManager extends ChangeNotifier {
       st.queue.add(
         QueuedPrompt(
           id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
+          target: session.sendTarget,
           rawText: rawText,
           image: image,
           model: model,
@@ -840,11 +858,14 @@ class SessionStreamManager extends ChangeNotifier {
     required DirectBridgeClient client,
     required AgentSession session,
     required String rawText,
+    SessionTarget? queuedTarget,
     PickedImage? image,
     String? model,
     String? reasoningEffort,
   }) async {
     if (_released || !session.canSend) return;
+    final target = queuedTarget ?? session.sendTarget;
+    if (target.scope != session.sendTarget.scope) return;
     final st = stateOf(session.id);
     st._lastClient = client;
     st._bindSession(session);
@@ -875,6 +896,7 @@ class SessionStreamManager extends ChangeNotifier {
     var promptToSend = rawText;
     QueuedPrompt retainedDraft() => QueuedPrompt(
       id: 'draft_${now.microsecondsSinceEpoch}',
+      target: target,
       rawText: rawText,
       image: image,
       model: model,
@@ -890,6 +912,7 @@ class SessionStreamManager extends ChangeNotifier {
           fileName: image.name,
           bytes: image.bytes,
           workdir: session.workdir,
+          expectedTarget: target,
         );
         if (stale()) return;
         st._uploading = null;
@@ -922,7 +945,8 @@ class SessionStreamManager extends ChangeNotifier {
     var transportLost = false;
     String? lostDetail;
     st._sub = client
-        .streamPrompt(session.id, promptToSend, model: model, reasoningEffort: reasoningEffort)
+        .streamPrompt(session.id, promptToSend,
+            expectedTarget: target, model: model, reasoningEffort: reasoningEffort)
         .listen(
           (evt) {
             if (stale()) return;
@@ -933,7 +957,6 @@ class SessionStreamManager extends ChangeNotifier {
             st._submitting = false;
             if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
             st.canCancel =
-                st._stopRequestedRun != st.liveRunId &&
                 evt.type != 'queued' &&
                 evt.type != 'error' &&
                 evt.type != 'done' &&
@@ -1248,7 +1271,6 @@ class SessionStreamManager extends ChangeNotifier {
             if (evt.runId.isNotEmpty && st.liveRunId != evt.runId) {
               st.liveRunId = evt.runId;
               st.canCancel =
-                  st._stopRequestedRun != evt.runId &&
                   session.canSend &&
                   session.runId == evt.runId &&
                   session.supportsRunControl &&
@@ -1308,8 +1330,10 @@ class SessionStreamManager extends ChangeNotifier {
               case 'error':
                 hadError = true;
                 st.statusHint = null;
+                st.canCancel = false;
                 _showTurnError(st, assistantId, evt, buf, now);
               case 'done':
+                st.canCancel = false;
                 if (st._stopRequestedRun == st.liveRunId) st._stopRequestedRun = '';
                 st.statusHint = null;
             }
@@ -1455,7 +1479,7 @@ class SessionStreamManager extends ChangeNotifier {
   ) {
     final run = event.runId.isEmpty ? st.liveRunId : event.runId;
     final stop = run.isNotEmpty &&
-        (run == st._stopRequestedRun || st._cancelInFlight || event.outcome == 'cancelled');
+        (run == st._stopRequestedRun || event.outcome == 'cancelled');
     if (run == st._stopRequestedRun) st._stopRequestedRun = '';
     if (event.outcome == 'cancelled' && partial.isNotEmpty) {
       final label = S.t('【任务已中断，仅保留部分回复】', '[Interrupted · partial reply]');

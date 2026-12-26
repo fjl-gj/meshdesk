@@ -26,12 +26,14 @@ class _DelayedUpload extends DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) => upload.future;
 
   @override
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) {

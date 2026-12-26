@@ -192,6 +192,27 @@ class BridgeProject {
   );
 }
 
+// An immutable snapshot, independent of message history and subsequent refreshes.
+typedef SessionTarget = ({
+  String providerId,
+  String workdir,
+  String originForm,
+  String canonicalSessionId,
+  String projectAccess,
+});
+
+extension SessionTargetFields on SessionTarget {
+  (String, String, String, String) get scope => (providerId, workdir, originForm, canonicalSessionId);
+
+  Map<String, String> toJson() => {
+    'providerId': providerId,
+    'workdir': workdir,
+    'originForm': originForm,
+    'canonicalSessionId': canonicalSessionId,
+    'projectAccess': projectAccess,
+  };
+}
+
 class AgentSession {
   const AgentSession({
     required this.id,
@@ -238,6 +259,13 @@ class AgentSession {
   final String projectKey;
   // Empty is the legacy Bridge contract. Unknown levels fail closed.
   final String projectAccess;
+  SessionTarget get sendTarget => (
+    providerId: providerId,
+    workdir: workdir,
+    originForm: originForm,
+    canonicalSessionId: canonicalSessionId.isEmpty ? id : canonicalSessionId,
+    projectAccess: projectAccess.isEmpty ? 'chat' : projectAccess,
+  );
   bool get canView => const {'', 'control', 'chat', 'view'}.contains(projectAccess);
   bool get canSend => const {'', 'control', 'chat'}.contains(projectAccess);
   bool get canCreateHere => canSend && workdir.trim().isNotEmpty;

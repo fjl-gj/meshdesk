@@ -627,6 +627,7 @@ class DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) async {
     final path = '/api/v1/sessions/$sessionId/upload';
     final ctx = await _sign('POST', path, body: true);
@@ -636,6 +637,7 @@ class DirectBridgeClient {
         'fileName': fileName,
         'dataB64': base64Encode(bytes),
         'workdir': workdir,
+        if (expectedTarget != null) 'expectedTarget': expectedTarget.toJson(),
       },
       aad: ctx.aad,
     );
@@ -794,6 +796,7 @@ class DirectBridgeClient {
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) async* {
@@ -807,6 +810,7 @@ class DirectBridgeClient {
         maxAttempts: 1,
         payload: {
           'prompt': prompt,
+          if (expectedTarget != null) 'expectedTarget': expectedTarget.toJson(),
           if (model != null && model.isNotEmpty) 'model': model,
           if (reasoningEffort != null && reasoningEffort.isNotEmpty)
             'reasoningEffort': reasoningEffort,
@@ -921,13 +925,14 @@ class DirectBridgeClient {
   Future<GitStatusSnapshot> discardSessionGitFile(
     String sessionId,
     String relPath, {
+    required SessionTarget expectedTarget,
     bool untracked = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/discard';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'path': relPath, 'untracked': untracked},
+      payload: {'path': relPath, 'untracked': untracked, 'expectedTarget': expectedTarget.toJson()},
       aad: ctx.aad,
     );
     final resp = await _http
@@ -946,6 +951,7 @@ class DirectBridgeClient {
 
   Future<({String commitHash, GitStatusSnapshot status})> commitSessionGitChanges(
     String sessionId, {
+    required SessionTarget expectedTarget,
     required String message,
     required List<String> paths,
     bool stageAll = false,
@@ -958,6 +964,7 @@ class DirectBridgeClient {
         'message': message,
         'paths': paths,
         'stageAll': stageAll,
+        'expectedTarget': expectedTarget.toJson(),
       },
       aad: ctx.aad,
     );

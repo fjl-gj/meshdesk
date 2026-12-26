@@ -62,6 +62,7 @@ class _StreamClient extends DirectBridgeClient {
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) => stream.stream;

@@ -39,11 +39,12 @@ class _UploadClient extends DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) => ready.future;
 
   @override
   Stream<BridgeStreamEvent> streamPrompt(String sessionId, String prompt,
-      {String? model, String? reasoningEffort}) {
+      {SessionTarget? expectedTarget, String? model, String? reasoningEffort}) {
     sent.add(prompt);
     return events.stream;
   }
@@ -322,6 +323,46 @@ void main() {
       expect((await client.attachSessionStream('id').toList()).single.type, 'transport_lost');
     }, () => MockClient((r) async => http.Response('', r.method == 'POST' ? 200 : 502))),
   );
+  test('mobile requests carry the selected project, access ceiling and canonical origin', () async {
+    final device = host('target');
+    final session = AgentSession.fromJson({
+      'id': 'alias', 'providerId': 'antigravity', 'originForm': 'cli',
+      'canonicalSessionId': 'bridge-session', 'projectAccess': 'control', 'workdir': '/A',
+    });
+    final target = session.sendTarget;
+    final requests = <String>[];
+    await http.runWithClient(() async {
+      DirectBridgeClient.resetConnectionPool();
+      final client = DirectBridgeClient(device);
+      await client.uploadImage(
+        sessionId: session.id, fileName: 'test.png', bytes: [1], workdir: '/A', expectedTarget: target,
+      );
+      final stream = client.streamPrompt(session.id, 'test', expectedTarget: target);
+      expect((await stream.toList()).single.type, 'queued');
+      await client.discardSessionGitFile(session.id, 'a.txt', expectedTarget: target);
+      await client.commitSessionGitChanges(session.id, expectedTarget: target, message: 'test', paths: ['a.txt']);
+    }, () => MockClient((r) async {
+      final path = r.url.path;
+      if (!path.startsWith('/api/v1/sessions/alias/')) return http.Response('{}', 200);
+      final aad = "${device.clientDeviceId}|${r.headers['X-MeshDesk-Ts']}|${r.method}|$path";
+      final body = await E2eeService.decryptJson(
+        sharedKeyB64: device.sharedKey!, envelope: jsonDecode(r.body), aad: aad,
+      );
+      expect(body['expectedTarget'], {
+        'providerId': 'antigravity', 'originForm': 'cli', 'canonicalSessionId': 'bridge-session',
+        'projectAccess': 'control', 'workdir': '/A',
+      });
+      requests.add(path.split('/').last);
+      final stream = path.endsWith('/messages');
+      final reply = await E2eeService.encryptJson(
+        sharedKeyB64: device.sharedKey!,
+        payload: stream ? {'type': 'queued'} : {'path': '/A/test.png', 'files': []},
+        aad: aad,
+      );
+      return http.Response(stream ? 'data: ${jsonEncode(reply)}\n\n' : jsonEncode(reply), 200);
+    }));
+    expect(requests, ['upload', 'messages', 'discard', 'commit']);
+  });
   test('encrypted prompt and attachment require an uninterrupted event sequence', () async {
     final device = host('stream');
     var end = 4;

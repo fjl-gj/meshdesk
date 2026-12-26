@@ -127,6 +127,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       final next = await widget.client.discardSessionGitFile(
         widget.session.id,
         file.path,
+        expectedTarget: widget.session.sendTarget,
         untracked: file.untracked,
       );
       if (!mounted) return;
@@ -425,6 +426,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     try {
       final res = await widget.client.commitSessionGitChanges(
         widget.session.id,
+        expectedTarget: widget.session.sendTarget,
         message: input.message,
         paths: input.paths,
         stageAll: input.stageAll,

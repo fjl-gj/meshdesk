@@ -71,6 +71,8 @@ class _Fixture extends DirectBridgeClient {
   final checks = <Completer<AgentSession>>[];
   final streams = <StreamController<BridgeStreamEvent>>[];
   final cancelled = <String>[];
+  Completer<bool>? stopReply;
+  final targets = <SessionTarget?>[];
   final sent = <String>[];
 
   final removed = <String>[];
@@ -108,10 +110,12 @@ class _Fixture extends DirectBridgeClient {
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) {
     sent.add(prompt);
+    targets.add(expectedTarget);
     return attachSessionStream(sessionId);
   }
 
@@ -122,11 +126,13 @@ class _Fixture extends DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) async => uploading?.future ?? (throw TimeoutException('upload'));
 
   @override
   Future<bool> cancelSession(String id, {String runId = ''}) async {
     cancelled.add(runId);
+    if (stopReply != null) return stopReply!.future;
     return true;
   }
 }
@@ -426,6 +432,103 @@ void main() {
     expect(client.sent, isEmpty);
     mgr.revokeSession('A');
     expect(st.messages, isEmpty);
+  });
+
+  for (final ack in ['first', 'disconnected', 'reattached']) {
+    for (final kind in ['idle', 'same', 'next']) {
+      testWidgets('targeted stop reply $ack, reconnect to $kind', (tester) async {
+        final live = row('A', provider: 'codex', mine: true, run: 'r1');
+        mgr.syncDetails(live);
+        mgr.attachLiveStream(client: client, session: live);
+        final stream = client.streams.single;
+        stream.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+        await tester.pump();
+        final reply = client.stopReply = Completer<bool>();
+        final pending = mgr.stop('A', client: client, expectedRunId: 'r1');
+        Future<void> acknowledge(String phase) async {
+          if (ack != phase) return;
+          reply.complete(true);
+          await tester.pump();
+          expect(await pending, isTrue);
+        }
+
+        await acknowledge('first');
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        await acknowledge('disconnected');
+        await tester.pump(const Duration(seconds: 2));
+        expect(client.streams, hasLength(2));
+        final reconnect = client.streams.last;
+        if (kind == 'idle') {
+          reconnect.add(const BridgeStreamEvent(type: 'idle'));
+          await reconnect.close();
+          await tester.pump();
+          client.checks.single.complete(row('A', provider: 'codex'));
+        } else if (kind == 'same') {
+          reconnect.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+        } else {
+          reconnect.add(const BridgeStreamEvent(type: 'status', runId: 'r2'));
+          await tester.pump();
+          client.checks.single.complete(row('A', provider: 'codex', run: 'r2', mine: true));
+        }
+        await tester.pump();
+        await acknowledge('reattached');
+        final st = mgr.stateOf('A');
+        expect(st.messages.where(st.isStopNotice), hasLength(kind == 'same' ? 0 : 1));
+        expect(await mgr.stop('A', client: client, expectedRunId: 'r1'), isFalse);
+        if (kind == 'next') {
+          expect(st.liveRunId, 'r2');
+          expect(st.canCancel, isTrue);
+        }
+        expect(client.cancelled, ['r1']);
+        expect(client.sent, isEmpty);
+      });
+    }
+  }
+
+  for (final mine in [true, false]) {
+    testWidgets('rejected stop uses latest ownership (mine=$mine)', (tester) async {
+      final live = row('A', run: 'r1', mine: true);
+      mgr.syncDetails(live);
+      mgr.attachLiveStream(client: client, session: live);
+      client.streams.single.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+      await tester.pump();
+      final reply = client.stopReply = Completer<bool>();
+      final pending = mgr.stop('A', client: client, expectedRunId: 'r1');
+      mgr.syncDetails(row('A', run: 'r1', mine: mine));
+      expect(mgr.stateOf('A').canCancel, isFalse);
+      reply.complete(false);
+      await tester.pump();
+      expect(await pending, isFalse);
+      expect(mgr.stateOf('A').canCancel, mine);
+      expect(client.cancelled, ['r1']);
+    });
+  }
+
+  testWidgets('queued prompts keep the original project and access ceiling', (tester) async {
+    final live = row('A', mine: true, run: 'r1');
+    mgr.syncDetails(live);
+    mgr.attachLiveStream(client: client, session: live);
+    client.streams.single.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+    await tester.pump();
+    expect(await mgr.enqueueOrSend(client: client, session: live, rawText: 'first'), isTrue);
+    expect(await mgr.enqueueOrSend(client: client, session: live, rawText: 'second'), isTrue);
+    mgr.pauseSession('A');
+    mgr.syncDetails(row('A', level: 'control'));
+    await mgr.flushNextQueued('A', client: client);
+    expect(client.targets.single?.toJson(), {
+      'providerId': 'antigravity',
+      'originForm': 'desktop',
+      'workdir': '/work/app',
+      'canonicalSessionId': 'A',
+      'projectAccess': 'chat',
+    });
+    mgr.syncDetails(row('A', dir: '/other', level: 'control'));
+    await mgr.flushNextQueued('A', client: client);
+    expect(client.sent, ['first']);
+    expect(mgr.stateOf('A').queue, isEmpty);
+    expect(mgr.stateOf('A').messages, isEmpty);
   });
 
   for (final change in ['project', 'origin', 'permission', 'revoke']) {
