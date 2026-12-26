@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 AgentSession row(
   String id, {
+  String provider = 'antigravity',
   String origin = 'desktop',
   String dir = '/work/app',
   String level = 'chat',
@@ -29,7 +30,7 @@ AgentSession row(
   bool mine = false,
 }) => AgentSession.fromJson({
   'id': id,
-  'providerId': 'antigravity',
+  'providerId': provider,
   'workdir': dir,
   'projectName': 'app',
   'originForm': origin,
@@ -289,6 +290,180 @@ void main() {
         mgr.revokeSession('A');
       },
     );
+  }
+
+  for (final outcome in ['failed', 'cancelled']) {
+    for (final partial in [false, true]) {
+      testWidgets(
+        'stop result survives history refresh ($outcome, partial=$partial)',
+        (tester) async {
+          final live = row('A', provider: 'codex', mine: true);
+          await tester.pumpWidget(chat(initial: live));
+          await tester.pump();
+          client.checks.single.complete(live);
+          await tester.pumpAndSettle();
+          final st = mgr.stateOf('A');
+          await mgr.enqueueOrSend(
+            client: client,
+            session: live,
+            rawText: 'question',
+          );
+          final stream = client.streams.single;
+          stream.add(
+            BridgeStreamEvent(
+              type: partial ? 'delta' : 'status',
+              text: partial ? 'partial' : 'running',
+              runId: 'r1',
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 150));
+          expect(
+            await mgr.stop('A', client: client, expectedRunId: 'r1'),
+            isTrue,
+          );
+          expect(
+            await mgr.stop('A', client: client, expectedRunId: 'r1'),
+            isFalse,
+          );
+          final text = outcome == 'failed' ? 'stop unconfirmed' : 'interrupted';
+          stream.add(
+            BridgeStreamEvent(
+              type: 'error',
+              outcome: outcome,
+              text: text,
+              runId: 'r1',
+            ),
+          );
+          await stream.close();
+          await tester.pump();
+          final savedPartial = outcome == 'cancelled' && partial;
+          expect(
+            st.messages.last.content,
+            contains(savedPartial ? 'partial' : text),
+          );
+          await tester.pump(const Duration(seconds: 7));
+          if (client.checks.length < 2) {
+            await tester.pump(const Duration(seconds: 31));
+          }
+          expect(client.checks.length, greaterThan(1));
+          final refreshed = AgentSession.fromJson({
+            'id': 'A',
+            'providerId': 'codex',
+            'workdir': '/work/app',
+            'originForm': 'desktop',
+            'projectAccess': 'chat',
+            'hasLiveRun': false,
+            'canCancel': false,
+            'totalMessages': savedPartial ? 2 : 1,
+            'messages': [
+              {'role': 'user', 'id': 'stored-user', 'content': 'question'},
+              if (savedPartial)
+                {
+                  'role': 'assistant',
+                  'id': 'stored-assistant',
+                  'content': 'interrupted: partial',
+                },
+            ],
+          });
+          client.checks.last.complete(refreshed);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 150));
+          expect(
+            st.messages.where((m) => m.content.contains(text)),
+            hasLength(1),
+          );
+          expect(st.messages.first.content, 'question');
+          mgr.seedHistory('A', refreshed.messages, const []);
+          expect(
+            st.messages.where((m) => m.content.contains(text)),
+            hasLength(1),
+          );
+          if (!savedPartial) {
+            mgr.seedHistory('A', [
+              ...refreshed.messages,
+              ChatMessage(id: 'later', role: 'user', content: 'next question', createdAt: DateTime.now()),
+            ], const []);
+            expect(st.messages.map((m) => m.content), ['question', text, 'next question']);
+            mgr.dismissStopNotice(
+              'A',
+              st.messages.singleWhere(st.isStopNotice),
+            );
+            mgr.seedHistory('A', refreshed.messages, const []);
+            expect(st.messages.single.content, 'question');
+          }
+          expect(client.cancelled, ['r1']);
+          expect(client.sent, ['question']);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
+
+  testWidgets('idle after a lost stop reply keeps a notice without resending', (
+    tester,
+  ) async {
+    final live = row('A', mine: true, run: 'r1');
+    mgr.syncDetails(live);
+    mgr.attachLiveStream(client: client, session: live);
+    final stream = client.streams.single;
+    stream.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+    await tester.pump();
+    expect(await mgr.stop('A', client: client, expectedRunId: 'r1'), isTrue);
+    stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+    await stream.close();
+    await tester.pump(const Duration(seconds: 2));
+    expect(client.streams, hasLength(2));
+    client.streams.last.add(const BridgeStreamEvent(type: 'idle'));
+    await client.streams.last.close();
+    await tester.pump();
+    client.checks.single.complete(row('A'));
+    await tester.pump();
+    final st = mgr.stateOf('A');
+    expect(st.messages.where(st.isStopNotice), hasLength(1));
+    mgr.syncDetails(row('A', mine: true, run: 'r2'));
+    expect(st.canCancel, isTrue);
+    expect(client.cancelled, ['r1']);
+    expect(client.sent, isEmpty);
+    mgr.revokeSession('A');
+    expect(st.messages, isEmpty);
+  });
+
+  for (final change in ['project', 'origin', 'permission', 'revoke']) {
+    testWidgets('stop notice cannot cross a change of $change', (tester) async {
+      final live = row('A', mine: true);
+      await mgr.enqueueOrSend(
+        client: client,
+        session: live,
+        rawText: 'question',
+      );
+      final stream = client.streams.single;
+      stream.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+      await tester.pump();
+      expect(await mgr.stop('A', client: client, expectedRunId: 'r1'), isTrue);
+      stream.add(
+        const BridgeStreamEvent(
+          type: 'error',
+          runId: 'r1',
+          outcome: 'failed',
+          text: 'old stop',
+        ),
+      );
+      await stream.close();
+      await tester.pump();
+      final st = mgr.stateOf('A');
+      expect(st.messages.where(st.isStopNotice), hasLength(1));
+      if (change == 'revoke') mgr.revokeSession('A');
+      mgr.syncDetails(
+        row(
+          'A',
+          dir: change == 'project' ? '/other' : '/work/app',
+          origin: change == 'origin' ? 'cli' : 'desktop',
+          level: change == 'permission' ? 'view' : 'chat',
+        ),
+      );
+      mgr.seedHistory('A', const [], const []);
+      expect(st.messages, isEmpty);
+    });
   }
 
   testWidgets('the same run resumes in one bubble without another POST', (tester) async {

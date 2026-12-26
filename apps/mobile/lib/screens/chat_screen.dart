@@ -1543,6 +1543,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                         msg.content.trim().isEmpty &&
                                         !isLastStreaming &&
                                         (traces.isNotEmpty || thought.isNotEmpty);
+                                    final stopNotice = _st.isStopNotice(msg);
                                     final bubble = ChatBubble(
                                       message: msg,
                                       isStreaming: isLastStreaming,
@@ -1574,7 +1575,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                             },
                                       // Never resend by guessing which user bubble preceded an
                                       // error. Only a retained queue snapshot is retryable.
-                                      onRetry: msg.role == 'error' && _writable
+                                      onRetry: msg.role == 'error' && _writable && !stopNotice
                                           ? () {
                                               if (_current(view)) {
                                                 _recheckAccess();
@@ -1586,17 +1587,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                         _searching &&
                                         _searchHits.isNotEmpty &&
                                         _searchHits[_searchHitCursor] == i;
-                                    final contentCol = (traces.isEmpty && thought.isEmpty)
+                                    final contentCol = (traces.isEmpty && thought.isEmpty && !stopNotice)
                                         ? bubble
                                         : Column(
                                             crossAxisAlignment: CrossAxisAlignment.stretch,
                                             children: [
-                                              ToolTraceCard(
-                                                steps: traces,
-                                                thought: thought,
-                                                running: isLastStreaming,
-                                              ),
+                                              if (traces.isNotEmpty || thought.isNotEmpty)
+                                                ToolTraceCard(
+                                                  steps: traces,
+                                                  thought: thought,
+                                                  running: isLastStreaming,
+                                                ),
                                               if (!hideEmptyAssistantBubble) bubble,
+                                              if (stopNotice)
+                                                Align(
+                                                  alignment: AlignmentDirectional.centerEnd,
+                                                  child: TextButton(
+                                                    onPressed: () {
+                                                      if (_current(view) && !_guarded) {
+                                                        _mgr.dismissStopNotice(_session.id, msg);
+                                                      }
+                                                    },
+                                                    child: Text(S.t('知道了', 'Dismiss')),
+                                                  ),
+                                                ),
                                             ],
                                           );
                                     final wrapped = !isSearchFocus

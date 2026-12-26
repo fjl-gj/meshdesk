@@ -93,6 +93,51 @@ class ActiveSessionState {
   bool _sendsCompletion = false;
   bool _cancelInFlight = false;
   String _stopRequestedRun = '';
+  // The server history may contain only the question. A local stop result
+  // belongs to this device/session and run, never to the next assistant reply.
+  final _stopNotices = <String, ChatMessage>{};
+  final _stopAnchors = <String, String>{};
+  bool isStopNotice(ChatMessage message) => _stopNotices.containsValue(message);
+  (String, String, String, String)? _stopScope;
+
+  void _bindSession(AgentSession session) {
+    final scope = (
+      session.providerId,
+      session.workdir,
+      session.origin,
+      session.canonicalSessionId.isEmpty ? session.id : session.canonicalSessionId,
+    );
+    if (!session.canSend || _stopScope != scope) _clearStops();
+    _stopScope = scope;
+    _lastSession = session;
+  }
+
+  void _clearStops() {
+    _stopRequestedRun = '';
+    _stopScope = null;
+    if (_stopNotices.isNotEmpty) messages.removeWhere(isStopNotice);
+    _stopNotices.clear();
+    _stopAnchors.clear();
+  }
+
+  void _restoreStopNotices() {
+    for (final notice in _stopNotices.values) {
+      if (messages.any((m) => m.id == notice.id)) continue;
+      // Legacy replies may omit timestamps. Anchor the notice to the
+      // persisted question when it replaces the optimistic user bubble.
+      final anchor = _stopAnchors[notice.id];
+      var index = messages.lastIndexWhere((m) =>
+          anchor != null ? m.id == anchor : m.role == 'user' && !m.createdAt.isAfter(notice.createdAt));
+      if (index < 0 && anchor == null) {
+        index = messages.lastIndexWhere((m) => m.role == 'user');
+      }
+      if (index >= 0 && messages[index].id.isNotEmpty && !messages[index].id.startsWith('opt_')) {
+        _stopAnchors[notice.id] = messages[index].id;
+      }
+      messages.insert(index < 0 ? messages.length : index + 1, notice);
+    }
+  }
+
   bool get cancelling =>
       _cancelInFlight || (streaming && liveRunId.isNotEmpty && _stopRequestedRun == liveRunId);
   String liveRunId = '';
@@ -151,6 +196,7 @@ class SessionStreamManager extends ChangeNotifier {
       state._uploading = null;
       state._lastClient = null;
       state._lastSession = null;
+      state._clearStops();
       state.messages.clear();
       state.artifacts.clear();
       state.thoughts.clear();
@@ -279,6 +325,7 @@ class SessionStreamManager extends ChangeNotifier {
       st.messages
         ..clear()
         ..addAll(messages);
+      st._restoreStopNotices();
       if (startIndex != null) st.startIndex = startIndex;
       if (totalMessages != null) st.totalMessages = totalMessages;
       if (hasMore != null) st.hasMore = hasMore;
@@ -360,8 +407,20 @@ class SessionStreamManager extends ChangeNotifier {
     if (totalMessages > st.totalMessages) {
       st.totalMessages = totalMessages;
     }
-    if (changed) _emitSession(sessionId, immediate: true);
+    if (changed) {
+      st._restoreStopNotices();
+      _emitSession(sessionId, immediate: true);
+    }
     return changed;
+  }
+
+  void dismissStopNotice(String sessionId, ChatMessage notice) {
+    final st = _states[sessionId];
+    if (st == null || !st.isStopNotice(notice)) return;
+    st._stopNotices.removeWhere((_, m) => identical(m, notice));
+    st._stopAnchors.remove(notice.id);
+    st.messages.remove(notice);
+    _emitSession(sessionId);
   }
 
   Future<bool> stop(String sessionId, {DirectBridgeClient? client, String? expectedRunId}) async {
@@ -443,6 +502,7 @@ class SessionStreamManager extends ChangeNotifier {
     if (st == null) return;
     pauseSession(id, notify: false);
     st.accessFailure = error;
+    st._clearStops();
     st.messages.clear();
     st.artifacts.clear();
     st.toolTraces.clear();
@@ -460,7 +520,23 @@ class SessionStreamManager extends ChangeNotifier {
   void syncDetails(AgentSession full) {
     final st = stateOf(full.id);
     st.accessFailure = null;
-    st._lastSession = full;
+    st._bindSession(full);
+    // A disconnected subscription can miss the terminal event. The idle
+    // snapshot (or a successor) alone cannot confirm how the stop ended.
+    final stopped = st._stopRequestedRun;
+    if (!st.streaming && stopped.isNotEmpty && (!full.running || full.runId != stopped)) {
+      st._stopRequestedRun = '';
+      st._stopNotices[stopped] = ChatMessage(
+        id: 'stop_$stopped',
+        role: 'error',
+        content: S.t(
+          '停止结果未确认，请在电脑端核对，避免重复执行。',
+          'Stop unconfirmed. Check Studio before sending again.',
+        ),
+        createdAt: DateTime.now(),
+      );
+      st._restoreStopNotices();
+    }
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';
       st.canCancel = full.running &&
@@ -684,7 +760,7 @@ class SessionStreamManager extends ChangeNotifier {
     if (!session.canSend) throw SessionAccessDenied();
     final st = stateOf(session.id);
     st._lastClient = client;
-    st._lastSession = session;
+    st._bindSession(session);
     final epoch = st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
     // Once a turn is waiting on this phone, every later turn stays behind
@@ -771,7 +847,7 @@ class SessionStreamManager extends ChangeNotifier {
     if (_released || !session.canSend) return;
     final st = stateOf(session.id);
     st._lastClient = client;
-    st._lastSession = session;
+    st._bindSession(session);
     if (st.streaming) return;
     final now = DateTime.now();
     final userDisplay = image != null
@@ -905,6 +981,7 @@ class SessionStreamManager extends ChangeNotifier {
                 st.statusHint = null;
                 _showTurnError(st, assistantId, evt, buf, now);
               case 'done':
+                if (st._stopRequestedRun == st.liveRunId) st._stopRequestedRun = '';
                 st.statusHint = null;
             }
             _emitSession(session.id, immediate: immediate);
@@ -1063,7 +1140,7 @@ class SessionStreamManager extends ChangeNotifier {
     if (_released || !session.canView) return;
     final st = stateOf(session.id);
     st._lastClient = client;
-    st._lastSession = session;
+    st._bindSession(session);
     if (st.streaming || st._sub != null) return;
 
     final epoch = ++st.recoveryEpoch;
@@ -1233,6 +1310,7 @@ class SessionStreamManager extends ChangeNotifier {
                 st.statusHint = null;
                 _showTurnError(st, assistantId, evt, buf, now);
               case 'done':
+                if (st._stopRequestedRun == st.liveRunId) st._stopRequestedRun = '';
                 st.statusHint = null;
             }
             _emitSession(session.id, immediate: immediate);
@@ -1375,15 +1453,20 @@ class SessionStreamManager extends ChangeNotifier {
     StringBuffer partial,
     DateTime time,
   ) {
+    final run = event.runId.isEmpty ? st.liveRunId : event.runId;
+    final stop = run.isNotEmpty &&
+        (run == st._stopRequestedRun || st._cancelInFlight || event.outcome == 'cancelled');
+    if (run == st._stopRequestedRun) st._stopRequestedRun = '';
     if (event.outcome == 'cancelled' && partial.isNotEmpty) {
       final label = S.t('【任务已中断，仅保留部分回复】', '[Interrupted · partial reply]');
       _replaceLast(st, id, 'assistant', '$label\n\n$partial', time);
       return;
     }
-    _replaceLast(st, id, 'error', event.text ?? S.t('执行失败', 'Execution failed'), time);
+    final error = _replaceLast(st, id, 'error', event.text ?? S.t('执行失败', 'Execution failed'), time);
+    if (stop) st._stopNotices[run] = error;
   }
 
-  void _replaceLast(ActiveSessionState st, String id, String role, String content, DateTime ts) {
+  ChatMessage _replaceLast(ActiveSessionState st, String id, String role, String content, DateTime ts) {
     final idx = st.messages.lastIndexWhere((m) => m.id == id);
     final updated = ChatMessage(id: id, role: role, content: content, createdAt: ts);
     if (idx >= 0) {
@@ -1391,5 +1474,6 @@ class SessionStreamManager extends ChangeNotifier {
     } else {
       st.messages.add(updated);
     }
+    return updated;
   }
 }
