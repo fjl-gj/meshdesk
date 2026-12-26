@@ -692,13 +692,7 @@ class SessionStreamManager extends ChangeNotifier {
   }
 
   bool _sameSession(AgentSession original, AgentSession full) =>
-      full.canView &&
-      original.id == full.id &&
-      original.providerId == full.providerId &&
-      (original.workdir.isEmpty || original.workdir == full.workdir) &&
-      (original.providerId != 'antigravity' ||
-          original.origin.isEmpty ||
-          original.origin == full.origin);
+      full.canView && original.id == full.id && original.sendTarget.scope == full.sendTarget.scope;
 
   static bool invalidatesAccess(Object error) =>
       error is SessionAccessDenied ||
@@ -762,12 +756,26 @@ class SessionStreamManager extends ChangeNotifier {
     });
   }
 
+  // Intersect the draft's original permission with the verified session. Never
+  // grant control just because the project was upgraded while a draft waited.
+  SessionTarget _limitTarget(SessionTarget target, bool chatOnly) =>
+      !chatOnly || target.projectAccess == 'chat'
+          ? target
+          : (
+              providerId: target.providerId,
+              workdir: target.workdir,
+              originForm: target.originForm,
+              canonicalSessionId: target.canonicalSessionId,
+              projectAccess: 'chat',
+            );
+
   /// Sends immediately when idle, or enqueues onto Bridge server queue (or local fallback) when streaming.
   /// Returns true if queued instead of sent immediately.
   Future<bool> enqueueOrSend({
     required DirectBridgeClient client,
     required AgentSession session,
     required String rawText,
+    bool chatOnly = false,
     PickedImage? image,
     String? model,
     String? reasoningEffort,
@@ -775,8 +783,18 @@ class SessionStreamManager extends ChangeNotifier {
     if (_released) throw StateError('Host disconnected');
     if (!session.canSend) throw SessionAccessDenied();
     final st = stateOf(session.id);
+    final current = st._lastSession;
+    if ((st._stopScope != null && st._stopScope != session.sendTarget.scope) ||
+        (current != null && !current.canSend)) {
+      throw const SessionAccessDenied();
+    }
+    final verified = current ?? session;
+    final target = _limitTarget(
+      verified.sendTarget,
+      chatOnly || session.sendTarget.projectAccess != 'control',
+    );
     st._lastClient = client;
-    st._bindSession(session);
+    st._bindSession(verified);
     final epoch = st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
     // Once a turn is waiting on this phone, every later turn stays behind
@@ -796,7 +814,7 @@ class SessionStreamManager extends ChangeNotifier {
           await for (final evt in client.streamPrompt(
             session.id,
             rawText,
-            expectedTarget: session.sendTarget,
+            expectedTarget: target,
             model: model,
             reasoningEffort: reasoningEffort,
           )) {
@@ -832,7 +850,7 @@ class SessionStreamManager extends ChangeNotifier {
       st.queue.add(
         QueuedPrompt(
           id: 'q_${now.microsecondsSinceEpoch}_${st.queue.length}',
-          target: session.sendTarget,
+          target: target,
           rawText: rawText,
           image: image,
           model: model,
@@ -845,8 +863,9 @@ class SessionStreamManager extends ChangeNotifier {
     }
     await sendPrompt(
       client: client,
-      session: session,
+      session: verified,
       rawText: rawText,
+      queuedTarget: target,
       image: image,
       model: model,
       reasoningEffort: reasoningEffort,
@@ -864,7 +883,10 @@ class SessionStreamManager extends ChangeNotifier {
     String? reasoningEffort,
   }) async {
     if (_released || !session.canSend) return;
-    final target = queuedTarget ?? session.sendTarget;
+    final target = _limitTarget(
+      queuedTarget ?? session.sendTarget,
+      session.sendTarget.projectAccess != 'control',
+    );
     if (target.scope != session.sendTarget.scope) return;
     final st = stateOf(session.id);
     st._lastClient = client;

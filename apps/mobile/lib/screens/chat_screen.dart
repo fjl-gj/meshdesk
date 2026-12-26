@@ -11,6 +11,7 @@ import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
 import '../services/approval_center.dart';
 import '../services/bridge_event_bus.dart';
+import '../services/chat_draft.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/local_preview_proxy.dart';
@@ -96,7 +97,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _accessDenied = false;
   String? _accessError;
   int? _checkingView;
-  final _images = <String, PickedImage>{};
+  final _images = <String, ({PickedImage image, bool chatOnly})>{};
+  bool _imageChatOnly = false;
+  ChatDraft? _draft;
   bool get _guarded => _mgr.released || _accessPending || _accessDenied || _accessError != null;
   bool get _writable => !_guarded && _session.canSend;
   bool _current(int version) => mounted && !_mgr.released && version == _viewVersion;
@@ -104,9 +107,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       next.id == _session.id &&
       next.providerId == _session.providerId &&
       (_session.workdir.isEmpty || next.workdir == _session.workdir) &&
-      (_session.providerId != 'antigravity' ||
-          _session.origin.isEmpty ||
-          _session.origin == next.origin);
+      (_session.originForm.isEmpty || _session.originForm == next.originForm) &&
+      (_session.canonicalSessionId.isEmpty ||
+          _session.canonicalSessionId == next.sendTarget.canonicalSessionId) &&
+      (_draft == null || _session.sendTarget.scope == next.sendTarget.scope);
 
   bool _loadingOlder = false;
   bool _stickToBottom = true;
@@ -125,7 +129,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
   String _storageId(String sessionId) =>
       '${SessionLink(sessionId, widget.client.device.id).encode()}:pair:${Uri.encodeComponent(widget.client.device.clientDeviceId ?? 'legacy')}';
-  String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
+  String get _draftKey => ChatDraft.keyFor(widget.client.device, _session.sendTarget);
   String _unpairedDraftKey(String id) =>
       'meshdesk_draft_${SessionLink(id, widget.client.device.id).encode()}';
 
@@ -205,7 +209,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _hubSub = _bus.events.listen(_onHubEvent);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
-    _restoreDraft();
     _loadHistory();
   }
 
@@ -398,7 +401,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _watch.removeListener(_catalogChanged);
     _hubSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
-    _flushDraftNow(_draftKey, _inputCtrl.text);
+    _flushDraftNow();
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
       _mgr.activeVisibleSessionId = null;
@@ -418,7 +421,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _syncVoiceFocus();
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
-    if (_mgr.appInBackground) _flushDraftNow(_draftKey, _inputCtrl.text);
+    if (_mgr.appInBackground) _flushDraftNow();
     if (!_mgr.appInBackground && !_mgr.released) {
       _bus.connect(widget.client.device);
       unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
@@ -516,7 +519,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _switchSession(AgentSession next) async {
     if (_mgr.released || next.id == _session.id) return;
     final image = _pendingImage;
-    if (image != null && _writable) _images[_draftKey] = image;
+    if (image != null && _writable) {
+      _images[_draftKey] = (image: image, chatOnly: _imageChatOnly);
+    }
     _clearSearch();
     _liveFollowInFlight = false;
     _checkingView = null;
@@ -525,7 +530,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
-    _flushDraftNow(_draftKey, _inputCtrl.text);
+    _flushDraftNow();
+    _draft = null;
     AppPreferences.instance.hapticSelection();
     DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
     _bindSessionListener(next.id);
@@ -553,8 +559,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     _syncVoiceFocus();
     _mgr.activeVisibleSessionId = next.id;
-    await _restoreDraft();
-    if (!mounted || version != _viewVersion) return;
     await _loadHistory();
     if (!mounted || version != _viewVersion) return;
     _scrollToBottom(force: true);
@@ -596,21 +600,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _restoreDraft() async {
-    if (widget.client.device.clientDeviceId?.isNotEmpty != true) return;
+  void _setDraftText(String text) {
     _restoringDraft = true;
-    final key = _draftKey;
-    final version = _viewVersion;
-    final before = _inputCtrl.text;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final d = prefs.getString(key) ?? '';
-      if (_current(version) && key == _draftKey && _inputCtrl.text == before) {
-        _inputCtrl.text = d;
-        _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
-      }
-    } finally {
-      if (version == _viewVersion) _restoringDraft = false;
+    _inputCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _restoringDraft = false;
+  }
+
+  // Only authoritative detail may bind a draft. A drawer summary can lack a
+  // canonical session ID, or its public ID may since have moved projects.
+  void _bindDraft(SharedPreferences prefs) {
+    final target = _session.sendTarget;
+    if (_draft?.key != _draftKey) {
+      _flushDraftNow();
+      _draft = ChatDraft(prefs, widget.client.device, target);
+      _setDraftText(_draft!.text);
+      final cached = _images.remove(_draftKey);
+      _pendingImage = cached?.image;
+      _imageChatOnly = cached?.chatOnly ?? false;
+    }
+    if (target.projectAccess != 'control') {
+      if (_pendingImage != null) _imageChatOnly = true;
+      if (_draft!.edit(_inputCtrl.text, restrictToChat: true)) _flushDraftNow();
     }
   }
 
@@ -642,6 +655,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     bool saved(String k) => prefs.get(k) is String && prefs.getString(k)!.isNotEmpty;
     if (!current() || saved(key)) return;
+    // +91 paired drafts lack project, source and permission information too.
+    final direct = 'meshdesk_draft_${_storageId(_session.id)}';
+    if (saved(direct)) {
+      setState(() => _olderDraft = (key: direct, alias: null, paired: true));
+      return;
+    }
     final previous = _unpairedDraftKey(_session.id);
     if (device.legacyDrafts && saved(previous)) {
       setState(() => _olderDraft = (key: previous, alias: null, paired: false));
@@ -697,8 +716,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         content: Text(
           source.paired
               ? S.t(
-                  '此草稿来自原会话。恢复后请核对内容再发送。\n\n$target',
-                  'Review the draft from the original chat before sending.\n\n$target',
+                  '旧版草稿未记录项目和权限。请核对目标和内容，恢复后仅以对话权限发送。\n\n$target',
+                  'This draft lacks project and access details. Check the target and text. It will be sent with chat access only.\n\n$target',
                 )
               : S.t(
                   '旧版草稿未记录配对身份。请确认是你的草稿，恢复后请核对内容再发送。\n\n$target',
@@ -735,18 +754,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!eligible() || (prefs.getString(key) ?? '').isNotEmpty) return;
     final draft = prefs.get(legacyKey);
     if (draft is! String || draft.isEmpty) return;
+    final slot = _draft;
+    if (slot == null || slot.key != key) return;
     _draftDebounce?.cancel();
-    _restoringDraft = true;
-    _inputCtrl.value = TextEditingValue(
-      text: draft,
-      selection: TextSelection.collapsed(offset: draft.length),
-    );
-    _restoringDraft = false;
-    if (await prefs.setString(key, draft) &&
+    slot.edit(draft, restrictToChat: true);
+    _setDraftText(draft);
+    if (await slot.save() &&
         _current(view) &&
         _writable &&
-        key == _draftKey &&
-        prefs.get(key) == draft &&
+        slot == _draft &&
+        _inputCtrl.text == draft &&
         prefs.get(legacyKey) == draft) {
       setState(() => _olderDraft = null);
       await prefs.remove(legacyKey);
@@ -754,36 +771,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _scheduleSaveDraft() {
-    if (_restoringDraft || _mgr.released) return;
-    final key = _draftKey;
-    final text = _inputCtrl.text;
-    _draftDebounce?.cancel();
-    _draftDebounce = Timer(const Duration(milliseconds: 400), () {
-      _flushDraftNow(key, text);
-    });
-  }
-
-  Future<void> _flushDraftNow(String key, String text) async {
-    if (_mgr.released ||
-        _restoringDraft ||
-        widget.client.device.clientDeviceId?.isNotEmpty != true) {
+    final draft = _draft;
+    if (_restoringDraft || !_writable || draft == null || draft.key != _draftKey) return;
+    if (!draft.edit(_inputCtrl.text, restrictToChat: _session.sendTarget.projectAccess != 'control')) {
       return;
     }
-    final prefs = await SharedPreferences.getInstance();
-    if (_mgr.released) return;
-    if (text.isEmpty) {
-      await prefs.remove(key);
-    } else {
-      await prefs.setString(key, text);
-    }
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(const Duration(milliseconds: 400), _flushDraftNow);
+  }
+
+  void _flushDraftNow() {
+    _draftDebounce?.cancel();
+    if (!_mgr.released) unawaited(_draft?.save());
   }
 
   Future<void> _pickImage() async {
     final view = _viewVersion;
+    final key = _draftKey;
+    final chatOnly = _session.sendTarget.projectAccess != 'control';
     try {
       final img = await NativeBridge.pickImage();
-      if (img != null && _current(view) && _writable) {
+      if (img != null && _current(view) && _writable && key == _draftKey) {
         AppPreferences.instance.hapticSelection();
+        _imageChatOnly = chatOnly || _session.sendTarget.projectAccess != 'control';
         setState(() => _pendingImage = img);
       }
     } catch (e) {
@@ -871,6 +881,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
+      final prefs = full.canSend ? await SharedPreferences.getInstance() : null;
       if (!_current(view) || version != _historyVersion || _session.id != targetId) {
         return;
       }
@@ -885,10 +896,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _accessDenied = false;
       _accessError = null;
       _olderDraft = null;
-      if (full.canSend) {
-        _pendingImage ??= _images.remove(_draftKey);
+      if (prefs != null) {
+        _bindDraft(prefs);
         unawaited(_findOlderDraft());
       } else {
+        _flushDraftNow();
+        _draft = null;
+        _setDraftText('');
         _images.remove(_draftKey);
         _pendingImage = null;
       }
@@ -952,7 +966,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // Voice, templates and Git actions must never consume another draft's attachment.
     final img = overrideText == null ? _pendingImage : null;
     if (rawText.isEmpty && img == null) return;
-    if (overrideText == null) _inputCtrl.clear();
+    final chatOnly = overrideText == null &&
+        (_draft?.chatOnly == true || (img != null && _imageChatOnly));
+    if (overrideText == null) {
+      _inputCtrl.clear();
+      _flushDraftNow();
+    }
     if (_voiceDraftReview) setState(() => _voiceDraftReview = false);
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
@@ -998,6 +1017,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         client: widget.client,
         session: _session,
         rawText: rawText,
+        chatOnly: chatOnly,
         image: img,
         model: sendModel,
         reasoningEffort: sendEffort,
@@ -1014,6 +1034,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       if (_inputCtrl.text.isEmpty && _pendingImage == null) {
         _inputCtrl.text = rawText;
+        if (chatOnly) {
+          _draft?.edit(rawText, restrictToChat: true);
+          _imageChatOnly = true;
+        }
         setState(() => _pendingImage = img);
       }
       ScaffoldMessenger.of(context)

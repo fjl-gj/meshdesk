@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
@@ -9,6 +10,7 @@ import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/chat_screen.dart';
 import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
+import 'package:meshdesk_mobile/services/chat_draft.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 import 'package:meshdesk_mobile/services/link_parser.dart';
@@ -18,6 +20,7 @@ import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_bubble.dart';
 import 'package:meshdesk_mobile/widgets/session_switcher_drawer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
 
 AgentSession row(
   String id, {
@@ -120,6 +123,7 @@ class _Fixture extends DirectBridgeClient {
   }
 
   Completer<String>? uploading;
+  final uploads = <SessionTarget?>[];
   @override
   Future<String> uploadImage({
     required String sessionId,
@@ -127,7 +131,10 @@ class _Fixture extends DirectBridgeClient {
     required List<int> bytes,
     required String workdir,
     SessionTarget? expectedTarget,
-  }) async => uploading?.future ?? (throw TimeoutException('upload'));
+  }) async {
+    uploads.add(expectedTarget);
+    return uploading?.future ?? (throw TimeoutException('upload'));
+  }
 
   @override
   Future<bool> cancelSession(String id, {String runId = ''}) async {
@@ -156,6 +163,271 @@ void main() {
     theme: AppTheme.light(),
     home: ChatScreen(client: client, session: initial ?? row('A'), allSessions: sessions),
   );
+
+  Future<void> openComposer(WidgetTester tester, AgentSession session) async {
+    await tester.pumpWidget(chat(initial: session, sessions: [session]));
+    BridgeEventBus.forDevice(client.device.id).disconnect();
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    client.checks.last.complete(session);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  }
+
+  for (final change in ['same', 'project', 'access', 'projectAccess', 'otherId']) {
+    for (final delay in [0, 399, 600]) {
+      testWidgets('paired composer $change, close after ${delay}ms', (tester) async {
+        AgentSession make(String dir, String level, String remote) {
+          final id = 'agy_~desktop~$remote';
+          return AgentSession.fromJson({
+            ...row(id, dir: dir, level: level).toSummaryJson(),
+            'remoteSessionId': remote,
+            'canonicalSessionId': id,
+          });
+        }
+
+        final first = make('/work/A', 'chat', 'demo');
+        await openComposer(tester, first);
+        await tester.enterText(find.byType(TextField), 'draft from A');
+        await tester.pump(Duration(milliseconds: delay));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        final moved = change.startsWith('project');
+        final upgraded = change.toLowerCase().contains('access');
+        final next = make(
+          moved ? '/work/B' : '/work/A',
+          upgraded ? 'control' : 'chat',
+          change == 'otherId' ? 'different' : 'demo',
+        );
+        await openComposer(tester, next);
+        expect(client.sent, isEmpty);
+        if (moved || change == 'otherId') {
+          expect(find.text('draft from A'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await openComposer(tester, first);
+        }
+        expect(find.text('draft from A'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+        expect(client.sent, ['draft from A']);
+        expect(client.targets.single, first.sendTarget);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
+  for (final outcome in ['rejected', 'timeout']) {
+    for (final kind in ['same', 'next', 'revoked', 'owner-change']) {
+      testWidgets('late stop $outcome after reconnect to $kind', (tester) async {
+        final live = row('A', provider: 'codex', mine: true, run: 'r1');
+        mgr.syncDetails(live);
+        mgr.attachLiveStream(client: client, session: live);
+        final stream = client.streams.single;
+        stream.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+        await tester.pump();
+        final ack = client.stopReply = Completer<bool>();
+        final pending = mgr.stop('A', client: client, expectedRunId: 'r1');
+        await tester.pump();
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        expect(client.streams, hasLength(2));
+        if (kind == 'next') {
+          client.streams.last.add(const BridgeStreamEvent(type: 'status', runId: 'r2'));
+          await tester.pump();
+          client.checks.single.complete(row('A', provider: 'codex', run: 'r2', mine: true));
+        } else {
+          client.streams.last.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+          await tester.pump();
+          if (kind == 'revoked') mgr.revokeSession('A');
+          if (kind == 'owner-change') {
+            mgr.syncDetails(row('A', provider: 'codex', run: 'r1'));
+          }
+        }
+        await tester.pump();
+        if (outcome == 'rejected') {
+          ack.complete(false);
+        } else {
+          ack.completeError(TimeoutException('lost'));
+        }
+        await tester.pump();
+        expect(await pending, isFalse);
+        final st = mgr.stateOf('A');
+        expect(client.cancelled, ['r1']);
+        expect(client.sent, isEmpty);
+        expect(st.canCancel, kind == 'same' || kind == 'next');
+        expect(st.cancelling, isFalse);
+        if (kind == 'next') expect(st.liveRunId, 'r2');
+      });
+    }
+  }
+
+  test('concurrent alias edits and stale clears cannot overwrite newer scoped text', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final device = client.device.copyWith(sharedKey: 'fake-secret-1');
+    final target = row('A').sendTarget;
+    ChatDraft read() => ChatDraft(prefs, device, target);
+    final first = read()..edit('before', restrictToChat: true);
+    expect(await first.save(), isTrue);
+    final stale = read()..edit('', restrictToChat: false);
+    final next = read()..edit('after', restrictToChat: false);
+    final writing = next.save();
+    expect(await stale.save(), isFalse);
+    expect(await writing, isTrue);
+    expect(read().text, 'after');
+    expect(read().chatOnly, isTrue);
+    final rotated = ChatDraft(prefs, device.copyWith(sharedKey: 'fake-secret-2'), target);
+    expect(rotated.text, isEmpty);
+    expect(prefs.getKeys().single, isNot(contains('fake-secret-1')));
+    final fresh = read()
+      ..edit('', restrictToChat: false)
+      ..edit('fresh', restrictToChat: false);
+    expect(await fresh.save(), isTrue);
+    expect(read().chatOnly, isFalse);
+  });
+
+  for (final change in ['alias', 'provider', 'origin', 'canonical']) {
+    testWidgets('verified $change sets the composer scope even when public IDs collide', (
+      tester,
+    ) async {
+      AgentSession detail(bool original) => AgentSession.fromJson({
+        ...row(
+          !original && change == 'alias' ? 'alias' : 'public',
+          provider: !original && change == 'provider' ? 'codex' : 'antigravity',
+          origin: !original && change == 'origin' ? 'cli' : 'desktop',
+          level: original ? 'chat' : 'control',
+        ).toSummaryJson(),
+        'canonicalSessionId': !original && change == 'canonical' ? 'other' : 'canonical',
+      });
+      await openComposer(tester, detail(true));
+      await tester.enterText(find.byType(TextField), 'private draft');
+      await tester.pumpWidget(const SizedBox());
+      await openComposer(tester, detail(false));
+      if (change == 'alias') {
+        expect(find.text('private draft'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'private draft with edits');
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+        expect(client.targets.single, detail(true).sendTarget);
+      } else {
+        expect(find.text('private draft'), findsNothing);
+        expect(client.sent, isEmpty);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('chat draft ceiling covers image upload, local queue and retry', (tester) async {
+    final session = row('A', level: 'control');
+    final live = row('A', level: 'control', mine: true, run: 'r1');
+    final image = PickedImage(name: 'photo.png', bytes: Uint8List(4));
+    mgr.syncDetails(live);
+    mgr.attachLiveStream(client: client, session: live);
+    client.streams.single.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+    await tester.pump();
+    expect(await mgr.enqueueOrSend(
+      client: client,
+      session: live,
+      rawText: 'chat draft',
+      image: image,
+      chatOnly: true,
+    ), isTrue);
+    final expected = row('A').sendTarget;
+    expect(mgr.stateOf('A').queue.single.target, expected);
+    mgr.pauseSession('A');
+    mgr.syncDetails(session);
+    await mgr.flushNextQueued('A', client: client);
+    expect(client.uploads.single, expected);
+    expect(client.sent, isEmpty);
+    expect(mgr.stateOf('A').queue.single.target, expected);
+    client.uploading = Completer<String>()..complete('/work/app/photo.png');
+    await mgr.flushNextQueued('A', client: client);
+    expect(client.uploads, [expected, expected]);
+    expect(client.targets.single, expected);
+  });
+
+  for (final moved in [true, false]) {
+    testWidgets('cached image requires verified canonical chat, moved=$moved', (tester) async {
+      const channel = MethodChannel('com.meshdesk.app/device_info');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'pickImage'
+          ? {
+              'name': 'fixture.png',
+              'bytes': base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+              ),
+            }
+          : null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      AgentSession detail(String canonical, String access) => AgentSession.fromJson({
+        ...row('A', level: access).toSummaryJson(),
+        'canonicalSessionId': canonical,
+      });
+      final first = detail('original', 'chat');
+      await tester.pumpWidget(chat(sessions: [row('A'), row('B')]));
+      BridgeEventBus.forDevice(client.device.id).disconnect();
+      await tester.pump();
+      client.checks.single.complete(first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(LucideIcons.plus));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(LucideIcons.image));
+      await tester.pumpAndSettle();
+      expect(find.text('fixture.png'), findsOneWidget);
+      Future<void> switchTo(String from, AgentSession target) async {
+        await tester.tap(find.text('thread-$from'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(target.title));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(client.calls.last, target.id);
+        expect(find.text('fixture.png'), findsNothing);
+        client.checks.last.complete(target);
+        await tester.pumpAndSettle();
+      }
+
+      await switchTo('A', row('B'));
+      expect(find.text('fixture.png'), findsNothing);
+      await switchTo('B', detail(moved ? 'replacement' : 'original', 'control'));
+      expect(find.byType(TextField), findsOneWidget);
+      expect(client.uploads, isEmpty);
+      if (moved) {
+        expect(find.text('fixture.png'), findsNothing);
+      } else {
+        expect(find.text('fixture.png'), findsOneWidget);
+        client.uploading = Completer<String>()..complete('/work/app/fixture.png');
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+        expect(client.uploads.single, first.sendTarget);
+        expect(client.targets.single, first.sendTarget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('a read-only or pending detail cannot erase a saved composer', (tester) async {
+    final session = row('A');
+    await openComposer(tester, session);
+    await tester.enterText(find.byType(TextField), 'private');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(chat());
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    client.checks.last.complete(session);
+    await tester.pump();
+    await tester.pumpWidget(chat());
+    await tester.pump();
+    client.checks.last.complete(row('A', level: 'view'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await openComposer(tester, session);
+    expect(find.text('private'), findsOneWidget);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test('drawer follows authoritative updates while retaining unsynced local changes', () {
     final a = row('A');
@@ -744,7 +1016,8 @@ void main() {
       await tester.tap(find.byKey(confirm));
       await tester.pumpAndSettle();
       expect(find.text('original draft'), findsOneWidget);
-      expect(prefs.get(nativeCurrentKey), 'original draft');
+      expect(prefs.get(nativeCurrentKey), isNull);
+      expect(ChatDraft(prefs, client.device, nativeDetail().sendTarget).text, 'original draft');
       expect(prefs.get(original), isNull);
       expect(client.aliasCalls, [nativeOldId, nativeOldId]);
       expect(client.sent, isEmpty);
@@ -816,7 +1089,8 @@ void main() {
     expect(find.text('new'), findsOneWidget);
     expect(find.byKey(recover), findsNothing);
     expect(prefs.get(nativeOldKey), 'old');
-    expect(prefs.get(nativeCurrentKey), 'new');
+    expect(prefs.get(nativeCurrentKey), isNull);
+    expect(ChatDraft(prefs, client.device, nativeDetail().sendTarget).text, 'new');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -860,10 +1134,8 @@ void main() {
     expect(find.text('paired pending'), findsOneWidget);
     expect(prefs.get(nativePairedKey), isNull);
     expect(prefs.get(nativeOldKey), 'legacy pending');
-    expect(
-      prefs.get('meshdesk_draft_md1:fixture-chat:bridge-key:pair:device-A'),
-      'paired pending',
-    );
+    expect(ChatDraft(prefs, client.device, current.sendTarget).text, 'paired pending');
+    expect(prefs.get('meshdesk_draft_md1:fixture-chat:bridge-key:pair:device-A'), isNull);
     expect(client.sent, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
@@ -927,7 +1199,8 @@ void main() {
     await tester.tap(find.byKey(confirm));
     await tester.pumpAndSettle();
     expect(find.text('old draft'), findsOneWidget);
-    expect(prefs.get(pairedKey), 'old draft');
+    expect(prefs.get(pairedKey), isNull);
+    expect(ChatDraft(prefs, client.device, row('A').sendTarget).text, 'old draft');
     expect(prefs.get(legacyKey), isNull);
     expect(prefs.get('meshdesk_draft_md1:other:A'), 'other host');
     expect(prefs.get('meshdesk_draft_md1:fixture-chat:B'), 'other session');
@@ -935,11 +1208,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('upgrading preserves the paired draft if a legacy copy also exists', (tester) async {
+  testWidgets('+91 paired draft takes priority but needs manual recovery', (tester) async {
     await openUpgrade(tester, hasNewer: true);
+    expect(find.text('new draft'), findsNothing);
+    expect(find.byKey(recover), findsOneWidget);
+    await tester.tap(find.byKey(recover));
+    await tester.pumpAndSettle();
+    expect(find.text('new draft'), findsNothing);
+    await tester.tap(find.byKey(confirm));
+    await tester.pumpAndSettle();
     expect(find.text('new draft'), findsOneWidget);
     expect(find.byKey(recover), findsNothing);
-    expect((await SharedPreferences.getInstance()).get(legacyKey), 'old draft');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get(legacyKey), 'old draft');
+    expect(prefs.get(pairedKey), isNull);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await openComposer(tester, row('A', level: 'control'));
+    expect(find.text('new draft'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await tester.pump();
+    expect(client.targets.single, row('A').sendTarget);
     await tester.pumpWidget(const SizedBox());
   });
 
