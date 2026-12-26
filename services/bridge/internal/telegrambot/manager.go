@@ -844,12 +844,27 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 	// process advances the durable cursor or executes a command.
 	now := time.Now().Unix()
 	next := m.state.nextOffset(now)
+	// A main-menu button may refer to a topic without being posted in it.
+	// Resolve earlier opens against the mapping *before* revoking it. Otherwise
+	// creating a replacement topic would undo the user's later close. Invalidate
+	// only the consumed button keys, including across a failed cursor save.
+	opens := make(map[int64][]string)
 	for _, u := range batch {
 		if u.ID < next {
 			continue
 		}
 		next = u.ID + 1
-		m.revokeClosedTopicLocked(u, now)
+		if q := u.Callback; q != nil {
+			if th := m.openButtonThread(q); th != 0 {
+				opens[th] = append(opens[th], q.Data)
+			}
+			continue
+		}
+		if th := m.revokeClosedTopicLocked(u, now); th != 0 {
+			for _, key := range opens[th] {
+				delete(m.actions, key)
+			}
+		}
 	}
 	m.mu.Unlock()
 	for _, u := range batch {
@@ -874,12 +889,12 @@ func (st *persisted) validEnvelope(msg *message, now int64) bool {
 		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
 }
 
-func (m *Manager) revokeClosedTopicLocked(u update, now int64) {
+func (m *Manager) revokeClosedTopicLocked(u update, now int64) int64 {
 	msg := u.Message
 	st := &m.state
 	if u.Callback != nil || !st.validEnvelope(msg, now) || msg.From.ID != st.Owner ||
 		msg.Thread <= 0 || len(msg.Closed) == 0 || msg.Closed[0] != '{' || st.Threads[msg.Thread].ID == "" {
-		return
+		return 0
 	}
 	delete(st.Paused, msg.Thread)
 	delete(st.Threads, msg.Thread)
@@ -892,6 +907,7 @@ func (m *Manager) revokeClosedTopicLocked(u update, now int64) {
 	if m.file != "" && !m.volatile {
 		m.routingDirty = true
 	}
+	return msg.Thread
 }
 
 func (m *Manager) process(c *connection, u update) error {

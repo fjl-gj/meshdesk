@@ -40,7 +40,16 @@ func (m *Manager) TopicCurrent(j *Job) bool {
 // queue/progress edit cannot overwrite completion or cross a revoked binding.
 func (m *Manager) sendJob(c *connection, j *Job, th, edit int64, text string, k keyboard, final bool) (int64, error) {
 	return m.sendTo(c, m.state.Owner, th, edit, text, k, func() bool {
-		return j.finished == final && j.Grant == m.Capture(j.Target.Dir) && (!j.Own() || j.Thread == m.threadOf(j.Target))
+		// A passive job has no originating thread. Its actual destination
+		// can still be closed, remapped or unsubscribed while waiting.
+		if j.finished != final || th != m.threadOf(j.Target) || j.Grant != m.Capture(j.Target.Dir) {
+			return false
+		}
+		if j.Own() {
+			return j.Thread == th
+		}
+		stamp, ok := m.state.Subscriptions[j.Target.Dir]
+		return ok && !stamp.After(j.created)
 	})
 }
 func (m *Manager) Observe(t Target) *Job {

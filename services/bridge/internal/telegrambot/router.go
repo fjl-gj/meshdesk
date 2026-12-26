@@ -386,6 +386,22 @@ func (m *Manager) ownerCallback(q *callback) bool {
 		msg.Chat.Type == "private" && msg.Chat.ID == m.state.Owner && msg.From.ID == m.state.Bot.ID
 }
 
+func (m *Manager) openButtonThread(q *callback) int64 {
+	a := m.actions[q.Data]
+	if a.kind != "open" || a.thread != q.Message.Thread || !m.ownerCallback(q) {
+		return 0
+	}
+	if th := m.threadOf(a.target); th != 0 {
+		return th
+	}
+	// The thread may already have been pinned to a canonical session
+	// since this button was rendered for its native alias.
+	if s, ok := m.resolve(a.target); ok {
+		return m.threadOf(target(s))
+	}
+	return 0
+}
+
 func (m *Manager) planClick(c *connection, q *callback) func() {
 	msg := q.Message
 	if !m.ownerCallback(q) {
