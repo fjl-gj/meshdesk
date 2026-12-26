@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -473,11 +474,28 @@ func (s *Server) launchDetachedTurn(
 				Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
 				OK: false, Error: err.Error(),
 			})
-			outcome := "failed"
-			if runCtx.Err() == context.Canceled {
+			outcome, message := "failed", err.Error()
+			switch {
+			case errors.Is(err, provider.ErrCodexStopUnconfirmed):
+				// The caller cancelled its request, but the provider may still
+				// be running. Hold the queued turns atomically on unregister.
+				s.mu.Lock()
+				run.pauseQueue = true
+				s.mu.Unlock()
+				message = "Codex 停止结果未确认，后续任务已暂停。请核对原生会话，勿重复执行"
+			case errors.Is(err, provider.ErrCodexInterrupted):
+				outcome = "cancelled"
+				message = "Codex 任务已中断"
+				if sess.Source == "bridge" && res.AssistantText != "" {
+					partial := "【任务已中断，仅保留部分回复】\n\n" + res.AssistantText
+					if s.store.AppendMessage(id, "assistant", partial, res.RemoteSessionID) != nil {
+						message += "，部分回复未保存，请核对原生会话"
+					}
+				}
+			case runCtx.Err() == context.Canceled:
 				outcome = "cancelled"
 			}
-			run.finish(provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: outcome})
+			run.finish(provider.StreamEvent{Type: "error", Text: message, Outcome: outcome})
 			return
 		}
 		if sess.Source == "bridge" && res.AssistantText != "" {
