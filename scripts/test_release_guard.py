@@ -12,7 +12,7 @@ class AndroidRelease(unittest.TestCase):
     def test_rejects_wrong_build_even_with_matching_identity_and_version(self):
         signer = f"Signer #1 certificate SHA-256 digest: {RELEASE_CERT}"
         planned = LAST_TEST_BUILD + 1
-        for code in (0, 85, 87, 88, 89, LAST_TEST_BUILD, planned + 1):
+        for code in (0, 85, 87, 88, 89, 90, LAST_TEST_BUILD, planned + 1):
             info = f"package: name='com.meshdesk.app' versionCode='{code}' versionName='0.12.22'\nnative-code: 'arm64-v8a'"
             with self.subTest(code=code), self.assertRaises(ValueError):
                 verify_release(signer, info, "0.12.22", planned)
@@ -23,7 +23,7 @@ class AndroidRelease(unittest.TestCase):
         version = "0.12.22"
         def planned(code, previous):
             return release_build(f"version: {version}+{code}\n", version, previous)
-        for code in (85, 87, 88, 89, LAST_TEST_BUILD):
+        for code in (85, 87, 88, 89, 90, LAST_TEST_BUILD):
             with self.subTest(code=code), self.assertRaises(ValueError):
                 planned(code, 85)
         later = LAST_TEST_BUILD + 4
