@@ -2,6 +2,7 @@ package weixinbot
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,27 +22,30 @@ func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
 	from := strings.TrimSpace(msg.FromUserID)
 	text := extractInboundText(msg)
 	if st.BotToken == "" || st.OwnerUserID == "" || from != st.OwnerUserID || text == "" ||
-		(msg.MessageID != 0 && m.isDuplicate(msg.MessageID)) {
+		(msg.MessageID != 0 && slices.Contains(st.RecentIDs, msg.MessageID)) {
 		m.routeMu.Unlock()
 		return
 	}
 	ctxTok := strings.TrimSpace(msg.ContextToken)
 	m.mu.Lock()
 	m.lastMsgAt = time.Now()
-	recent := append([]int64(nil), m.seenOrder...)
 	m.mu.Unlock()
-	err := m.store.Update(func(s *PersistedState) {
-		if ctxTok != "" {
-			s.LastContextToken = ctxTok
-		}
-		s.RecentIDs = recent
-	})
+	// Consume a switch and disarm its predecessor in one durable update.
+	// A crash before the confirmation must never leave the old chat armed.
+	_, _, disarm := selectionCommand(text)
+	if disarm {
+		m.suspendTarget()
+	}
+	err := m.store.recordInbound(msg.MessageID, ctxTok, disarm)
 	var reply string
 	var chosen SessionRef
 	var offered approvalDelivery
 	before := m.version
 	if err != nil {
 		reply = "本机状态保存失败，指令未执行。"
+		if disarm {
+			reply += "已暂停转发，请重新选择会话。"
+		}
 	} else {
 		m.selection = &chosen
 		reply = m.routeCommand(ctx, st, from, ctxTok, text, &offered)
@@ -55,6 +59,9 @@ func (m *Manager) handleInboundMessage(ctx context.Context, msg InboundMsg) {
 	}
 	m.routeMu.Unlock()
 	delivered := strings.TrimSpace(reply) != "" && m.send(ctx, st, ctxTok, reply)
+	if err != nil {
+		m.store.flushInbound()
+	}
 	if !list && chosen.ID == "" && len(offered) == 0 {
 		return
 	}
@@ -111,20 +118,26 @@ func extractInboundText(msg InboundMsg) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
-func (m *Manager) isDuplicate(id int64) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.seenSet[id]; ok {
-		return true
+func selectionCommand(text string) (index string, create, matched bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return "", false, false
 	}
-	m.seenSet[id] = struct{}{}
-	m.seenOrder = append(m.seenOrder, id)
-	if len(m.seenOrder) > maxSeenMsgIDs {
-		old := m.seenOrder[0]
-		m.seenOrder = m.seenOrder[1:]
-		delete(m.seenSet, old)
+	cmd := strings.ToLower(fields[0])
+	if cmd == "/new" || cmd == "new" || cmd == "新建" {
+		return "", true, true
 	}
-	return false
+	lower := strings.ToLower(strings.TrimSpace(text))
+	for _, prefix := range []string{"切换", "切", "查看", "/use", "use"} {
+		if !strings.HasPrefix(lower, prefix) {
+			continue
+		}
+		arg := messaging.IndexArg(strings.TrimPrefix(lower, prefix))
+		numberLike := strings.IndexAny(arg, "#0123456789") == 0 ||
+			(arg != "" && strings.Trim(arg, "零〇一二三四五六七八九十百两") == "")
+		return arg, false, cmd == prefix || prefix == "切换" || numberLike
+	}
+	return "", false, false
 }
 
 func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctxTok, text string, offered *approvalDelivery) string {
@@ -192,22 +205,11 @@ func (m *Manager) routeCommand(ctx context.Context, st PersistedState, from, ctx
 	}
 	// Parse compact and spaced switches before falling through to the agent.
 	// A failed switch must not leave the previous recipient armed.
-	for _, prefix := range []string{"切换", "切", "查看", "/use", "use"} {
-		if !strings.HasPrefix(lower, prefix) {
-			continue
+	if arg, create, matched := selectionCommand(text); matched {
+		if create {
+			return m.handleNewSession(st, fields[1:])
 		}
-		arg := messaging.IndexArg(strings.TrimPrefix(lower, prefix))
-		numberLike := strings.IndexAny(arg, "#0123456789") == 0
-		if arg != "" && strings.Trim(arg, "零〇一二三四五六七八九十百两") == "" {
-			numberLike = true
-		}
-		if cmd == prefix || prefix == "切换" || numberLike {
-			return m.handleUseSession(arg)
-		}
-		break
-	}
-	if cmd == "/new" || cmd == "new" || cmd == "新建" {
-		return m.handleNewSession(fields[1:])
+		return m.handleUseSession(arg)
 	}
 	if lower == "全文" || lower == "详情" || lower == "/full" || lower == "下一页" || lower == "继续" || lower == "/more" || lower == "/next" || cmd == "代码" || cmd == "/code" {
 		if !m.canReadReply() {

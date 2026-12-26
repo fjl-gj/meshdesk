@@ -26,6 +26,9 @@ func (b *chatBackend) StartTurn(ctx context.Context, ref weixinbot.SessionRef, p
 	if err != nil {
 		return false, err
 	}
+	if ref.Access == "chat" {
+		sess.ProjectAccess = "chat"
+	}
 	run, queued, _ := b.s.dispatchOrEnqueueTurn(ref.ID, sess, prov, dir, prompt, sess.Model, "", "weixin", ctx)
 	if run == nil && !queued {
 		return false, fmt.Errorf("会话已删除或工作区正在恢复快照，请刷新后重试")

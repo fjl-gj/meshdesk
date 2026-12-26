@@ -11,7 +11,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
-func (m *Manager) handleNewSession(args []string) string {
+func (m *Manager) handleNewSession(previous PersistedState, args []string) string {
 	if m.backend == nil {
 		return "服务未就绪"
 	}
@@ -30,7 +30,9 @@ func (m *Manager) handleNewSession(args []string) string {
 		workdir = strings.TrimSpace(strings.Join(args, " "))
 	}
 	if workdir == "" {
-		current, ok := m.active()
+		// Only this explicit creation may inherit the selection that the
+		// inbound transaction just disarmed. Recheck its live project scope.
+		current, ok := m.resolveSelection(previous)
 		if !ok || current.Workdir == "" || !current.CanChat {
 			m.clearTarget()
 			return "请先从「列表」选择可对话的项目，或发送「新建 codex 项目完整路径」。"

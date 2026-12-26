@@ -44,8 +44,6 @@ type Manager struct {
 	lastErr     string
 	pollCancel  context.CancelFunc
 	qrCancel    context.CancelFunc
-	seenOrder   []int64
-	seenSet     map[int64]struct{}
 	shortMap    []SessionRef
 	aprCodes    map[string]*approvalCode // keyed by Bridge approval ID, protected by routeMu
 	lastReply   *replyArchive
@@ -58,7 +56,6 @@ func NewManager(storePath string, backend Backend) *Manager {
 		store:    NewStateStore(storePath),
 		backend:  backend,
 		state:    "idle",
-		seenSet:  make(map[int64]struct{}),
 		aprCodes: make(map[string]*approvalCode),
 	}
 }
@@ -119,6 +116,7 @@ func (m *Manager) Stop() {
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
 	m.stopLocked()
+	m.store.flushInbound()
 }
 func (m *Manager) stopLocked() {
 	m.qrSeq++
@@ -155,8 +153,6 @@ func (m *Manager) resetLocked() {
 	m.replyID = ""
 	m.replies = make(map[string]*replyArchive)
 	clear(m.aprCodes)
-	m.seenOrder = nil
-	m.seenSet = make(map[int64]struct{})
 	m.suspended = false
 }
 
@@ -311,11 +307,6 @@ func (m *Manager) startPollLoop() {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.binding = ctx
 	clear(m.aprCodes)
-	st := m.store.Get()
-	for _, id := range st.RecentIDs {
-		m.seenSet[id] = struct{}{}
-	}
-	m.seenOrder = append([]int64(nil), st.RecentIDs...)
 	m.pollCancel = cancel
 	m.state = "connected"
 	m.lastErr = ""
@@ -326,6 +317,7 @@ func (m *Manager) startPollLoop() {
 func (m *Manager) pollLoop(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
+		m.store.flushInbound()
 		st := m.store.Get()
 		if strings.TrimSpace(st.BotToken) == "" {
 			return

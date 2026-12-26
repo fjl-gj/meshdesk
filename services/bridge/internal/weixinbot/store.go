@@ -26,9 +26,10 @@ type PersistedState struct {
 }
 
 type StateStore struct {
-	mu   sync.RWMutex
-	path string
-	data PersistedState
+	mu    sync.RWMutex
+	path  string
+	data  PersistedState
+	dirty bool // pending inbound deduplication or recipient revocation
 }
 
 func NewStateStore(path string) *StateStore {
@@ -72,6 +73,44 @@ func (s *StateStore) Update(fn func(*PersistedState)) error {
 	fn(&st)
 	return s.saveLocked(st)
 }
+
+func (st *PersistedState) clearRecipient() {
+	st.ActiveSessionID, st.ActiveProvider, st.ActiveOrigin = "", "", ""
+	st.ActiveTitle, st.ActiveWorkdir = "", ""
+}
+
+// Unlike grants, revocations cannot be rolled back if the disk is full.
+// Keep the cleared target and deduplication window in memory so every later
+// save (including the poll cursor) commits them together. Never run a command
+// until this write succeeds.
+func (s *StateStore) recordInbound(id int64, token string, disarm bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if disarm {
+		s.data.clearRecipient()
+	}
+	if id != 0 {
+		s.data.RecentIDs = append(s.data.RecentIDs, id)
+		if n := len(s.data.RecentIDs); n > maxSeenMsgIDs {
+			s.data.RecentIDs = s.data.RecentIDs[n-maxSeenMsgIDs:]
+		}
+	}
+	s.dirty = true
+	st := s.data
+	if token != "" {
+		st.LastContextToken = token
+	}
+	return s.saveLocked(st)
+}
+
+func (s *StateStore) flushInbound() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirty {
+		_ = s.saveLocked(s.data)
+	}
+}
+
 func (s *StateStore) saveLocked(st PersistedState) error {
 	if s.path != "" {
 		if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
@@ -91,12 +130,14 @@ func (s *StateStore) saveLocked(st PersistedState) error {
 		}
 	}
 	s.data = st
+	s.dirty = false
 	return nil
 }
 func (s *StateStore) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data = PersistedState{}
+	s.dirty = false
 	if s.path == "" {
 		return nil
 	}

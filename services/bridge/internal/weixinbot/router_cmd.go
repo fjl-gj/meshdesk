@@ -241,9 +241,8 @@ func (m *Manager) resolveStopIndex(idx int) (SessionRef, bool) {
 	}
 	return SessionRef{}, false
 }
-func (m *Manager) active() (SessionRef, bool) {
-	st := m.store.Get()
-	if st.ActiveSessionID == "" || m.suspended {
+func (m *Manager) resolveSelection(st PersistedState) (SessionRef, bool) {
+	if st.ActiveSessionID == "" {
 		return SessionRef{}, false
 	}
 	ref, ok := m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir, OriginForm: st.ActiveOrigin})
@@ -252,6 +251,17 @@ func (m *Manager) active() (SessionRef, bool) {
 	}
 	if ref.Workdir != st.ActiveWorkdir || ref.ProviderID != st.ActiveProvider {
 		return SessionRef{}, false
+	}
+	return ref, true
+}
+func (m *Manager) active() (SessionRef, bool) {
+	if m.suspended {
+		return SessionRef{}, false
+	}
+	st := m.store.Get()
+	ref, ok := m.resolveSelection(st)
+	if !ok || ref.Access == "locked" {
+		return ref, ok
 	}
 	if ref.ID != st.ActiveSessionID || ref.OriginForm != st.ActiveOrigin {
 		// The backend has matched the native history to a canonical Bridge ID.
@@ -262,7 +272,7 @@ func (m *Manager) active() (SessionRef, bool) {
 	}
 	return ref, true
 }
-func (m *Manager) clearTarget() error {
+func (m *Manager) suspendTarget() {
 	clear(m.aprCodes)
 	m.suspended = true
 	m.listMode = false
@@ -270,13 +280,10 @@ func (m *Manager) clearTarget() error {
 	m.lastReply = nil
 	m.replyID = ""
 	m.mu.Unlock()
-	return m.store.Update(func(s *PersistedState) {
-		s.ActiveSessionID = ""
-		s.ActiveProvider = ""
-		s.ActiveOrigin = ""
-		s.ActiveTitle = ""
-		s.ActiveWorkdir = ""
-	})
+}
+func (m *Manager) clearTarget() error {
+	m.suspendTarget()
+	return m.store.recordInbound(0, "", true)
 }
 func (m *Manager) selectTarget(ref SessionRef) string {
 	clear(m.aprCodes)
@@ -285,9 +292,6 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 		return "🔒 " + sessionProject(ref) + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
 	}
 	if m.selection != nil {
-		if err := m.clearTarget(); err != nil {
-			return "保存会话失败，已暂停转发，请重新选择。"
-		}
 		*m.selection = ref
 		return m.targetMessage(ref)
 	}
