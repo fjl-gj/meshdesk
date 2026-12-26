@@ -23,6 +23,8 @@
 
 ## 本地构建
 
+用正式签名分发本地测试包时，使用递增的 `--build-number`，并在 [Android 构建校验脚本](../../scripts/verify_android_release.py) 中记录最高测试构建号 `LAST_TEST_BUILD`。正式版的 `pubspec.yaml` 构建号须高于该值及上一正式标签的构建号。发布流程还会核对实际 APK 的构建号、版本名、包名、签名和 ARM64 库。
+
 ```powershell
 flutter pub get
 flutter analyze

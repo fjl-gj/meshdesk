@@ -17,9 +17,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       publish: ${{ steps.source.outputs.publish }}
+      android_code: ${{ steps.source.outputs.android_code }}
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: python3 -B scripts/test_release_guard.py
       - id: source
@@ -235,7 +237,7 @@ jobs:
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -n "$tools"
-          python3 -B scripts/verify_android_release.py "$(dirname "$tools")" artifacts/meshdesk-android-arm64.apk
+          python3 -B scripts/verify_android_release.py "$(dirname "$tools")" artifacts/meshdesk-android-arm64.apk "${{ needs.policy.outputs.android_code }}"
 
       - uses: actions/upload-artifact@v4
         if: needs.policy.outputs.publish == 'true'
