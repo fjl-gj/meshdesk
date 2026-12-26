@@ -43,7 +43,7 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
-      - name: Repeat project moves, Git writers, late stops and channel routing after failures
+      - name: Repeat project moves, Git snapshots and selected paths, late stops and channel routing after failures
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=3 -timeout=4m -run '^Test(NativeCodex|NativeAgyCrossMode|Project(Gateway|Git)|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|Weixin(ApprovalLateAck|SelectionStorage))' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
@@ -112,7 +112,7 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - name: Check Flutter sessions, queued targets and stop replies across reconnects
+      - name: Check Flutter draft scope, Git selections, queued targets and stop replies across reconnects
         run: flutter test --no-pub
 
   web:
@@ -135,14 +135,15 @@ jobs:
           python-version: '3.12'
       - name: Test release eligibility offline
         run: python -B scripts/test_release_guard.py
-      - name: Test the PWA in WebKit
+      - name: Test PWA and Studio drafts, Git actions and channel UI in WebKit
         run: |
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps webkit
           python scripts/test_pwa_layout.py
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
-      - name: Check PWA send targets, reconnects and failed stop requests in Chrome
+          python scripts/test_git_ui.py
+      - name: Check PWA and Studio drafts, Git actions, reconnects and failed stops in Chrome
         run: |
           if command -v google-chrome >/dev/null; then
             export MESHDESK_TEST_CHROME="$(command -v google-chrome)"
@@ -151,3 +152,5 @@ jobs:
             export MESHDESK_TEST_BROWSER=chromium
           fi
           python scripts/test_pwa_layout.py
+          python scripts/test_workbench_ui.py
+          python scripts/test_git_ui.py
