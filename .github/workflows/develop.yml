@@ -43,7 +43,7 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
-      - name: Repeat native stop, project ownership and offline routing regressions
+      - name: Repeat writer isolation, terminal outcomes, mirror access and offline topic batches
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=3 -timeout=4m -run '^Test(NativeCodex|NativeAgyCrossMode|ProjectGateway|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|WeixinApprovalLateAck)' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
@@ -112,13 +112,14 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - run: flutter test --no-pub
+      - name: Run all Flutter tests including stop results across history refreshes
+        run: flutter test --no-pub
 
   web:
     name: PWA and desktop UI
     # Playwright 1.57 provides WebKit binaries for Ubuntu 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -141,3 +142,12 @@ jobs:
           python scripts/test_pwa_layout.py
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
+      - name: Check PWA queue receipts, reconnects and delayed stops in Chrome
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export MESHDESK_TEST_CHROME="$(command -v google-chrome)"
+          else
+            python -m playwright install --with-deps chromium
+            export MESHDESK_TEST_BROWSER=chromium
+          fi
+          python scripts/test_pwa_layout.py
