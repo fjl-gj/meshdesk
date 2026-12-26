@@ -218,7 +218,7 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 	}
 	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
 	if run == nil && !queued {
-		writePlainJSON(w, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
+		writePlainJSON(w, 409, map[string]string{"error": "会话已变化、正在被网关使用或工作区正在恢复快照，请刷新后重试"})
 		return
 	}
 	if queued {

@@ -39,6 +39,7 @@ type agyLoadedSession struct {
 
 type acpClientSpec struct {
 	Key            string
+	TurnScope      string
 	ProviderID     string
 	DisplayName    string
 	Bin            string
@@ -65,6 +66,9 @@ type agyACPClient struct {
 	pending       map[int64]chan acpRPCMsg
 	pendingClosed bool
 
+	// Ownership spans processes using the same data root. Approval routing
+	// stays client-local so the other process can never approve this turn.
+	sharedTurns *sync.Map
 	nativeTurns sync.Map
 	subMu       sync.RWMutex
 	subs        map[string]func(acpRPCMsg)
@@ -79,8 +83,9 @@ type agyACPClient struct {
 }
 
 var (
-	acpPoolMu sync.Mutex
-	acpPool   = make(map[string]*agyACPClient)
+	acpPoolMu     sync.Mutex
+	acpPool       = make(map[string]*agyACPClient)
+	acpTurnScopes = make(map[string]*sync.Map)
 )
 
 func getACPClient(spec acpClientSpec) *agyACPClient {
@@ -107,6 +112,12 @@ func getACPClient(spec acpClientSpec) *agyACPClient {
 		loaded:         make(map[string]*agyLoadedSession),
 		inFlight:       make(map[string]chan struct{}),
 		lastActive:     time.Now(),
+	}
+	if spec.TurnScope != "" {
+		if acpTurnScopes[spec.TurnScope] == nil {
+			acpTurnScopes[spec.TurnScope] = &sync.Map{}
+		}
+		c.sharedTurns = acpTurnScopes[spec.TurnScope]
 	}
 	acpPool[spec.Key] = c
 	return c
@@ -157,6 +168,7 @@ func (c *agyACPClient) isSessionDiskStale(sessionID string, cached *agyLoadedSes
 func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "antigravity|" + bin + "|" + appDataDir,
+		TurnScope:      "antigravity|" + appDataDir,
 		ProviderID:     "antigravity",
 		DisplayName:    "Antigravity",
 		Bin:            bin,
@@ -171,6 +183,7 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 func getAgyReadonlyACPClient(bin, appDataDir string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "antigravity-ro|" + bin + "|" + appDataDir,
+		TurnScope:      "antigravity|" + appDataDir,
 		ProviderID:     "antigravity",
 		DisplayName:    "Antigravity (Readonly)",
 		Bin:            bin,
@@ -769,7 +782,6 @@ func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string,
 	}
 	c.loaded[created.SessionID] = st
 	c.loadedMu.Unlock()
-	emit(StreamEvent{Type: "session", RemoteSessionID: created.SessionID})
 	return created.SessionID, st, nil
 }
 
@@ -780,6 +792,25 @@ func reserveNativeTurn[T comparable](turns *sync.Map, id string, owner T) (func(
 		return nil, fmt.Errorf("该智能体会话已在运行，请等待当前任务结束")
 	}
 	return func() { turns.CompareAndDelete(id, owner) }, nil
+}
+
+func (c *agyACPClient) reserveTurn(id string, owner *acpApprovalTurn) (func(), error) {
+	if c.sharedTurns == nil {
+		return reserveNativeTurn(&c.nativeTurns, id, owner)
+	}
+	drop, err := reserveNativeTurn(c.sharedTurns, id, owner)
+	if err != nil {
+		return nil, err
+	}
+	release, err := reserveNativeTurn(&c.nativeTurns, id, owner)
+	if err != nil {
+		drop()
+		return nil, err
+	}
+	return func() {
+		release()
+		drop()
+	}, nil
 }
 
 func (c *agyACPClient) runTurn(
@@ -798,7 +829,7 @@ func (c *agyACPClient) runTurn(
 	owner := &acpApprovalTurn{ctx: approvalCtx, readOnly: strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly"), approve: req.Approve}
 	requested := strings.TrimSpace(req.RemoteSessionID)
 	if requested != "" {
-		release, err := reserveNativeTurn(&c.nativeTurns, requested, owner)
+		release, err := c.reserveTurn(requested, owner)
 		if err != nil {
 			return TurnResult{}, err
 		}
@@ -812,11 +843,17 @@ func (c *agyACPClient) runTurn(
 		return TurnResult{}, err
 	}
 	if sessionID != requested {
-		release, err := reserveNativeTurn(&c.nativeTurns, sessionID, owner)
+		release, err := c.reserveTurn(sessionID, owner)
 		if err != nil {
 			return TurnResult{}, err
 		}
 		defer release()
+		// Publish a newly allocated native ID only after both ownership
+		// checks succeed. Binding it can cancel the turn on a conflict.
+		emit(StreamEvent{Type: "session", RemoteSessionID: sessionID})
+		if err := ctx.Err(); err != nil {
+			return TurnResult{}, err
+		}
 	}
 	defer func() {
 		c.touch()

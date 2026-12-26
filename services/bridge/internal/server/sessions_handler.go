@@ -144,7 +144,7 @@ func (s *Server) deleteIdleSession(id string) (int, string) {
 	}
 	alias := runAlias(sess.ProviderID, canonicalDir(sess.Workdir), sess.RemoteSessionID, sess.OriginForm)
 	s.mu.RLock()
-	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.activeRuns[id] > 0
+	running := s.runs[id] != nil || (alias != "" && s.runs[alias] != nil) || s.gatewayBusyLocked(alias) || s.activeRuns[id] > 0
 	queued := len(s.queues[id]) + len(s.interrupted[id])
 	restoring := s.restoring[id] != ""
 	s.mu.RUnlock()
@@ -683,7 +683,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	run, queued, _ := s.dispatchChatTurn(id, sess, prov, workdir, prompt, model, effort, "mobile", nil, nil, httpActor(r, false).device)
 	if run == nil && !queued {
-		writeEncryptedJSON(w, r, 409, map[string]string{"error": "会话已删除或工作区正在恢复快照，请刷新后重试"})
+		writeEncryptedJSON(w, r, 409, map[string]string{"error": "会话已变化、正在被网关使用或工作区正在恢复快照，请刷新后重试"})
 		return
 	}
 	if queued {

@@ -3,6 +3,7 @@ package discovery
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +13,49 @@ import (
 
 	_ "modernc.org/sqlite"
 )
+
+// AntigravitySessionWorkspace checks only the pinned data root. An ACP
+// session may precede its transcript and index. A missing row is therefore
+// different from a database that exists but could not be checked.
+func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
+	if brainDir == "" || id == "" || (origin != "cli" && origin != "desktop") {
+		return "", fmt.Errorf("invalid Antigravity identity")
+	}
+	root := filepath.Dir(filepath.Clean(brainDir))
+	if origin != antigravityOriginFromBrainDir(brainDir) {
+		if origin != "cli" || !strings.EqualFold(filepath.Base(root), "antigravity") {
+			return "", fmt.Errorf("unknown Antigravity data root")
+		}
+		root = filepath.Join(filepath.Dir(root), "antigravity-cli")
+	}
+	path := filepath.Join(root, "conversation_summaries.db")
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	db, err := sql.Open("sqlite", antigravityDBURL(path))
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var uris sql.NullString
+	var active bool
+	err = db.QueryRow(`SELECT workspace_uris,
+		CASE WHEN parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0 THEN 1 ELSE 0 END
+		FROM conversation_summaries WHERE conversation_id = ? LIMIT 1`, id).Scan(&uris, &active)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !active {
+		return "", fmt.Errorf("not an active root conversation")
+	}
+	dir, _ := parseWorkspaceURIs(uris.String)
+	return dir, nil
+}
 
 type agySummaryRow struct {
 	Excluded    bool

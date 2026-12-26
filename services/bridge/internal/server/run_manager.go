@@ -287,7 +287,7 @@ func (s *Server) getRun(id, remoteID string) *detachedRun {
 // and emits queue_changed, eliminating TOCTOU races across mobile/desktop.
 func (s *Server) tryRegisterRunOrEnqueue(run *detachedRun, qItem *QueuedTurn, policyEpoch ...uint64) (registered bool, queueSnap []QueuedTurn) {
 	s.mu.Lock()
-	if s.restoringLocked(run.dir) || (len(policyEpoch) > 0 && s.policyEpoch != policyEpoch[0]) || (run.binding != nil && run.binding.Err() != nil) {
+	if s.gatewayBusyLocked(run.remoteID) || s.restoringLocked(run.dir) || (len(policyEpoch) > 0 && s.policyEpoch != policyEpoch[0]) || (run.binding != nil && run.binding.Err() != nil) {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -364,7 +364,7 @@ func (s *Server) tryPopQueueAndRegisterRun(
 	checks ...func(QueuedTurn) bool,
 ) (*detachedRun, QueuedTurn, bool) {
 	s.mu.Lock()
-	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) {
+	if s.runs[id] != nil || (remoteID != "" && s.runs[remoteID] != nil) || s.gatewayBusyLocked(remoteID) {
 		s.mu.Unlock()
 		return nil, QueuedTurn{}, false
 	}
@@ -452,7 +452,7 @@ func (s *Server) bindNativeRun(run *detachedRun, raw string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if foreign || run.bindFailed || s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) ||
+	if foreign || run.bindFailed || s.gatewayBusyLocked(alias) || s.runs[run.id] != run || (s.runs[alias] != nil && s.runs[alias] != run) ||
 		(run.remoteID != "" && run.remoteID != alias) || strings.ContainsRune(raw, 0) {
 		run.bindFailed = true
 		return fmt.Errorf("native thread conflict")
