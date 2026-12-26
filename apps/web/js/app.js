@@ -465,6 +465,9 @@ async function reloadActiveSession(finished = null) {
   const h = activeHost();
   const sid = state.activeSession?.id;
   if (!h || !sid) return;
+  // A detail request started before a POST acknowledgement cannot disprove
+  // the run ID that arrived while that request was in flight.
+  const pending = state.streaming?.own && !state.streaming.runId ? state.streaming : null;
   detailRequest?.abort();
   const ac = detailRequest = new AbortController();
   try {
@@ -477,17 +480,28 @@ async function reloadActiveSession(finished = null) {
       leaveChat(false);
       return;
     }
-    state.activeSession = next;
     const previous = state.streaming;
+    const awaitingSend = pending && previous === pending &&
+      (!previous.runId || previous.runId !== next.runId);
+    if (awaitingSend && previous.runId) {
+      next.running = true;
+      next.runId = previous.runId;
+      next.canCancel = canSend(next) && next.targetedStop && previous.canCancel;
+    }
+    state.activeSession = next;
     // A fresh snapshot may already describe the next queued task even if
     // the previous stream ended normally. Never replay a POST to attach.
-    if (previous?.runId && next.running && next.runId && previous.runId !== next.runId) {
+    const idle = res.hasLiveRun === false ||
+      (res.hasLiveRun == null && res.session.running === false);
+    const replaced = previous?.runId && next.running && next.runId && previous.runId !== next.runId;
+    if (previous && !awaitingSend && (idle || replaced)) {
       const old = state.chatAbort;
       state.streaming = state.chatAbort = null;
       old?.abort();
     }
     if (state.streaming) {
-      state.streaming.canCancel = state.streaming.runId === next.runId && next.canCancel;
+      state.streaming.canCancel = !state.streaming.stopRequested &&
+        state.streaming.runId === next.runId && next.canCancel;
     }
     setChatStreamingUI(!!state.streaming, $('chatStatus').textContent);
     renderQueue();
@@ -573,7 +587,11 @@ async function stopActiveRun() {
     const result = await BridgeApi.cancelSession(h, s.id, runId);
     if (state.streaming !== stream || stream.runId !== runId) return;
     if (result?.cancelled !== true) throw new Error('停止未确认，请核对电脑端任务状态');
-    ac.abort();
+    // The host accepted a targeted stop. Keep listening for the actual
+    // outcome, including an interruption that could not be confirmed.
+    stream.stopRequested = true;
+    stream.canCancel = false;
+    setChatStreamingUI(true, '已请求停止，等待任务结果…');
   } catch (err) {
     if (state.streaming === stream && stream.runId === runId) {
       toast(err.message || '停止未确认，请核对电脑端任务状态');

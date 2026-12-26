@@ -211,6 +211,110 @@ class PWALayout(unittest.TestCase):
     def test_refresh_reattaches_externally_started_run(self):
         self.check_next_run(False)
 
+    def test_refresh_reconciles_stalled_subscription(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            Object.assign(window, {run:'first', calls:0, aborts:0, sends:0});
+            BridgeApi.sessionDetail = async (h,id) => ({
+              session:{id,title:id,projectAccess:'control',providerId:'codex',
+                       messages:run ? [] : [{role:'assistant',content:'final answer'}]},
+              taskControlVersion:2, hasLiveRun:!!run, canCancel:!!run, runId:run
+            });
+            BridgeApi.attachStream = (h,id,cb,signal) => new Promise(done => {
+              calls++;
+              const runId = run;
+              window.late = () => cb({type:'delta',runId,text:'obsolete-partial'});
+              signal.addEventListener('abort', () => {aborts++; done()});
+            });
+            BridgeApi.sendMessageStream = async () => {sends++};
+            BridgeApi.sessions = async () => ({sessions:[]});
+            BridgeApi.providers = async () => ({providers:[]});
+            await openChat('thread');
+        }""")
+        field = p.locator('#chatInput')
+        field.fill('draft for later')
+        for run, expected in [('first', [1, 0]), ('next', [2, 1]), ('', [2, 2])]:
+            with self.subTest(run=run):
+                p.evaluate("""id => {
+                    window.previous = late;
+                    window.run = id;
+                    window.previousDetail = testChat.state.activeSession;
+                    document.querySelector('#btnChatRefresh').click();
+                }""", run)
+                p.wait_for_function('testChat.state.activeSession !== previousDetail')
+                if run != 'first':
+                    p.evaluate('previous()')
+                self.assertEqual(p.evaluate('[calls,aborts]'), expected)
+                self.assertEqual(p.evaluate('testChat.state.streaming?.runId || ""'), run)
+                self.assertEqual(p.locator('#btnChatStop').is_visible(), bool(run))
+                self.assertEqual(p.locator('#btnChatSend').is_visible(), not run)
+                self.assertNotIn('obsolete-partial', p.locator('#chatMessages').inner_text())
+                self.assertEqual(field.input_value(), 'draft for later')
+                self.assertEqual(p.evaluate('sends'), 0)
+
+    def test_idle_refresh_cannot_abort_an_unacknowledged_send(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+            const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+            state.hosts = [{id:'one'}];
+            switchActiveHost('one');
+            window.aborted = false;
+            window.posts = 0;
+            const snapshot = {session:{id:'thread',title:'thread',projectAccess:'control',
+                providerId:'codex'}, taskControlVersion:2, hasLiveRun:false};
+            BridgeApi.sessionDetail = async () => snapshot;
+            BridgeApi.sendMessageStream = (h,id,body,cb,signal) => new Promise(done => {
+                posts++;
+                window.ack = () => cb({type:'delta', text:'received',runId:'submitted'});
+                window.failStop = () => {
+                    cb({type:'error', runId:'submitted', outcome:'failed', text:'停止结果未确认'});
+                    done();
+                };
+                signal.addEventListener('abort', () => {aborted=true;done()});
+            });
+            BridgeApi.sessions = async () => ({sessions:[]});
+            BridgeApi.providers = async () => ({providers:[]});
+            await openChat('thread');
+            BridgeApi.sessionDetail = () => new Promise(done => {
+                window.idle = () => done(snapshot);
+            });
+        }""")
+        p.locator('#chatInput').fill('submit once')
+        p.locator('#btnChatSend').click()
+        p.evaluate("""() => {
+            window.before = testChat.state.activeSession;
+            document.querySelector('#btnChatRefresh').click();
+            ack();
+            idle();
+        }""")
+        p.wait_for_function('testChat.state.activeSession !== before')
+        self.assertEqual(p.evaluate('[posts,aborted,testChat.state.streaming?.runId]'),
+                         [1, False, 'submitted'])
+        self.assertTrue(p.locator('#btnChatStop').is_visible())
+        # Acknowledging the request must not discard a delayed stop failure.
+        p.evaluate("""() => {
+            window.stops = [];
+            testChat.BridgeApi.cancelSession = async (h,id,run) => {
+                stops.push([id, run]);
+                return {cancelled:true};
+            };
+            document.querySelector('#btnChatStop').click();
+        }""")
+        p.wait_for_function('testChat.state.streaming?.stopRequested === true')
+        p.evaluate("document.querySelector('#btnChatStop').click()")
+        self.assertEqual(p.evaluate('stops'), [['thread', 'submitted']])
+        self.assertFalse(p.evaluate('aborted'))
+        self.assertFalse(p.locator('#btnChatStop').is_visible())
+        p.evaluate('failStop()')
+        p.wait_for_function('!testChat.state.streaming')
+        self.assertEqual(p.locator('#toast').text_content(), '停止结果未确认')
+        self.assertEqual(p.evaluate('[posts,aborted]'), [1, False])
+
     def test_legacy_task_controls_and_run_rollover(self):
         p = self.page
         p.wait_for_function('!!window.testChat')
