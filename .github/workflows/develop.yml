@@ -43,9 +43,9 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
-      - name: Repeat writer isolation, terminal outcomes, mirror access and offline topic batches
+      - name: Repeat project moves, Git writers, late stops and channel routing after failures
         if: matrix.service == 'bridge'
-        run: go test -race -mod=readonly -count=3 -timeout=4m -run '^Test(NativeCodex|NativeAgyCrossMode|ProjectGateway|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|WeixinApprovalLateAck)' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
+        run: go test -race -mod=readonly -count=3 -timeout=4m -run '^Test(NativeCodex|NativeAgyCrossMode|Project(Gateway|Git)|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|Weixin(ApprovalLateAck|SelectionStorage))' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
   windows:
     name: Windows process lifecycle
@@ -112,7 +112,7 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - name: Run all Flutter tests including stop results across history refreshes
+      - name: Check Flutter sessions, queued targets and stop replies across reconnects
         run: flutter test --no-pub
 
   web:
@@ -142,7 +142,7 @@ jobs:
           python scripts/test_pwa_layout.py
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
-      - name: Check PWA queue receipts, reconnects and delayed stops in Chrome
+      - name: Check PWA send targets, reconnects and failed stop requests in Chrome
         run: |
           if command -v google-chrome >/dev/null; then
             export MESHDESK_TEST_CHROME="$(command -v google-chrome)"
