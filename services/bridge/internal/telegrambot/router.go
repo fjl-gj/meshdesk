@@ -218,11 +218,8 @@ func (m *Manager) home(c *connection, thread int64) {
 
 // Build a route without sending anything. Receipts and input pauses reach
 // disk with the consumed update cursor before any external side effect.
-func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *receipt) {
+func (m *Manager) planRoute(c *connection, msg *message, text string, fresh bool) (func(), *receipt) {
 	thread := msg.Thread
-	if thread != 0 && m.selected(thread).ID == "" {
-		return func() { m.invalid(c, thread) }, nil
-	}
 	fields := strings.Fields(text)
 	cmd := strings.ToLower(fields[0])
 	if strings.HasPrefix(cmd, "/") {
@@ -233,6 +230,17 @@ func (m *Manager) planRoute(c *connection, msg *message, text string) (func(), *
 		cmd = name
 	}
 	t := m.selected(thread)
+	if !fresh {
+		// A switch and the following prompt may straddle the freshness
+		// cutoff. Disarm only this selection, without replaying the command.
+		if t.ID != "" && (cmd == "/new" || cmd == "新建" || isSwitch(cmd)) {
+			m.pauseTarget(thread)
+		}
+		return nil, nil
+	}
+	if thread != 0 && t.ID == "" {
+		return func() { m.invalid(c, thread) }, nil
+	}
 	switch cmd {
 	case "/start", "/menu", "菜单":
 		return func() { m.home(c, thread) }, nil

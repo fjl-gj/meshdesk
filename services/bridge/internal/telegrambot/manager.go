@@ -133,6 +133,7 @@ type Manager struct {
 	replies                                    map[int64]Target
 	lastSend                                   time.Time
 	volatile                                   bool
+	routingDirty                               bool // failed cursor write, with revoked routes retained in memory
 }
 
 func nonce() string {
@@ -203,7 +204,11 @@ func (m *Manager) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), m.file)
+	if err := os.Rename(f.Name(), m.file); err != nil {
+		return err
+	}
+	m.routingDirty = false
+	return nil
 }
 
 func (m *Manager) Status() Status {
@@ -685,6 +690,11 @@ func (m *Manager) stop(clear bool, revision string) error {
 	m.grants.Store(nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A shutdown can interrupt the poller's storage backoff. Keep the old
+	// cursor for redelivery, but persist any pending revocation if possible.
+	if !clear && m.routingDirty {
+		_ = m.save()
+	}
 	if clear && m.file != "" {
 		if m.state.Owner != 0 && !m.volatile {
 			err := keyring.Delete(service, m.state.Key)
@@ -706,6 +716,7 @@ func (m *Manager) stop(clear bool, revision string) error {
 	m.actions, m.replies = nil, nil
 	m.tags = nil
 	m.volatile = false
+	m.routingDirty = false
 	m.current = Target{}
 	return nil
 }
@@ -768,6 +779,11 @@ func (m *Manager) poll(c *connection) {
 			offset = 0
 		}
 		deadline := m.until
+		// Retry the local state independently of the network. Telegram may
+		// have expired the update by the time polling succeeds again.
+		if m.routingDirty {
+			_ = m.save()
+		}
 		m.mu.Unlock()
 		ctx := c.ctx
 		var release context.CancelFunc
@@ -818,7 +834,7 @@ func (m *Manager) receive(ctx context.Context, c *connection, offset int64) erro
 		return err
 	}
 	m.mu.Lock()
-	if m.live(c) {
+	if m.live(c) && !m.routingDirty {
 		m.problem = ""
 	}
 	m.mu.Unlock()
@@ -848,8 +864,8 @@ func (m *Manager) process(c *connection, u update) error {
 		return nil
 	}
 	msg := u.Message
-	// Topic closure is a state change, not a command. Offline time must not
-	// turn a close into a no-op. Still require the current pairing and owner.
+	// Closing a topic or leaving a selection must still revoke its route
+	// after a long outage. Only fresh messages may initiate an action.
 	validEnvelope := msg != nil && msg.Date <= now.Unix()+30 && msg.Date >= st.Since &&
 		!msg.From.Bot && msg.From.ID > 0 && msg.From.ID == msg.Chat.ID && msg.Chat.Type == "private" && len(msg.Forward) == 0
 	validMessage := validEnvelope && msg.Date >= now.Unix()-300
@@ -869,8 +885,8 @@ func (m *Manager) process(c *connection, u update) error {
 	var rec *receipt
 	if u.Callback != nil {
 		deliver = m.planClick(c, u.Callback)
-	} else if validMessage && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
-		deliver, rec = m.planRoute(c, msg, strings.TrimSpace(msg.Text))
+	} else if validEnvelope && msg.From.ID == st.Owner && len(msg.Closed) == 0 && strings.TrimSpace(msg.Text) != "" {
+		deliver, rec = m.planRoute(c, msg, strings.TrimSpace(msg.Text), validMessage)
 	}
 	oldOverflow := st.Overflow
 	if rec != nil && len(st.Receipts) >= maxReceipts {
@@ -887,16 +903,17 @@ func (m *Manager) process(c *connection, u update) error {
 		st.Receipts = append(st.Receipts, rec)
 	}
 	closing := u.Callback == nil && validEnvelope && msg.From.ID == st.Owner && msg.Thread > 0 && len(msg.Closed) > 0 && st.Threads[msg.Thread].ID != ""
-	var closed Target
-	var wasPaused bool
-	var previousResults []*resultNotice
 	if closing {
-		closed = st.Threads[msg.Thread]
-		wasPaused = st.Paused[msg.Thread]
+		// Revoke under the same lock used by TopicCurrent. Never restore a
+		// known-closed target while waiting to retry a failed cursor write.
 		delete(st.Paused, msg.Thread)
 		delete(st.Threads, msg.Thread)
-		previousResults = slices.Clone(st.Results)
 		m.pruneResultsLocked()
+		for key, button := range m.actions {
+			if button.thread == msg.Thread {
+				delete(m.actions, key)
+			}
+		}
 	}
 	st.Offset, st.LastUpdate = u.ID+1, now.Unix()
 	// Commit the deduplication cursor before any side effects. Do not replay
@@ -906,14 +923,9 @@ func (m *Manager) process(c *connection, u update) error {
 		if rec != nil {
 			st.Receipts = st.Receipts[:len(st.Receipts)-1]
 		}
-		if closing {
-			st.Threads[msg.Thread] = closed
-			if wasPaused {
-				st.Paused[msg.Thread] = true
-			}
-			st.Results = previousResults
-		}
 		st.Offset, st.LastUpdate, st.OwnerName = off, last, name
+		m.routingDirty = true
+		m.problem = "storage"
 		return errors.New("storage")
 	}
 	if u.Callback != nil {
@@ -922,15 +934,7 @@ func (m *Manager) process(c *connection, u update) error {
 		}
 		return nil
 	}
-	if closing {
-		for key, button := range m.actions {
-			if button.thread == msg.Thread {
-				delete(m.actions, key)
-			}
-		}
-		return nil
-	}
-	if !validMessage {
+	if closing || !validMessage {
 		return nil
 	}
 	text := strings.TrimSpace(msg.Text)
