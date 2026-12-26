@@ -93,6 +93,22 @@ func (s *Server) taskState(a taskActor, level accessLevel, d *discovery.SessionD
 	return state
 }
 
+// A stop is a request. A later provider response can report that the work
+// already completed. Revocation is definitive even if access is then restored.
+func (s *Server) requestStop(run *detachedRun) {
+	s.mu.Lock()
+	run.stopRequested = true
+	s.mu.Unlock()
+	run.cancel()
+}
+
+func (s *Server) revokeTurn(run *detachedRun) {
+	s.mu.Lock()
+	run.revoked = true
+	s.mu.Unlock()
+	run.cancel()
+}
+
 func (s *Server) cancelTask(a taskActor, d *discovery.SessionDetail, expected string) (int, bool) {
 	_, level := s.policy().resolve(d.Workdir)
 	run := s.getRun(d.ID, runAlias(d.ProviderID, d.Workdir, d.RemoteSessionID, d.OriginForm))
@@ -109,7 +125,7 @@ func (s *Server) cancelTask(a taskActor, d *discovery.SessionDetail, expected st
 		return 409, false
 	}
 	// Cancel the captured run only. A new turn may have acquired the slot.
-	run.cancel()
+	s.requestStop(run)
 	return 200, true
 }
 
@@ -264,6 +280,7 @@ func (s *Server) revokeDeviceTasks(device string) {
 	}
 	for _, r := range s.runs {
 		if r.device == device && r.cancel != nil {
+			r.revoked = true
 			r.cancel()
 		}
 	}

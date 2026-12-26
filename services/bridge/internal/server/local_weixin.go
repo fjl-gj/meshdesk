@@ -41,7 +41,7 @@ func (b *chatBackend) StopSession(sessionID string) bool {
 		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
 	}
 	if run := b.s.getRun(sessionID, remoteID); run != nil && run.cancel != nil {
-		run.cancel()
+		b.s.requestStop(run)
 		return true
 	}
 	return false

@@ -244,7 +244,7 @@ func (s *Server) claimGatewayNative(run *detachedRun, provID, origin, raw string
 	// Do not slip between unregistering the previous turn and starting the
 	// next. The first queued prompt may predate the initial native binding.
 	for id, items := range s.queues {
-		if len(items) == 0 || items[0].provider != provID || pathKey(items[0].dir) != pathKey(run.dir) {
+		if len(items) == 0 || items[0].provider != provID {
 			continue
 		}
 		item := items[0]
@@ -253,11 +253,11 @@ func (s *Server) claimGatewayNative(run *detachedRun, provID, origin, raw string
 				item.nativeID = row.RemoteSessionID
 			}
 		}
-		if queued := runAlias(provID, item.dir, item.nativeID, item.origin); queued == alias || (mirror != "" && queued == mirror) {
+		if queued := runAlias(provID, item.dir, item.nativeID, item.origin); queued == alias || mirror.conflicts(queued) {
 			return fmt.Errorf("原生会话已有排队任务，请稍后重试")
 		}
 	}
-	run.remoteID = alias
+	run.remoteID, run.nativeID = alias, raw
 	return nil
 }
 
@@ -352,7 +352,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 			stopped()
 			return
 		}
-		defer release()
+		defer run.releaseWriter(release)
 	}
 	origin, err := s.gatewayOrigin(provID, entry, body.OriginForm)
 	if err == nil {
@@ -362,6 +362,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 		writePlainJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error()}})
 		return
 	}
+	run.provider, run.origin = provID, origin
 	// Do not follow a retargeted directory or silently change an already
 	// queued write into a different task.
 	current, err := s.newProjectDir(rawDir, run.required)
@@ -398,7 +399,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 	if entry.RemoteSessionID != "" && entry.OriginForm == "" && origin != "" {
 		s.saveGatewaySession(sessionKey, provID, entry.RemoteSessionID, req)
 	}
-	s.executeGatewayTurn(w, r.WithContext(ctx), prov, provID, body.Model, bind, body.Stream, req)
+	s.executeGatewayTurn(w, r.WithContext(ctx), run, prov, provID, body.Model, bind, body.Stream, req)
 }
 
 func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID string, req provider.TurnRequest) {
@@ -423,6 +424,7 @@ func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID string, req pr
 func (s *Server) executeGatewayTurn(
 	w http.ResponseWriter,
 	r *http.Request,
+	run *detachedRun,
 	prov provider.AgentProvider,
 	provID, modelLabel string,
 	bind func(string),
@@ -437,7 +439,7 @@ func (s *Server) executeGatewayTurn(
 
 	if !stream {
 		var thoughtBuf strings.Builder
-		res, err := prov.RunTurn(r.Context(), req, func(evt provider.StreamEvent) {
+		res, err := run.execute(prov, r.Context(), req, func(evt provider.StreamEvent) {
 			if r.Context().Err() != nil {
 				return
 			}
@@ -450,7 +452,7 @@ func (s *Server) executeGatewayTurn(
 			}
 		})
 		bind(res.RemoteSessionID)
-		if r.Context().Err() != nil {
+		if r.Context().Err() != nil || !s.runProjectCurrent(run) {
 			writePlainJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "请求已取消或项目权限已变化"}})
 			return
 		}
@@ -503,9 +505,15 @@ func (s *Server) executeGatewayTurn(
 		}
 	}
 
+	allowed, closeStreamAccess := s.streamAccess(run)
+	defer closeStreamAccess()
 	sendChunk(map[string]any{"role": "assistant"}, nil)
-	res, err := prov.RunTurn(r.Context(), req, func(evt provider.StreamEvent) {
+	res, err := run.execute(prov, r.Context(), req, func(evt provider.StreamEvent) {
 		if r.Context().Err() != nil {
+			return
+		}
+		if !allowed() {
+			run.cancel()
 			return
 		}
 		switch evt.Type {
@@ -522,7 +530,7 @@ func (s *Server) executeGatewayTurn(
 		}
 	})
 	bind(res.RemoteSessionID)
-	if r.Context().Err() != nil {
+	if r.Context().Err() != nil || !allowed() {
 		err = fmt.Errorf("请求已取消或项目权限已变化")
 	}
 	if err != nil {

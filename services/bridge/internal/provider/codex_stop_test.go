@@ -28,9 +28,11 @@ func TestNativeCodexStop(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			var partial string
+			var stopDone <-chan struct{}
 			go func() {
 				res, err := c.runTurn(ctx, req, func(StreamEvent) {})
 				partial = res.AssistantText
+				stopDone = res.StopDone
 				result <- err
 			}()
 			next := func(method string) codexRPCMsg {
@@ -112,11 +114,39 @@ func TestNativeCodexStop(t *testing.T) {
 				if _, err := c.runTurn(t.Context(), req, func(StreamEvent) {}); err == nil || len(out) != 0 {
 					t.Fatal("new request entered a thread with an unconfirmed turn")
 				}
+				if stopDone == nil {
+					t.Fatal("unconfirmed writer has no release signal")
+				}
+				c.routeThreadEvent("turn/completed", json.RawMessage(`{"threadId":"x","turn":{"id":"old","status":"interrupted"}}`))
+				c.routeThreadEvent("turn/completed", json.RawMessage(`{"threadId":"other","turn":{"id":"one","status":"interrupted"}}`))
+				select {
+				case <-stopDone:
+					t.Fatal("unrelated completion released unconfirmed writer")
+				default:
+				}
+				if scenario != "no-ack" {
+					c.routeThreadEvent("turn/completed", json.RawMessage(`{"threadId":"x","turn":{"id":"one","status":"interrupted"}}`))
+					select {
+					case <-stopDone:
+					default:
+						t.Fatal("matched completion did not release the workspace")
+					}
+					if _, busy := c.nativeTurns.Load("x"); busy {
+						t.Fatal("late completion left the original thread blocked")
+					}
+				}
 			}
 			cmd.Process = nil
 			w.Close()
 			<-done
-			if _, busy := c.nativeTurns.Load("x"); busy || len(c.lateStops) != 0 {
+			if unknown {
+				select {
+				case <-stopDone:
+				default:
+					t.Fatal("process exit did not release workspace")
+				}
+			}
+			if _, busy := c.nativeTurns.Load("x"); busy || len(c.lateStops) != 0 || len(c.stopGuards) != 0 {
 				t.Fatal("exited generation still owns thread")
 			}
 		})

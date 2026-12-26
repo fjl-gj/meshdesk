@@ -31,6 +31,10 @@ type detachedRun struct {
 	origin                string
 	bindFailed            bool // protected by s.mu
 	pauseQueue            bool // protected by s.mu; previous turn outcome is uncertain
+	stopRequested         bool // protected by s.mu
+	revoked               bool // protected by s.mu
+	writerBlocked         bool // run goroutine only
+	writerDone            <-chan struct{}
 	required              accessLevel
 	started               time.Time
 	binding, notify       context.Context
@@ -437,23 +441,53 @@ func runAlias(provider, dir, remote string, origin ...string) string {
 	return provider + "\x00" + pathKey(dir) + "\x00" + remote
 }
 
-// Resolve before taking s.mu. A physical mirror shares exclusion only,
-// never the subscription, queue ownership or cancellation target.
-func (s *Server) mirrorAlias(alias string) string {
-	rest, ok := strings.CutPrefix(alias, "antigravity\x00")
-	if !ok {
-		return ""
-	}
-	origin, rest, _ := strings.Cut(rest, "\x00")
-	dir, raw, _ := strings.Cut(rest, "\x00")
-	if other := discovery.AntigravityMirrorOrigin(s.brainDir, origin, raw); other != "" {
-		return runAlias("antigravity", dir, raw, other)
-	}
-	return ""
+// Keep the ordinary, project-qualified alias for subscriptions, queue
+// ownership and cancellation. Exclusion must survive an index move: one
+// native thread can have a new project while the previous run is still live.
+type nativeExclusion struct {
+	alias, origin, raw, mirror string
 }
 
-func (s *Server) mirrorBusyLocked(mirror string) bool {
-	return mirror != "" && (s.runs[mirror] != nil || s.gatewayBusyLocked(mirror))
+func antigravityAlias(alias string) (origin, raw string) {
+	rest, ok := strings.CutPrefix(alias, "antigravity\x00")
+	if !ok {
+		return "", ""
+	}
+	origin, rest, _ = strings.Cut(rest, "\x00")
+	_, raw, _ = strings.Cut(rest, "\x00")
+	return origin, raw
+}
+
+// Resolve the physical peer before taking s.mu. Same-name independent
+// roots must still be allowed to execute concurrently.
+func (s *Server) mirrorAlias(alias string) nativeExclusion {
+	origin, raw := antigravityAlias(alias)
+	return nativeExclusion{alias, origin, raw, discovery.AntigravityMirrorOrigin(s.brainDir, origin, raw)}
+}
+
+func (e nativeExclusion) conflicts(alias string) bool {
+	if e.raw == "" || e.alias == alias {
+		return false // exact matches use the ordinary same-session path
+	}
+	origin, raw := antigravityAlias(alias)
+	return raw == e.raw && (origin == e.origin || (e.mirror != "" && origin == e.mirror))
+}
+
+func (s *Server) mirrorBusyLocked(exclusion nativeExclusion) bool {
+	if exclusion.raw == "" {
+		return false
+	}
+	for alias := range s.runs {
+		if exclusion.conflicts(alias) {
+			return true
+		}
+	}
+	for run := range s.gwTurns {
+		if exclusion.conflicts(run.remoteID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) bindNativeRun(run *detachedRun, raw string) error {

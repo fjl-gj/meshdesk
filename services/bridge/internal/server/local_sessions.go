@@ -273,7 +273,7 @@ func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if run != nil {
-		run.cancel()
+		s.requestStop(run)
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			if s.getRun(id, remoteID) == nil {
@@ -308,7 +308,8 @@ func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *
 		writeEvt(provider.StreamEvent{Type: "idle"})
 		return
 	}
-	allowed := s.streamAccess(run)
+	allowed, closeStreamAccess := s.streamAccess(run)
+	defer closeStreamAccess()
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {

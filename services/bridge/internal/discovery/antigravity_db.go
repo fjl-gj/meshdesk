@@ -7,18 +7,17 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	_ "modernc.org/sqlite"
 )
 
-// AntigravitySessionWorkspace checks only the pinned data root. An ACP
-// session may precede its transcript and index. A missing row is therefore
-// different from a database that exists but could not be checked.
-func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
-	if brainDir == "" || !validAntigravityID(id) || (origin != "cli" && origin != "desktop") {
+func antigravityWorkspaceDB(brainDir, origin string) (string, error) {
+	if brainDir == "" || (origin != "cli" && origin != "desktop") {
 		return "", fmt.Errorf("invalid Antigravity identity")
 	}
 	root := filepath.Dir(filepath.Clean(brainDir))
@@ -28,20 +27,73 @@ func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
 		}
 		root = filepath.Join(filepath.Dir(root), "antigravity-cli")
 	}
-	path := filepath.Join(root, "conversation_summaries.db")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	return filepath.Join(root, "conversation_summaries.db"), nil
+}
+
+// AntigravitySessionWorkspace checks only the pinned data root. An ACP
+// session may precede its transcript and index. A missing row is therefore
+// different from a database that exists but could not be checked.
+func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
+	reader := NewAntigravityWorkspaceReader(brainDir)
+	defer reader.Close()
+	return reader.Lookup(origin, id)
+}
+
+// AntigravityWorkspaceReader is scoped to one subscriber. Reuse the
+// connection, never the result: a native workspace can change between
+// consecutive events without a MeshDesk policy change. No transaction is
+// held between calls, so the native application can continue to write.
+type AntigravityWorkspaceReader struct {
+	brainDir string
+	indexes  map[string]workspaceIndex
+}
+
+type workspaceIndex struct {
+	info os.FileInfo
+	db   *sql.DB
+}
+
+func NewAntigravityWorkspaceReader(brainDir string) *AntigravityWorkspaceReader {
+	return &AntigravityWorkspaceReader{brainDir: brainDir, indexes: make(map[string]workspaceIndex)}
+}
+
+func (r *AntigravityWorkspaceReader) Close() {
+	for _, index := range r.indexes {
+		index.db.Close()
+	}
+	clear(r.indexes)
+}
+
+func (r *AntigravityWorkspaceReader) Lookup(origin, id string) (string, error) {
+	if !validAntigravityID(id) {
+		return "", fmt.Errorf("invalid Antigravity identity")
+	}
+	path, err := antigravityWorkspaceDB(r.brainDir, origin)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
 		return "", nil
 	} else if err != nil {
 		return "", err
 	}
-	db, err := sql.Open("sqlite", antigravityDBURL(path))
-	if err != nil {
-		return "", err
+	index, ok := r.indexes[origin]
+	if !ok || !os.SameFile(index.info, info) {
+		if ok {
+			index.db.Close()
+			delete(r.indexes, origin)
+		}
+		db, err := sql.Open("sqlite", antigravityDBURL(path))
+		if err != nil {
+			return "", err
+		}
+		index = workspaceIndex{info: info, db: db}
+		r.indexes[origin] = index
 	}
-	defer db.Close()
 	var uris sql.NullString
 	var active bool
-	err = db.QueryRow(`SELECT workspace_uris,
+	err = index.db.QueryRow(`SELECT workspace_uris,
 		CASE WHEN parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0 THEN 1 ELSE 0 END
 		FROM conversation_summaries WHERE conversation_id = ? LIMIT 1`, id).Scan(&uris, &active)
 	if err == sql.ErrNoRows {
@@ -58,6 +110,39 @@ func AntigravitySessionWorkspace(brainDir, origin, id string) (string, error) {
 		return "", fmt.Errorf("indexed conversation has no usable workspace")
 	}
 	return dir, nil
+}
+
+// AntigravityWorkspaceLookup returns a per-catalog reader. Do not reuse it
+// across requests: the native indexes can move while the UI cache is warm.
+// At most two scans are needed, independent of the number of sessions.
+func AntigravityWorkspaceLookup(brainDir string) func(string, string) (string, error) {
+	indexes := map[string]map[string]agySummaryRow{}
+	return func(origin, id string) (string, error) {
+		if !validAntigravityID(id) {
+			return "", fmt.Errorf("invalid Antigravity identity")
+		}
+		index, ok := indexes[origin]
+		if !ok {
+			path, err := antigravityWorkspaceDB(brainDir, origin)
+			if err != nil {
+				return "", err
+			}
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				index = map[string]agySummaryRow{}
+			} else {
+				index = antigravityIndex(filepath.Join(filepath.Dir(path), "brain"))
+			}
+			indexes[origin] = index
+		}
+		if index == nil {
+			return "", fmt.Errorf("Antigravity index unavailable")
+		}
+		row, found := index[id]
+		if found && (row.Excluded || row.Workdir == "") {
+			return "", fmt.Errorf("no unique active workspace")
+		}
+		return row.Workdir, nil
+	}
 }
 
 type agySummaryRow struct {
@@ -110,7 +195,7 @@ func antigravityIndex(brainDir string) map[string]agySummaryRow {
 		var excluded bool
 		var rawTime any
 		if rows.Scan(&id, &title, &urisJSON, &status, &rawTime, &excluded) != nil {
-			continue
+			return nil
 		}
 		if excluded {
 			out[id] = agySummaryRow{ID: id, Excluded: true}
@@ -125,6 +210,9 @@ func antigravityIndex(brainDir string) map[string]agySummaryRow {
 			Running:     status.String == "CASCADE_RUN_STATUS_RUNNING",
 			UpdatedAt:   parseDBTime(rawTime),
 		}
+	}
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }
@@ -167,20 +255,49 @@ func parseWorkspaceURIs(raw string) (workdir, projectName string) {
 	if json.Unmarshal([]byte(raw), &uris) != nil || len(uris) == 0 {
 		return "", "未分组"
 	}
-	u, err := url.Parse(uris[0])
-	if err != nil || u.Scheme != "file" || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
-		return "", "未分组"
+	// A turn has one pinned project and one permission ceiling. Accept
+	// duplicate spellings of that directory, never a list whose first
+	// entry alone would decide which project's grant covers every root.
+	var identity string
+	for _, uri := range uris {
+		dir := workspaceURIPath(uri)
+		if dir == "" {
+			return "", "未分组"
+		}
+		if len(uris) > 1 {
+			key, err := security.CanonicalPath(dir)
+			if err != nil {
+				return "", "未分组"
+			}
+			if runtime.GOOS == "windows" {
+				key = strings.ToLower(key)
+			}
+			if identity != "" && identity != key {
+				return "", "未分组"
+			}
+			identity = key
+		}
+		workdir = dir
+	}
+	return workdir, projectNameFromPath(workdir)
+}
+
+func workspaceURIPath(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || strings.ContainsRune(u.Path, 0) {
+		return ""
 	}
 	decoded := u.Path // url.Parse has already unescaped the local path once.
 	// Windows file:///e:/apps/... -> e:/apps/...
 	if len(decoded) >= 3 && decoded[0] == '/' && decoded[2] == ':' {
 		decoded = decoded[1:]
 	}
-	workdir = filepath.FromSlash(decoded)
+	workdir := filepath.FromSlash(decoded)
 	if !filepath.IsAbs(workdir) {
-		return "", "未分组"
+		return ""
 	}
-	return workdir, projectNameFromPath(workdir)
+	return filepath.Clean(workdir)
 }
 
 func parseDBTime(v any) time.Time {

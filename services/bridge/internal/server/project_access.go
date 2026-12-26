@@ -322,7 +322,7 @@ func (s *Server) accessChanged() {
 	s.mu.Unlock()
 	for r := range active {
 		if _, a := p.resolve(r.dir); a < max(chat, r.required) && r.cancel != nil {
-			r.cancel()
+			s.revokeTurn(r)
 		}
 	}
 	for _, item := range s.listPendingApprovals() {
@@ -355,6 +355,9 @@ func (s *Server) sessionLevel(id string) accessLevel {
 	run := s.runs[id]
 	s.mu.RUnlock()
 	if run != nil && run.id == id && run.dir != "" {
+		if !s.runProjectCurrent(run) {
+			return hidden
+		}
 		_, a := s.policy().resolve(run.dir)
 		return a
 	}
@@ -458,23 +461,40 @@ func (s *Server) visibleDirs(need accessLevel) []string {
 	return out
 }
 
-// Re-check active streams when policy changes without resolving directories on
-// every token. No previously buffered data should be released after revocation.
-func (s *Server) streamAccess(run *detachedRun) func() bool {
+func (s *Server) runProjectCurrent(run *detachedRun) bool {
+	if run.provider != "antigravity" {
+		return true
+	}
+	s.mu.RLock()
+	native := run.nativeID
+	s.mu.RUnlock()
+	return native == "" || s.matchesAntigravityProject(run.origin, native, run.dir, !strings.HasPrefix(run.id, "agy_"))
+}
+
+// Re-check grants on policy changes. An Antigravity index is external to
+// MeshDesk, so check the native binding before every live or replayed event.
+func (s *Server) streamAccess(run *detachedRun) (func() bool, func()) {
 	var epoch uint64
 	var checked, allowed bool
+	var reader *discovery.AntigravityWorkspaceReader
+	closeReader := func() {}
+	if run != nil && run.provider == "antigravity" {
+		reader = discovery.NewAntigravityWorkspaceReader(s.brainDir)
+		closeReader = reader.Close
+	}
 	return func() bool {
 		if run == nil {
 			return true
 		}
 		s.mu.RLock()
-		current := s.policyEpoch
+		current, native := s.policyEpoch, run.nativeID
 		s.mu.RUnlock()
 		if !checked || epoch != current {
 			p := s.policy()
 			_, a := p.resolve(run.dir)
 			epoch, allowed, checked = p.epoch, a >= view, true
 		}
-		return allowed
-	}
+		return allowed && (reader == nil || native == "" ||
+			s.matchAntigravityWorkspace(run.origin, native, run.dir, !strings.HasPrefix(run.id, "agy_"), reader.Lookup))
+	}, closeReader
 }

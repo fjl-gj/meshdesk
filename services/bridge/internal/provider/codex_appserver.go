@@ -41,7 +41,8 @@ type codexAppServerClient struct {
 
 	pendingMu     sync.Mutex
 	pending       map[int64]chan codexRPCMsg
-	lateStops     map[int64]string // cancelled turn/start RPC id -> reserved thread, current process only
+	lateStops     map[int64]string           // cancelled turn/start RPC id -> reserved thread, current process only
+	stopGuards    map[string]*codexStopGuard // by thread, protected by pendingMu
 	pendingClosed bool
 	exited        chan struct{}
 
@@ -161,12 +162,6 @@ func (c *codexAppServerClient) resetLocked() {
 	c.cmd = nil
 	c.closeWaitersLocked()
 	clear(c.lateStops)
-	c.nativeTurns.Range(func(key, owner any) bool {
-		if owner == cmd {
-			c.nativeTurns.CompareAndDelete(key, cmd)
-		}
-		return true
-	})
 	c.pendingMu.Unlock()
 	if c.stdin != nil {
 		_ = c.stdin.Close()
@@ -397,6 +392,13 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 				} else if c.cmd == cmd && c.lateStops[id] != "" {
 					lateThread = c.lateStops[id]
 					delete(c.lateStops, id)
+					if guard := c.stopGuards[lateThread]; guard != nil && guard.cmd == cmd {
+						if msg.Error != nil {
+							c.confirmStopLocked(guard) // The original start was rejected.
+						} else {
+							guard.turn = codexTurnID(msg.Result)
+						}
+					}
 				}
 				c.pendingMu.Unlock()
 				if lateThread != "" && msg.Error == nil {
@@ -416,6 +418,13 @@ func (c *codexAppServerClient) readLoop(cmd *exec.Cmd, r io.Reader) {
 	// Unblock any waiter (including initialize inside ensureStarted holding c.mu)
 	// BEFORE acquiring c.mu so an early process exit never deadlocks until timeout.
 	c.pendingMu.Lock()
+	// resetLocked closes RPC waiters before it even asks the OS to kill the
+	// process. Only Wait (including an old reader) proves the writer is gone.
+	for _, guard := range c.stopGuards {
+		if guard.cmd == cmd {
+			c.confirmStopLocked(guard)
+		}
+	}
 	if c.cmd != cmd {
 		c.pendingMu.Unlock()
 		return
@@ -446,6 +455,13 @@ func (c *codexAppServerClient) routeProcessEvent(cmd *exec.Cmd, method string, p
 	}
 	if cb := c.subs[id]; cb != nil {
 		cb(method, params)
+	}
+	if method == "turn/completed" {
+		c.pendingMu.Lock()
+		if guard := c.stopGuards[id]; guard != nil && guard.cmd == cmd && guard.turn != "" && guard.turn == codexTurnID(params) {
+			c.confirmStopLocked(guard)
+		}
+		c.pendingMu.Unlock()
 	}
 }
 
@@ -703,6 +719,8 @@ func (c *codexAppServerClient) runTurn(
 	c.loadedMu.Lock()
 	c.activeTurns[threadID]++
 	c.loadedMu.Unlock()
+	guard := &codexStopGuard{cmd: cmd, thread: threadID, done: make(chan struct{})}
+	defer c.detachGuard(guard)
 	defer c.releaseThreadAfterTurn(cmd, threadID)
 	// A session callback can revoke a binding or cancel the turn. Install
 	// ownership and cleanup before exposing the native ID to the caller.
@@ -723,7 +741,9 @@ func (c *codexAppServerClient) runTurn(
 	doneCh := make(chan struct{})
 
 	events := codexTurnEvents{deliver: func(method string, params json.RawMessage) {
-		if ctx.Err() != nil && method != "turn/completed" {
+		// A stop can race the final answer. Finish assembling a result for
+		// the server's authority check, without streaming any new content.
+		if ctx.Err() != nil && method != "turn/completed" && method != "item/agentMessage/delta" && method != "item/completed" {
 			return
 		}
 		switch method {
@@ -746,7 +766,9 @@ func (c *codexAppServerClient) runTurn(
 				deltaSeen[key] = true
 				fullText.WriteString(sep + d.Delta)
 				turnMu.Unlock()
-				emit(StreamEvent{Type: "delta", Text: sep + d.Delta})
+				if ctx.Err() == nil {
+					emit(StreamEvent{Type: "delta", Text: sep + d.Delta})
+				}
 			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 			var rd struct {
@@ -800,7 +822,7 @@ func (c *codexAppServerClient) runTurn(
 							deltaSeen[itemID] = true
 						}
 						turnMu.Unlock()
-						if outChunk != "" {
+						if outChunk != "" && ctx.Err() == nil {
 							emit(StreamEvent{Type: "delta", Text: outChunk})
 						}
 					}
@@ -868,11 +890,20 @@ func (c *codexAppServerClient) runTurn(
 
 	// A different thread can keep the shared process alive. An unconfirmed
 	// stop must not free this thread for a new request in that process.
+	c.pendingMu.Lock()
+	if cmd != c.cmd || c.pendingClosed {
+		c.pendingMu.Unlock()
+		return TurnResult{RemoteSessionID: threadID}, errors.New("codex app-server connection closed")
+	}
+	if c.stopGuards == nil {
+		c.stopGuards = make(map[string]*codexStopGuard)
+	}
+	c.stopGuards[threadID] = guard
+	c.pendingMu.Unlock()
 	unconfirmed := func(cause error) (TurnResult, error) {
 		c.pendingMu.Lock()
-		if cmd != nil && cmd == c.cmd {
-			c.nativeTurns.CompareAndSwap(threadID, owner, cmd)
-		}
+		guard.held = true
+		c.nativeTurns.CompareAndSwap(threadID, owner, guard)
 		c.pendingMu.Unlock()
 		turnMu.Lock()
 		out := strings.TrimSpace(fullText.String())
@@ -880,7 +911,7 @@ func (c *codexAppServerClient) runTurn(
 		if !errors.Is(cause, ErrCodexStopUnconfirmed) {
 			cause = fmt.Errorf("%w: %w", ErrCodexStopUnconfirmed, cause)
 		}
-		return TurnResult{AssistantText: out, RemoteSessionID: threadID}, cause
+		return TurnResult{AssistantText: out, RemoteSessionID: threadID, StopDone: guard.done}, cause
 	}
 	emit(StreamEvent{Type: "status", Text: "Codex 正在思考..."})
 	turnRes, err := c.call(ctx, cmd, "turn/start", turnParams)
@@ -905,6 +936,9 @@ func (c *codexAppServerClient) runTurn(
 	if turnID == "" {
 		return unconfirmed(errors.New("codex turn/start returned no unambiguous turn ID"))
 	}
+	c.pendingMu.Lock()
+	guard.turn = turnID
+	c.pendingMu.Unlock()
 	if err := events.bind(turnID); err != nil {
 		c.interrupt(cmd, threadID, turnID)
 		return unconfirmed(err)
@@ -929,14 +963,18 @@ func (c *codexAppServerClient) runTurn(
 		default:
 			// The successful write of an interrupt does not mean the turn
 			// has finished. Only its matching turn/completed releases it.
-			if err := c.interrupt(cmd, threadID, turnID); err != nil {
-				return unconfirmed(ctx.Err())
+			if err := c.interrupt(cmd, threadID, turnID); err == nil {
+				select {
+				case <-doneCh:
+				case <-exited:
+				case <-time.After(codexStopGrace):
+				}
 			}
+			// The reader may have processed the terminal event just before
+			// EOF, or while the interrupt was being written.
 			select {
 			case <-doneCh:
-			case <-exited:
-				return unconfirmed(ctx.Err())
-			case <-time.After(codexStopGrace):
+			default:
 				return unconfirmed(ctx.Err())
 			}
 		}
@@ -948,8 +986,6 @@ func (c *codexAppServerClient) runTurn(
 	turnMu.Unlock()
 	if ctx.Err() != nil && errors.Is(err, ErrCodexInterrupted) {
 		err = fmt.Errorf("%w: %w", err, ctx.Err())
-	} else if ctx.Err() != nil {
-		err = ctx.Err()
 	}
 	return TurnResult{AssistantText: out, RemoteSessionID: threadID}, err
 }

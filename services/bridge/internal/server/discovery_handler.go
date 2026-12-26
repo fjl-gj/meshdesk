@@ -110,7 +110,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
 			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
 		}
-		return cached
+		return s.filterAntigravityRows(cached)
 	}
 	s.mu.RUnlock()
 
@@ -127,7 +127,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
 			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
 		}
-		return cached
+		return s.filterAntigravityRows(cached)
 	}
 	s.mu.RUnlock()
 
@@ -231,6 +231,7 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 			UpdatedAt:       b.UpdatedAt,
 		})
 	}
+	all = s.filterAntigravityRows(all)
 	pendingSet := s.PendingApprovalSessionSet()
 	projects := make(map[string]string)
 	for i := range all {
@@ -265,6 +266,14 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	copy := *d
 	copy.Workdir = canonicalDir(d.Workdir)
 	s.resolveLogicalSession(&copy)
+	if copy.ProviderID == "antigravity" && !s.matchesTurnTarget(&copy) {
+		// Keep the identity for stale links, but never pass a conflicting
+		// project, title, body or artifact to a read, warm-up or dispatch.
+		return &discovery.SessionDetail{SessionSummary: discovery.SessionSummary{
+			ID: copy.ID, ProviderID: copy.ProviderID, Source: copy.Source,
+			RemoteSessionID: copy.RemoteSessionID, OriginForm: copy.OriginForm,
+		}}, true
+	}
 	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID, copy.OriginForm)) {
 		copy.Running = true
 	}

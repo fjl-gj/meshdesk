@@ -129,16 +129,48 @@ func (s *Server) canonicalSessionID(id string) string {
 // Bridge-created or gateway session can predate indexing. A discovered
 // session must still have a positive match to its original workspace.
 func (s *Server) matchesAntigravityProject(origin, raw, dir string, allowUnindexed bool) bool {
+	return s.matchAntigravityWorkspace(origin, raw, dir, allowUnindexed, func(origin, id string) (string, error) {
+		return discovery.AntigravitySessionWorkspace(s.brainDir, origin, id)
+	})
+}
+
+func (s *Server) matchAntigravityWorkspace(origin, raw, dir string, allowUnindexed bool, lookup func(string, string) (string, error)) bool {
 	want := pathKey(canonicalDir(dir))
-	indexed, err := discovery.AntigravitySessionWorkspace(s.brainDir, origin, raw)
+	indexed, err := lookup(origin, raw)
 	if err != nil || want == "" || (indexed == "" && !allowUnindexed) || (indexed != "" && pathKey(canonicalDir(indexed)) != want) {
 		return false
 	}
 	if other := discovery.AntigravityMirrorOrigin(s.brainDir, origin, raw); other != "" {
-		mirror, err := discovery.AntigravitySessionWorkspace(s.brainDir, other, raw)
-		return err == nil && (mirror == "" || pathKey(canonicalDir(mirror)) == want)
+		// Two aliases for a single history require positive evidence from
+		// both indexes. A missing peer must not grant access by elimination.
+		mirror, err := lookup(other, raw)
+		return err == nil && indexed != "" && pathKey(canonicalDir(mirror)) == want
 	}
 	return true
+}
+
+// A fresh native catalog and any cached copy must pass the same provenance
+// checks before contributing titles or implicitly authorized directories.
+func (s *Server) filterAntigravityRows(rows []discovery.SessionSummary) []discovery.SessionSummary {
+	lookup := discovery.AntigravityWorkspaceLookup(s.brainDir)
+	out := make([]discovery.SessionSummary, 0, len(rows))
+	for _, row := range rows {
+		if row.ProviderID == "antigravity" && row.RemoteSessionID != "" {
+			if row.Workdir == "" {
+				// Unindexed transcripts stay in the locked group. Keep only
+				// identity, never a title or model derived from the transcript.
+				if _, err := lookup(row.OriginForm, row.RemoteSessionID); err != nil ||
+					discovery.AntigravityMirrorOrigin(s.brainDir, row.OriginForm, row.RemoteSessionID) != "" {
+					continue
+				}
+				row = discovery.SessionSummary{ID: row.ID, ProviderID: row.ProviderID, RemoteSessionID: row.RemoteSessionID, OriginForm: row.OriginForm, Source: row.Source, ProjectName: "未分组"}
+			} else if !s.matchAntigravityWorkspace(row.OriginForm, row.RemoteSessionID, row.Workdir, row.Source == "bridge", lookup) {
+				continue
+			}
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func (s *Server) matchesTurnTarget(d *discovery.SessionDetail) bool {

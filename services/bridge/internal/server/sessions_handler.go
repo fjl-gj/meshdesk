@@ -300,7 +300,7 @@ func (s *Server) launchDetachedTurn(
 			stop := context.AfterFunc(run.binding, cancel)
 			defer stop()
 		}
-		valid := func() bool {
+		valid := func(allowStoppedResult bool) bool {
 			// Admission may predate an approval, a writer wait or a snapshot.
 			// Re-read the native identity before trusting the original grant.
 			if sess.ProviderID == "antigravity" && !s.matchesTurnTarget(sess) {
@@ -316,13 +316,16 @@ func (s *Server) launchDetachedTurn(
 					return false
 				}
 			}
-			if path, a := s.policy().resolve(workdir); a < run.required || pathKey(path) != pathKey(workdir) || runCtx.Err() != nil || (run.binding != nil && run.binding.Err() != nil) || !s.tgBot.TopicCurrent(run.tg) {
+			s.mu.RLock()
+			revoked := run.revoked
+			s.mu.RUnlock()
+			if path, a := s.policy().resolve(workdir); a < run.required || pathKey(path) != pathKey(workdir) || revoked || (!allowStoppedResult && runCtx.Err() != nil) || (run.binding != nil && run.binding.Err() != nil) || !s.tgBot.TopicCurrent(run.tg) {
 				run.finish(provider.StreamEvent{Type: "error", Text: "授权或连接已变化，任务已取消", Outcome: "cancelled"})
 				return false
 			}
 			return true
 		}
-		if !valid() {
+		if !valid(false) {
 			return
 		}
 		if sess.Source == "bridge" {
@@ -369,7 +372,7 @@ func (s *Server) launchDetachedTurn(
 			thoughtBuf strings.Builder
 			toolSteps  []store.ToolStep
 		)
-		if !valid() {
+		if !valid(false) {
 			return
 		}
 		mode := ""
@@ -381,8 +384,8 @@ func (s *Server) launchDetachedTurn(
 				run.finish(provider.StreamEvent{Type: "error", Text: "等待工作区时已取消", Outcome: "cancelled"})
 				return
 			}
-			defer release()
-			if !valid() {
+			defer run.releaseWriter(release)
+			if !valid(false) {
 				return
 			}
 			if sess.ProviderID == "codex" {
@@ -392,12 +395,16 @@ func (s *Server) launchDetachedTurn(
 				run.finish(provider.StreamEvent{Type: "error", Text: "无法建立修改前恢复点，请检查 Git 工作区和磁盘权限"})
 				return
 			}
-			if !valid() {
+			if !valid(false) {
 				return
 			}
 			// Include the resulting tree in the writer's critical section.
 			if gitWorkspace(workdir) {
-				defer s.captureSessionCheckpointAsync(id, "Turn 完成自动快照")
+				defer func() {
+					if !run.writerBlocked {
+						s.captureSessionCheckpointAsync(id, "Turn 完成自动快照")
+					}
+				}()
 			}
 		}
 		if sess.Source == "bridge" && sess.RemoteSessionID == "" && sess.OriginForm != "" && nativePrefixes[sess.ProviderID] != "" {
@@ -420,7 +427,7 @@ func (s *Server) launchDetachedTurn(
 			s.mu.RUnlock()
 			return !failed
 		}
-		res, err := prov.RunTurn(runCtx, provider.TurnRequest{
+		res, err := run.execute(prov, runCtx, provider.TurnRequest{
 			PermissionMode: mode,
 			Approve: func(ctx context.Context, req provider.ApprovalPrompt) (bool, error) {
 				if ctx.Err() != nil || s.getRun(id, "") != run || run.required != control {
@@ -461,12 +468,32 @@ func (s *Server) launchDetachedTurn(
 			}
 			run.publish(evt)
 		})
-		if !acceptNative(res.RemoteSessionID) {
+		if !acceptNative(res.RemoteSessionID) || !s.runProjectCurrent(run) {
+			s.mu.Lock()
+			run.pauseQueue = true
+			s.mu.Unlock()
 			run.finish(provider.StreamEvent{Type: "error", Text: "会话关联冲突或保存失败，已暂停后续任务。请核对原生会话，勿重复执行", Outcome: "failed"})
 			return
 		}
+		// A targeted stop may reach the provider after a terminal response.
+		// Preserve the outcome, never the authority of a revoked caller.
+		s.mu.RLock()
+		cause, requestedStop := runCtx.Err(), run.stopRequested && !run.revoked
+		s.mu.RUnlock()
+		if sess.ProviderID == "codex" && !errors.Is(err, provider.ErrCodexStopUnconfirmed) {
+			if !valid(true) {
+				return
+			}
+			if cause == context.Canceled && requestedStop {
+				if !errors.Is(err, context.Canceled) {
+					cause = nil // Codex returned a definitive completion or failure.
+				}
+			} else if cause != nil {
+				err = cause
+			}
+		}
 		if err == nil {
-			err = runCtx.Err()
+			err = cause
 		}
 		if err != nil {
 			recordDiagLog(diagLogEntry{
@@ -492,7 +519,7 @@ func (s *Server) launchDetachedTurn(
 						message += "，部分回复未保存，请核对原生会话"
 					}
 				}
-			case runCtx.Err() == context.Canceled:
+			case cause == context.Canceled:
 				outcome = "cancelled"
 			}
 			run.finish(provider.StreamEvent{Type: "error", Text: message, Outcome: outcome})
@@ -638,7 +665,8 @@ func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, r
 		sendSSE(provider.StreamEvent{Type: "idle"})
 		return
 	}
-	allowed := s.streamAccess(run)
+	allowed, closeStreamAccess := s.streamAccess(run)
+	defer closeStreamAccess()
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {

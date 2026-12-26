@@ -77,6 +77,9 @@ type TurnRequest struct {
 type TurnResult struct {
 	AssistantText   string
 	RemoteSessionID string
+	// Only set for an unconfirmed stop. The provider closes this signal once
+	// the exact turn has terminated or its original process has exited.
+	StopDone <-chan struct{} `json:"-"`
 }
 
 // ApprovalPrompt describes a high-risk tool/command awaiting human decision.
