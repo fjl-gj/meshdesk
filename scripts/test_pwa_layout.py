@@ -743,8 +743,17 @@ class PWALayout(unittest.TestCase):
         page.wait_for_selector('#qrVideo[data-playing=yes]')
         for size in (PORTRAIT, LANDSCAPE, {"width": 320, "height": 568}):
             page.set_viewport_size(size)
-            video, frame, guide = (page.locator(s).bounding_box()
-                                   for s in ["#qrVideo", ".qr-cam-box", ".qr-reticle"])
+            # The visual viewport height updates on the next animation frame.
+            # Wait only for the resize, then compare all three boxes in one layout.
+            page.wait_for_function("""size => {
+                const modal = document.querySelector('#pairModal');
+                return modal.clientWidth === size.width && modal.clientHeight === size.height;
+            }""", arg=size)
+            video, frame, guide = page.evaluate("""() =>
+                ['#qrVideo', '.qr-cam-box', '.qr-reticle'].map(selector => {
+                    const {x, y, width, height} = document.querySelector(selector).getBoundingClientRect();
+                    return {x, y, width, height};
+                })""")
             self.assertEqual(frame, video)
             self.assertAlmostEqual(video["height"], video["width"], delta=1)
             self.assertGreaterEqual(guide["width"], 110)
