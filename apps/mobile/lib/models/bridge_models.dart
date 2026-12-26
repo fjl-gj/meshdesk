@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../l10n/app_strings.dart';
 
 class ModelOption {
@@ -489,6 +491,8 @@ class GitFileChange {
     required this.added,
     required this.deleted,
     required this.untracked,
+    this.originalPath = '',
+    this.version = '',
   });
 
   final String path;
@@ -496,6 +500,15 @@ class GitFileChange {
   final int added;
   final int deleted;
   final bool untracked;
+  final String originalPath;
+  final String version;
+
+  String get displayPath {
+    String label(String name) => RegExp(r'(^|/)\s|\s(/|$)|[\x00-\x1f"\\]').hasMatch(name)
+        ? jsonEncode(name)
+        : name;
+    return originalPath.isEmpty ? label(path) : '${label(originalPath)} → ${label(path)}';
+  }
 
   factory GitFileChange.fromJson(Map<String, dynamic> j) => GitFileChange(
         path: j['path'] as String? ?? '',
@@ -503,6 +516,8 @@ class GitFileChange {
         added: (j['added'] as num?)?.toInt() ?? 0,
         deleted: (j['deleted'] as num?)?.toInt() ?? 0,
         untracked: j['untracked'] == true,
+        originalPath: j['originalPath'] as String? ?? '',
+        version: j['version'] as String? ?? '',
       );
 }
 

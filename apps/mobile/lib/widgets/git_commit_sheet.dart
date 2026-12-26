@@ -71,7 +71,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
     final selectedFiles = widget.files.where((f) => _selected.contains(f.path)).toList();
     final canCommit = selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
 
-    return Container(
+    return Ink(
       padding: EdgeInsets.fromLTRB(16, 14, 16, bottom + MediaQuery.paddingOf(context).bottom + 14),
       decoration: BoxDecoration(
         color: p.surface,
@@ -130,16 +130,20 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
                     controlAffinity: ListTileControlAffinity.leading,
                     value: _selected.contains(f.path),
                     onChanged: (v) => setState(() {
+                      final suggested = _msgCtrl.text == suggestCommitMessage(selectedFiles);
                       if (v == true) {
                         _selected.add(f.path);
                       } else {
                         _selected.remove(f.path);
                       }
+                      if (suggested) {
+                        _msgCtrl.text = suggestCommitMessage(
+                          widget.files.where((row) => _selected.contains(row.path)).toList(),
+                        );
+                      }
                     }),
                     title: Text(
-                      f.path,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      f.displayPath,
                       style: TextStyle(color: p.textPrimary, fontSize: 12.5),
                     ),
                   ),
@@ -156,7 +160,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
           Row(
             children: [
               OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(
+                onPressed: selectedFiles.length != widget.files.length ? null : () => Navigator.of(context).pop(
                   const GitCommitInput(message: '', paths: [], stageAll: true, delegateToAi: true),
                 ),
                 child: Text(S.t('交由 AI 提交', 'Ask AI')),

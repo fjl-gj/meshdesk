@@ -896,13 +896,14 @@ class DirectBridgeClient {
   Future<({String diff, bool truncated})> getSessionGitDiff(
     String sessionId,
     String relPath, {
+    String version = '',
     bool untracked = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/diff';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'path': relPath, 'untracked': untracked},
+      payload: {'path': relPath, 'untracked': untracked, if (version.isNotEmpty) 'version': version},
       aad: ctx.aad,
     );
     final resp = await _http
@@ -926,13 +927,14 @@ class DirectBridgeClient {
     String sessionId,
     String relPath, {
     required SessionTarget expectedTarget,
+    required String version,
     bool untracked = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/discard';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'path': relPath, 'untracked': untracked, 'expectedTarget': expectedTarget.toJson()},
+      payload: {'path': relPath, 'untracked': untracked, 'version': version, 'expectedTarget': expectedTarget.toJson()},
       aad: ctx.aad,
     );
     final resp = await _http
@@ -954,6 +956,7 @@ class DirectBridgeClient {
     required SessionTarget expectedTarget,
     required String message,
     required List<String> paths,
+    required Map<String, String> versions,
     bool stageAll = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/commit';
@@ -963,6 +966,7 @@ class DirectBridgeClient {
       payload: {
         'message': message,
         'paths': paths,
+        'versions': versions,
         'stageAll': stageAll,
         'expectedTarget': expectedTarget.toJson(),
       },

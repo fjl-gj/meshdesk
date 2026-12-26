@@ -26,6 +26,10 @@ class GitDiffScreen extends StatefulWidget {
 class _GitDiffScreenState extends State<GitDiffScreen> {
   GitStatusSnapshot? _status;
   bool _loading = true;
+  bool _writing = false;
+  int _generation = 0;
+  bool get _canWrite => !_loading && !_writing &&
+      widget.session.sendTarget.projectAccess == 'control';
   String? _error;
   final Set<String> _expanded = {};
   final Set<String> _loadingDiffs = {};
@@ -37,22 +41,50 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     _refresh();
   }
 
-  Future<void> _refresh() async {
+  @override
+  void didUpdateWidget(covariant GitDiffScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.client != widget.client ||
+        oldWidget.session.id != widget.session.id ||
+        oldWidget.session.sendTarget != widget.session.sendTarget) {
+      _writing = false;
+      _refresh();
+    }
+  }
+
+  bool _current(int generation) => mounted && generation == _generation;
+
+  void _showStatus(GitStatusSnapshot st) {
+    // Windows sessions can use either slash and drive-letter case.
+    String key(String path) => RegExp(r'^[a-zA-Z]:[\\/]|^\\\\').hasMatch(path)
+        ? path.replaceAll('\\', '/').toLowerCase().replaceFirst(RegExp(r'/+$'), '')
+        : path;
+    if (st.isGitRepo && (st.workdir.isEmpty || key(st.workdir) != key(widget.session.workdir))) {
+      throw StateError(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
+    }
     setState(() {
+      _generation++;
+      _status = st;
+      _loading = _writing = false;
+      _diffCache.clear();
+      _loadingDiffs.clear();
+      _expanded.clear();
+    });
+  }
+
+  Future<void> _refresh() async {
+    if (_writing) return;
+    final generation = ++_generation;
+    setState(() {
+      _status = null;
       _loading = true;
       _error = null;
     });
     try {
       final st = await widget.client.getSessionGitStatus(widget.session.id);
-      if (!mounted) return;
-      setState(() {
-        _status = st;
-        _diffCache.clear();
-        _expanded.removeWhere((p) => !st.files.any((f) => f.path == p));
-        _loading = false;
-      });
+      if (_current(generation)) _showStatus(st);
     } catch (e) {
-      if (!mounted) return;
+      if (!_current(generation)) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -60,8 +92,32 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     }
   }
 
+  Future<void> _write(Future<GitStatusSnapshot> Function() send, {String Function()? success}) async {
+    if (!_canWrite) return;
+    final generation = ++_generation;
+    setState(() => _writing = true);
+    try {
+      final next = await send();
+      if (!mounted || generation != _generation) return;
+      _showStatus(next);
+      AppPreferences.instance.hapticMedium();
+      if (success != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(success())));
+      }
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+      _writing = false;
+      await _refresh(); // Never retry a write from a stale list.
+    }
+  }
+
   Future<void> _toggleFile(GitFileChange file) async {
     AppPreferences.instance.hapticLight();
+    if (_writing || _status?.files.contains(file) != true) return;
+    final generation = _generation;
     if (_expanded.contains(file.path)) {
       setState(() => _expanded.remove(file.path));
       return;
@@ -75,15 +131,16 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       final res = await widget.client.getSessionGitDiff(
         widget.session.id,
         file.path,
+        version: file.version,
         untracked: file.untracked,
       );
-      if (!mounted) return;
+      if (!_current(generation)) return;
       setState(() {
         _diffCache[file.path] = res;
         _loadingDiffs.remove(file.path);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!_current(generation)) return;
       setState(() {
         _diffCache[file.path] = (diff: 'Error: $e', truncated: false);
         _loadingDiffs.remove(file.path);
@@ -92,6 +149,8 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   }
 
   Future<void> _confirmDiscard(GitFileChange file) async {
+    if (!_canWrite || file.version.isEmpty || _status?.files.contains(file) != true) return;
+    final generation = _generation;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -100,10 +159,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
             : S.t('放弃文件修改？', 'Discard changes?')),
         content: Text(
           file.untracked
-              ? S.t('将永久删除 ${file.path}，无法恢复。',
-                  'This permanently deletes ${file.path}.')
-              : S.t('将把 ${file.path} 恢复到最近一次提交状态，未提交修改会丢失。',
-                  'This reverts ${file.path} to HEAD and discards local edits.'),
+              ? S.t('将永久删除 ${file.displayPath}，无法恢复。',
+                  'This permanently deletes ${file.displayPath}.')
+              : S.t('将把 ${file.displayPath} 恢复到最近一次提交状态，未提交修改会丢失。',
+                  'This reverts ${file.displayPath} to HEAD and discards local edits.'),
         ),
         actions: [
           TextButton(
@@ -122,27 +181,14 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    try {
-      final next = await widget.client.discardSessionGitFile(
-        widget.session.id,
-        file.path,
-        expectedTarget: widget.session.sendTarget,
-        untracked: file.untracked,
-      );
-      if (!mounted) return;
-      AppPreferences.instance.hapticMedium();
-      setState(() {
-        _status = next;
-        _diffCache.remove(file.path);
-        _expanded.remove(file.path);
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e')),
-      );
-    }
+    if (ok != true || !_current(generation)) return;
+    await _write(() => widget.client.discardSessionGitFile(
+      widget.session.id,
+      file.path,
+      expectedTarget: widget.session.sendTarget,
+      version: file.version,
+      untracked: file.untracked,
+    ));
   }
 
   @override
@@ -193,7 +239,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         actions: [
           IconButton(
             tooltip: S.t('刷新', 'Refresh'),
-            onPressed: _loading ? null : _refresh,
+            onPressed: _loading || _writing ? null : _refresh,
             icon: const Icon(LucideIcons.refreshCw, size: 18),
           ),
         ],
@@ -275,6 +321,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     final loadingDiff = _loadingDiffs.contains(f.path);
     final cached = _diffCache[f.path];
     final sc = _statusColor(p, f.status);
+    final staged = f.status == 'R' || (f.status == 'A' && !f.untracked);
 
     return Container(
       decoration: BoxDecoration(
@@ -311,7 +358,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          f.path,
+                          f.displayPath,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -363,7 +410,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => FullscreenCodeScreen(
-                              title: f.path,
+                              title: f.displayPath,
                               content: cached.diff,
                               isDiff: true,
                               truncated: cached.truncated,
@@ -373,7 +420,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                                   'DRAFT:Please review the diff in `${f.path}`: ',
                                 );
                                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                                  if (mounted) Navigator.of(context).pop(draft);
+                                  if (mounted && _status?.files.contains(f) == true) Navigator.of(context).pop(draft);
                                 });
                               },
                             ),
@@ -383,10 +430,14 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                       icon: Icon(LucideIcons.maximize2, size: 15.5, color: p.textSecondary),
                     ),
                   IconButton(
-                    tooltip: S.t('回退此文件', 'Discard file'),
+                    tooltip: staged
+                        ? S.t('请在 Git 中处理暂存的新增或重命名', 'Use Git for staged additions and renames')
+                        : S.t('回退此文件', 'Discard file'),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => _confirmDiscard(f),
-                    icon: Icon(LucideIcons.undo2, size: 16, color: p.textSecondary),
+                    onPressed: _canWrite && f.version.isNotEmpty && !staged
+                        ? () => _confirmDiscard(f) : null,
+                    color: p.textSecondary,
+                    icon: const Icon(LucideIcons.undo2, size: 16),
                   ),
                   Icon(
                     open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
@@ -413,46 +464,45 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   }
 
   Future<void> _openCommitSheet(List<GitFileChange> files, String aiCommitPrompt) async {
+    if (!_canWrite || files != _status?.files) return;
+    final generation = _generation;
     final input = await showGitCommitSheet(
       context,
       branch: _status?.branch ?? '',
       files: files,
     );
-    if (input == null || !mounted) return;
+    if (input == null || !mounted || generation != _generation || !_canWrite) return;
     if (input.delegateToAi) {
       Navigator.of(context).pop(aiCommitPrompt);
       return;
     }
-    try {
+    final versions = {for (final f in files) f.path: f.version};
+    if (input.paths.isEmpty || input.paths.any((p) => versions[p]?.isNotEmpty != true)) return;
+    var hashPart = '';
+    await _write(() async {
       final res = await widget.client.commitSessionGitChanges(
         widget.session.id,
         expectedTarget: widget.session.sendTarget,
         message: input.message,
         paths: input.paths,
-        stageAll: input.stageAll,
+        versions: {for (final path in input.paths) path: versions[path]!},
+        stageAll: false,
       );
-      if (!mounted) return;
-      AppPreferences.instance.hapticMedium();
-      setState(() {
-        _status = res.status;
-        _diffCache.clear();
-        _expanded.clear();
-      });
-      final hashPart = res.commitHash.isNotEmpty ? ' (${res.commitHash})' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart')),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    }
+      if (res.commitHash.isNotEmpty) hashPart = ' (${res.commitHash})';
+      return res.status;
+    }, success: () => S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart'));
   }
 
   Widget _buildActionBar(AppPalette p, List<GitFileChange> files) {
+    if (_writing) return const SafeArea(child: LinearProgressIndicator());
+    if (!_canWrite || files.any((f) => f.version.isEmpty)) {
+      return SafeArea(child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(!_canWrite
+            ? S.t('需项目控制权限才能修改文件', 'Project control is required to make changes.')
+            : S.t('仅可查看差异，请更新 Studio 后再操作', 'Read-only. Update Studio to make changes.')),
+      ));
+    }
     final reviewPrompt = S.t(
       '请审查当前 Git 工作区的所有未提交改动（共 ${files.length} 个文件），指出潜在 bug、边界条件和改进建议。',
       'Please review all pending Git changes (${files.length} files) and highlight potential bugs, edge cases, or improvements.',

@@ -339,8 +339,10 @@ void main() {
       );
       final stream = client.streamPrompt(session.id, 'test', expectedTarget: target);
       expect((await stream.toList()).single.type, 'queued');
-      await client.discardSessionGitFile(session.id, 'a.txt', expectedTarget: target);
-      await client.commitSessionGitChanges(session.id, expectedTarget: target, message: 'test', paths: ['a.txt']);
+      await client.getSessionGitDiff(session.id, ' a.txt', version: 'v1');
+      await client.discardSessionGitFile(session.id, ' a.txt', expectedTarget: target, version: 'v1');
+      await client.commitSessionGitChanges(session.id, expectedTarget: target,
+          message: 'test', paths: [' a.txt'], versions: {' a.txt': 'v2'});
     }, () => MockClient((r) async {
       final path = r.url.path;
       if (!path.startsWith('/api/v1/sessions/alias/')) return http.Response('{}', 200);
@@ -348,10 +350,21 @@ void main() {
       final body = await E2eeService.decryptJson(
         sharedKeyB64: device.sharedKey!, envelope: jsonDecode(r.body), aad: aad,
       );
-      expect(body['expectedTarget'], {
-        'providerId': 'antigravity', 'originForm': 'cli', 'canonicalSessionId': 'bridge-session',
-        'projectAccess': 'control', 'workdir': '/A',
-      });
+      if (path.endsWith('/diff') || path.endsWith('/discard')) {
+        expect(body['path'], ' a.txt');
+        expect(body['version'], 'v1');
+      }
+      if (path.endsWith('/commit')) {
+        expect(body['paths'], [' a.txt']);
+        expect(body['versions'], {' a.txt': 'v2'});
+        expect(body['stageAll'], false);
+      }
+      if (!path.endsWith('/diff')) {
+        expect(body['expectedTarget'], {
+          'providerId': 'antigravity', 'originForm': 'cli', 'canonicalSessionId': 'bridge-session',
+          'projectAccess': 'control', 'workdir': '/A',
+        });
+      }
       requests.add(path.split('/').last);
       final stream = path.endsWith('/messages');
       final reply = await E2eeService.encryptJson(
@@ -361,7 +374,7 @@ void main() {
       );
       return http.Response(stream ? 'data: ${jsonEncode(reply)}\n\n' : jsonEncode(reply), 200);
     }));
-    expect(requests, ['upload', 'messages', 'discard', 'commit']);
+    expect(requests, ['upload', 'messages', 'diff', 'discard', 'commit']);
   });
   test('encrypted prompt and attachment require an uninterrupted event sequence', () async {
     final device = host('stream');
