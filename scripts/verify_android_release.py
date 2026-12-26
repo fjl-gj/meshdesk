@@ -11,7 +11,7 @@ import sys
 RELEASE_CERT = "e014db1982a46910a28be08a57d87dafb5e05e67049f0f179ebaf9c913090a57"
 # Local builds signed with the same key may already be on users' phones.
 # Raise this floor when distributing another higher test build.
-LAST_TEST_BUILD = 89
+LAST_TEST_BUILD = 90
 PUBSPEC = "apps/mobile/pubspec.yaml"
 
 
