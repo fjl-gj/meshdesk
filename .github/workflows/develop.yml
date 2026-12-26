@@ -43,6 +43,9 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
+      - name: Repeat native turn ownership and interrupted routing regressions
+        if: matrix.service == 'bridge'
+        run: go test -race -mod=readonly -count=3 -timeout=4m -run '^Test(NativeCodex|NativeAgyCrossMode|ProjectGateway|Telegram(DelayedClose|OfflineUpdates|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|WeixinApprovalLateAck)' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
   windows:
     name: Windows process lifecycle
