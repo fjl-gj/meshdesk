@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
+import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/git_diff_screen.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 
@@ -219,23 +223,163 @@ void main() {
     },
   );
 
-  testWidgets('commit sends only selected paths and their versions', (
-    tester,
-  ) async {
-    final client = _GitClient();
+  for (final sameFrame in [false, true]) {
+    testWidgets(
+      'commit sends only selected paths and versions (same frame: $sameFrame)',
+      (tester) async {
+        final client = _GitClient();
+        await open(tester, client);
+        await tester.tap(commit);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(CheckboxListTile).last);
+        if (!sameFrame) await tester.pumpAndSettle();
+        // No pump in the fast case. The previous button is still on screen.
+        final count = sameFrame ? 2 : 1;
+        await tester.tap(find.text(S.t('提交 ($count 文件)', 'Commit ($count)')));
+        await tester.pumpAndSettle();
+        expect(client.requests, hasLength(2));
+        final write = client.requests.last;
+        expect(write.memberName, #commitSessionGitChanges);
+        expect(write.namedArguments[#paths], [' draft.txt']);
+        expect(write.namedArguments[#versions], {' draft.txt': 'v1'});
+        expect(write.namedArguments[#stageAll], isFalse);
+        expect(write.namedArguments[#message], 'chore: add  draft.txt');
+      },
+    );
+  }
+
+  testWidgets('partial replacement cannot use a same-frame commit button', (tester) async {
+    final client = _GitClient()
+      ..status = GitStatusSnapshot.fromJson({
+        'isGitRepo': true,
+        'workdir': '/a',
+        'files': [
+          {'path': 'docs', 'status': '?', 'untracked': true, 'version': '1'},
+          {'path': 'docs/readme.md', 'status': 'D', 'version': '2'},
+        ],
+      });
     await open(tester, client);
     await tester.tap(commit);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(CheckboxListTile).last);
+    await tester.tap(find.text(S.t('提交 (2 文件)', 'Commit (2)')));
     await tester.pumpAndSettle();
+    expect(client.requests, hasLength(1));
+    expect(find.text(S.t('提交 (1 文件)', 'Commit (1)')), findsOneWidget);
+  });
+
+  testWidgets('same-frame changes and double tap submit the final suggestion once', (tester) async {
+    final client = _GitClient()
+      ..status = GitStatusSnapshot.fromJson({
+        'isGitRepo': true,
+        'workdir': '/a',
+        'files': [
+          for (final path in ['one', 'two', 'three'])
+            {'path': path, 'status': 'M', 'version': path},
+        ],
+      });
+    await open(tester, client);
+    await tester.tap(commit);
+    await tester.pumpAndSettle();
+    final rows = find.byType(CheckboxListTile);
+    await tester.tap(rows.first);
+    await tester.tap(rows.last);
+    final button = find.text(S.t('提交 (3 文件)', 'Commit (3)'));
+    final confirm = tester.widget<FilledButton>(find.ancestor(
+      of: button,
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    )).onPressed!;
+    await tester.tap(button);
+    // The route no longer takes pointer events, but a queued callback can still run.
+    confirm();
+    await tester.pumpAndSettle();
+    expect(client.requests, hasLength(2));
+    final write = client.requests.last;
+    expect(write.namedArguments[#paths], ['two']);
+    expect(write.namedArguments[#message], 'chore: update two');
+    expect(find.byType(GitDiffScreen), findsOneWidget);
+  });
+
+  testWidgets('same-frame deselection blocks AI delegation and keeps custom message', (tester) async {
+    final client = _GitClient();
+    await open(tester, client);
+    await tester.tap(commit);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '  custom  ');
+    await tester.tap(find.byType(CheckboxListTile).last);
+    await tester.tap(find.text(S.t('交由 AI 提交', 'Ask AI')));
+    await tester.pumpAndSettle();
+    expect(client.requests, hasLength(1));
     await tester.tap(find.text(S.t('提交 (1 文件)', 'Commit (1)')));
     await tester.pumpAndSettle();
     final write = client.requests.last;
-    expect(write.memberName, #commitSessionGitChanges);
     expect(write.namedArguments[#paths], [' draft.txt']);
-    expect(write.namedArguments[#versions], {' draft.txt': 'v1'});
-    expect(write.namedArguments[#stageAll], isFalse);
+    expect(write.namedArguments[#message], 'custom');
   });
+
+  testWidgets('commit rechecks a cleared message and an empty selection before repaint', (tester) async {
+    final client = _GitClient();
+    await open(tester, client);
+    await tester.tap(commit);
+    await tester.pumpAndSettle();
+    final button = find.text(S.t('提交 (2 文件)', 'Commit (2)'));
+    await tester.enterText(find.byType(TextField), '  ');
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(client.requests, hasLength(1));
+    await tester.enterText(find.byType(TextField), 'manual');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CheckboxListTile).first);
+    await tester.tap(find.byType(CheckboxListTile).last);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(client.requests, hasLength(1));
+    expect(find.text(S.t('提交 (0 文件)', 'Commit (0)')), findsOneWidget);
+  });
+
+  for (final action in ['commit', 'discard']) {
+    testWidgets('partial Git $action shows the error and refreshes without replay', (tester) async {
+      final device = RemoteDevice(
+        id: 'partial-$action',
+        name: 'test',
+        mode: ConnectionMode.directBridge,
+        endpoint: 'https://git.example.invalid',
+        createdAt: DateTime.now(),
+        clientDeviceId: 'fixture',
+        sharedKey: base64.encode(List.filled(32, 1)),
+      );
+      final calls = <String>[];
+      const message = 'Git operation applied. Check the index.';
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(device.id));
+      await http.runWithClient(() async {
+        await open(tester, DirectBridgeClient(device));
+        await tester.tap(action == 'commit' ? commit : undo.first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action == 'commit'
+            ? S.t('提交 (1 文件)', 'Commit (1)')
+            : S.t('删除', 'Delete')));
+        await tester.pumpAndSettle();
+        expect(calls, ['GET status', 'POST $action', 'GET status']);
+        expect(find.text(message), findsOneWidget);
+        expect(find.text('before.txt'), findsNothing);
+        expect(find.text('after.txt'), findsOneWidget);
+      }, () => MockClient((request) async {
+        calls.add('${request.method} ${request.url.pathSegments.last}');
+        if (request.method == 'POST') {
+          return http.Response(jsonEncode({'status': 'partial', 'error': message}), 409);
+        }
+        return http.Response(jsonEncode({
+          'isGitRepo': true, 'workdir': '/a',
+          'files': [
+            {
+              'path': calls.length == 1 ? 'before.txt' : 'after.txt',
+              'status': '?', 'untracked': true, 'version': 'v${calls.length}',
+            },
+          ],
+        }), 200);
+      }));
+    });
+  }
 
   testWidgets(
     'unversioned list allows diff only and ignores late response after project switch',

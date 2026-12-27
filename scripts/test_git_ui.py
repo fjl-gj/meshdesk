@@ -194,6 +194,35 @@ class StudioGit(unittest.TestCase):
         self.assertEqual(self.message.input_value(), 'keep me')
         self.assertEqual(p.evaluate('writes.length'), 2)
 
+    def test_partial_result_requires_review_and_never_retries(self):
+        p = self.page
+        self.open_project([dict(path='draft', status='M', version='1')])
+        note = p.locator('#wbGitRecovery')
+        self.message.fill('first')
+        self.commit.click()
+        self.message.fill('next edit')
+        p.evaluate("""snapshot.files[0].version = '2';
+            pending.commit(409, {status:'partial', commitHash:'abc123', error:'check abc123'})""")
+        self.rows.first.wait_for()
+        self.assertTrue(note.is_visible())
+        self.assertIn('abc123', note.text_content())
+        self.assertTrue(self.discard.first.is_disabled())
+        self.assertTrue(self.commit.is_disabled())
+        self.assertEqual(self.message.input_value(), 'next edit')
+        p.evaluate('wbCommitAll(); wbRefreshGitPanel(false)')
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        note.locator('button').click()
+        self.discard.first.click()
+        self.assertEqual(p.evaluate('writes[1].body.version'), '2')
+        p.evaluate("pending.discard(409,{status:'partial', error:'review restored file'})")
+        note.wait_for()
+        self.assertTrue(self.commit.is_disabled())
+        self.open_project([dict(path='B', version='3')], dict(TARGET, workdir='/other'))
+        self.assertTrue(note.is_hidden())
+        self.assertNotIn('review restored file', note.text_content())
+        self.assertTrue(self.commit.is_enabled())
+        self.assertEqual(p.evaluate('writes.length'), 2)
+
     def test_unversioned_listing_permissions_and_project_mismatch(self):
         p = self.page
         self.open_project([dict(path='known', version='v'), dict(path='legacy')])

@@ -60,6 +60,28 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
     text: suggestCommitMessage(widget.files),
   );
 
+  List<GitFileChange> get _selectedFiles =>
+      widget.files.where((f) => _selected.contains(f.path)).toList();
+
+  bool _canDelegate(List<GitFileChange> files) =>
+      files.isNotEmpty && files.length == widget.files.length &&
+      !files.any((f) => widget.replacements.contains(f.path));
+
+  void _confirm({bool delegateToAi = false}) {
+    // Checkbox callbacks can run after build and before this tap, in the same frame.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final files = _selectedFiles;
+    final message = _msgCtrl.text.trim();
+    if (files.isEmpty || widget.replacements.hasPartialGroup(_selected)) return;
+    if (delegateToAi ? !_canDelegate(files) : message.isEmpty) return;
+    Navigator.of(context).pop(GitCommitInput(
+      message: delegateToAi ? '' : message,
+      paths: delegateToAi ? const [] : files.map((f) => f.path).toList(),
+      stageAll: files.length == widget.files.length,
+      delegateToAi: delegateToAi,
+    ));
+  }
+
   @override
   void dispose() {
     _msgCtrl.dispose();
@@ -70,7 +92,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    final selectedFiles = widget.files.where((f) => _selected.contains(f.path)).toList();
+    final selectedFiles = _selectedFiles;
     final partial = widget.replacements.hasPartialGroup(_selected);
     final canCommit = !partial && selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
     final hasReplacement = selectedFiles.any((f) => widget.replacements.contains(f.path));
@@ -134,16 +156,14 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
                     controlAffinity: ListTileControlAffinity.leading,
                     value: _selected.contains(f.path),
                     onChanged: (v) => setState(() {
-                      final suggested = _msgCtrl.text == suggestCommitMessage(selectedFiles);
+                      final suggested = _msgCtrl.text == suggestCommitMessage(_selectedFiles);
                       if (v == true) {
                         _selected.add(f.path);
                       } else {
                         _selected.remove(f.path);
                       }
                       if (suggested) {
-                        _msgCtrl.text = suggestCommitMessage(
-                          widget.files.where((row) => _selected.contains(row.path)).toList(),
-                        );
+                        _msgCtrl.text = suggestCommitMessage(_selectedFiles);
                       }
                     }),
                     title: Text(
@@ -169,23 +189,13 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
           Row(
             children: [
               OutlinedButton(
-                onPressed: hasReplacement || selectedFiles.length != widget.files.length ? null : () => Navigator.of(context).pop(
-                  const GitCommitInput(message: '', paths: [], stageAll: true, delegateToAi: true),
-                ),
+                onPressed: _canDelegate(selectedFiles) ? () => _confirm(delegateToAi: true) : null,
                 child: Text(S.t('交由 AI 提交', 'Ask AI')),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: canCommit
-                      ? () => Navigator.of(context).pop(
-                            GitCommitInput(
-                              message: _msgCtrl.text.trim(),
-                              paths: selectedFiles.map((f) => f.path).toList(),
-                              stageAll: selectedFiles.length == widget.files.length,
-                            ),
-                          )
-                      : null,
+                  onPressed: canCommit ? _confirm : null,
                   icon: const Icon(LucideIcons.check, size: 15),
                   label: Text(S.t('提交 (${selectedFiles.length} 文件)', 'Commit (${selectedFiles.length})')),
                 ),

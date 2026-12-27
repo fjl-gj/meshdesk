@@ -36,6 +36,7 @@
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
       gitWriting = false;
+      clearGitRecovery();
       resetGitList();
       if ($('deskDiffToggleBtn')) $('deskDiffToggleBtn').textContent = '工作区';
       clearTimeout(atTimer);
@@ -170,7 +171,26 @@
     if ($('wbCommitBtn')) $('wbCommitBtn').disabled = true;
   }
 
-  const gitWritable = () => canControl() && !gitWriting &&
+  function clearGitRecovery() {
+    const note = $('wbGitRecovery');
+    if (!note) return;
+    note.hidden = true;
+    note.querySelector('span').textContent = '';
+    note.querySelector('button').onclick = null;
+  }
+
+  function showGitRecovery(message) {
+    const note = $('wbGitRecovery');
+    if (!note) return window.showToast?.(message);
+    note.querySelector('span').textContent = message;
+    note.hidden = false;
+    note.querySelector('button').onclick = () => {
+      clearGitRecovery();
+      window.wbRefreshGitPanel(false);
+    };
+  }
+
+  const gitWritable = () => canControl() && !gitWriting && $('wbGitRecovery')?.hidden !== false &&
     curSess.expectedTarget?.projectAccess === 'control' && gitFiles.length &&
     gitFiles.every(f => f.version);
 
@@ -206,7 +226,7 @@
         bar.innerHTML = d.isGitRepo
           ? `<span>⎇ ${esc(d.branch || 'HEAD')}${d.isWorktree ? ' (Worktree)' : ''}</span>${d.isWorktree ? `<button class="link-btn" type="button" onclick="wbCleanupWorktree()">清理 Worktree</button>` : ''}`
           : '<span>当前目录非 Git 仓库</span>';
-        if (files.length && !writable) bar.append(' · 仅可查看，请核对权限或更新 Studio');
+        if (files.length && !writable && $('wbGitRecovery')?.hidden !== false) bar.append(' · 仅可查看，请核对权限或更新 Studio');
         else if (replacements.size) bar.append(' · 文件与目录互换，相关路径须一起提交，不能单独撤销');
       }
       const listEl = $('wbGitFileList');
@@ -271,6 +291,7 @@
       const d = await r.json();
       if (view !== panelVersion) return;
       if (r.ok) done(d);
+      else if (d.status === 'partial') showGitRecovery(d.error || '操作已部分完成，请在 Git 中核对后再继续');
       else window.showToast?.(d.error || '操作失败，请重新核对文件');
     } catch (_) {
       if (view === panelVersion) window.showToast?.('操作结果未确认，请重新核对工作区');
