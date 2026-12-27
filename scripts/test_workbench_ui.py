@@ -250,27 +250,38 @@ class Workbench(unittest.TestCase):
                 resolve({ok:status===202, status, json:async()=>({error:'project changed'})});
               }));
             }
-            if (window.denied) return {ok:false,status:403};
-            const session = {id:'alias',providerId:'antigravity',originForm:'desktop',
-                             workdir:dir,projectAccess:access,messages:[]};
-            return {ok:true,json:async()=>({session,canonicalSessionId:'shared',hasLiveRun:false})};
+            const id = new URL(url,location.href).pathname.split('/').at(-1);
+            const status = window.hold ? await new Promise(done => checks.push(done)) : window.denied ? 403 : 200;
+            if (status !== 200) return {ok:false,status,json:async()=>({error:'unavailable'})};
+            const session = {id,providerId:'antigravity',originForm:'desktop',
+                             workdir:id==='C'?'/C':dir,projectAccess:access,messages:[]};
+            return {ok:true,json:async()=>({session,canonicalSessionId:id==='alias'?'shared':id,hasLiveRun:false})};
           };
         }""")
         p.add_script_tag(path=ASSETS / 'sessions_ui.js')
         p.evaluate("openDesktopSession('alias')")
         return p.locator('#deskChatInput'), p.locator('#deskRecoverPrompt')
 
-    def test_policy_broadcast_rechecks_before_restoring_unsent_and_pending_drafts(self):
+    def open_policy_fixture(self):
         p = self.page
         field, recover = self.open_draft_fixture()
         p.evaluate("""() => {
           reconnectHubEvents();
           window.loadDesktopApprovals = window.loadDesktopSessions = () => {};
+          window.checks = [];
           window.policyEvent = () => hub.onmessage({data:JSON.stringify({type:'project_access_changed'})});
         }""")
+        p.evaluate("openDesktopSession('C')")
+        field.fill('saved in C')
+        p.evaluate("openDesktopSession('alias')")
         field.fill('pending in A')
         p.evaluate('() => { window.sending = sendDesktopChat() }')
         field.fill('newer in A')
+        return field, recover
+
+    def test_policy_broadcast_rechecks_before_restoring_unsent_and_pending_drafts(self):
+        p = self.page
+        field, recover = self.open_policy_fixture()
         # The notification has no project ID. A may still be writable.
         p.evaluate("window.access='control'; policyEvent()")
         p.wait_for_function('!deskChatInput.disabled')
@@ -287,6 +298,66 @@ class Workbench(unittest.TestCase):
         p.evaluate("window.denied=false; openDesktopSession('alias')")
         self.assertEqual(field.input_value(), '')
         self.assertFalse(recover.is_visible())
+
+    def test_overlapping_policy_checks_lock_and_only_latest_can_purge(self):
+        p = self.page
+        field, recover = self.open_policy_fixture()
+        p.evaluate('window.hold=true; policyEvent(); policyEvent()')
+        self.assertEqual(p.evaluate('checks.length'), 2)
+        self.assertTrue(field.is_disabled())
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.access='control'; checks[1](200)")
+        p.wait_for_function('!deskChatInput.disabled')
+        p.evaluate('checks[0](403)')
+        self.assertEqual(field.input_value(), 'newer in A')
+        self.assertTrue(recover.is_visible())
+        p.evaluate('policyEvent(); policyEvent(); checks[2](403); checks[3](403)')
+        p.wait_for_function("deskChatTitle.textContent === '会话不可用'")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[0](409); sending")
+        p.evaluate("window.hold=false; openDesktopSession('shared')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('posts.map(s=>[s.prompt,s.expectedTarget.workdir,s.expectedTarget.projectAccess])'),
+                         [['pending in A','/A','chat']])
+        p.evaluate("openDesktopSession('C')")
+        self.assertEqual(field.input_value(), 'saved in C')
+
+    def test_policy_refresh_cannot_follow_alias_to_another_project(self):
+        p = self.page
+        field, recover = self.open_policy_fixture()
+        p.evaluate("window.dir='/B'; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), '')
+        field.fill('unsent B')
+        p.evaluate("window.dir='/A'; policyEvent()")
+        p.wait_for_function("deskChatTitle.textContent === '会话不可用'")
+        p.evaluate("receipts[0](409); sending")
+        self.assertTrue(field.is_disabled())
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.dir='/B'; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), 'unsent B')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.dir='/A'; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), 'newer in A')
+        recover.click()
+        self.assertEqual(field.input_value(), 'pending in A')
+        self.assertEqual(p.evaluate('posts.length'), 1)
+
+    def test_inactive_denial_and_late_receipt_purge_only_original_chat(self):
+        p = self.page
+        field, recover = self.open_policy_fixture()
+        p.evaluate("openDesktopSession('C')")
+        p.evaluate("window.denied=true; openDesktopSession('shared')")
+        self.assertTrue(field.is_disabled())
+        p.evaluate('receipts[0](409); sending')
+        p.evaluate("window.denied=false; window.access='control'; openDesktopSession('alias')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("openDesktopSession('C')")
+        self.assertEqual(field.input_value(), 'saved in C')
+        self.assertEqual(p.evaluate('posts.length'), 1)
 
     def test_rejected_draft_survives_both_refresh_orders_without_access_upgrade(self):
         p = self.page

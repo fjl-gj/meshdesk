@@ -8,6 +8,18 @@
   let viewVersion = 0, fetchVersion = 0, listVersion = 0, approvalVersion = 0, queueVersion = 0;
   const drafts = new Map();
   const retainedDrafts = new Map();
+  // A reload clears draftKey while the composer is locked. Keep the last
+  // verified route separately so even a second 403 can invalidate the
+  // correct drafts. Restoration always requires a fresh session detail.
+  const verifiedTargets = new Map();
+  function clearDrafts(key) {
+    if (!key) return;
+    drafts.delete(key);
+    retainedDrafts.delete(key);
+    for (const [route, target] of verifiedTargets) {
+      if (target === key) verifiedTargets.delete(route);
+    }
+  }
   let draftKey = '';
   let chatOnlyDraft = false;
   let promptTarget = null;
@@ -701,10 +713,10 @@
     liveES.onerror = recover;
   }
 
-  window.openDesktopSession = async function (id, silent = false, retry = true) {
+  window.openDesktopSession = async function (id, silent = false, retry = true, {recheck = false} = {}) {
     if (silent && id !== activeSessId) return;
     const version = ++fetchVersion;
-    const previousKey = id === activeSessId ? draftKey : '';
+    const previousKey = verifiedTargets.get(id);
     const input = document.getElementById('deskChatInput');
     if (!silent || activeSessId !== id) {
       ++viewVersion;
@@ -727,9 +739,8 @@
     try {
       const r = await fetch('/local/sessions/' + encodeURIComponent(id) + '?limit=30');
       if (id !== activeSessId || version !== fetchVersion) return;
-      if (previousKey && [401,403,404].includes(r.status)) {
-        drafts.delete(previousKey);
-        retainedDrafts.delete(previousKey);
+      if ([401,403,404].includes(r.status)) {
+        clearDrafts(previousKey);
         draftKey = '';
         throw new Error(tr('会话不可用，请刷新列表', 'Session unavailable. Refresh the list.'));
       }
@@ -739,7 +750,8 @@
       const s = d.session;
       const target = sessionTarget(s, d.canonicalSessionId);
       const key = targetKey(target);
-      if (silent && promptTarget && promptTarget.workdir !== target.workdir) {
+      if ((silent && promptTarget && promptTarget.workdir !== target.workdir) ||
+          ((recheck || (silent && !promptTarget)) && previousKey && previousKey !== key)) {
         throw new Error(tr('会话项目或来源已改变，请重新选择','The project or source changed. Select the session again.'));
       }
       canonicalId = target.canonicalSessionId;
@@ -754,10 +766,9 @@
         input.value = '';
       }
       draftKey = key;
-      if (!writable) {
-        drafts.delete(key);
-        retainedDrafts.delete(key);
-      }
+      verifiedTargets.set(id, key);
+      verifiedTargets.set(canonicalId, key);
+      if (!writable) clearDrafts(key);
       if (restore && input) restoreDraft(input, drafts.get(key));
       // Cap only the current draft, leaving new messages and task controls
       // on the latest server permission.
@@ -1064,7 +1075,9 @@
         ? window.meshdeskStreamURL('/local/events')
         : ('/local/events' + (window.__meshdeskLocalToken ? '?token=' + encodeURIComponent(window.__meshdeskLocalToken) : ''));
       hubES = new EventSource(esUrl);
+      const owner = hubES;
       hubES.onmessage = (e) => {
+        if (owner !== hubES) return;
         try {
           const evt = JSON.parse(e.data || '{}');
           if (evt.type === 'connected' || evt.type === 'heartbeat') {
@@ -1075,7 +1088,7 @@
           if (evt.type === 'project_access_changed') {
             // The event is host-wide. Reopen locks the composer immediately
             // and checks access before restoring or purging this chat's drafts.
-            if(activeSessId) window.openDesktopSession(activeSessId);
+            if (activeSessId) window.openDesktopSession(activeSessId, false, true, {recheck:true});
             window.loadDesktopSessions(false);
             window.loadDesktopApprovals();
             return;
@@ -1115,7 +1128,7 @@
           }
         } catch (_) {}
       };
-      hubES.onerror = () => { hubConnected = false; };
+      hubES.onerror = () => { if (owner === hubES) hubConnected = false; };
     } catch (_) {}
   }
 

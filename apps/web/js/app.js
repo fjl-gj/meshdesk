@@ -178,10 +178,11 @@ function startEventsLoop() {
     while (!ac.signal.aborted && epoch === state.hostEpoch) {
       try {
         await BridgeApi.eventsStream(h, (evt) => {
-          if (epoch !== state.hostEpoch || !evt || !evt.type) return;
+          if (ac.signal.aborted || epoch !== state.hostEpoch || !evt || !evt.type) return;
           if (evt.type === 'project_access_changed') {
-            clearHostDrafts(h.id);
-            leaveChat(false);
+            // A host-wide change does not identify the affected project.
+            // Lock immediately, even if a previous check is still in flight.
+            if (requestedChatId) openChat(requestedChatId, true);
             closeModal('newSessModal');
             refreshSessions(true);
             refreshApprovals();
@@ -340,8 +341,12 @@ function scrollChatBottom() {
 }
 
 // Bind the composer and all asynchronous callbacks to one view.
-let chatVersion = 0, detailRequest, composerKey;
+let chatVersion = 0, detailRequest, composerKey, requestedChatId;
 const drafts = new Map();
+// A denied detail request has no session body. Remember the last verified
+// target for that host and route only for invalidation, never for restoring.
+const verifiedTargets = new Map();
+const chatRoute = (host, id) => JSON.stringify([host.id, id]);
 // Keep each POST with its original composer until an acknowledgement arrives.
 // Cancelling a reader on navigation does not prove the POST was rejected.
 const retainedDrafts = new Map();
@@ -361,9 +366,13 @@ function recoverableDraft() {
   }
 }
 function clearComposer(key) {
+  if (!key) return;
   drafts.delete(key);
   retainedDrafts.delete(key);
   stopRequests.delete(key);
+  for (const [route, target] of verifiedTargets) {
+    if (target === key) verifiedTargets.delete(route);
+  }
 }
 // A refresh, recovery or return to a project cannot silently grant a
 // chat-only draft control access. Clearing the field starts a new draft.
@@ -390,7 +399,7 @@ function reconcileStop(session) {
 }
 const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id, s.originForm || '']);
 function clearHostDrafts(id) {
-  for (const map of [drafts, retainedDrafts, stopRequests]) {
+  for (const map of [drafts, retainedDrafts, stopRequests, verifiedTargets]) {
     for (const key of map.keys()) if (JSON.parse(key)[0] === id) map.delete(key);
   }
 }
@@ -460,7 +469,7 @@ function leaveChat(keepDraft = true) {
   state.chatAbort?.abort();
   state.chatAbort = state.streaming = state.activeSession = null;
   const input = $('chatInput');
-  composerKey = null;
+  composerKey = requestedChatId = null;
   input.value = '';
   input.disabled = true;
   input.style.height = 'auto';
@@ -473,10 +482,13 @@ function leaveChat(keepDraft = true) {
   setChatStreamingUI(false);
 }
 
-async function openChat(sessionId) {
+async function openChat(sessionId, recheck = false) {
   const h = activeHost();
   if (!h || !sessionId) return;
   leaveChat();
+  requestedChatId = sessionId;
+  const route = chatRoute(h, sessionId);
+  const previousKey = verifiedTargets.get(route);
   const version = chatVersion;
   const ac = detailRequest = new AbortController();
   $('chatTitle').textContent = '正在加载…';
@@ -485,12 +497,20 @@ async function openChat(sessionId) {
   try {
     const res = await BridgeApi.sessionDetail(h, sessionId, 80, ac.signal);
     if (version !== chatVersion || ac.signal.aborted) return;
-    if (res.session?.id === sessionId && !canSend(res.session)) clearComposer(chatKey(h, sessionDetail(res)));
-    if (res.session?.id !== sessionId || !canView(res.session)) {
+    const next = sessionDetail(res);
+    if (next?.id !== sessionId) throw new Error('会话已变化，请重新选择');
+    const key = chatKey(h, next);
+    if (recheck && previousKey && previousKey !== key) {
+      throw new Error('会话项目或来源已变化，请重新选择原会话');
+    }
+    verifiedTargets.set(route, key);
+    verifiedTargets.set(chatRoute(h, next.canonicalSessionId), key);
+    if (!canSend(next)) clearComposer(key);
+    if (!canView(next)) {
       throw new Error('会话已变化，请重新选择');
     }
-    state.activeSession = sessionDetail(res);
-    composerKey = chatKey(h, state.activeSession);
+    state.activeSession = next;
+    composerKey = key;
     reconcileStop(state.activeSession);
     setChatStreamingUI(false);
     renderQueue();
@@ -506,8 +526,9 @@ async function openChat(sessionId) {
     scrollChatBottom();
     if (state.activeSession.running) attachActiveStream(sessionId);
   } catch (err) {
-    if (version === chatVersion) {
-      leaveChat(false);
+    if (version === chatVersion && !ac.signal.aborted) {
+      if ([401,403,404].includes(err.status)) clearComposer(previousKey);
+      leaveChat();
       toast(err.message || '无法加载会话');
     }
   }
@@ -526,20 +547,22 @@ async function reloadActiveSession(finished = null) {
     const res = await BridgeApi.sessionDetail(h, sid, 80, ac.signal);
     if (ac.signal.aborted) return;
     const next = sessionDetail(res);
-    if (!canView(next) || next.id !== sid) {
-      leaveChat(false);
-      return;
-    }
-    if (chatKey(h, next) !== composerKey) {
+    if (next?.id !== sid || chatKey(h, next) !== composerKey) {
       leaveChat();
       toast('会话项目或来源已变化，请重新选择原会话');
+      return;
+    }
+    if (!canView(next)) {
+      leaveChat(false);
       return;
     }
     if (!canSend(next)) {
       clearComposer(composerKey);
       restoreDraft(null);
-    } else if ($('chatInput').value && next.projectAccess !== 'control') {
-      chatOnlyDraft = true;
+    } else {
+      verifiedTargets.set(chatRoute(h, sid), composerKey);
+      verifiedTargets.set(chatRoute(h, next.canonicalSessionId), composerKey);
+      if ($('chatInput').value && next.projectAccess !== 'control') chatOnlyDraft = true;
     }
     const previous = state.streaming;
     const awaitingSend = pending && previous === pending && !previous.terminal &&

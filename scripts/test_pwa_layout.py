@@ -681,6 +681,154 @@ class PWALayout(unittest.TestCase):
         self.assertFalse(recover.is_visible())
         self.assertEqual(p.evaluate('sent.length'), 4)
 
+    def _policy_fixture(self):
+        p = self.page
+        p.wait_for_function('!!window.testChat')
+        p.evaluate("""async () => {
+          const {state, BridgeApi, switchActiveHost, openChat} = testChat;
+          state.hosts = [{id:'one'}, {id:'two'}];
+          switchActiveHost('one');
+          window.posts = []; window.receipts = []; window.checks = [];
+          window.access = 'chat'; window.dir = '/A';
+          BridgeApi.health = async () => ({latencyMs:1});
+          BridgeApi.sessions = async () => ({sessions:[]});
+          BridgeApi.providers = async () => ({providers:[]});
+          BridgeApi.approvals = async () => ({items:[]});
+          BridgeApi.eventsStream = (h,cb,signal) => new Promise(resolve => {
+            window.broadcast = () => cb({type:'project_access_changed'});
+            signal.addEventListener('abort',resolve);
+          });
+          BridgeApi.sessionDetail = async (h,id) => {
+            const result = window.hold ? await new Promise(done => checks.push(done)) : access;
+            if (typeof result === 'number') throw Object.assign(Error('detail failed'),{status:result});
+            return {session:{id,providerId:'antigravity',workdir:id==='C'?'/C':dir,
+                     originForm:'desktop',projectAccess:result,messages:[]},
+                    canonicalSessionId:id==='alias'?'shared':id,hasLiveRun:false};
+          };
+          BridgeApi.sendMessageStream = (h,id,body,cb) => {
+            posts.push([h.id,id,body.prompt,body.expectedTarget.workdir,body.expectedTarget.projectAccess]);
+            return new Promise((resolve,reject) => receipts.push(status => {
+              if (status !== 202) return reject(Object.assign(Error('send failed'),{status}));
+              cb({type:'queued'}); resolve();
+            }));
+          };
+          state.lastVisibleAt = 0;
+          document.dispatchEvent(new Event('visibilitychange'));
+          await openChat('C');
+        }""")
+        p.wait_for_function('!!window.broadcast')
+        field = p.locator('#chatInput')
+        field.fill('saved in C')
+        p.evaluate("testChat.openChat('alias')")
+        return field, p.locator('#recoverPrompt')
+
+    def test_policy_broadcast_keeps_writable_drafts_and_settles_only_own_post(self):
+        p = self.page
+        field, recover = self._policy_fixture()
+        for i, (status, early) in enumerate(((409, False), (409, True), (0, False), (202, False))):
+            with self.subTest(status=status, receipt_before_event=early):
+                sid = 'case' + str(i)
+                p.evaluate("id => { window.access='chat'; return testChat.openChat(id) }", sid)
+                field.fill('pending in A')
+                p.locator('#btnChatSend').click()
+                field.fill('newer in A')
+                if early:
+                    p.evaluate('receipts.at(-1)(409)')
+                p.evaluate("window.access='control'; broadcast()")
+                p.wait_for_function("testChat.state.activeSession?.projectAccess === 'control'")
+                if not early:
+                    p.evaluate('status => receipts.at(-1)(status)', status)
+                p.evaluate("testChat.openChat('C')")
+                self.assertEqual(field.input_value(), 'saved in C')
+                self.assertFalse(recover.is_visible())
+                p.evaluate("id => testChat.openChat(id)", sid)
+                self.assertEqual(field.input_value(), 'newer in A')
+                self.assertEqual(recover.is_visible(), status != 202)
+                if status != 202:
+                    recover.click()
+                    self.assertEqual(field.input_value(), 'pending in A')
+                self.assertEqual(p.evaluate('posts.length'), i * 2 + 1)
+                self.assertEqual(p.evaluate('posts.at(-1)'), ['one', sid, 'pending in A', '/A', 'chat'])
+                # Only the explicit resend may post again, still capped at chat.
+                p.locator('#btnChatSend').click()
+                self.assertEqual(p.evaluate('posts.at(-1)[4]'), 'chat')
+                p.evaluate('receipts.at(-1)(202)')
+
+    def test_overlapping_policy_checks_lock_and_only_latest_can_purge(self):
+        p = self.page
+        field, recover = self._policy_fixture()
+        field.fill('pending')
+        p.locator('#btnChatSend').click()
+        field.fill('newer')
+        p.evaluate('window.hold=true; broadcast(); broadcast()')
+        self.assertTrue(field.is_disabled())
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('checks.length'), 2)
+        p.evaluate("checks[1]('control')")
+        p.wait_for_function('!chatInput.disabled')
+        p.evaluate('checks[0](403)')
+        self.assertEqual(field.input_value(), 'newer')
+        self.assertTrue(recover.is_visible())
+        p.evaluate('broadcast(); broadcast(); checks[2](403); checks[3](403)')
+        p.wait_for_function("!document.querySelector('#chatView.open')")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[0](409); window.hold=false; testChat.openChat('shared')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        self.assertEqual(p.evaluate('posts'), [['one','alias','pending','/A','chat']])
+        p.evaluate("testChat.openChat('C')")
+        self.assertEqual(field.input_value(), 'saved in C')
+
+    def test_policy_refresh_cannot_follow_alias_to_another_project(self):
+        p = self.page
+        field, recover = self._policy_fixture()
+        field.fill('pending A')
+        p.locator('#btnChatSend').click()
+        field.fill('unsent A')
+        p.evaluate("window.dir='/B'; testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), '')
+        field.fill('unsent B')
+        p.evaluate("window.dir='/A'; broadcast()")
+        p.wait_for_function("!document.querySelector('#chatView.open')")
+        p.evaluate('receipts[0](409)')
+        self.assertTrue(field.is_disabled())
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.dir='/B'; testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), 'unsent B')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("window.dir='/A'; testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), 'unsent A')
+        recover.click()
+        self.assertEqual(field.input_value(), 'pending A')
+        self.assertEqual(p.evaluate('posts.length'), 1)
+
+    def test_inactive_denial_is_scoped_to_host_and_canonical_chat(self):
+        p = self.page
+        field, recover = self._policy_fixture()
+        field.fill('pending')
+        p.locator('#btnChatSend').click()
+        field.fill('host one')
+        p.evaluate("testChat.switchActiveHost('two'); testChat.openChat('alias')")
+        field.fill('host two')
+        p.evaluate("testChat.switchActiveHost('one'); window.access=503; testChat.openChat('alias')")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("window.access='chat'; testChat.openChat('shared')")
+        self.assertEqual(field.input_value(), 'host one')
+        self.assertTrue(recover.is_visible())
+        p.evaluate("testChat.openChat('C')")
+        p.evaluate("window.access=403; testChat.openChat('alias')")
+        self.assertTrue(field.is_disabled())
+        p.evaluate("receipts[0](409); window.access='control'; testChat.openChat('shared')")
+        self.assertEqual(field.input_value(), '')
+        self.assertFalse(recover.is_visible())
+        p.evaluate("testChat.openChat('C')")
+        self.assertEqual(field.input_value(), 'saved in C')
+        p.evaluate("testChat.switchActiveHost('two'); testChat.openChat('alias')")
+        self.assertEqual(field.input_value(), 'host two')
+        self.assertEqual(p.evaluate('posts.length'), 1)
+
     def test_git_preview_matches_exact_row_and_ignores_late_reply(self):
         p = self.page
         p.evaluate("""async () => {
