@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 )
 
 type GitFileChange struct {
+	head, prefix string // Server-only snapshot identity, never taken from the client.
 	OriginalPath string `json:"originalPath,omitempty"`
 	Version      string `json:"version"`
 	Path         string `json:"path"`
@@ -39,10 +41,17 @@ func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) 
 }
 
 func runGitInput(ctx context.Context, dir string, input io.Reader, args ...string) (string, error) {
+	return runGitIndex(ctx, dir, "", input, args...)
+}
+
+func runGitIndex(ctx context.Context, dir, index string, input io.Reader, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := procutil.HideWindow(exec.CommandContext(cctx, "git", args...))
 	cmd.Dir = dir
+	if index != "" {
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+	}
 	cmd.Stdin = input
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -201,24 +210,6 @@ func collectGitFileDiff(ctx context.Context, dir, clean string, untracked bool) 
 	return diff, truncated, nil
 }
 
-func discardReviewedGitFile(ctx context.Context, dir string, file GitFileChange) error {
-	if file.Status == "A" || file.Status == "R" {
-		return fmt.Errorf("暂存的新增或重命名文件请在 Git 中处理，未更改文件或暂存区")
-	}
-	if file.Untracked {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		return root.Remove(filepath.FromSlash(file.Path))
-	}
-	// Never fall back to reset: a failed checkout of a staged addition
-	// or rename would then silently unstage the user's changes.
-	_, err := runGitCmd(ctx, dir, "--literal-pathspecs", "checkout", "HEAD", "--", file.Path)
-	return err
-}
-
 type discardRequest struct {
 	Version        string        `json:"version"`
 	Path           string        `json:"path"`
@@ -258,7 +249,12 @@ func (s *Server) discardSessionGit(r *http.Request, local bool, id, dir string, 
 	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
 		return http.StatusConflict, fmt.Errorf("%s", changedTarget)
 	}
-	if err := discardReviewedGitFile(r.Context(), dir, file); err != nil {
+	if err := discardReviewedGitFile(r.Context(), dir, file, func() bool {
+		return s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget)
+	}); err != nil {
+		if errors.Is(err, errGitReview) {
+			return http.StatusConflict, err
+		}
 		return http.StatusBadRequest, err
 	}
 	return http.StatusOK, nil
@@ -280,8 +276,16 @@ func (s *Server) commitSessionGit(r *http.Request, local bool, id, dir string, b
 	if !s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget) {
 		return "", http.StatusConflict, fmt.Errorf("%s", changedTarget)
 	}
-	hash, err := commitReviewedGitChanges(r.Context(), dir, body.Message, files)
+	hash, err := commitReviewedGitChanges(r.Context(), dir, body.Message, files, func() bool {
+		if _, err := gitSelection(r.Context(), dir, body.Paths, body.StageAll, body.Versions); err != nil {
+			return false
+		}
+		return s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget)
+	})
 	if err != nil {
+		if errors.Is(err, errGitReview) {
+			return "", http.StatusConflict, err
+		}
 		return "", http.StatusBadRequest, err
 	}
 	return hash, http.StatusOK, nil
@@ -346,7 +350,7 @@ func (s *Server) handleSessionGitDiscard(w http.ResponseWriter, r *http.Request)
 	writeEncryptedJSON(w, r, http.StatusOK, res)
 }
 
-func commitReviewedGitChanges(ctx context.Context, dir, message string, files []GitFileChange) (string, error) {
+func commitReviewedGitChanges(ctx context.Context, dir, message string, files []GitFileChange, current func() bool) (string, error) {
 	msg := strings.TrimSpace(message)
 	if msg == "" {
 		return "", fmt.Errorf("提交说明不能为空")
@@ -357,37 +361,7 @@ func commitReviewedGitChanges(ctx context.Context, dir, message string, files []
 	if len(files) == 0 {
 		return "", errGitReview
 	}
-	// Commit --only uses the working copy and HEAD, preserving unrelated
-	// staged changes. Only previously untracked paths need git add.
-	var selected, stage []string
-	for _, file := range files {
-		selected = append(selected, file.Path)
-		if file.OriginalPath != "" {
-			selected = append(selected, file.OriginalPath)
-		}
-		if file.Untracked {
-			stage = append(stage, file.Path)
-		}
-	}
-	// Pass exact NUL-delimited names on stdin, including for stage-all;
-	// never broaden the selection to "." or hit Windows argv limits.
-	apply := func(names []string, args ...string) error {
-		input := strings.NewReader(strings.Join(names, "\x00") + "\x00")
-		opts := append([]string{"--literal-pathspecs"}, args...)
-		opts = append(opts, "--pathspec-from-file=-", "--pathspec-file-nul")
-		_, err := runGitInput(ctx, dir, input, opts...)
-		return err
-	}
-	if len(stage) > 0 {
-		if err := apply(stage, "add"); err != nil {
-			return "", err
-		}
-	}
-	if err := apply(selected, "commit", "--only", "-m", msg); err != nil {
-		return "", err
-	}
-	hash, _ := runGitCmd(ctx, dir, "rev-parse", "--short", "HEAD")
-	return strings.TrimSpace(hash), nil
+	return commitGitIndex(ctx, dir, msg, files, current)
 }
 
 func (s *Server) handleSessionGitCommit(w http.ResponseWriter, r *http.Request) {

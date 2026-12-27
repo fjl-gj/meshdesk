@@ -92,6 +92,7 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 			continue
 		}
 		file := GitFileChange{Path: strings.TrimPrefix(name, prefix), OriginalPath: original, Status: "M", Untracked: xy == "??"}
+		file.head, file.prefix = head, prefix
 		switch {
 		case file.Untracked:
 			file.Status = "?"
@@ -135,7 +136,9 @@ func gitFileVersion(ctx context.Context, root *os.Root, project, head, branch, r
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00", project, head, branch, record, file.OriginalPath)
 	name := filepath.FromSlash(file.Path)
 	before, err := root.Lstat(name)
-	if os.IsNotExist(err) && file.Status == "D" {
+	// A deletion can be one half of a reviewed file/directory replacement.
+	// Windows returns ENOENT for a child of a file, Unix returns ENOTDIR.
+	if file.Status == "D" && (os.IsNotExist(err) || err == nil && before.IsDir() || gitParentIsFile(root, file.Path)) {
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	if err != nil || !before.Mode().IsRegular() || file.Status == "D" || ctx.Err() != nil {

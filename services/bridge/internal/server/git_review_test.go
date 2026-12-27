@@ -26,7 +26,7 @@ func commitGitChanges(ctx context.Context, dir, message string, paths []string, 
 	if err != nil {
 		return "", err
 	}
-	return commitReviewedGitChanges(ctx, dir, message, files)
+	return commitReviewedGitChanges(ctx, dir, message, files, func() bool { return true })
 }
 
 func discardGitFile(ctx context.Context, dir, path string, untracked bool) error {
@@ -36,7 +36,7 @@ func discardGitFile(ctx context.Context, dir, path string, untracked bool) error
 			if err != nil {
 				return err
 			}
-			return discardReviewedGitFile(ctx, dir, current)
+			return discardReviewedGitFile(ctx, dir, current, func() bool { return true })
 		}
 	}
 	return errGitReview
