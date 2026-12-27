@@ -25,6 +25,7 @@ class GitDiffScreen extends StatefulWidget {
 
 class _GitDiffScreenState extends State<GitDiffScreen> {
   GitStatusSnapshot? _status;
+  late GitReplacements _replacements;
   bool _loading = true;
   bool _writing = false;
   int _generation = 0;
@@ -65,6 +66,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     setState(() {
       _generation++;
       _status = st;
+      _replacements = GitReplacements(st);
       _loading = _writing = false;
       _diffCache.clear();
       _loadingDiffs.clear();
@@ -149,7 +151,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   }
 
   Future<void> _confirmDiscard(GitFileChange file) async {
-    if (!_canWrite || file.version.isEmpty || _status?.files.contains(file) != true) return;
+    if (!_canWrite || file.version.isEmpty || _status?.files.contains(file) != true ||
+        _replacements.contains(file.path)) {
+      return;
+    }
     final generation = _generation;
     final ok = await showDialog<bool>(
       context: context,
@@ -322,6 +327,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     final cached = _diffCache[f.path];
     final sc = _statusColor(p, f.status);
     final staged = f.status == 'R' || (f.status == 'A' && !f.untracked);
+    final grouped = _replacements.contains(f.path);
 
     return Container(
       decoration: BoxDecoration(
@@ -430,11 +436,13 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                       icon: Icon(LucideIcons.maximize2, size: 15.5, color: p.textSecondary),
                     ),
                   IconButton(
-                    tooltip: staged
+                    tooltip: grouped
+                        ? S.t('文件与目录互换，不能单独撤销', 'Cannot discard one part of a file/directory replacement')
+                        : staged
                         ? S.t('请在 Git 中处理暂存的新增或重命名', 'Use Git for staged additions and renames')
                         : S.t('回退此文件', 'Discard file'),
                     visualDensity: VisualDensity.compact,
-                    onPressed: _canWrite && f.version.isNotEmpty && !staged
+                    onPressed: _canWrite && f.version.isNotEmpty && !staged && !grouped
                         ? () => _confirmDiscard(f) : null,
                     color: p.textSecondary,
                     icon: const Icon(LucideIcons.undo2, size: 16),
@@ -470,6 +478,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       context,
       branch: _status?.branch ?? '',
       files: files,
+      replacements: _replacements,
     );
     if (input == null || !mounted || generation != _generation || !_canWrite) return;
     if (input.delegateToAi) {
@@ -477,7 +486,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       return;
     }
     final versions = {for (final f in files) f.path: f.version};
-    if (input.paths.isEmpty || input.paths.any((p) => versions[p]?.isNotEmpty != true)) return;
+    if (input.paths.isEmpty || _replacements.hasPartialGroup(input.paths.toSet()) ||
+        input.paths.any((p) => versions[p]?.isNotEmpty != true)) {
+      return;
+    }
     var hashPart = '';
     await _write(() async {
       final res = await widget.client.commitSessionGitChanges(

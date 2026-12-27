@@ -33,20 +33,22 @@ Future<GitCommitInput?> showGitCommitSheet(
   BuildContext context, {
   required String branch,
   required List<GitFileChange> files,
+  required GitReplacements replacements,
 }) {
   return showModalBottomSheet<GitCommitInput>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _GitCommitSheet(branch: branch, files: files),
+    builder: (_) => _GitCommitSheet(branch: branch, files: files, replacements: replacements),
   );
 }
 
 class _GitCommitSheet extends StatefulWidget {
-  const _GitCommitSheet({required this.branch, required this.files});
+  const _GitCommitSheet({required this.branch, required this.files, required this.replacements});
 
   final String branch;
   final List<GitFileChange> files;
+  final GitReplacements replacements;
 
   @override
   State<_GitCommitSheet> createState() => _GitCommitSheetState();
@@ -69,7 +71,9 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
     final p = context.palette;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
     final selectedFiles = widget.files.where((f) => _selected.contains(f.path)).toList();
-    final canCommit = selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
+    final partial = widget.replacements.hasPartialGroup(_selected);
+    final canCommit = !partial && selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
+    final hasReplacement = selectedFiles.any((f) => widget.replacements.contains(f.path));
 
     return Ink(
       padding: EdgeInsets.fromLTRB(16, 14, 16, bottom + MediaQuery.paddingOf(context).bottom + 14),
@@ -117,7 +121,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          ConstrainedBox(
+          Flexible(child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 160),
             child: ListView(
               shrinkWrap: true,
@@ -146,21 +150,26 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
                       f.displayPath,
                       style: TextStyle(color: p.textPrimary, fontSize: 12.5),
                     ),
+                    secondary: widget.replacements.contains(f.path)
+                        ? Icon(LucideIcons.link, size: 15, color: p.textSecondary)
+                        : null,
                   ),
               ],
             ),
-          ),
+          )),
           const SizedBox(height: 6),
           Text(
-            S.t('安全提示：仅执行本地 git commit，不会自动 git push。',
-                'Safe mode: commits locally only and never auto-pushes.'),
-            style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+            hasReplacement
+                ? S.t('文件与目录互换，请同时勾选或取消同一路径下的关联项。',
+                    'Select or clear each file/directory replacement as a group.')
+                : S.t('仅提交到本地仓库，不会自动推送。', 'Commits locally without pushing.'),
+            style: TextStyle(color: partial ? p.danger : p.textSecondary, fontSize: 11.5),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               OutlinedButton(
-                onPressed: selectedFiles.length != widget.files.length ? null : () => Navigator.of(context).pop(
+                onPressed: hasReplacement || selectedFiles.length != widget.files.length ? null : () => Navigator.of(context).pop(
                   const GitCommitInput(message: '', paths: [], stageAll: true, delegateToAi: true),
                 ),
                 child: Text(S.t('交由 AI 提交', 'Ask AI')),

@@ -81,6 +81,100 @@ void main() {
     (w) => w is IconButton && w.tooltip == S.t('回退此文件', 'Discard file'),
   );
   final commit = find.text(S.t('提交变更', 'Commit'));
+  test(
+    'replacement groups respect segments, renames and independent roots',
+    () {
+      GitReplacements groups(String dir) => GitReplacements(
+        GitStatusSnapshot.fromJson({
+          'workdir': dir,
+          'files': [
+            {'path': 'Docs/a'},
+            {'path': 'docs'},
+            {'path': 'new', 'originalPath': 'file'},
+            {'path': 'file/nested/b'},
+            {'path': 'file-old'},
+            {'path': ' file/c'},
+          ],
+        }),
+      );
+      final posix = groups('/a');
+      expect(posix.contains('Docs/a'), isFalse);
+      expect(posix.contains('file-old'), isFalse);
+      expect(posix.contains(' file/c'), isFalse);
+      expect(posix.hasPartialGroup({'new'}), isTrue);
+      final win = groups(r'C:\repo');
+      expect(win.hasPartialGroup({'docs'}), isTrue);
+      expect(win.hasPartialGroup({'docs', 'Docs/a'}), isFalse);
+      expect(win.hasPartialGroup({'new', 'file/nested/b'}), isFalse);
+    },
+  );
+
+  testWidgets(
+    'replacement cannot discard or commit a subset or delegate to AI',
+    (tester) async {
+      final client = _GitClient()
+        ..status = GitStatusSnapshot.fromJson({
+          'isGitRepo': true,
+          'branch': 'main',
+          'workdir': '/a',
+          'files': [
+            {
+              'path': 'docs',
+              'status': '?',
+              'untracked': true,
+              'version': 'new',
+            },
+            {'path': 'docs/a', 'status': 'D', 'version': 'a'},
+            {'path': 'docs/b', 'status': 'D', 'version': 'b'},
+          ],
+        });
+      await open(tester, client);
+      final blocked = find.byWidgetPredicate(
+        (w) =>
+            w is IconButton &&
+            w.tooltip ==
+                S.t(
+                  '文件与目录互换，不能单独撤销',
+                  'Cannot discard one part of a file/directory replacement',
+                ),
+      );
+      expect(blocked, findsNWidgets(3));
+      for (final button in tester.widgetList<IconButton>(blocked)) {
+        expect(button.onPressed, isNull);
+      }
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, S.t('交由 AI 提交', 'Ask AI')),
+            )
+            .onPressed,
+        isNull,
+      );
+      final rows = find.byType(CheckboxListTile);
+      for (final index in [1, 2]) {
+        await tester.tap(rows.at(index));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text(S.t('提交 (1 文件)', 'Commit (1)')));
+      await tester.pumpAndSettle();
+      expect(client.requests, hasLength(1));
+      for (final index in [1, 2]) {
+        await tester.tap(rows.at(index));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text(S.t('提交 (3 文件)', 'Commit (3)')));
+      await tester.pumpAndSettle();
+      expect(client.requests, hasLength(2));
+      expect(client.requests.last.namedArguments[#versions], {
+        'docs': 'new',
+        'docs/a': 'a',
+        'docs/b': 'b',
+      });
+    },
+  );
+
   testWidgets(
     'discard pins exact row and reloads after conflict without replay',
     (tester) async {

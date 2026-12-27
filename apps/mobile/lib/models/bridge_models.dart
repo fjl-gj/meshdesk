@@ -521,6 +521,35 @@ class GitFileChange {
       );
 }
 
+/// A file and a directory of the same name cannot coexist in a Git tree.
+/// Match by Git path segment, keeping the original row names for requests.
+class GitReplacements {
+  GitReplacements(GitStatusSnapshot snapshot) {
+    final windows = RegExp(r'^[a-zA-Z]:[\\/]|^\\\\').hasMatch(snapshot.workdir);
+    final rows = <String, String>{};
+    for (final file in snapshot.files) {
+      for (final name in [file.path, file.originalPath]) {
+        if (name.isNotEmpty) rows[windows ? name.toLowerCase() : name] = file.path;
+      }
+    }
+    for (final MapEntry(key: name, value: row) in rows.entries) {
+      for (var i = name.indexOf('/'); i > 0; i = name.indexOf('/', i + 1)) {
+        final parent = rows[name.substring(0, i)];
+        if (parent == null) continue;
+        _pairs.add((parent, row));
+        _paths.addAll([parent, row]);
+      }
+    }
+  }
+
+  final _paths = <String>{};
+  final _pairs = <(String, String)>[];
+  bool contains(String path) => _paths.contains(path);
+  bool hasPartialGroup(Set<String> selected) => _pairs.any(
+    (pair) => selected.contains(pair.$1) != selected.contains(pair.$2),
+  );
+}
+
 class GitStatusSnapshot {
   const GitStatusSnapshot({
     required this.isGitRepo,

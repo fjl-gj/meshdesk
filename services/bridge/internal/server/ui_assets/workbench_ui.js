@@ -3,6 +3,7 @@
   let panelVersion = 0, diffVersion = 0;
   const canControl = () => curSess?.id && (!curSess.projectAccess || curSess.projectAccess === 'control');
   let gitFiles = [], statusVersion = 0, gitWriting = false;
+  let replacements = new Set();
   let drawerOpen = false;
   let drawerTab = 'diff';
   let sessListCollapsed = localStorage.getItem('meshdesk_sess_list_collapsed') === '1';
@@ -132,10 +133,38 @@
       ? path.replaceAll('\\', '/').toLowerCase().replace(/\/+$/, '') : path;
   }
 
+  // Git always uses "/" in status paths. Treat both sides of a rename as
+  // belonging to its row, without changing the names sent back to the server.
+  function replacementRows(files, workdir) {
+    const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(workdir);
+    const rows = new Map(), grouped = new Set();
+    for (const file of files) {
+      for (const name of [file.path, file.originalPath]) {
+        if (name) rows.set(windows ? name.toLowerCase() : name, file);
+      }
+    }
+    for (const [name, file] of rows) {
+      for (let i = name.indexOf('/'); i > 0; i = name.indexOf('/', i + 1)) {
+        const parent = rows.get(name.slice(0, i));
+        if (parent) grouped.add(file).add(parent);
+      }
+    }
+    return grouped;
+  }
+
+  function discardBlock(file) {
+    if (replacements.has(file)) return '文件与目录互换，不能单独撤销。请在 Git 中核对相关路径';
+    if (file.status === 'R' || (file.status === 'A' && !file.untracked)) {
+      return '请在 Git 中处理已暂存的新增或重命名文件';
+    }
+    return '';
+  }
+
   function resetGitList() {
     ++statusVersion;
     ++diffVersion;
     gitFiles = [];
+    replacements.clear();
     $('wbGitFileList')?.replaceChildren();
     $('wbGitDiffCode')?.replaceChildren();
     if ($('wbCommitBtn')) $('wbCommitBtn').disabled = true;
@@ -169,6 +198,7 @@
       }
       if (badgeOnly) return;
       gitFiles = files;
+      replacements = replacementRows(files, d.workdir);
       const writable = gitWritable();
       if ($('wbCommitBtn')) $('wbCommitBtn').disabled = !writable;
       const bar = $('wbGitBranchBar');
@@ -177,6 +207,7 @@
           ? `<span>⎇ ${esc(d.branch || 'HEAD')}${d.isWorktree ? ' (Worktree)' : ''}</span>${d.isWorktree ? `<button class="link-btn" type="button" onclick="wbCleanupWorktree()">清理 Worktree</button>` : ''}`
           : '<span>当前目录非 Git 仓库</span>';
         if (files.length && !writable) bar.append(' · 仅可查看，请核对权限或更新 Studio');
+        else if (replacements.size) bar.append(' · 文件与目录互换，相关路径须一起提交，不能单独撤销');
       }
       const listEl = $('wbGitFileList');
       if (listEl) {
@@ -195,9 +226,9 @@
           row.querySelector('.wb-del').textContent = '-' + (file.deleted || 0);
           row.onclick = () => openFileDiff(file);
           const discard = row.querySelector('button');
-          const staged = file.status === 'R' || (file.status === 'A' && !file.untracked);
-          discard.disabled = !writable || staged;
-          discard.title = staged ? '请在 Git 中处理已暂存的新增或重命名文件' : '撤销改动';
+          const reason = discardBlock(file);
+          discard.disabled = !writable || !!reason;
+          discard.title = reason || '撤销改动';
           discard.onclick = e => { e.stopPropagation(); discardFile(file); };
           listEl.append(row);
         }
@@ -252,7 +283,7 @@
   }
 
   function discardFile(file) {
-    if (!gitWritable() || !gitFiles.includes(file)) return;
+    if (!gitWritable() || !gitFiles.includes(file) || discardBlock(file)) return;
     const name = displayPath(file);
     if (!confirm((file.untracked ? '永久删除未跟踪文件 ' : '撤销文件改动 ') + name + '？')) return;
     return writeGit('discard', {path: file.path, untracked: !!file.untracked, version: file.version},
@@ -265,6 +296,8 @@
     const raw = inp?.value || '';
     const message = raw.trim();
     if (!message) { window.showToast?.('请输入提交说明'); return; }
+    if (replacements.size && !confirm('文件与目录互换，以下路径将一起变更：\n' +
+        [...replacements].map(displayPath).join('\n') + '\n确认提交列表中的全部改动？')) return;
     const versions = Object.fromEntries(gitFiles.map(f => [f.path, f.version]));
     return writeGit('commit', { message, stageAll: true, versions }, d => {
       if (inp?.value === raw) inp.value = '';

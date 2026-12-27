@@ -141,6 +141,37 @@ class StudioGit(unittest.TestCase):
         self.assertEqual(p.evaluate('toasts'), [])
         self.assertTrue(self.commit.is_enabled())
 
+    def test_directory_replacement_blocks_discard_and_identifies_commit_scope(self):
+        files = [dict(path='docs/a.md', status='D', version='a'),
+                 dict(path='docs/sub/b.md', status='D', version='b'),
+                 dict(path='docs', status='?', untracked=True, version='parent'),
+                 dict(path='docs-old/a.md', status='M', version='other')]
+        self.open_project(files)
+        self.assertEqual(self.discard.evaluate_all('items=>items.map(b=>b.disabled)'),
+                         [True, True, True, False])
+        self.assertIn('不能单独撤销', self.discard.first.get_attribute('title'))
+        self.discard.first.evaluate('el=>el.dispatchEvent(new MouseEvent("click"))')
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.page.evaluate('writes'), [])
+        self.message.fill('replace')
+        self.commit.click()
+        self.assertEqual(len(self.prompts), 1)
+        for f in files[:3]:
+            self.assertIn(f['path'], self.prompts[0].splitlines())
+        self.assertEqual(self.page.evaluate('writes[0].body.versions'),
+                         {f['path']: f['version'] for f in files})
+
+    def test_parent_created_after_listing_does_not_trigger_another_discard(self):
+        self.open_project([dict(path='docs/a.md', status='D', version='a')])
+        self.discard.first.click()
+        self.page.evaluate("""snapshot.files.push({path:'docs',status:'?',untracked:true,version:'new'});
+                              pending.discard(409,{error:'path conflict'})""")
+        self.rows.last.wait_for()
+        self.assertEqual(self.rows.count(), 2)
+        self.assertTrue(self.discard.first.is_disabled())
+        self.assertEqual(self.page.evaluate('writes.length'), 1)
+        self.assertEqual(self.page.evaluate('toasts'), ['path conflict'])
+
     def test_conflict_requires_another_review_and_explicit_retry(self):
         p = self.page
         self.open_project([dict(path=' tracked ', status='M', version='old')])
