@@ -75,6 +75,41 @@ func (g *gitTxnFixture) discard(name, version string, untracked bool) int {
 	return postGitFixture(g.t, g.s, g.mobile, g.id, "git/discard", discardRequest{ExpectedTarget: g.target, Path: name, Version: version, Untracked: untracked})
 }
 
+func TestProjectGitIndexPublicationRecovery(t *testing.T) {
+	for _, hash := range []string{"", "abc123"} {
+		dir := t.TempDir()
+		index := filepath.Join(dir, "index")
+		// Force replacement to fail after the reservation was released.
+		if err := os.Mkdir(index, 0700); err != nil {
+			t.Fatal(err)
+		}
+		tx := &gitIndexTxn{index: index, lock: index + ".lock", commitHash: hash}
+		if err := os.WriteFile(tx.lock, []byte("prepared"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := tx.publish()
+		if err == nil || gitWriteStatus(err) != 409 {
+			t.Fatalf("expected a recoverable conflict, got %v", err)
+		}
+		body := gitWriteFailure(err)
+		action := "discard"
+		if hash != "" {
+			action = "commit"
+		}
+		if body["status"] != "partial" || body["operation"] != action || body["commitHash"] != hash ||
+			!strings.Contains(body["error"], "请勿重复操作") || strings.Contains(body["error"], dir) {
+			t.Fatalf("incorrect result: %v", body)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, body["recoveryIndex"]))
+		if err != nil || string(data) != "prepared" || tx.lock != "" {
+			t.Fatalf("missing recovery copy: %q %v", data, err)
+		}
+		if _, err := os.Stat(index + ".lock"); !os.IsNotExist(err) {
+			t.Fatalf("stale lock: %v", err)
+		}
+	}
+}
+
 func TestProjectGitPathOverlap(t *testing.T) {
 	runGitTxnClients(t, func(t *testing.T, g *gitTxnFixture) {
 		for _, name := range []string{"plain", "staged", "late", "ignored", "index-only"} {

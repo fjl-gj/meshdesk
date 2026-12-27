@@ -25,6 +25,9 @@ func postGitFixture(t *testing.T, s *Server, mobile bool, id, action string, pay
 	if !mobile {
 		req := httptest.NewRequest("POST", "/local/sessions/"+id+"/"+action, bytes.NewReader(body))
 		s.handleLocalSessionsRoute(w, req)
+		if w.Code != 200 {
+			t.Logf("desktop %s HTTP %d: %s", action, w.Code, w.Body.String())
+		}
 		return w.Code
 	}
 	key, aad := make([]byte, 32), []byte("fixture")
@@ -37,6 +40,14 @@ func postGitFixture(t *testing.T, s *Server, mobile bool, id, action string, pay
 	ctx := context.WithValue(req.Context(), ctxSharedKey, key)
 	ctx = context.WithValue(ctx, ctxReqAAD, aad)
 	s.mux.ServeHTTP(w, req.WithContext(ctx))
+	if w.Code != 200 {
+		var envelope e2ee.Envelope
+		if json.Unmarshal(w.Body.Bytes(), &envelope) == nil {
+			if response, err := e2ee.Decrypt(key, envelope, aad); err == nil {
+				t.Logf("mobile %s HTTP %d: %s", action, w.Code, response)
+			}
+		}
+	}
 	return w.Code
 }
 

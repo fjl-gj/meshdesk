@@ -222,7 +222,7 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 			return true
 		}
 		if code, derr := s.discardSessionGit(r, true, id, dir, body); derr != nil {
-			writePlainJSON(w, code, map[string]string{"error": derr.Error()})
+			writePlainJSON(w, code, gitWriteFailure(derr))
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, collectGitStatus(r.Context(), dir))
@@ -234,7 +234,7 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 		}
 		hash, code, cerr := s.commitSessionGit(r, true, id, dir, body)
 		if cerr != nil {
-			writePlainJSON(w, code, map[string]string{"error": cerr.Error()})
+			writePlainJSON(w, code, gitWriteFailure(cerr))
 			return true
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "commitHash": hash, "status": collectGitStatus(r.Context(), dir)})

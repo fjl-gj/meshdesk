@@ -2,19 +2,81 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var errGitOverlap = fmt.Errorf("文件和目录路径冲突，请在 Git 中处理，或确认完整的替换范围。%w", errGitReview)
+var errGitIndexBusy = errors.New("暂存区正在使用或无法替换，本次未提交或撤销。请关闭占用程序，刷新后重新核对")
+
+type gitIndexTxn struct {
+	index, lock string
+	release     func()
+	commitHash  string
+}
+
+func (tx *gitIndexTxn) reserve() error {
+	release, err := reserveIndexReplacement(tx.index)
+	tx.release = release
+	return err
+}
+
+func (tx *gitIndexTxn) unreserve() {
+	if tx.release != nil {
+		tx.release()
+		tx.release = nil
+	}
+}
+
+type gitPartialWrite struct {
+	commitHash, recovery string
+}
+
+func (e *gitPartialWrite) Error() string {
+	action := "工作区已撤销"
+	if e.commitHash != "" {
+		action = "已创建提交 " + e.commitHash
+	}
+	return action + "，暂存区未能同步。请勿重复操作，请在本机 Git 中核对状态。待恢复索引位于 Git 目录下的 " + e.recovery
+}
+
+// After an irreversible action only retry the atomic rename. Never repeat
+// the action or reset the user's working files. Keep the intended index
+// for manual comparison, never restore it over a newer index automatically.
+func (tx *gitIndexTxn) publish() error {
+	tx.unreserve()
+	for attempt := 0; ; attempt++ {
+		if err := os.Rename(tx.lock, tx.index); err == nil {
+			tx.lock = ""
+			return nil
+		}
+		if attempt == 4 {
+			break
+		}
+		time.Sleep((15 * time.Millisecond) << attempt)
+	}
+	recovery := filepath.Base(tx.lock)
+	if dir, err := os.MkdirTemp(filepath.Dir(tx.index), "meshdesk-recovery-"); err == nil {
+		if os.Rename(tx.lock, filepath.Join(dir, "index")) == nil {
+			recovery = filepath.Base(dir) + "/index"
+		} else {
+			_ = os.Remove(dir)
+		}
+	}
+	// If even moving the lock failed, it is the only recovery copy.
+	tx.lock = ""
+	return &gitPartialWrite{commitHash: tx.commitHash, recovery: recovery}
+}
 
 // Git's writer lock also serializes sibling sessions in the same repository
 // and ordinary external Git writers. Work on a copy and publish only on success.
 // Never unlink a lock owned by a different writer.
-func withGitIndex(ctx context.Context, dir string, publish bool, apply func(index string) error) error {
+func withGitIndex(ctx context.Context, dir string, publish bool, apply func(*gitIndexTxn) error) error {
 	out, err := runGitCmd(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		return err
@@ -23,8 +85,8 @@ func withGitIndex(ctx context.Context, dir string, publish bool, apply func(inde
 	if !filepath.IsAbs(index) {
 		return errGitReview
 	}
-	lock := index + ".lock"
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+	tx := &gitIndexTxn{index: index, lock: index + ".lock"}
+	f, err := os.OpenFile(tx.lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
 	if err != nil {
 		if os.IsExist(err) {
 			return fmt.Errorf("Git 暂存区正被使用。%w", errGitReview)
@@ -34,8 +96,9 @@ func withGitIndex(ctx context.Context, dir string, publish bool, apply func(inde
 	// Do not defer removal after a successful rename: by then the same
 	// filename may already belong to a new Git process.
 	defer func() {
-		if lock != "" {
-			_ = os.Remove(lock)
+		tx.unreserve()
+		if tx.lock != "" {
+			_ = os.Remove(tx.lock)
 		}
 	}()
 	if publish {
@@ -53,14 +116,10 @@ func withGitIndex(ctx context.Context, dir string, publish bool, apply func(inde
 	if err != nil {
 		return err
 	}
-	if err := apply(lock); err != nil || !publish {
+	if err := apply(tx); err != nil || !publish {
 		return err
 	}
-	if err := os.Rename(lock, index); err != nil {
-		return fmt.Errorf("Git 操作已执行，无法更新暂存区，请检查本地状态再继续：%w", err)
-	}
-	lock = ""
-	return nil
+	return tx.publish()
 }
 
 // Return the first regular file blocking a descendant. A symlink, unavailable
@@ -122,7 +181,8 @@ func discardReviewedGitFile(ctx context.Context, dir string, file GitFileChange,
 		}
 		return nil
 	}
-	return withGitIndex(ctx, dir, !file.Untracked, func(index string) error {
+	return withGitIndex(ctx, dir, !file.Untracked, func(tx *gitIndexTxn) error {
+		index := tx.lock
 		path := file.prefix + file.Path
 		if err := checkGitIndexScope(ctx, dir, map[string]bool{path: true}); err != nil {
 			return err
@@ -152,6 +212,9 @@ func discardReviewedGitFile(ctx context.Context, dir string, file GitFileChange,
 			return err
 		}
 		if err := validate(); err != nil {
+			return err
+		}
+		if err := tx.reserve(); err != nil {
 			return err
 		}
 		args := []string{"checkout-index", "-u"}
@@ -226,7 +289,8 @@ func commitGitIndex(ctx context.Context, dir, msg string, files []GitFileChange,
 		head = "--empty"
 	}
 	var hash string
-	err = withGitIndex(ctx, dir, true, func(index string) error {
+	err = withGitIndex(ctx, dir, true, func(tx *gitIndexTxn) error {
+		index := tx.lock
 		// A partial commit must not complete an in-progress merge or pick.
 		for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
 			if _, err := os.Lstat(filepath.Join(filepath.Dir(index), marker)); !os.IsNotExist(err) {
@@ -253,13 +317,16 @@ func commitGitIndex(ctx context.Context, dir, msg string, files []GitFileChange,
 		if _, err := runGitIndex(ctx, dir, candidate, strings.NewReader(paths.String()), "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return err
 		}
-		if err := projectGitSelection(ctx, dir, candidate, index, selection); err != nil {
+		if err := projectGitSelection(ctx, dir, candidate, index, files[0].head, selection); err != nil {
 			return err
 		}
-		hash, err = commitGitTree(ctx, dir, candidate, files[0].head, msg, current)
+		hash, err = tx.commitGitTree(ctx, dir, candidate, files[0].head, msg, current)
 		return err
 	})
 	if err == nil {
+		if short, shortErr := runGitIndex(ctx, dir, candidate, nil, "rev-parse", "--short", hash); shortErr == nil {
+			hash = strings.TrimSpace(short)
+		}
 		// Notification runs after publication without holding index.lock.
 		// As with git commit, it cannot roll back a successful commit.
 		_, _ = runGitIndex(ctx, dir, candidate, nil, "hook", "run", "--ignore-missing", "post-commit")
@@ -270,7 +337,7 @@ func commitGitIndex(ctx context.Context, dir, msg string, files []GitFileChange,
 // A normal git commit lets pre-commit hooks change its index after inspection.
 // Run the hooks against the private index, then require the exact same tree.
 // Only an immutable commit object and a compare-and-swap of HEAD can publish it.
-func commitGitTree(ctx context.Context, dir, candidate, base, msg string, current func() bool) (string, error) {
+func (tx *gitIndexTxn) commitGitTree(ctx context.Context, dir, candidate, base, msg string, current func() bool) (string, error) {
 	git := func(args ...string) (string, error) {
 		out, err := runGitIndex(ctx, dir, candidate, nil, args...)
 		return strings.TrimSpace(out), err
@@ -319,22 +386,34 @@ func commitGitTree(ctx context.Context, dir, candidate, base, msg string, curren
 	if !current() || ctx.Err() != nil {
 		return "", errGitReview
 	}
+	if err := tx.reserve(); err != nil {
+		return "", err
+	}
 	title, _, _ := strings.Cut(msg, "\n")
 	if _, err := runGitIndex(context.WithoutCancel(ctx), dir, candidate, nil, "update-ref", "-m", "commit: "+title, "HEAD", hash, base); err != nil {
 		return "", err
 	}
-	short, err := git("rev-parse", "--short", hash)
-	if err != nil {
-		return hash, nil
-	}
-	return short, nil
+	tx.commitHash = hash
+	return hash, nil
 }
 
 // Even literal pathspecs recurse into directories. Compare every actual delta
 // (including deletions and both sides of renames) before publishing anything.
 // Project only those exact blob IDs onto the copy of the user's index.
-func projectGitSelection(ctx context.Context, dir, candidate, index string, selected map[string]bool) error {
-	raw, err := runGitIndex(ctx, dir, candidate, nil, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-relative", "-z")
+func projectGitSelection(ctx context.Context, dir, candidate, index, base string, selected map[string]bool) error {
+	// Compare against the reviewed parent, not a possibly newer HEAD. Derive
+	// the empty tree in the repository's object format for an unborn branch.
+	if base == "(initial)" {
+		empty, err := runGitIndex(ctx, dir, candidate, strings.NewReader(""), "hash-object", "-t", "tree", "-w", "--stdin")
+		if err != nil {
+			return err
+		}
+		base = strings.TrimSpace(empty)
+	}
+	// A directory can contain an embedded repository that git add records
+	// as a gitlink. User diff preferences must never hide that extra entry.
+	raw, err := runGitIndex(ctx, dir, candidate, nil, "diff", "--cached", "--raw", "--no-abbrev",
+		"--no-renames", "--no-relative", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "-z", base, "--")
 	if err != nil {
 		return err
 	}
@@ -345,6 +424,11 @@ func projectGitSelection(ctx context.Context, dir, candidate, index string, sele
 		fields := strings.Fields(meta)
 		if !ok || !found || len(fields) != 5 || !selected[name] {
 			return errGitOverlap
+		}
+		switch fields[0] {
+		case ":000000", ":100644", ":100755":
+		default:
+			return errGitReview
 		}
 		delete(selected, name)
 		switch fields[1] {

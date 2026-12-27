@@ -225,6 +225,31 @@ type commitRequest struct {
 	ExpectedTarget *promptTarget     `json:"expectedTarget"`
 }
 
+func gitWriteStatus(err error) int {
+	var partial *gitPartialWrite
+	if errors.Is(err, errGitReview) || errors.Is(err, errGitIndexBusy) || errors.As(err, &partial) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
+}
+
+// Keep error readable by older clients. A partial result requires manual
+// reconciliation, even if the request is otherwise safe to retry.
+func gitWriteFailure(err error) map[string]string {
+	body := map[string]string{"error": err.Error()}
+	var partial *gitPartialWrite
+	if errors.As(err, &partial) {
+		body["status"] = "partial"
+		body["recoveryIndex"] = partial.recovery
+		body["operation"] = "discard"
+		if partial.commitHash != "" {
+			body["operation"] = "commit"
+			body["commitHash"] = partial.commitHash
+		}
+	}
+	return body
+}
+
 func (s *Server) gitTargetCurrent(r *http.Request, local bool, id, dir string, target *promptTarget) bool {
 	d, ok := s.loadAnySession(id)
 	return ok && pathKey(canonicalDir(d.Workdir)) == pathKey(dir) && s.pinPrompt(httpActor(r, local), id, d, target, control)
@@ -252,10 +277,7 @@ func (s *Server) discardSessionGit(r *http.Request, local bool, id, dir string, 
 	if err := discardReviewedGitFile(r.Context(), dir, file, func() bool {
 		return s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget)
 	}); err != nil {
-		if errors.Is(err, errGitReview) {
-			return http.StatusConflict, err
-		}
-		return http.StatusBadRequest, err
+		return gitWriteStatus(err), err
 	}
 	return http.StatusOK, nil
 }
@@ -283,10 +305,7 @@ func (s *Server) commitSessionGit(r *http.Request, local bool, id, dir string, b
 		return s.gitTargetCurrent(r, local, id, dir, body.ExpectedTarget)
 	})
 	if err != nil {
-		if errors.Is(err, errGitReview) {
-			return "", http.StatusConflict, err
-		}
-		return "", http.StatusBadRequest, err
+		return "", gitWriteStatus(err), err
 	}
 	return hash, http.StatusOK, nil
 }
@@ -343,7 +362,7 @@ func (s *Server) handleSessionGitDiscard(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if code, err := s.discardSessionGit(r, false, id, dir, body); err != nil {
-		writeEncryptedJSON(w, r, code, map[string]string{"error": err.Error()})
+		writeEncryptedJSON(w, r, code, gitWriteFailure(err))
 		return
 	}
 	res := collectGitStatus(r.Context(), dir)
@@ -378,7 +397,7 @@ func (s *Server) handleSessionGitCommit(w http.ResponseWriter, r *http.Request) 
 	}
 	hash, code, err := s.commitSessionGit(r, false, id, dir, body)
 	if err != nil {
-		writeEncryptedJSON(w, r, code, map[string]string{"error": err.Error()})
+		writeEncryptedJSON(w, r, code, gitWriteFailure(err))
 		return
 	}
 	res := collectGitStatus(r.Context(), dir)
