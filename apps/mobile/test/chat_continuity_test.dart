@@ -1303,7 +1303,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  Future<void> openAbove(WidgetTester tester, AgentSession next) async {
+  Future<void> settleRoute(WidgetTester tester, {required bool streaming}) async {
+    if (!streaming) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    // The active stream continues to animate while routes change.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+  }
+
+  Future<void> openAbove(WidgetTester tester, AgentSession next, {bool streaming = false}) async {
     final navigation = Navigator.of(tester.element(find.byType(TextField)));
     unawaited(
       navigation.push<void>(
@@ -1316,13 +1327,13 @@ void main() {
     BridgeEventBus.forDevice(client.device.id).disconnect();
     expect(client.calls.last, next.id);
     client.checks.last.complete(next);
-    await tester.pumpAndSettle();
+    await settleRoute(tester, streaming: streaming);
     expect(find.byType(TextField), findsOneWidget);
   }
 
-  Future<void> backBelow(WidgetTester tester) async {
+  Future<void> backBelow(WidgetTester tester, {bool streaming = false}) async {
     Navigator.pop(tester.element(find.byType(TextField)));
-    await tester.pumpAndSettle();
+    await settleRoute(tester, streaming: streaming);
     expect(find.byType(TextField), findsOneWidget);
   }
 
@@ -1331,6 +1342,255 @@ void main() {
         ...row(id, dir: dir, level: access).toSummaryJson(),
         'canonicalSessionId': 'canonical-A',
       });
+
+  String editor(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+  Future<void> tapSend(WidgetTester tester) async {
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await tester.pump();
+  }
+
+  for (final kind in ['same', 'differentId', 'project', 'origin', 'provider', 'canonical']) {
+    testWidgets('returning through B isolates the original conversation and draft: $kind', (
+      tester,
+    ) async {
+      final prefs = await SharedPreferences.getInstance();
+      final root = row('A', body: 'original history');
+      final top = AgentSession.fromJson({
+        ...row(
+          kind == 'differentId' ? 'C' : 'A',
+          dir: kind == 'project' ? '/work/moved' : '/work/app',
+          origin: kind == 'origin' ? 'cli' : 'desktop',
+          provider: kind == 'provider' ? 'codex' : 'antigravity',
+        ).toSummaryJson(),
+        if (kind == 'canonical') 'canonicalSessionId': 'another-thread',
+        'messages': [
+          {'role': 'assistant', 'id': 'top', 'content': 'top history'},
+        ],
+      });
+      ChatDraft saved(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget);
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'bottom unsent');
+      await openAbove(tester, row('B', body: 'another chat'));
+      await openAbove(tester, top);
+      await backBelow(tester);
+      await backBelow(tester);
+      final history = tester
+          .widgetList<ChatBubble>(find.byType(ChatBubble))
+          .map((b) => b.message.content)
+          .toList();
+      expect(editor(tester), 'bottom unsent');
+      expect(saved(root).text, 'bottom unsent');
+      if (kind == 'same' || kind == 'differentId') {
+        expect(history, [kind == 'same' ? 'top history' : 'original history']);
+        expect(mgr.activeVisibleSessionId, 'A');
+        await tapSend(tester);
+      } else {
+        expect(history, isEmpty);
+        expect(client.calls, ['A', 'B', 'A', 'A']);
+        expect(mgr.activeVisibleSessionId, isNull);
+        await tapSend(tester);
+        expect(client.sent, isEmpty);
+        expect(mgr.stateOf('A').queue, isEmpty);
+        expect(saved(root).text, 'bottom unsent');
+        expect(saved(top).text, isEmpty);
+        client.checks.last.complete(top);
+        await tester.pumpAndSettle();
+        expect(find.byType(TextField), findsNothing);
+        expect(find.byType(ChatBubble), findsNothing);
+        expect(mgr.stateOf('A').messages.single.content, 'top history');
+        await tester.tap(find.byKey(const Key('chat-retry')));
+        await tester.pump();
+        client.checks.last.complete(root);
+        await tester.pumpAndSettle();
+        expect(editor(tester), 'bottom unsent');
+        expect(mgr.activeVisibleSessionId, 'A');
+        await tapSend(tester);
+      }
+      expect(client.sent, ['bottom unsent']);
+      expect(client.targets.single, root.sendTarget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('older permission lookup and retry cannot replace a running successor', (
+    tester,
+  ) async {
+    final root = row('A', body: 'original history');
+    final successor = row('A', dir: '/work/other', run: 'next', mine: true);
+    final prefs = await SharedPreferences.getInstance();
+    await openComposer(tester, root);
+    await tester.enterText(find.byType(TextField), 'keep this local');
+    final navigation = Navigator.of(tester.element(find.byType(TextField)));
+    final bus = BridgeEventBus.forDevice(client.device.id);
+    bus.emitForTest(const BridgeHubEvent(type: 'project_access_changed'));
+    await tester.pump();
+    final late = client.checks.last;
+    expect(late.isCompleted, isFalse);
+    unawaited(
+      navigation.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(client: client, session: successor, allSessions: [successor]),
+        ),
+      ),
+    );
+    await tester.pump();
+    bus.disconnect();
+    client.checks.last.complete(successor);
+    await settleRoute(tester, streaming: true);
+    final live = client.streams.single;
+    final state = mgr.stateOf('A');
+    final epoch = state.recoveryEpoch;
+    expect(live.hasListener, isTrue);
+    late.complete(root);
+    await tester.pump();
+    expect(state.recoveryEpoch, epoch);
+    expect(live.hasListener, isTrue);
+    expect(editor(tester), isEmpty);
+    navigation.pop();
+    await settleRoute(tester, streaming: true);
+    expect(client.checks.last.isCompleted, isFalse);
+    client.checks.last.complete(successor);
+    await tester.pump();
+    expect(find.byType(ChatBubble), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(ChatDraft(prefs, client.device, root.sendTarget).text, 'keep this local');
+    expect(ChatDraft(prefs, client.device, successor.sendTarget).text, isEmpty);
+    expect(state.recoveryEpoch, epoch);
+    expect(live.hasListener, isTrue);
+    expect(client.cancelled, isEmpty);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final mode in ['no conflict', 'conflict', 'conflict and double tap']) {
+    testWidgets('send requires a rendered version of the draft: $mode', (tester) async {
+      final root = canonical('A', access: 'control');
+      final prefs = await SharedPreferences.getInstance();
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'my current text');
+      await tester.pump();
+      if (mode != 'no conflict') {
+        final alias = ChatDraft(prefs, client.device, canonical('Alias').sendTarget)
+          ..edit('unseen edit', restrictToChat: true);
+        expect(await alias.save(), isTrue);
+      }
+      final send = find.byKey(const Key('chat-send'));
+      await tester.tap(send);
+      if (mode == 'conflict and double tap') await tester.tap(send);
+      await tester.pump();
+      if (mode == 'no conflict') {
+        expect(client.sent, ['my current text']);
+      } else {
+        expect(client.sent, isEmpty);
+        expect(mgr.stateOf('A').queue, isEmpty);
+        expect(editor(tester), 'unseen edit');
+        expect(ChatDraft(prefs, client.device, root.sendTarget).hasAlternate, isTrue);
+        await tapSend(tester);
+        expect(client.sent, ['unseen edit']);
+        expect(client.targets.single, canonical('Alias').sendTarget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final mode in ['clean', 'openStream', 'keepEditing', 'clear', 'nextQueued', 'stackedAlias']) {
+    testWidgets('late rejection restores only an untouched composer: $mode', (tester) async {
+      client = _Fixture('device-A', client.device.copyWith(sharedKey: 'test-pairing'));
+      final prefs = await SharedPreferences.getInstance();
+      final root = canonical('A', access: 'control');
+      ChatDraft saved() => ChatDraft(prefs, client.device, root.sendTarget);
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'initial turn');
+      await tapSend(tester);
+      client.streams.single.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'old pending turn');
+      await tapSend(tester);
+      expect(client.streams, hasLength(2));
+      final untouched = mode == 'clean' || mode == 'openStream';
+      if (mode == 'stackedAlias') {
+        await openAbove(tester, canonical('alias'), streaming: true);
+      }
+      if (!untouched) {
+        await tester.enterText(find.byType(TextField), 'new user text');
+        if (mode == 'clear') await tester.enterText(find.byType(TextField), '');
+        if (mode == 'nextQueued') await tapSend(tester);
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      final reply = client.streams.last;
+      expect(reply.hasListener, isTrue);
+      reply.add(const BridgeStreamEvent(type: 'error', text: 'rejected by fixture'));
+      if (mode != 'openStream') unawaited(reply.close());
+      await tester.pump();
+      // The await-for cancellation can finish outside the simulated clock.
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(reply.hasListener, isFalse);
+      if (mode == 'stackedAlias') await backBelow(tester, streaming: true);
+      final expected = switch (mode) {
+        'clean' || 'openStream' => 'old pending turn',
+        'clear' || 'nextQueued' => '',
+        _ => 'new user text',
+      };
+      expect(editor(tester), expected);
+      expect(saved().text, expected);
+      expect(saved().hasAlternate, !untouched);
+      expect(
+        mgr.stateOf('A').queue.map((q) => q.rawText),
+        mode == 'nextQueued' ? ['new user text'] : isEmpty,
+      );
+      if (!untouched) {
+        await tester.tap(find.byKey(const Key('switch_draft_copy')));
+        await tester.pump();
+        expect(editor(tester), 'old pending turn');
+        expect(saved().chatOnly, isTrue);
+        expect(saved().hasAlternate, expected.isNotEmpty);
+      }
+      expect(client.sent, ['initial turn', 'old pending turn']);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final mode in ['backgroundOnly', 'backgroundConflict', 'imageConflict']) {
+    testWidgets('background draft reconciliation preserves the original attachment: $mode', (
+      tester,
+    ) async {
+      final prefs = await SharedPreferences.getInstance();
+      final root = canonical('A', access: 'control');
+      ChatDraft saved() => ChatDraft(prefs, client.device, root.sendTarget);
+      await openComposer(tester, root);
+      if (mode == 'imageConflict') await attachImage(tester);
+      await tester.enterText(find.byType(TextField), 'my unsaved words');
+      final conflict = mode != 'backgroundOnly';
+      if (conflict) {
+        final alias = saved()..edit('alias text', restrictToChat: true);
+        expect(await alias.save(), isTrue);
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      final expected = conflict ? 'alias text' : 'my unsaved words';
+      expect(editor(tester), expected);
+      expect(saved().text, expected);
+      expect(saved().hasAlternate, conflict);
+      expect(
+        find.byKey(const Key('restore_draft_image')),
+        mode == 'imageConflict' ? findsOneWidget : findsNothing,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      BridgeEventBus.forDevice(client.device.id).disconnect();
+      await tester.pump();
+      if (!client.checks.last.isCompleted) client.checks.last.complete(root);
+      await tester.pump();
+      expect(editor(tester), expected);
+      expect(client.sent, isEmpty);
+      expect(client.uploads, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final relation in ['same', 'alias', 'otherProject']) {
     for (final operation in ['update', 'clear']) {

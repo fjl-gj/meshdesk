@@ -102,6 +102,21 @@ class ActiveSessionState {
   bool isStopNotice(ChatMessage message) => _stopNotices.containsValue(message);
   (String, String, String, String)? _stopScope;
 
+  // A public ID can be rebound while an older route is still mounted.
+  // The old route must neither read nor pause the replacement's stream.
+  bool replaced(AgentSession session) =>
+      _stopScope != null && _stopScope != session.sendTarget.scope;
+
+  bool requiresRecheck(AgentSession session) =>
+      replaced(session) ||
+      (_lastSession != null && _lastSession!.projectAccess != session.projectAccess);
+
+  bool acceptsInput(AgentSession session) =>
+      session.canSend &&
+      !replaced(session) &&
+      _lastSession?.canSend != false &&
+      accessFailure == null;
+
   void _bindSession(AgentSession session) {
     final scope = session.sendTarget.scope;
     if (!session.canSend || _stopScope != scope) _clearStops();
@@ -207,6 +222,7 @@ class SessionStreamManager extends ChangeNotifier {
     }
     manager._states.clear();
     manager.activeVisibleSessionId = null;
+    manager._visibleOwner = null;
     manager._syncStreamingIds();
   }
 
@@ -233,6 +249,21 @@ class SessionStreamManager extends ChangeNotifier {
   final Map<String, ActiveSessionState> _states = {};
   final ValueNotifier<Set<String>> streamingIdsNotifier = ValueNotifier<Set<String>>(const {});
   String? activeVisibleSessionId;
+  Object? _visibleOwner;
+
+  bool isVisible(Object owner) => identical(_visibleOwner, owner);
+
+  void showSession(Object owner, String id) {
+    if (_released) return;
+    _visibleOwner = owner;
+    activeVisibleSessionId = id;
+  }
+
+  void hideSession(Object owner) {
+    if (!isVisible(owner)) return;
+    _visibleOwner = null;
+    activeVisibleSessionId = null;
+  }
   bool appInBackground = false;
 
   ActiveSessionState stateOf(String sessionId) {
@@ -528,7 +559,7 @@ class SessionStreamManager extends ChangeNotifier {
 
   void syncDetails(AgentSession full) {
     final st = stateOf(full.id);
-    if (st._stopScope != null && st._stopScope != full.sendTarget.scope) {
+    if (st.replaced(full)) {
       // An external index may reuse a session id in a different project.
       // Invalidate pending uploads, old subscriptions and local queue entries.
       revokeSession(full.id);
@@ -781,11 +812,9 @@ class SessionStreamManager extends ChangeNotifier {
     String? reasoningEffort,
   }) async {
     if (_released) throw StateError('Host disconnected');
-    if (!session.canSend) throw SessionAccessDenied();
     final st = stateOf(session.id);
     final current = st._lastSession;
-    if ((st._stopScope != null && st._stopScope != session.sendTarget.scope) ||
-        (current != null && !current.canSend)) {
+    if (!st.acceptsInput(session)) {
       throw const SessionAccessDenied();
     }
     final verified = current ?? session;
@@ -889,9 +918,9 @@ class SessionStreamManager extends ChangeNotifier {
     );
     if (target.scope != session.sendTarget.scope) return;
     final st = stateOf(session.id);
+    if (!st.acceptsInput(session) || st.streaming) return;
     st._lastClient = client;
     st._bindSession(session);
-    if (st.streaming) return;
     final now = DateTime.now();
     final userDisplay = image != null
         ? '[${S.t('图片', 'Image')}: ${image.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
@@ -1184,9 +1213,9 @@ class SessionStreamManager extends ChangeNotifier {
   }) {
     if (_released || !session.canView) return;
     final st = stateOf(session.id);
+    if (st.replaced(session) || st.streaming || st._sub != null) return;
     st._lastClient = client;
     st._bindSession(session);
-    if (st.streaming || st._sub != null) return;
 
     final epoch = ++st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;

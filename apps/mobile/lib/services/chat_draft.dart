@@ -79,10 +79,17 @@ class ChatDraft {
     if (local.isEmpty) return;
     if (local == text) {
       if (restricted) edit(local, restrictToChat: true);
-    } else if (!_alternates.contains(local)) {
-      _alternates.add(local);
-      _dirty = true;
+    } else {
+      keepCopy(local);
     }
+  }
+
+  // A rejected turn can arrive after a newer edit, clear or send. Keep it
+  // available for explicit recovery without taking over the current editor.
+  void keepCopy(String value) {
+    if (value.isEmpty || value == text || _alternates.contains(value)) return;
+    _alternates.add(value);
+    _dirty = true;
   }
 
   // Keep both versions in one scoped record. Switching is always explicit,

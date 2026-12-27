@@ -101,7 +101,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _imageChatOnly = false;
   ChatDraft? _draft;
   bool _routeCurrent = false;
-  bool get _guarded => _mgr.released || _accessPending || _accessDenied || _accessError != null;
+  bool _detached = false;
+  int _composerRevision = 0;
+  // Typing can legitimately precede a tap in the same frame. Replacing the
+  // entire draft from another source, however, invalidates the visible button.
+  int _displayRevision = 0;
+  bool get _blocked => _mgr.released || _accessPending || _accessDenied || _accessError != null;
+  bool get _guarded => _blocked || _detached;
+  bool get _canEditDraft => !_blocked && _session.canSend;
   bool get _writable => !_guarded && _session.canSend;
   bool _current(int version) => mounted && !_mgr.released && version == _viewVersion;
   bool _matches(AgentSession next) =>
@@ -199,7 +206,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _userPickedEffort = true;
     }
     WidgetsBinding.instance.addObserver(this);
-    _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id, deviceId: widget.client.device.id);
     _bindSessionListener(_session.id);
     unawaited(PromptTemplateStore.instance.ensureLoaded());
@@ -222,6 +228,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _syncVoiceFocus() {
     final voice = VoiceService.instance;
+    if (_mgr.activeVisibleSessionId == _session.id && !_mgr.isVisible(this)) return;
     if (!_guarded && _voiceForeground && ModalRoute.of(context)?.isCurrent == true) {
       voice.focus(_voiceTarget);
     } else if (voice.target == _voiceTarget) {
@@ -237,7 +244,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final current = ModalRoute.isCurrentOf(context) ?? true;
     if (_routeCurrent != current) {
       _routeCurrent = current;
+      _composerRevision++;
       _flushDraftNow();
+      if (current && !_detached) {
+        _mgr.showSession(this, _session.id);
+      } else {
+        _mgr.hideSession(this);
+        if (current && !_accessDenied && _accessError == null) unawaited(_loadHistory());
+      }
     }
     _syncVoiceFocus();
   }
@@ -297,7 +311,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _voiceInputMode = false;
     });
     _syncVoiceFocus();
-    _mgr.pauseSession(_session.id);
+    if (!_st.replaced(_session)) _mgr.pauseSession(_session.id);
     unawaited(_loadHistory());
     unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
   }
@@ -401,7 +415,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    if (VoiceService.instance.target == _voiceTarget) {
+    if (_mgr.isVisible(this) && VoiceService.instance.target == _voiceTarget) {
       VoiceService.instance.focus(null);
     }
     _draftDebounce?.cancel();
@@ -411,9 +425,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
     _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
-    if (_mgr.activeVisibleSessionId == _session.id) {
-      _mgr.activeVisibleSessionId = null;
-    }
+    _mgr.hideSession(this);
     _sessionListenable?.removeListener(_onManagerUpdate);
     _scrollCtrl.removeListener(_onScroll);
     _inputCtrl.removeListener(_scheduleSaveDraft);
@@ -457,6 +469,34 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _failAccess(failure);
       return;
     }
+    if (!_guarded && _st.requiresRecheck(_session)) {
+      // Another page verified the same public ID under a new scope. Invalidate
+      // outstanding callbacks immediately, even while this page is covered.
+      _viewVersion++;
+      _historyVersion++;
+      _checkingView = null;
+      _liveFollowTimer?.cancel();
+      _liveFollowInFlight = false;
+      _clearSearch();
+      _parkImage();
+      _mgr.hideSession(this);
+      setState(() {
+        _detached = true;
+        // A changed permission on the same project must hide the local
+        // composer too until the new permission is confirmed.
+        _accessPending = !_st.replaced(_session);
+        _showArtifacts = false;
+        _voiceInputMode = false;
+        _loadingOlder = false;
+      });
+      _flushDraftNow();
+      if (_routeCurrent) {
+        _syncVoiceFocus();
+        unawaited(_loadHistory());
+      }
+      return;
+    }
+    if (_detached) return;
     final cnt = _st.messages.length;
     setState(() {});
     if (!_loadingOlder && (_st.streaming || cnt > _lastMsgCount)) {
@@ -545,6 +585,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _restoringDraft = false;
     setState(() {
       _session = next;
+      _detached = false;
       _olderDraft = null;
       _accessDenied = !next.canView;
       _accessPending = !_accessDenied;
@@ -563,7 +604,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _lastMsgCount = _mgr.stateOf(next.id).messages.length;
     });
     _syncVoiceFocus();
-    _mgr.activeVisibleSessionId = next.id;
+    if (_routeCurrent) _mgr.showSession(this, next.id);
     await _loadHistory();
     if (!mounted || version != _viewVersion) return;
     _scrollToBottom(force: true);
@@ -606,6 +647,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _setDraftText(String text) {
+    _composerRevision++;
+    _displayRevision++;
     _restoringDraft = true;
     _inputCtrl.value = TextEditingValue(
       text: text,
@@ -806,10 +849,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _scheduleSaveDraft() {
     final draft = _draft;
-    if (_restoringDraft || !_writable || draft == null || draft.key != _draftKey) return;
+    if (_restoringDraft || !_canEditDraft || draft == null || draft.key != _draftKey) return;
     if (!draft.edit(_inputCtrl.text, restrictToChat: _session.sendTarget.projectAccess != 'control')) {
       return;
     }
+    _composerRevision++;
     _draftDebounce?.cancel();
     _draftDebounce = Timer(const Duration(milliseconds: 400), _flushDraftNow);
   }
@@ -820,14 +864,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_mgr.released || draft == null) return;
     if (draft.changedElsewhere) {
       draft.reconcile();
-      if (!leaving && _writable && draft.key == _draftKey) setState(_syncDraftText);
+      if (!leaving && _canEditDraft && draft.key == _draftKey) setState(_syncDraftText);
     }
     if (draft.needsSave) unawaited(_persistDraft(draft));
   }
 
   Future<void> _persistDraft(ChatDraft draft) async {
     final view = _viewVersion;
-    if (await draft.save() || !mounted || !_current(view) || !_writable || draft != _draft) return;
+    if (await draft.save() || !mounted || !_current(view) || !_canEditDraft || draft != _draft) return;
     if (draft.changedElsewhere) {
       _flushDraftNow();
     } else if (draft.needsSave && _routeCurrent) {
@@ -920,6 +964,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     });
     _syncVoiceFocus();
+    if (_st.replaced(_session)) return;
     if (denied) {
       if (_st.accessFailure == null) _mgr.revokeSession(_session.id);
     } else {
@@ -949,12 +994,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
       if (!full.canView || !_matches(full)) throw const SessionAccessDenied();
+      if (!_routeCurrent && _st.requiresRecheck(full)) {
+        // A covered page's older lookup cannot supersede the new owner.
+        // Resolve it again when this route returns to the foreground.
+        _detached = true;
+        return;
+      }
       if (!full.canSend && _session.canSend) {
-        _mgr.revokeSession(targetId);
+        if (!_st.replaced(_session)) _mgr.revokeSession(targetId);
         _pendingImage = null;
       }
       _session = full;
       _mgr.syncDetails(full);
+      _detached = false;
+      if (_routeCurrent) _mgr.showSession(this, targetId);
       _accessPending = false;
       _accessDenied = false;
       _accessError = null;
@@ -1024,6 +1077,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _send([String? overrideText]) async {
     if (!_writable) return;
+    if (!_st.acceptsInput(_session)) {
+      _flushDraftNow();
+      _recheckAccess();
+      return;
+    }
     if (overrideText == null && _draft?.changedElsewhere == true) {
       _flushDraftNow();
       return;
@@ -1035,10 +1093,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (rawText.isEmpty && img == null) return;
     final chatOnly = overrideText == null &&
         (_draft?.chatOnly == true || (img != null && _imageChatOnly));
+    final submitted = _draft;
     if (overrideText == null) {
       _inputCtrl.clear();
       _flushDraftNow();
     }
+    final revision = _composerRevision;
     if (_voiceDraftReview) setState(() => _voiceDraftReview = false);
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
@@ -1091,24 +1151,48 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       if (queued) AppPreferences.instance.hapticLight();
     } catch (e) {
-      if (!mounted || !_current(version) || _session.id != id) return;
+      final active = _current(version) && _session.id == id && submitted == _draft;
+      if (!active) {
+        if (!_mgr.released && submitted != null && !_isAccessFailure(e)) {
+          submitted.reconcile();
+          submitted.keepCopy(rawText);
+          await submitted.save();
+        }
+        return;
+      }
       if (_isAccessFailure(e)) {
+        submitted?.reconcile();
+        submitted?.keepCopy(rawText);
+        _flushDraftNow();
         _failAccess(e);
         return;
       }
-      if (VoiceService.instance.target == _voiceTarget) {
+      if (_routeCurrent && VoiceService.instance.target == _voiceTarget) {
         VoiceService.instance.interrupt();
       }
-      if (_inputCtrl.text.isEmpty && _pendingImage == null) {
+      // An empty editor may belong to a newer turn that was cleared or
+      // queued. Never replace it or an alias's draft with a late rejection.
+      if (_routeCurrent &&
+          revision == _composerRevision &&
+          submitted?.changedElsewhere != true &&
+          _inputCtrl.text.isEmpty &&
+          _pendingImage == null) {
+        _displayRevision++;
         _inputCtrl.text = rawText;
         if (chatOnly) {
           _draft?.edit(rawText, restrictToChat: true);
           _imageChatOnly = true;
         }
         setState(() => _pendingImage = img);
+      } else if (submitted != null) {
+        _flushDraftNow();
+        setState(() => submitted.keepCopy(rawText));
+        _flushDraftNow();
       }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      if (mounted && _routeCurrent) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
     }
   }
 
@@ -1811,13 +1895,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Widget _accessPanel(AppPalette p) {
     final checking = _accessPending && _accessError == null;
+    final localDraft = _detached && _canEditDraft && _draft != null;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (checking)
+            if (localDraft)
+              Icon(Icons.edit_note_rounded, color: p.textSecondary)
+            else if (checking)
               const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
             else
               Icon(
@@ -1827,12 +1914,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ),
             const SizedBox(height: 12),
             Text(
-              checking
+              localDraft
+                  ? S.t(
+                      '此会话已变更。可以继续编辑本地草稿，重新确认原项目后才能发送。',
+                      'Session changed. Edit the local draft here. Verify the original project to send.',
+                    )
+                  : checking
                   ? S.t('正在核对项目权限…', 'Checking project access…')
                   : _accessError ?? AgentSession.accessHint,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 15, color: p.textPrimary, height: 1.5),
             ),
+            if (localDraft)
+              TextField(
+                controller: _inputCtrl,
+                minLines: 2,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  labelText: S.t('本地草稿', 'Local draft'),
+                  suffixIcon: IconButton(
+                    key: const Key('chat-send'),
+                    tooltip: S.t('请先确认原项目', 'Verify the original project first'),
+                    onPressed: null,
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  ),
+                ),
+              ),
             if (!checking)
               TextButton(
                 key: const Key('chat-retry'),
@@ -2274,6 +2381,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         valueListenable: _inputCtrl,
                         builder: (_, val, _) {
                           final ready = val.text.trim().isNotEmpty || _pendingImage != null;
+                          final revision = _displayRevision;
+                          final image = _pendingImage;
                           final label = streaming
                               ? S.t('加入发送队列', 'Add to queue')
                               : S.t('发送', 'Send');
@@ -2293,7 +2402,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ),
                             onPressed: ready
                                 ? () {
-                                    if (canAct()) _send();
+                                    if (canAct() &&
+                                        revision == _displayRevision &&
+                                        image == _pendingImage) {
+                                      _send();
+                                    }
                                   }
                                 : null,
                           );
