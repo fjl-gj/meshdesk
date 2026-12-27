@@ -43,7 +43,7 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
-      - name: Repeat Git replacement and index transactions, project moves, stops and channel routing
+      - name: Repeat Git selection and index recovery, project moves, stops and channel routing
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=3 -timeout=8m -run '^Test(NativeCodex|NativeAgyCrossMode|Project(Gateway|Git)|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|Weixin(ApprovalLateAck|SelectionStorage))' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
@@ -66,8 +66,8 @@ jobs:
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
       # On Windows a file in place of an ancestor may look like a missing child.
-      - name: Check Git file and directory replacements and failed commits on Windows
-        run: go test -mod=readonly -count=1 -timeout=5m -run '^TestProjectGit(PathOverlap|CommitTransaction)' ./internal/server
+      - name: Check Git index readers, nested repositories and file replacements on Windows
+        run: go test -mod=readonly -count=1 -timeout=5m -run '^TestProjectGit(PathOverlap|CommitTransaction|IndexPublication)' ./internal/server
 
   windows-installer:
     name: Windows installer lifecycle
@@ -115,7 +115,7 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - name: Check stacked chat drafts, Git replacement groups, queued targets and stop replies
+      - name: Check chat scope changes, draft conflicts, late replies and same-frame Git selection
         run: flutter test --no-pub
 
   web:
