@@ -97,9 +97,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _accessDenied = false;
   String? _accessError;
   int? _checkingView;
-  final _images = <String, ({PickedImage image, bool chatOnly})>{};
+  final _images = <String, ({PickedImage image, bool chatOnly, String text})>{};
   bool _imageChatOnly = false;
   ChatDraft? _draft;
+  bool _routeCurrent = false;
   bool get _guarded => _mgr.released || _accessPending || _accessDenied || _accessError != null;
   bool get _writable => !_guarded && _session.canSend;
   bool _current(int version) => mounted && !_mgr.released && version == _viewVersion;
@@ -231,6 +232,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // A push may open this same canonical conversation through another ID.
+    // Save before it reads the draft and resync when this page becomes active.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (_routeCurrent != current) {
+      _routeCurrent = current;
+      _flushDraftNow();
+    }
     _syncVoiceFocus();
   }
 
@@ -401,7 +409,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _watch.removeListener(_catalogChanged);
     _hubSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
-    _flushDraftNow();
+    _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
     if (_mgr.activeVisibleSessionId == _session.id) {
       _mgr.activeVisibleSessionId = null;
@@ -518,10 +526,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _switchSession(AgentSession next) async {
     if (_mgr.released || next.id == _session.id) return;
-    final image = _pendingImage;
-    if (image != null && _writable) {
-      _images[_draftKey] = (image: image, chatOnly: _imageChatOnly);
-    }
+    _parkImage();
     _clearSearch();
     _liveFollowInFlight = false;
     _checkingView = null;
@@ -530,7 +535,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
-    _flushDraftNow();
+    _flushDraftNow(leaving: true);
     _draft = null;
     AppPreferences.instance.hapticSelection();
     DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
@@ -609,22 +614,51 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _restoringDraft = false;
   }
 
+  void _parkImage() {
+    final image = _pendingImage;
+    if (image != null && _writable) {
+      _images[_draftKey] = (image: image, chatOnly: _imageChatOnly, text: _inputCtrl.text);
+      _pendingImage = null;
+    }
+  }
+
+  void _restoreImage() {
+    if (!_writable || _pendingImage != null) return;
+    final cached = _images.remove(_draftKey);
+    if (cached == null) return;
+    setState(() {
+      _pendingImage = cached.image;
+      _imageChatOnly = cached.chatOnly || _session.sendTarget.projectAccess != 'control';
+    });
+  }
+
+  void _syncDraftText() {
+    final draft = _draft!;
+    if (_inputCtrl.text != draft.text) {
+      // A picture chosen for one prompt does not belong to an alias's edits.
+      _parkImage();
+      _voiceDraftReview = false;
+      _setDraftText(draft.text);
+    }
+    if (_session.sendTarget.projectAccess != 'control') {
+      if (_pendingImage != null) _imageChatOnly = true;
+      draft.edit(draft.text, restrictToChat: true);
+    }
+  }
+
   // Only authoritative detail may bind a draft. A drawer summary can lack a
   // canonical session ID, or its public ID may since have moved projects.
   void _bindDraft(SharedPreferences prefs) {
     final target = _session.sendTarget;
     if (_draft?.key != _draftKey) {
-      _flushDraftNow();
+      _flushDraftNow(leaving: true);
       _draft = ChatDraft(prefs, widget.client.device, target);
       _setDraftText(_draft!.text);
-      final cached = _images.remove(_draftKey);
-      _pendingImage = cached?.image;
-      _imageChatOnly = cached?.chatOnly ?? false;
+      if (_images[_draftKey]?.text == _draft!.text) _restoreImage();
     }
-    if (target.projectAccess != 'control') {
-      if (_pendingImage != null) _imageChatOnly = true;
-      if (_draft!.edit(_inputCtrl.text, restrictToChat: true)) _flushDraftNow();
-    }
+    _draft!.reconcile();
+    _syncDraftText();
+    _flushDraftNow();
   }
 
   // A single visible match does not rule out a hidden CLI or desktop twin.
@@ -780,9 +814,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draftDebounce = Timer(const Duration(milliseconds: 400), _flushDraftNow);
   }
 
-  void _flushDraftNow() {
+  void _flushDraftNow({bool leaving = false}) {
     _draftDebounce?.cancel();
-    if (!_mgr.released) unawaited(_draft?.save());
+    final draft = _draft;
+    if (_mgr.released || draft == null) return;
+    if (draft.changedElsewhere) {
+      draft.reconcile();
+      if (!leaving && _writable && draft.key == _draftKey) setState(_syncDraftText);
+    }
+    if (draft.needsSave) unawaited(_persistDraft(draft));
+  }
+
+  Future<void> _persistDraft(ChatDraft draft) async {
+    final view = _viewVersion;
+    if (await draft.save() || !mounted || !_current(view) || !_writable || draft != _draft) return;
+    if (draft.changedElsewhere) {
+      _flushDraftNow();
+    } else if (draft.needsSave && _routeCurrent) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.t('草稿未保存，请先复制内容。', 'Draft not saved. Copy the text first.'))),
+      );
+    }
+  }
+
+  void _switchDraft() {
+    final draft = _draft;
+    if (!_writable || draft == null || draft.key != _draftKey || _pendingImage != null) return;
+    if (!draft.changedElsewhere) {
+      draft.switchAlternate();
+      setState(_syncDraftText);
+    }
+    _flushDraftNow();
   }
 
   Future<void> _pickImage() async {
@@ -794,6 +856,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (img != null && _current(view) && _writable && key == _draftKey) {
         AppPreferences.instance.hapticSelection();
         _imageChatOnly = chatOnly || _session.sendTarget.projectAccess != 'control';
+        _images.remove(key);
         setState(() => _pendingImage = img);
       }
     } catch (e) {
@@ -961,6 +1024,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _send([String? overrideText]) async {
     if (!_writable) return;
+    if (overrideText == null && _draft?.changedElsewhere == true) {
+      _flushDraftNow();
+      return;
+    }
     final version = _viewVersion;
     final rawText = (overrideText ?? _inputCtrl.text).trim();
     // Voice, templates and Git actions must never consume another draft's attachment.
@@ -1159,7 +1226,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) => PopScope<void>(
     canPop: !_searching && !_showArtifacts,
     onPopInvokedWithResult: (popped, _) {
-      if (popped) return;
+      if (popped) {
+        // dispose runs after the exit animation, too late for the page below.
+        _flushDraftNow(leaving: true);
+        return;
+      }
       if (_scaffoldKey.currentState?.isDrawerOpen == true) {
         _scaffoldKey.currentState?.closeDrawer();
       } else if (_searching) {
@@ -1440,7 +1511,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     ? _session.remoteSessionId
                                     : null,
                               ),
-                            if (_writable && _olderDraft != null && _pendingImage == null)
+                            if (_writable && _pendingImage == null && _images.containsKey(_draft?.key))
+                              TextButton(
+                                key: const Key('restore_draft_image'),
+                                onPressed: () {
+                                  if (_current(view)) _restoreImage();
+                                },
+                                child: Text(
+                                  S.t('草稿已变化，重新附加原图片', 'Draft changed. Reattach image'),
+                                ),
+                              ),
+                            if (_writable && _pendingImage == null && _draft?.hasAlternate == true)
+                              TextButton(
+                                key: const Key('switch_draft_copy'),
+                                onPressed: () {
+                                  if (_current(view)) _switchDraft();
+                                },
+                                child: Text(
+                                  S.t('另有一份草稿，保留当前内容并切换', 'Keep this draft and switch copies'),
+                                ),
+                              )
+                            else if (_writable && _olderDraft != null && _pendingImage == null)
                               ValueListenableBuilder<TextEditingValue>(
                                 valueListenable: _inputCtrl,
                                 builder: (context, value, child) => value.text.isEmpty

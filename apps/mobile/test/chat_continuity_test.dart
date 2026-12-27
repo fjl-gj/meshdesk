@@ -347,19 +347,30 @@ void main() {
     expect(client.targets.single, expected);
   });
 
-  for (final moved in [true, false]) {
-    testWidgets('cached image requires verified canonical chat, moved=$moved', (tester) async {
-      const channel = MethodChannel('com.meshdesk.app/device_info');
-      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'pickImage'
+  Future<void> attachImage(WidgetTester tester) async {
+    const channel = MethodChannel('com.meshdesk.app/device_info');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'pickImage'
           ? {
               'name': 'fixture.png',
               'bytes': base64Decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
               ),
             }
-          : null);
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.tap(find.byIcon(LucideIcons.plus));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.image));
+    await tester.pumpAndSettle();
+    expect(find.text('fixture.png'), findsOneWidget);
+  }
+
+  for (final moved in [true, false]) {
+    testWidgets('cached image requires verified canonical chat, moved=$moved', (tester) async {
       AgentSession detail(String canonical, String access) => AgentSession.fromJson({
         ...row('A', level: access).toSummaryJson(),
         'canonicalSessionId': canonical,
@@ -370,11 +381,7 @@ void main() {
       await tester.pump();
       client.checks.single.complete(first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(LucideIcons.plus));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(LucideIcons.image));
-      await tester.pumpAndSettle();
-      expect(find.text('fixture.png'), findsOneWidget);
+      await attachImage(tester);
       Future<void> switchTo(String from, AgentSession target) async {
         await tester.tap(find.text('thread-$from'));
         await tester.pumpAndSettle();
@@ -1295,6 +1302,343 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  Future<void> openAbove(WidgetTester tester, AgentSession next) async {
+    final navigation = Navigator.of(tester.element(find.byType(TextField)));
+    unawaited(
+      navigation.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(client: client, session: next, allSessions: [next]),
+        ),
+      ),
+    );
+    await tester.pump();
+    BridgeEventBus.forDevice(client.device.id).disconnect();
+    expect(client.calls.last, next.id);
+    client.checks.last.complete(next);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  }
+
+  Future<void> backBelow(WidgetTester tester) async {
+    Navigator.pop(tester.element(find.byType(TextField)));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  }
+
+  AgentSession canonical(String id, {String dir = '/work/app', String access = 'chat'}) =>
+      AgentSession.fromJson({
+        ...row(id, dir: dir, level: access).toSummaryJson(),
+        'canonicalSessionId': 'canonical-A',
+      });
+
+  for (final relation in ['same', 'alias', 'otherProject']) {
+    for (final operation in ['update', 'clear']) {
+      testWidgets('draft stacked $relation $operation', (tester) async {
+        final root = canonical('A');
+        final above = canonical(
+          relation == 'alias' ? 'Alias' : 'A',
+          dir: relation == 'otherProject' ? '/work/other' : '/work/app',
+        );
+        final prefs = await SharedPreferences.getInstance();
+        String read(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget).text;
+        await openComposer(tester, root);
+        await tester.enterText(find.byType(TextField), 'first window');
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(read(root), 'first window');
+        await openAbove(tester, above);
+        expect(
+          find.text('first window'),
+          relation == 'otherProject' ? findsNothing : findsOneWidget,
+        );
+        await tester.enterText(find.byType(TextField), 'second window');
+        await tester.pump(const Duration(milliseconds: 500));
+        if (operation == 'clear') {
+          await tester.enterText(find.byType(TextField), '');
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        final saved = operation == 'clear' ? '' : 'second window';
+        expect(read(above), saved);
+        await backBelow(tester);
+        final before = tester.widget<TextField>(find.byType(TextField)).controller!.text;
+        expect(before, relation == 'otherProject' ? 'first window' : saved);
+        await tester.enterText(find.byType(TextField), 'latest edit after return');
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(read(root), 'latest edit after return');
+        await tester.pumpWidget(const SizedBox());
+        await openComposer(tester, root);
+        final reopened = tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+        expect(client.sent, isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        if (relation == 'otherProject') expect(read(above), saved);
+        expect(reopened, 'latest edit after return');
+      });
+    }
+  }
+
+  for (final mode in ['newerText', 'cleared', 'otherProject']) {
+    testWidgets('draft old route dispose $mode', (tester) async {
+      final root = canonical('A');
+      final above = canonical('Alias', dir: mode == 'otherProject' ? '/work/other' : '/work/app');
+      final prefs = await SharedPreferences.getInstance();
+      String read(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget).text;
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'seed');
+      await tester.pump(const Duration(milliseconds: 500));
+      await openAbove(tester, above);
+      final saved = mode == 'cleared' ? '' : 'newest value';
+      await tester.enterText(find.byType(TextField), saved);
+      await tester.pump(const Duration(milliseconds: 500));
+      await backBelow(tester);
+      await tester.pumpWidget(const SizedBox());
+      expect(read(above), saved);
+      expect(read(root), mode == 'otherProject' ? 'seed' : saved);
+      expect(client.sent, isEmpty);
+    });
+  }
+
+  for (final transition in [
+    'chat-control',
+    'control-chat-control',
+    'chat-view-control',
+    'chat-other',
+    'chat-denied',
+    'chat-clear-control',
+  ]) {
+    testWidgets('draft active policy $transition', (tester) async {
+      final first = canonical('A', access: transition.startsWith('control') ? 'control' : 'chat');
+      final prefs = await SharedPreferences.getInstance();
+      final bus = BridgeEventBus.forDevice(client.device.id);
+      await openComposer(tester, first);
+      await tester.enterText(find.byType(TextField), 'private before policy');
+      await tester.pump(const Duration(milliseconds: 100));
+      for (final level in transition.split('-').skip(1)) {
+        if (level == 'clear') continue;
+        final calls = client.calls.length;
+        bus.emitForTest(const BridgeHubEvent(type: 'project_access_changed'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(client.calls.length, calls + 1);
+        expect(find.byType(TextField), findsNothing);
+        if (level == 'denied') {
+          client.checks.last.completeError(const SessionAccessDenied());
+        } else {
+          client.checks.last.complete(
+            canonical(
+              'A',
+              access: level == 'other' ? 'control' : level,
+              dir: level == 'other' ? '/work/other' : '/work/app',
+            ),
+          );
+        }
+        await tester.pumpAndSettle();
+        if (level == 'view' || level == 'other' || level == 'denied') {
+          expect(find.byType(TextField), findsNothing);
+          expect(find.text('private before policy'), findsNothing);
+        }
+        expect(client.sent, isEmpty);
+      }
+      if (transition.endsWith('control')) {
+        expect(find.text('private before policy'), findsOneWidget);
+        final clear = transition == 'chat-clear-control';
+        if (clear) await tester.enterText(find.byType(TextField), '');
+        await tester.enterText(
+          find.byType(TextField),
+          clear ? 'fresh control text' : 'private before policy edited',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+        expect(
+          client.targets.single,
+          canonical('A', access: clear ? 'control' : 'chat').sendTarget,
+        );
+        expect(ChatDraft(prefs, client.device, first.sendTarget).text, isEmpty);
+      } else {
+        await tester.pumpWidget(const SizedBox());
+        final other = canonical('A', access: 'control', dir: '/work/other');
+        await openComposer(tester, other);
+        expect(find.text('private before policy'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await openComposer(tester, first);
+        expect(find.text('private before policy'), findsOneWidget);
+        expect(client.sent, isEmpty);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final mode in ['newer', 'policy', 'confirmChat', 'ignore']) {
+    testWidgets('draft legacy paired $mode', (tester) async {
+      await upgrade(hasNewer: true);
+      final prefs = await SharedPreferences.getInstance();
+      final current = row('A', dir: '/work/new', level: 'control');
+      final slot = ChatDraft(prefs, client.device, current.sendTarget);
+      if (mode == 'ignore') {
+        slot.edit('saved scoped', restrictToChat: true);
+        expect(await slot.save(), isTrue);
+      }
+      await openComposer(tester, current);
+      expect(find.text('new draft'), findsNothing);
+      expect(find.text('old draft'), findsNothing);
+      if (mode == 'ignore') {
+        expect(find.byKey(recover), findsNothing);
+        expect(find.text('saved scoped'), findsOneWidget);
+      } else {
+        await tester.tap(find.byKey(recover));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('/work/new'), findsWidgets);
+        if (mode == 'newer') {
+          slot.edit('updated elsewhere', restrictToChat: true);
+          expect(await slot.save(), isTrue);
+        }
+        if (mode == 'policy') {
+          BridgeEventBus.forDevice(client.device.id)
+              .emitForTest(const BridgeHubEvent(type: 'project_access_changed'));
+          await tester.pump();
+          client.checks.last.complete(row('A', dir: '/work/new', level: 'view'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byKey(confirm));
+        await tester.pumpAndSettle();
+        expect(client.sent, isEmpty);
+        if (mode == 'confirmChat') {
+          expect(find.text('new draft'), findsOneWidget);
+          expect(prefs.get(pairedKey), isNull);
+          await tester.tap(find.byKey(const Key('chat-send')));
+          await tester.pump();
+          expect(client.targets.single, row('A', dir: '/work/new').sendTarget);
+        } else {
+          expect(find.text('new draft'), findsNothing);
+          expect(prefs.get(pairedKey), 'new draft');
+          expect(
+            ChatDraft(prefs, client.device, current.sendTarget).text,
+            mode == 'newer' ? 'updated elsewhere' : '',
+          );
+        }
+      }
+      expect(prefs.get(legacyKey), 'old draft');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('draft switches before both debounces, respecting the lower permission', (
+    tester,
+  ) async {
+    final root = canonical('A', access: 'control');
+    final above = canonical('Alias');
+    final prefs = await SharedPreferences.getInstance();
+    await openComposer(tester, root);
+    await tester.enterText(find.byType(TextField), 'first window');
+    await openAbove(tester, above);
+    expect(find.text('first window'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'newer window');
+    await backBelow(tester);
+    expect(find.text('newer window'), findsOneWidget);
+    expect(ChatDraft(prefs, client.device, root.sendTarget).chatOnly, isTrue);
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await tester.pump();
+    expect(client.targets.single, above.sendTarget);
+    expect(client.sent.single, 'newer window');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final event in ['timer', 'close', 'send']) {
+    testWidgets('draft concurrent edit during $event keeps both versions for explicit review', (
+      tester,
+    ) async {
+      const alternate = Key('switch_draft_copy');
+      final root = canonical('A', access: 'control');
+      final prefs = await SharedPreferences.getInstance();
+      ChatDraft read(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget);
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'unsaved input');
+      await tester.pump();
+      final external = read(canonical('Alias'))..edit('saved elsewhere', restrictToChat: true);
+      expect(await external.save(), isTrue);
+      if (event == 'send') {
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+      } else if (event == 'timer') {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      if (event != 'close') {
+        expect(find.text('saved elsewhere'), findsOneWidget);
+        expect(find.byKey(alternate), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox());
+      expect(read(root).text, 'saved elsewhere');
+      expect(read(root).hasAlternate, isTrue);
+      expect(read(canonical('A', dir: '/other')).hasAlternate, isFalse);
+      final rotated = client.device.copyWith(sharedKey: 'new test pairing');
+      expect(ChatDraft(prefs, rotated, root.sendTarget).hasAlternate, isFalse);
+      await openComposer(tester, root);
+      expect(find.text('saved elsewhere'), findsOneWidget);
+      await tester.tap(find.byKey(alternate));
+      await tester.pumpAndSettle();
+      expect(find.text('unsaved input'), findsOneWidget);
+      expect(read(root).text, 'unsaved input');
+      expect(read(root).chatOnly, isTrue);
+      expect(client.sent, isEmpty);
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      expect(client.sent.single, 'unsaved input');
+      expect(client.targets.single, canonical('A').sendTarget);
+      expect(read(root).text, isEmpty);
+      await tester.tap(find.byKey(alternate));
+      await tester.pump(); // The first turn is still streaming.
+      expect(find.text('saved elsewhere'), findsOneWidget);
+      expect(find.byKey(alternate), findsNothing);
+      expect(client.sent, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('draft changed by another route cannot silently inherit an attachment', (
+    tester,
+  ) async {
+    final root = canonical('A');
+    await openComposer(tester, root);
+    await tester.enterText(find.byType(TextField), 'review this photo');
+    await attachImage(tester);
+    await openAbove(tester, canonical('Alias'));
+    expect(find.text('fixture.png'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'unrelated prompt');
+    await backBelow(tester);
+    expect(find.text('unrelated prompt'), findsOneWidget);
+    expect(find.text('fixture.png'), findsNothing);
+    await tester.tap(find.byKey(const Key('restore_draft_image')));
+    await tester.pumpAndSettle();
+    expect(find.text('fixture.png'), findsOneWidget);
+    expect(client.uploads, isEmpty);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test(
+    'draft revalidation does not revive stale text after a clear or a permission change',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      ChatDraft read() => ChatDraft(prefs, client.device, canonical('A').sendTarget);
+      final original = read()..edit('old', restrictToChat: false);
+      expect(await original.save(), isTrue);
+      final stale = read()..edit('old', restrictToChat: true);
+      final newer = read()..edit('', restrictToChat: false);
+      expect(await newer.save(), isTrue);
+      stale.reconcile();
+      expect(stale.text, isEmpty);
+      expect(stale.hasAlternate, isFalse);
+      expect(stale.needsSave, isFalse);
+      final other = read()..edit('fresh', restrictToChat: true);
+      expect(await other.save(), isTrue);
+      original.edit('', restrictToChat: false);
+      original.reconcile();
+      expect(original.text, 'fresh');
+      expect(original.hasAlternate, isFalse);
+      expect(original.needsSave, isFalse);
+    },
+  );
 
   testWidgets('legacy tasks explain missing controls, but do not block chat', (tester) async {
     final session = AgentSession.fromJson(

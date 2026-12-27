@@ -12,7 +12,15 @@ class ChatDraft {
   ChatDraft(this._prefs, RemoteDevice device, SessionTarget target)
     : key = keyFor(device, target),
       _persistent = device.clientDeviceId?.isNotEmpty == true {
-    if (!_persistent) return;
+    if (_persistent) _load();
+  }
+
+  void _load() {
+    _dirty = false;
+    _edited = false;
+    text = '';
+    chatOnly = false;
+    _alternates.clear();
     final value = _saved = _prefs.get(key);
     if (value is! String) return;
     try {
@@ -20,6 +28,10 @@ class ChatDraft {
       if (fields is Map && fields['text'] is String) {
         text = fields['text'] as String;
         chatOnly = fields['access'] != 'control';
+        final alternates = fields['alternates'];
+        if (alternates is List) {
+          _alternates.addAll(alternates.whereType<String>().where((s) => s.isNotEmpty));
+        }
       }
     } on FormatException {
       // Never insert a damaged record or treat it as plain prompt text.
@@ -47,14 +59,50 @@ class ChatDraft {
   final bool _persistent;
   Object? _saved;
   bool _dirty = false;
+  bool _edited = false;
+  final _alternates = <String>[];
   String text = '';
   bool chatOnly = false;
+
+  bool get changedElsewhere => _persistent && _prefs.get(key) != _saved;
+  bool get hasAlternate => _alternates.isNotEmpty;
+  bool get needsSave => _persistent && _dirty;
+
+  // Reload the current value before editing a resumed route. A pending user
+  // edit may be saved alongside it, but a stale clear or permission-only
+  // update must never replace (or resurrect) another composer's text.
+  void reconcile() {
+    if (!changedElsewhere) return;
+    final local = _edited ? text : '';
+    final restricted = chatOnly;
+    _load();
+    if (local.isEmpty) return;
+    if (local == text) {
+      if (restricted) edit(local, restrictToChat: true);
+    } else if (!_alternates.contains(local)) {
+      _alternates.add(local);
+      _dirty = true;
+    }
+  }
+
+  // Keep both versions in one scoped record. Switching is always explicit,
+  // and a conflict copy is restored with chat access only.
+  void switchAlternate() {
+    if (!hasAlternate || changedElsewhere) return;
+    final next = _alternates.removeAt(0);
+    if (text.isNotEmpty && text != next && !_alternates.contains(text)) {
+      _alternates.add(text);
+    }
+    edit(next, restrictToChat: true);
+    _dirty = true;
+  }
 
   // Editing an existing draft cannot raise its access. Clearing it completely
   // starts a fresh prompt with today's permissions.
   bool edit(String next, {required bool restrictToChat}) {
     final restricted = next.isNotEmpty && (chatOnly || restrictToChat);
     if (text == next && restricted == chatOnly) return false;
+    if (text != next) _edited = true;
     text = next;
     chatOnly = restricted;
     _dirty = true;
@@ -64,11 +112,17 @@ class ChatDraft {
   Future<bool> save() async {
     // SharedPreferences updates its cache synchronously. Compare before any
     // await so a late debounce/dispose cannot erase a newer alias's draft.
-    if (!_persistent || !_dirty || _prefs.get(key) != _saved) return false;
-    final encoded = text.isEmpty
+    if (!needsSave || changedElsewhere) return false;
+    final encoded = text.isEmpty && !hasAlternate
         ? null
-        : jsonEncode({'text': text, 'access': chatOnly ? 'chat' : 'control'});
+        : jsonEncode({
+            'text': text,
+            'access': chatOnly ? 'chat' : 'control',
+            if (hasAlternate) 'alternates': _alternates,
+          });
+    final wasEdited = _edited;
     _dirty = false;
+    _edited = false;
     _saved = encoded;
     try {
       final ok = await (encoded == null ? _prefs.remove(key) : _prefs.setString(key, encoded));
@@ -76,7 +130,10 @@ class ChatDraft {
     } catch (_) {
       // Leave legacy recovery sources in place on a failed write.
     }
-    if (_saved == encoded) _dirty = true;
+    if (_saved == encoded) {
+      _dirty = true;
+      _edited = _edited || wasEdited;
+    }
     return false;
   }
 }
