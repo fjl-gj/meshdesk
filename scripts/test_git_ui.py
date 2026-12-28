@@ -16,7 +16,7 @@ TARGET = dict(providerId='codex', workdir='/one/app', originForm='desktop',
 WORKTREE = dict(TARGET, workdir='/one/.meshdesk-worktrees/topic')
 
 
-class StudioGit(unittest.TestCase):
+class StudioGitFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         pw = sync_playwright().start()
@@ -92,12 +92,17 @@ class StudioGit(unittest.TestCase):
         self.preview = p.locator('#wbCheckpointList button').first
         self.modal = p.locator('dialog.wb-restore')
 
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+
+class StudioGit(StudioGitFixture):
     def mount_session(self):
         p = self.page
+        html = (ASSETS / 'index.html').read_text(encoding='utf8')
+        start = html.index('<div class="sess-shell">')
+        p.evaluate("html => document.body.innerHTML=html", html[start:html.index('</section>', start)])
         p.evaluate("""target => {
-          document.body.insertAdjacentHTML('beforeend', '<textarea id=deskChatInput></textarea>' +
-            ['ChatTitle','ChatAvatar','ChatMeta','ChatMsgs','QueueBox','BtnSend']
-              .map(k => '<div id=desk'+k+'></div>').join(''));
           window.access='control';
           window.EventSource=class { constructor(url){ if (url.startsWith('/local/events')) window.hub=this; }
             close(){} };
@@ -105,6 +110,10 @@ class StudioGit(unittest.TestCase):
                            branch:'develop',isWorktree:true,worktreeReview:'review-1'};
           const prev=fetch;
           window.fetch=async (url,opts={})=>{
+            if (url==='/local/sync') return {ok:true,json:async()=>({})};
+            if (url==='/local/sessions') return {ok:true,json:async()=>({
+              sessions:[{...target,id:'alias',title:'Current',projectName:'sample',projectAccess:access}]
+            })};
             if (!url.startsWith('/local/sessions/alias?')) return prev(url,opts);
             const reply=(patch={},status=200)=>{
               const session={...target,id:'alias',projectAccess:access,messages:[],...patch};
@@ -116,12 +125,14 @@ class StudioGit(unittest.TestCase):
           };
         }""", WORKTREE)
         p.add_script_tag(path=ASSETS / 'sessions_ui.js')
-        p.evaluate("""()=>{
+        p.evaluate("""async ()=>{
           reconnectHubEvents();
-          window.loadDesktopApprovals = window.loadDesktopSessions = () => {};
+          window.loadDesktopApprovals = () => {};
           window.policyEvent=()=>hub.onmessage({data:JSON.stringify({type:'project_access_changed'})});
+          await loadDesktopSessions();
           return openDesktopSession('alias');
         }""")
+        self.current = p.locator('#desktopSessList .sess-item.active[data-sess-id="alias"]')
         self.toggle.click()
         self.rows.first.wait_for()
 
@@ -133,9 +144,6 @@ class StudioGit(unittest.TestCase):
             self.page.wait_for_function("wbGitBranchBar.innerText.includes('develop')")
         else:
             self.rows.first.wait_for()
-
-    def tearDown(self):
-        self.assertEqual(self.errors, [])
 
     def open_project(self, files, target=TARGET):
         # Reuse the alias and canonical id so a project change alone must
@@ -198,13 +206,36 @@ class StudioGit(unittest.TestCase):
         self.assertEqual(p.evaluate('writes.length'), 2)
         self.assertEqual(p.evaluate('toasts'), ['提交成功 (first)', '提交成功 (second)'])
 
-    def test_commit_receipt_after_control_recheck(self):
+    def test_reselect_keeps_drafts_through_overlapping_session_lookups(self):
         self.mount_session()
         p = self.page
+        chat = p.locator('#deskChatInput')
+        chat.fill('chat draft')
+        self.message.fill('planned change')
+        p.evaluate('window.holdSession=true')
+        self.current.click()
+        p.evaluate('window.older=resumeSession; window.holdSession=true')
+        self.current.click()
+        self.assertTrue(self.toggle.is_hidden())
+        self.assertTrue(chat.is_disabled())
+        self.assertEqual(self.message.input_value(), '')
+        p.evaluate('resumeSession()')
+        self.toggle.click()
+        self.rows.first.wait_for()
+        p.evaluate('older({},403)')
+        self.assertEqual(chat.input_value(), 'chat draft')
+        self.assertEqual(self.message.input_value(), 'planned change')
+        self.assertEqual(p.evaluate('writes'), [])
+
+    def test_commit_receipt_after_control_recheck_or_reselect(self):
+        self.mount_session()
+        p = self.page
+        p.locator('#deskChatInput').fill('chat draft')
         cases = [
-            ('conflict', False, False), ('success', False, False),
-            ('conflict', True, False), ('success', True, False), ('success', True, True),
-            ('partial', True, False), ('unknown', True, False),
+            ('conflict', None, False), ('success', None, False),
+            *((outcome, trigger, later) for trigger in ('policy', 'reselect')
+              for outcome, later in [('conflict', False), ('success', False), ('success', True),
+                                     ('partial', False), ('unknown', False)]),
         ]
         for index, (outcome, refresh, later) in enumerate(cases, 1):
             with self.subTest(outcome=outcome, refresh=refresh, later=later):
@@ -212,10 +243,15 @@ class StudioGit(unittest.TestCase):
                 self.refresh.click()
                 self.message.fill('first change')
                 self.commit.click()
-                if refresh:
+                if refresh == 'policy':
                     self.recheck()
                 if later:
                     self.message.fill('later edit')
+                if refresh == 'reselect':
+                    self.current.click()
+                    self.toggle.click()
+                    self.rows.first.wait_for()
+                    self.assertTrue(self.commit.is_disabled())
                 p.evaluate("""outcome => {
                   window.holdStatus=true;
                   snapshot.files=[{path:'a',version:'v2'},{path:'newfile',version:'v1'}];
@@ -229,6 +265,8 @@ class StudioGit(unittest.TestCase):
                 self.rows.nth(1).wait_for()
                 self.assertEqual(p.evaluate('writes.length'), index)
                 self.assertEqual(p.evaluate('writes.at(-1).body.versions'), {'a': 'v1'})
+                self.assertEqual(p.evaluate('writes.at(-1).body.expectedTarget'), WORKTREE)
+                self.assertEqual(p.locator('#deskChatInput').input_value(), 'chat draft')
                 self.assertEqual(self.message.input_value(), 'later edit' if later else
                                  ('' if outcome == 'success' else 'first change'))
                 if outcome in ('partial', 'unknown'):
@@ -398,6 +436,11 @@ class StudioGit(unittest.TestCase):
             self.assertEqual(self.cleanup.count(), 0)
         elif timing == 'during':
             p.evaluate('window.holdSession=true; policyEvent()')
+        elif timing == 'reselect':
+            self.current.click()
+            self.toggle.click()
+            p.wait_for_function("wbGitBranchBar.innerText.includes('develop')")
+            self.assertEqual(self.cleanup.count(), 0)
         p.evaluate("""partial=>{
           window.holdStatus=true;
           const recoveryPath='/backup/retained';
@@ -453,6 +496,41 @@ class StudioGit(unittest.TestCase):
 
     def test_cleanup_location_during_control_recheck(self):
         self.check_cleanup_result(False, 'during')
+
+    def test_cleanup_location_after_reselect(self):
+        self.check_cleanup_result(False, 'reselect')
+
+    def test_partial_cleanup_location_after_reselect(self):
+        self.check_cleanup_result(True, 'reselect')
+
+    def test_reselect_requires_same_verified_target_for_cleanup_receipt(self):
+        self.mount_session()
+        p = self.page
+        cases = [({}, 403), ({}, 503), (dict(projectAccess='chat'), 200), (dict(workdir='/other'), 200),
+                 (dict(providerId='other'), 200), (dict(originForm='cli'), 200),
+                 (dict(canonicalSessionId='sibling'), 200)]
+        for patch, status in cases:
+            with self.subTest(patch=patch, status=status):
+                self.message.fill('private draft')
+                p.evaluate('snapshot.files=[]')
+                self.refresh.click()
+                self.cleanup.click()
+                p.evaluate('window.holdSession=true')
+                self.current.click()
+                p.evaluate("pending.worktrees(200,{ok:true,recoveryPath:'/private/backup'})")
+                self.assertTrue(self.toggle.is_hidden())
+                p.evaluate('args=>resumeSession(...args)', [patch, status])
+                p.wait_for_function("deskChatTitle.textContent !== '正在打开会话…'")
+                self.assertEqual(self.message.input_value(), '')
+                self.assertNotIn('/private/backup', p.locator('body').text_content())
+                self.current.click()
+                self.toggle.click()
+                self.cleanup.wait_for()
+                self.assertEqual(self.message.input_value(), '')
+                self.assertEqual(p.evaluate('toasts'), [])
+                self.assertNotIn('/private/backup', p.locator('body').text_content())
+        self.assertEqual(p.evaluate('writes.length'), len(cases))
+        self.assertEqual(len(self.prompts), len(cases))
 
     def test_inflight_cleanup_response_is_private_to_original_view(self):
         p = self.page
@@ -723,6 +801,27 @@ class StudioGit(unittest.TestCase):
         self.assertTrue(self.cleanup.is_disabled())
         self.assertIn('worktree has changed', p.evaluate('toasts'))
         self.assertEqual(p.evaluate('writes.length'), 1)
+
+    def test_pending_git_operation_blocks_worktree_cleanup_until_refreshed(self):
+        self.mount_session()
+        p = self.page
+        reason = '请先在 Git 中完成或中止当前合并'
+        for files in ([], [dict(path='a', version='v1')]):
+            p.evaluate("""([reason,files])=>{
+              snapshot.files=files; snapshot.worktreeReview=''; snapshot.worktreeBlockReason=reason;
+              return wbRefreshGitPanel(false);
+            }""", [reason, files])
+            self.assertTrue(self.cleanup.is_disabled())
+            self.assertIn(reason, p.locator('#wbGitBranchBar').inner_text())
+            self.assertNotIn('工作区干净', p.locator('#wbGitFileList').inner_text())
+            self.cleanup.evaluate("el=>el.dispatchEvent(new MouseEvent('click'))")
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(p.evaluate('writes'), [])
+        p.evaluate("snapshot.files=[]; snapshot.worktreeReview='after'; delete snapshot.worktreeBlockReason")
+        self.refresh.click()
+        self.cleanup.click()
+        self.assertEqual(p.evaluate('writes[0].body.worktreeReview'), 'after')
+        self.assertEqual(len(self.prompts), 1)
 
     def test_cleanup_must_use_the_displayed_review_and_reconfirm_after_replacement(self):
         p = self.page

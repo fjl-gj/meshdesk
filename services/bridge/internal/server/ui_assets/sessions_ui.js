@@ -719,6 +719,9 @@
     const previousKey = verifiedTargets.get(id);
     const input = document.getElementById('deskChatInput');
     if (!silent || activeSessId !== id) {
+      // A repeated click still locks the view and fetches fresh permissions.
+      // Keep the editor suspended only while reopening the very same route.
+      const reopeningId = activeSessId === id ? id : '';
       ++viewVersion;
       rememberDraft(input);
       draftKey = '';
@@ -733,7 +736,7 @@
       document.getElementById('deskChatTitle').textContent = '正在打开会话…';
       document.getElementById('deskChatMeta').replaceChildren();
       document.getElementById('deskChatAvatar').style.display = 'none';
-      window.onWorkbenchSessionChange?.(null, recheck ? id : '');
+      window.onWorkbenchSessionChange?.(null, reopeningId);
     }
     window.renderDesktopSessions();
     try {

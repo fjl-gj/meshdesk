@@ -39,7 +39,8 @@
   };
 
   window.onWorkbenchSessionChange = function (sess, recheckingId = '') {
-    // Suspend this session only for an access recheck of its own route.
+    // Reselecting the current row and rechecking access both suspend this
+    // route until its directory, owner and control permission are verified.
     // Navigation, a failed lookup or a downgrade discards it permanently.
     if (!sess) {
       if (!recheckingId || recheckingId !== gitSession?.id) gitSession = null;
@@ -330,6 +331,8 @@
       renderGitRecovery(d.isGitRepo);
       gitFiles = files;
       replacements = replacementRows(files, d.workdir);
+      const blockReason = d.isWorktree === true && typeof d.worktreeBlockReason === 'string'
+        ? d.worktreeBlockReason.trim() : '';
       const writable = gitWritable();
       if ($('wbCommitBtn')) $('wbCommitBtn').disabled = !writable;
       const bar = $('wbGitBranchBar');
@@ -344,12 +347,13 @@
           cleanup.type = 'button';
           cleanup.textContent = '清理 Worktree';
           const review = typeof d.worktreeReview === 'string' && d.worktreeReview.trim() ? d.worktreeReview : '';
-          cleanup.disabled = files.length > 0 || !review;
-          if (files.length) cleanup.title = '请先处理未提交的文件，再刷新工作区';
+          cleanup.disabled = !!blockReason || files.length > 0 || !review;
+          if (blockReason) cleanup.title = blockReason;
+          else if (files.length) cleanup.title = '请先处理未提交的文件，再刷新工作区';
           else if (!review) cleanup.title = '缺少工作树核对信息，请刷新工作区或更新 Studio';
-          cleanup.onclick = () => window.wbCleanupWorktree(request, review, d.branch);
+          else cleanup.onclick = () => window.wbCleanupWorktree(request, review, d.branch);
           bar.append(cleanup);
-          if (!review && !files.length) bar.append(' · ' + cleanup.title);
+          if (blockReason || (!review && !files.length)) bar.append(' · ' + cleanup.title);
         }
         if (operation && !operation.message && gitAccess()) bar.append(' · Git 操作进行中…');
         else if (files.length && !writable && $('wbGitRecovery')?.hidden !== false) bar.append(' · 仅可查看，请核对权限或更新 Studio');
@@ -357,7 +361,8 @@
       }
       const listEl = $('wbGitFileList');
       if (listEl) {
-        if (!files.length && d.isGitRepo) listEl.textContent = '工作区干净，暂无未提交改动';
+        if (!files.length && d.isGitRepo) listEl.textContent = blockReason
+          ? 'Git 操作尚未结束，暂无文件变更' : '工作区干净，暂无未提交改动';
         for (const file of files) {
           const row = document.createElement('div');
           row.className = 'wb-file-row';
