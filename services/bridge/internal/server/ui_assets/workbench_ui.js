@@ -8,7 +8,9 @@
   const gitOperations = new Map();
   const reviewKey = workspace => 'meshdesk.git.review.v1:' + workspace;
   const unconfirmed = '操作结果未确认，请先在本机 Git 中核对提交、暂存区和文件。';
-  let commitEditor = null;
+  // Editor and receipt details belong to one continuous, verified session.
+  // Only the workspace write barrier is shared with other views.
+  let gitSession = null, shownGitNotice = '';
   let checkpointVersion = 0, previewVersion = 0, restoreDialog = null;
   let replacements = new Set();
   let drawerOpen = false;
@@ -37,11 +39,11 @@
   };
 
   window.onWorkbenchSessionChange = function (sess, recheckingId = '') {
-    // Hold a single in-memory editor across overlapping host policy events.
-    // Explicit navigation, a failed lookup or a downgrade discards it.
+    // Suspend this session only for an access recheck of its own route.
+    // Navigation, a failed lookup or a downgrade discards it permanently.
     if (!sess) {
-      if (!recheckingId || recheckingId !== commitEditor?.id) commitEditor = null;
-      else if (curSess && gitAccess()) commitEditor.text = $('wbCommitMsg')?.value || '';
+      if (!recheckingId || recheckingId !== gitSession?.id) gitSession = null;
+      else if (curSess && gitAccess()) gitSession.text = $('wbCommitMsg')?.value || '';
     }
     if (curSess?.id !== sess?.id || curSess?.workdir !== sess?.workdir ||
         curSess?.providerId !== sess?.providerId ||
@@ -53,6 +55,14 @@
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
       hideGitRecovery();
+      // A receipt can still be on screen when access changes. Leave any
+      // newer, unrelated application notification alone.
+      const toast = $('toast');
+      if (shownGitNotice && toast?.textContent === shownGitNotice) {
+        toast.classList.remove('show');
+        toast.replaceChildren();
+      }
+      shownGitNotice = '';
       $('wbGitRetained')?.replaceChildren();
       if ($('wbGitRetained')) $('wbGitRetained').hidden = true;
       resetGitList();
@@ -67,16 +77,18 @@
       if ($('deskAtMenu')) $('deskAtMenu').style.display = 'none';
       if (drawerOpen) window.wbToggleDiffDrawer(false);
     }
+    const reopening = !curSess;
     curSess = sess || null;
     const has = canControl();
     if (sess && gitAccess()) {
       const workspace = gitWorkspace(), owner = gitOwner();
-      if (commitEditor?.id !== sess.id || commitEditor.workspace !== workspace || commitEditor.owner !== owner) {
-        commitEditor = {id: sess.id, workspace, owner};
-      } else if (commitEditor.text !== undefined) {
-        if ($('wbCommitMsg')) $('wbCommitMsg').value = commitEditor.text;
-        delete commitEditor.text;
+      if (gitSession?.id !== sess.id || gitSession.workspace !== workspace || gitSession.owner !== owner) {
+        gitSession = {id: sess.id, workspace, owner};
+      } else if (gitSession.text !== undefined) {
+        if ($('wbCommitMsg')) $('wbCommitMsg').value = gitSession.text;
+        delete gitSession.text;
       }
+      if (reopening) showGitReceipt(gitSession);
       // A page reload can interrupt a request before its first response.
       // Recover only a generic workspace barrier. Never persist the editor,
       // operation details, file list or response.
@@ -87,7 +99,7 @@
           gitOperations.set(workspace, {message: '无法读取核对记录，请检查浏览器存储。'});
         }
       }
-    } else if (sess) commitEditor = null;
+    } else if (sess) gitSession = null;
     if ($('deskPermSel')) {
       $('deskPermSel').style.display = has && curSess.providerId === 'codex' ? '' : 'none';
       if (has) $('deskPermSel').value = curSess.permissionMode || 'supervised';
@@ -331,10 +343,13 @@
           cleanup.className = 'link-btn';
           cleanup.type = 'button';
           cleanup.textContent = '清理 Worktree';
-          cleanup.disabled = files.length > 0;
-          if (cleanup.disabled) cleanup.title = '请先处理未提交的文件，再刷新工作区';
-          cleanup.onclick = () => window.wbCleanupWorktree(request);
+          const review = typeof d.worktreeReview === 'string' && d.worktreeReview.trim() ? d.worktreeReview : '';
+          cleanup.disabled = files.length > 0 || !review;
+          if (files.length) cleanup.title = '请先处理未提交的文件，再刷新工作区';
+          else if (!review) cleanup.title = '缺少工作树核对信息，请刷新工作区或更新 Studio';
+          cleanup.onclick = () => window.wbCleanupWorktree(request, review, d.branch);
           bar.append(cleanup);
+          if (!review && !files.length) bar.append(' · ' + cleanup.title);
         }
         if (operation && !operation.message && gitAccess()) bar.append(' · Git 操作进行中…');
         else if (files.length && !writable && $('wbGitRecovery')?.hidden !== false) bar.append(' · 仅可查看，请核对权限或更新 Studio');
@@ -388,15 +403,26 @@
     } catch (e) { if (diff === diffVersion && el) el.textContent = String(e); }
   }
 
-  function writeGit(action, body, done) {
+  function writeGit(action, body, successMessage) {
     if (!gitWritable()) return;
-    return runGitOperation('POST', '/local/sessions/' + encodeURIComponent(curSess.id) + '/git/' + action, body, done,
+    return runGitOperation('POST', '/local/sessions/' + encodeURIComponent(curSess.id) + '/git/' + action, body, successMessage,
       d => action === 'commit' ? !!d.commitHash : d.isGitRepo === true);
   }
 
-  async function runGitOperation(method, url, body, done, confirmed = d => d.ok === true) {
-    if (!canModifyWorkspace()) return;
-    const view = panelVersion, workspace = gitWorkspace();
+  function showGitReceipt(session) {
+    if (session !== gitSession || !gitAccess()) return;
+    // Cleanup can remove the directory, so status might never succeed again.
+    if (session.retained) showRetainedWorktree(session.retained);
+    if (session.notice) {
+      shownGitNotice = session.notice;
+      window.showToast?.(session.notice);
+      delete session.notice;
+    }
+  }
+
+  async function runGitOperation(method, url, body, successMessage, confirmed = d => d.ok === true) {
+    if (!canModifyWorkspace() || !gitSession) return;
+    const session = gitSession, workspace = gitWorkspace();
     const operation = {owner: gitOwner(), message: ''};
     try {
       // Write ahead of the request, including an in-flight snapshot or cleanup.
@@ -414,19 +440,21 @@
         body: JSON.stringify({ ...body, expectedTarget: curSess.expectedTarget }),
       });
       const d = await r.json();
-      if (view === panelVersion && method === 'DELETE' && d.recoveryPath &&
+      if (session === gitSession && method === 'DELETE' && d.recoveryPath &&
           (d.status === 'partial' || (r.ok && d.ok === true))) {
-        // The original directory can already be gone. Don't rely on its
-        // subsequent status read to show the location of the retained files.
-        showRetainedWorktree(d);
+        session.retained = {status: d.status, recoveryPath: d.recoveryPath};
       }
-      if (d.status === 'partial' || (!r.ok && d.backup)) {
+      if (method === 'DELETE' && d.status === 'partial' && d.recoveryPath) {
+        // The error can contain the same private path. Keep it out of the
+        // workspace-wide review record, even after access is restored.
+        operation.message = '工作树清理未完成，请勿重试，先在本机核对原目录和备份目录。';
+      } else if (d.status === 'partial' || (!r.ok && d.backup)) {
         operation.message = (d.error || '操作已部分完成，请在 Git 中核对后再继续') + (d.backup ? '。备份 ' + d.backup : '');
       } else if (r.ok && d.ok !== false && confirmed(d)) {
-        if (view === panelVersion) done(d);
+        if (session === gitSession) session.notice = successMessage(d);
         return true;
       } else if (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 408 && d.error) {
-        if (view === panelVersion) window.showToast?.(d.error);
+        if (session === gitSession) session.notice = d.error;
       } else {
         operation.message = unconfirmed;
       }
@@ -434,6 +462,7 @@
       operation.message = unconfirmed;
     } finally {
       if (!operation.message) finishGitOperation(workspace, operation);
+      showGitReceipt(session);
       if (gitAccess() && workspace === gitWorkspace()) {
         if (operation.message && drawerTab !== 'diff') window.showToast?.('请在「变更」中核对 Git 操作');
         window.wbRefreshGitPanel(false);
@@ -446,7 +475,7 @@
     const name = displayPath(file);
     if (!confirm((file.untracked ? '永久删除未跟踪文件 ' : '撤销文件改动 ') + name + '？')) return;
     return writeGit('discard', {path: file.path, untracked: !!file.untracked, version: file.version},
-      () => window.showToast?.('已撤销：' + name));
+      () => '已撤销：' + name);
   }
 
   window.wbCommitAll = async function () {
@@ -458,10 +487,10 @@
     if (replacements.size && !confirm('文件与目录互换，以下路径将一起变更：\n' +
         [...replacements].map(displayPath).join('\n') + '\n确认提交列表中的全部改动？')) return;
     const versions = Object.fromEntries(gitFiles.map(f => [f.path, f.version]));
-    const editor = commitEditor;
+    const editor = gitSession;
     const accepted = await writeGit('commit', { message, stageAll: true, versions },
-      d => window.showToast?.('提交成功 (' + d.commitHash + ')'));
-    if (accepted && editor === commitEditor) {
+      d => '提交成功 (' + d.commitHash + ')');
+    if (accepted && editor === gitSession) {
       if (editor.text === raw) delete editor.text;
       if (inp?.value === raw) inp.value = '';
     }
@@ -498,7 +527,7 @@
   window.wbCreateCheckpoint = function () {
     if (!gitAccess()) return;
     return runGitOperation('POST', `/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`,
-      {summary: '手动快照'}, () => window.showToast?.('已创建隐藏 Git 快照'));
+      {summary: '手动快照'}, () => '已创建隐藏 Git 快照');
   };
 
   window.wbRevertCheckpoint = async function (ref) {
@@ -549,7 +578,7 @@
       if (!confirm(`确认覆盖或补回 ${count} 个文件，${effect}？暂存区不变。`) || !current()) return;
       modal.close();
       runGitOperation('POST', url + 'revert', {ref, mode, paths, version:plan.version},
-        () => window.showToast?.('已恢复并核对文件，暂存区未变。恢复前的备份可在快照列表查看。'),
+        () => '已恢复并核对文件，暂存区未变。恢复前的备份可在快照列表查看。',
         d => d.ok === true && !!d.backup);
     });
     modal.showModal();
@@ -568,15 +597,16 @@
     note.hidden = false;
   }
 
-  window.wbCleanupWorktree = function (request) {
-    const current = () => request === statusVersion && !gitFiles.length && canModifyWorkspace();
+  window.wbCleanupWorktree = function (request, worktreeReview, branch) {
+    const current = () => drawerOpen && drawerTab === 'diff' && request === statusVersion &&
+      worktreeReview && !gitFiles.length && canModifyWorkspace();
     if (!current() || !curSess.workdir) return;
     const worktreePath = curSess.workdir;
     const workdir = worktreePath.split(/[\\/]\.meshdesk-worktrees[\\/]/)[0];
     if (workdir === worktreePath ||
-        !confirm(`确认移除以下隔离工作区？\n${worktreePath}\n有未提交、未跟踪或被忽略的文件时将停止清理。\n清理后文件将保留在本机 Git 备份目录。`) || !current()) return;
-    return runGitOperation('DELETE', '/local/git/worktrees', { workdir, worktreePath, sessionId: curSess.id },
-      () => window.showToast?.('已清理隔离 Worktree'));
+        !confirm(`确认移除以下隔离工作区？\n${worktreePath}\n分支：${branch || 'HEAD'}\n有未提交、未跟踪或被忽略的文件时将停止清理。\n清理后文件将保留在本机 Git 备份目录。`) || !current()) return;
+    return runGitOperation('DELETE', '/local/git/worktrees', { workdir, worktreePath, worktreeReview, sessionId: curSess.id },
+      () => '已清理隔离 Worktree');
   };
 
   window.wbToggleTerminal = function (force) {

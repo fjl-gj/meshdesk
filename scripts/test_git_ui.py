@@ -102,12 +102,17 @@ class StudioGit(unittest.TestCase):
           window.EventSource=class { constructor(url){ if (url.startsWith('/local/events')) window.hub=this; }
             close(){} };
           window.snapshot={isGitRepo:true,workdir:target.workdir,files:[{path:'a',version:'v1'}],
-                           branch:'develop',isWorktree:true};
+                           branch:'develop',isWorktree:true,worktreeReview:'review-1'};
           const prev=fetch;
           window.fetch=async (url,opts={})=>{
             if (!url.startsWith('/local/sessions/alias?')) return prev(url,opts);
-            const session={...target,id:'alias',projectAccess:access,messages:[]};
-            return {ok:true,json:async()=>({session,canonicalSessionId:target.canonicalSessionId,hasLiveRun:false})};
+            const reply=(patch={},status=200)=>{
+              const session={...target,id:'alias',projectAccess:access,messages:[],...patch};
+              return {ok:status===200,status,json:async()=>({session,canonicalSessionId:session.canonicalSessionId,hasLiveRun:false})};
+            };
+            if (!window.holdSession) return reply();
+            window.holdSession=false;
+            return new Promise(resolve => window.resumeSession=(...args)=>resolve(reply(...args)));
           };
         }""", WORKTREE)
         p.add_script_tag(path=ASSETS / 'sessions_ui.js')
@@ -120,11 +125,14 @@ class StudioGit(unittest.TestCase):
         self.toggle.click()
         self.rows.first.wait_for()
 
-    def recheck(self):
+    def recheck(self, clean=False):
         self.page.evaluate("policyEvent()")
         self.page.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
         self.toggle.click()
-        self.rows.first.wait_for()
+        if clean:
+            self.page.wait_for_function("wbGitBranchBar.innerText.includes('develop')")
+        else:
+            self.rows.first.wait_for()
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
@@ -133,7 +141,7 @@ class StudioGit(unittest.TestCase):
         # Reuse the alias and canonical id so a project change alone must
         # invalidate the old file list and all outstanding callbacks.
         self.page.evaluate("""([files,target]) => {
-          window.snapshot = {isGitRepo:true, workdir:target.workdir, files, branch:'develop',
+          window.snapshot = {isGitRepo:true, workdir:target.workdir, files, branch:'develop', worktreeReview:'review-1',
                              isWorktree:target.workdir.includes('/.meshdesk-worktrees/')};
           onWorkbenchSessionChange({...target,id:'alias',expectedTarget:target});
         }""", [files, target])
@@ -188,6 +196,107 @@ class StudioGit(unittest.TestCase):
         p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
         self.assertEqual(self.message.input_value(), '')
         self.assertEqual(p.evaluate('writes.length'), 2)
+        self.assertEqual(p.evaluate('toasts'), ['提交成功 (first)', '提交成功 (second)'])
+
+    def test_commit_receipt_after_control_recheck(self):
+        self.mount_session()
+        p = self.page
+        cases = [
+            ('conflict', False, False), ('success', False, False),
+            ('conflict', True, False), ('success', True, False), ('success', True, True),
+            ('partial', True, False), ('unknown', True, False),
+        ]
+        for index, (outcome, refresh, later) in enumerate(cases, 1):
+            with self.subTest(outcome=outcome, refresh=refresh, later=later):
+                p.evaluate("toasts.length=0; snapshot.files=[{path:'a',version:'v1'}]")
+                self.refresh.click()
+                self.message.fill('first change')
+                self.commit.click()
+                if refresh:
+                    self.recheck()
+                if later:
+                    self.message.fill('later edit')
+                p.evaluate("""outcome => {
+                  window.holdStatus=true;
+                  snapshot.files=[{path:'a',version:'v2'},{path:'newfile',version:'v1'}];
+                  if (outcome==='success') pending.commit(200,{ok:true,commitHash:'0123456',status:snapshot});
+                  else if (outcome==='conflict') pending.commit(409,{error:'文件版本或选择范围已变化'});
+                  else if (outcome==='partial') pending.commit(409,{status:'partial',error:'inspect original'});
+                  else pending.commit(0,{});
+                }""", outcome)
+                p.wait_for_function('reads.length===1')
+                p.evaluate('reads.shift()()')
+                self.rows.nth(1).wait_for()
+                self.assertEqual(p.evaluate('writes.length'), index)
+                self.assertEqual(p.evaluate('writes.at(-1).body.versions'), {'a': 'v1'})
+                self.assertEqual(self.message.input_value(), 'later edit' if later else
+                                 ('' if outcome == 'success' else 'first change'))
+                if outcome in ('partial', 'unknown'):
+                    self.assertTrue(self.commit.is_disabled())
+                    self.assertIn('未确认' if outcome == 'unknown' else 'inspect original', self.note.inner_text())
+                    self.ack.click()
+                    self.rows.first.wait_for()
+                else:
+                    self.assertTrue(self.commit.is_enabled())
+                    message = '提交成功 (0123456)' if outcome == 'success' else '文件版本或选择范围已变化'
+                    self.assertEqual(p.evaluate('toasts'), [message])
+
+    def test_inflight_receipt_waits_for_verified_session_and_is_consumed_once(self):
+        self.mount_session()
+        p = self.page
+        self.message.fill('first')
+        self.commit.click()
+        p.evaluate("window.holdSession=true; policyEvent(); pending.commit(200,{commitHash:'abc123'})")
+        self.assertTrue(self.toggle.is_hidden())
+        self.assertEqual(p.evaluate('toasts'), [])
+        self.assertNotIn('abc123', p.evaluate('JSON.stringify(sessionStorage)'))
+        p.evaluate('resumeSession()')
+        p.wait_for_function('toasts.length === 1')
+        self.assertEqual(self.message.input_value(), '')
+        self.recheck()
+        self.assertEqual(p.evaluate('toasts'), ['提交成功 (abc123)'])
+        self.assertEqual(p.evaluate('writes.length'), 1)
+
+    def test_project_switch_hides_the_active_git_notification(self):
+        self.mount_session()
+        p = self.page
+        p.evaluate("""() => {
+          const toast=document.createElement('div');
+          toast.id='toast';document.body.append(toast);
+          window.showToast=msg=>{toast.textContent=msg;toast.classList.add('show')};
+        }""")
+        self.message.fill('private change')
+        self.commit.click()
+        p.evaluate("pending.commit(409,{error:'private receipt'})")
+        self.assertEqual(p.locator('#toast').text_content(), 'private receipt')
+        self.open_project([dict(path='different', version='v1')], TARGET)
+        self.assertNotIn('private receipt', p.locator('body').text_content())
+        self.message.fill('unrelated')
+        self.commit.click()
+        p.evaluate("pending.commit(200,{commitHash:'abc123'})")
+        p.evaluate("showToast('other notification')")
+        self.open_project([dict(path='a', version='v1')], WORKTREE)
+        self.assertEqual(p.locator('#toast').text_content(), 'other notification')
+
+    def test_suspended_receipt_is_dropped_on_failed_or_changed_target(self):
+        self.mount_session()
+        p = self.page
+        cases = [({}, 403), (dict(projectAccess='chat'), 200), (dict(originForm='cli'), 200),
+                 (dict(canonicalSessionId='different'), 200), (dict(workdir='/other'), 200)]
+        for patch, status in cases:
+            with self.subTest(patch=patch, status=status):
+                self.message.fill('private change')
+                self.commit.click()
+                p.evaluate("window.holdSession=true; policyEvent(); pending.commit(409,{error:'secret conflict'})")
+                p.evaluate('args=>resumeSession(...args)', [patch, status])
+                p.wait_for_function("deskChatTitle.textContent !== '正在打开会话…'")
+                self.assertTrue(self.toggle.is_hidden())
+                p.evaluate("openDesktopSession('alias')")
+                self.toggle.click()
+                self.rows.first.wait_for()
+                self.assertEqual(self.message.input_value(), '')
+                self.assertEqual(p.evaluate('toasts'), [])
+        self.assertEqual(p.evaluate('writes.length'), len(cases))
 
     def test_downgrade_removes_restore_preview_and_forgets_git_editor(self):
         self.mount_session()
@@ -215,6 +324,10 @@ class StudioGit(unittest.TestCase):
         self.cleanup.wait_for()
         p.locator('#wbTabCp').click()
         self.save.click()
+        p.evaluate('policyEvent();policyEvent()')
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
+        self.toggle.click()
+        p.locator('#wbTabCp').click()
         self.save.click()
         self.preview.click()
         p.locator('#wbTabDiff').click()
@@ -227,6 +340,21 @@ class StudioGit(unittest.TestCase):
         self.save.click()
         self.assertEqual(p.evaluate('writes.map(w=>w.method)'), ['POST', 'DELETE'])
         self.assertEqual(len(self.prompts), 1)
+
+    def test_old_preview_cannot_return_after_downgrade_and_regrant(self):
+        self.mount_session()
+        p = self.page
+        p.locator('#wbTabCp').click()
+        self.preview.click()
+        p.evaluate("window.access='chat';policyEvent()")
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display === 'none'")
+        p.evaluate("window.access='control';policyEvent()")
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
+        self.toggle.click()
+        p.evaluate("pending.preview(200,{version:'v1',changed:['stale-file']})")
+        self.assertEqual(self.modal.count(), 0)
+        self.assertNotIn('stale-file', p.locator('body').text_content())
+        self.assertEqual(p.evaluate('writes.length'), 1)
 
     def test_restore_in_progress_blocks_snapshot_and_uncertain_restore_requires_review(self):
         self.mount_session()
@@ -258,24 +386,102 @@ class StudioGit(unittest.TestCase):
         self.assertEqual(self.modal.count(), 0)
         self.assertTrue(self.commit.is_disabled())
 
-    def test_partial_cleanup_location_survives_missing_tree_but_not_target_change(self):
+    def check_cleanup_result(self, partial, timing):
         p = self.page
         self.mount_session()
         p.evaluate('snapshot.files=[]')
         self.refresh.click()
         self.cleanup.click()
-        p.evaluate("""window.holdStatus=true;
-          pending.worktrees(409,{status:'partial',error:'incomplete',recoveryPath:'/backup/retained'})""")
+        retained = p.locator('#wbGitRetained')
+        if timing == 'after':
+            self.recheck(clean=True)
+            self.assertEqual(self.cleanup.count(), 0)
+        elif timing == 'during':
+            p.evaluate('window.holdSession=true; policyEvent()')
+        p.evaluate("""partial=>{
+          window.holdStatus=true;
+          const recoveryPath='/backup/retained';
+          if (partial) pending.worktrees(409,{status:'partial',error:'incomplete '+recoveryPath,recoveryPath});
+          else pending.worktrees(200,{ok:true,recoveryPath});
+        }""", partial)
+        if timing == 'during':
+            self.assertTrue(retained.is_hidden())
+            self.assertNotIn('/backup/retained', retained.text_content())
+            self.assertEqual(p.evaluate('toasts'), [])
+            # Opening the verified session starts a badge refresh even if the
+            # cleanup has already moved the original directory.
+            p.evaluate('resumeSession()')
+            p.wait_for_function('reads.length === 1')
+            p.evaluate('reads.shift()(404,{error:"missing"}); window.holdStatus=true')
+            self.toggle.click()
         p.wait_for_function("reads.length === 1")
         p.evaluate('reads.shift()(404,{error:"missing"})')
-        retained = p.locator('#wbGitRetained')
+        p.wait_for_function("wbGitBranchBar.innerText.includes('missing')")
         self.assertIn('/backup/retained', retained.inner_text())
-        self.assertTrue(self.ack.is_disabled())
+        if partial:
+            self.assertTrue(self.note.is_visible())
+            self.assertTrue(self.ack.is_disabled())
+        else:
+            self.assertEqual(p.evaluate('toasts'), ['已清理隔离 Worktree'])
+            self.assertTrue(self.note.is_hidden())
         self.assertEqual(self.cleanup.count(), 0)
         self.assertNotIn('retained', p.evaluate('JSON.stringify(sessionStorage)'))
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.assertEqual(len(self.prompts), 1)
+        self.recheck(clean=True)
+        self.assertIn('/backup/retained', retained.inner_text())
         p.evaluate("window.access='chat';policyEvent()")
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display === 'none'")
         self.assertTrue(retained.is_hidden())
         self.assertNotIn('retained', retained.text_content())
+        p.evaluate("window.access='control'")
+        self.recheck(clean=True)
+        self.assertTrue(retained.is_hidden())
+        self.assertNotIn('/backup/retained', p.locator('body').text_content())
+
+    def test_partial_cleanup_location_survives_missing_tree_but_not_target_change(self):
+        self.check_cleanup_result(True, 'no_refresh')
+
+    def test_cleanup_location_survives_missing_tree(self):
+        self.check_cleanup_result(False, 'no_refresh')
+
+    def test_cleanup_location_after_control_recheck(self):
+        self.check_cleanup_result(False, 'after')
+
+    def test_partial_cleanup_location_after_control_recheck(self):
+        self.check_cleanup_result(True, 'after')
+
+    def test_cleanup_location_during_control_recheck(self):
+        self.check_cleanup_result(False, 'during')
+
+    def test_inflight_cleanup_response_is_private_to_original_view(self):
+        p = self.page
+        self.mount_session()
+        p.evaluate('snapshot.files=[]')
+        self.refresh.click()
+        self.cleanup.click()
+        self.open_project([dict(path='different', version='v1')], dict(WORKTREE, originForm='cli'))
+        self.assertTrue(self.commit.is_disabled())
+        p.evaluate("pending.worktrees(200,{ok:true,recoveryPath:'/private/backup'})")
+        self.open_project([dict(path='new', version='v2')], WORKTREE)
+        self.assertNotIn('/private/backup', p.locator('body').text_content())
+        self.assertEqual(p.evaluate('toasts'), [])
+        self.assertEqual(p.evaluate('writes.length'), 1)
+
+    def test_partial_write_does_not_disclose_receipt_to_another_origin(self):
+        p = self.page
+        self.mount_session()
+        self.message.fill('desktop')
+        self.commit.click()
+        self.open_project([dict(path='b',version='v2')], dict(WORKTREE, originForm='cli'))
+        self.message.fill('for cli')
+        self.assertTrue(self.commit.is_disabled())
+        p.evaluate("pending.commit(409,{status:'partial',error:'hidden desktop receipt'})")
+        self.note.wait_for()
+        self.assertEqual(self.message.input_value(), 'for cli')
+        self.assertNotIn('hidden desktop receipt', self.note.inner_text())
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.assertTrue(self.commit.is_disabled())
 
     def test_windows_alias_shares_only_the_review_barrier(self):
         p = self.page
@@ -308,7 +514,7 @@ class StudioGit(unittest.TestCase):
                 self.open_project([dict(path='other', version='v')])
                 self.assertTrue(self.commit.is_enabled())
                 p.evaluate("""t=>{
-                  window.snapshot={isGitRepo:true,workdir:t.workdir,isWorktree:true,files:[]};
+                  window.snapshot={isGitRepo:true,workdir:t.workdir,isWorktree:true,worktreeReview:'fresh',files:[]};
                   onWorkbenchSessionChange({...t,id:'alias',expectedTarget:t});
                 }""", WORKTREE)
                 self.toggle.click()
@@ -325,6 +531,27 @@ class StudioGit(unittest.TestCase):
                 self.assertEqual(p.evaluate('writes.length'), 0)
                 p.reload()
                 self.mount_workbench()
+
+    def test_review_after_reload_unlocks_only_checked_workspace(self):
+        p = self.page
+        for target in (WORKTREE, TARGET):
+            self.open_project([dict(path='v', version='old')], target)
+            self.message.fill('same')
+            self.commit.click()
+            p.evaluate('pending.commit(0,{})')
+            self.note.wait_for()
+        self.assertEqual(p.evaluate("sessionStorage.length"), 2)
+        p.reload()
+        self.mount_workbench()
+        self.open_project([dict(path='v', version='new')], WORKTREE)
+        self.ack.click()
+        self.rows.first.wait_for()
+        self.assertTrue(self.commit.is_enabled())
+        self.open_project([dict(path='v', version='new')], TARGET)
+        self.assertEqual(p.evaluate("sessionStorage.length"), 1)
+        self.assertTrue(self.commit.is_disabled())
+        self.assertIn('未确认', self.note.inner_text())
+        self.assertEqual(p.evaluate('writes'), [])
 
     def test_unconfirmed_commit_in_clean_worktree_requires_explicit_review(self):
         p = self.page
@@ -487,7 +714,8 @@ class StudioGit(unittest.TestCase):
         self.assertIn(WORKTREE['workdir'], self.prompts[0])
         self.assertEqual(p.evaluate('writes'), [
             dict(method='DELETE', pathname='/local/git/worktrees', body=dict(
-                sessionId='alias', worktreePath=WORKTREE['workdir'], workdir='/one', expectedTarget=WORKTREE))])
+                sessionId='alias', worktreePath=WORKTREE['workdir'], workdir='/one',
+                worktreeReview='review-1', expectedTarget=WORKTREE))])
         # An edit after status was read must not trigger a forced retry.
         p.evaluate("""snapshot.files=[{path:'new',version:'dirty'}];
                       pending.worktrees(409,{error:'worktree has changed'})""")
@@ -495,6 +723,38 @@ class StudioGit(unittest.TestCase):
         self.assertTrue(self.cleanup.is_disabled())
         self.assertIn('worktree has changed', p.evaluate('toasts'))
         self.assertEqual(p.evaluate('writes.length'), 1)
+
+    def test_cleanup_must_use_the_displayed_review_and_reconfirm_after_replacement(self):
+        p = self.page
+        self.mount_session()
+        p.evaluate("snapshot.files=[]")
+        self.refresh.click()
+        self.cleanup.evaluate('el=>{window.oldCleanup=el}')
+        for invalid in (None, '', '   ', 42):
+            with self.subTest(review=invalid):
+                p.evaluate("review=>{snapshot.worktreeReview=review; return wbRefreshGitPanel(false)}", invalid)
+                self.assertTrue(self.cleanup.is_disabled())
+                self.assertIn('刷新', p.locator('#wbGitBranchBar').inner_text())
+                self.cleanup.evaluate("el=>{oldCleanup.click(); el.dispatchEvent(new MouseEvent('click'))}")
+        self.assertEqual(p.evaluate('writes'), [])
+        self.assertEqual(self.prompts, [])
+        p.evaluate("snapshot.branch='review/topic'; snapshot.worktreeReview='displayed'")
+        self.refresh.click()
+        # The backend now points at a different worktree with the very same
+        # directory. Use the exact reviewed instance, never fetch a new one
+        # to authorize the old confirmation.
+        p.evaluate("snapshot.branch='review-topic'; snapshot.worktreeReview='replacement'")
+        self.cleanup.click()
+        self.assertIn('review/topic', self.prompts[0])
+        self.assertEqual(p.evaluate('writes[0].body.worktreeReview'), 'displayed')
+        p.evaluate("pending.worktrees(409,{error:'工作树已变化，请刷新确认'})")
+        self.cleanup.wait_for()
+        self.assertEqual(p.evaluate('toasts'), ['工作树已变化，请刷新确认'])
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.cleanup.click()
+        self.assertIn('review-topic', self.prompts[1])
+        self.assertEqual(p.evaluate('writes[1].body.worktreeReview'), 'replacement')
+        self.assertEqual(len(self.prompts), 2)
 
     def test_exact_paths_in_list_diff_and_discard(self):
         p = self.page
