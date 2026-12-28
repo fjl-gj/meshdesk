@@ -834,7 +834,7 @@ class DirectBridgeClient {
             detail = dec['error'] as String;
           }
         } catch (_) {}
-        yield BridgeStreamEvent(type: 'error', text: detail);
+        yield BridgeStreamEvent(type: 'error', text: detail, httpStatus: streamed.statusCode);
         return;
       }
 

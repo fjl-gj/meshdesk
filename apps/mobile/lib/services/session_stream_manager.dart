@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'app_preferences.dart';
+import 'chat_draft.dart';
 import 'direct_bridge_client.dart';
 import 'dock_alert_center.dart';
 import 'task_outcome.dart';
@@ -56,6 +57,15 @@ class QueuedPrompt {
 class _SessionTick extends ValueNotifier<int> {
   _SessionTick() : super(0);
   bool get observed => hasListeners;
+}
+
+// A dispatch can outlive the subscription that prompted it. Keep an explicit
+// rejection separate from both queues until its original composer is verified.
+class _DraftReceipt {
+  _DraftReceipt(this.key, this.target);
+  final String key;
+  final SessionTarget target;
+  String? rejected;
 }
 
 class ActiveSessionState {
@@ -201,6 +211,7 @@ class SessionStreamManager extends ChangeNotifier {
     final manager = _byHost.remove(id);
     if (manager == null) return;
     manager._released = true;
+    manager._receipts.clear();
     for (final state in manager._states.values.toList()) {
       state.recoveryEpoch++;
       state._throttleTimer?.cancel();
@@ -247,6 +258,7 @@ class SessionStreamManager extends ChangeNotifier {
   static const int _maxCachedSessions = 15;
 
   final Map<String, ActiveSessionState> _states = {};
+  final _receipts = <_DraftReceipt>{};
   final ValueNotifier<Set<String>> streamingIdsNotifier = ValueNotifier<Set<String>>(const {});
   String? activeVisibleSessionId;
   Object? _visibleOwner;
@@ -537,7 +549,35 @@ class SessionStreamManager extends ChangeNotifier {
     if (notify) _emitSession(id);
   }
 
+  // Authorization is tied to the canonical target. A different project may
+  // reuse the same public ID without acquiring the old project's replies.
+  void forgetDraftReceipts(AgentSession session) {
+    _receipts.removeWhere((r) => r.target.scope == session.sendTarget.scope);
+  }
+
+  List<String> takeRejectedDrafts(AgentSession session, String key) {
+    if (_receipts.isEmpty) return const [];
+    final st = _states[session.id];
+    if (_released || st == null || st._lastSession == null || !st.acceptsInput(session)) {
+      return const [];
+    }
+    final copies = <String>[];
+    _receipts.removeWhere((r) {
+      final text = r.rejected;
+      if (text == null || r.key != key || r.target.scope != session.sendTarget.scope) return false;
+      copies.add(text);
+      return true;
+    });
+    return copies;
+  }
+
   void revokeSession(String id, {Object? error}) {
+    final scope = _states[id]?._stopScope;
+    if (scope != null) _receipts.removeWhere((r) => r.target.scope == scope);
+    _resetSession(id, error: error);
+  }
+
+  void _resetSession(String id, {Object? error}) {
     final st = _states[id];
     if (st == null) return;
     pauseSession(id, notify: false);
@@ -559,10 +599,11 @@ class SessionStreamManager extends ChangeNotifier {
 
   void syncDetails(AgentSession full) {
     final st = stateOf(full.id);
+    if (!full.canSend) forgetDraftReceipts(full);
     if (st.replaced(full)) {
       // An external index may reuse a session id in a different project.
       // Invalidate pending uploads, old subscriptions and local queue entries.
-      revokeSession(full.id);
+      _resetSession(full.id);
     }
     st.accessFailure = null;
     st._bindSession(full);
@@ -836,10 +877,13 @@ class SessionStreamManager extends ChangeNotifier {
           image == null &&
           rawText.trim().isNotEmpty &&
           client.device.hasE2ee) {
-        final dispatch = st._pendingDispatch = Object();
+        final dispatch = _DraftReceipt(ChatDraft.keyFor(client.device, target), target);
+        _receipts.add(dispatch);
+        st._pendingDispatch = dispatch;
         try {
           // Never enqueue locally after dispatch. A lost reply does not mean the
           // host did not receive the prompt, even if the queue read also fails.
+          BridgeStreamEvent? failure;
           await for (final evt in client.streamPrompt(
             session.id,
             rawText,
@@ -847,10 +891,11 @@ class SessionStreamManager extends ChangeNotifier {
             model: model,
             reasoningEffort: reasoningEffort,
           )) {
-            if (stale()) return false;
             if (evt.type == 'error' || evt.type == 'transport_lost') {
-              throw Exception(evt.type == 'error' ? evt.text : '发送结果未确认，请先核对会话');
+              failure = evt;
+              break;
             }
+            if (stale() || !_receipts.contains(dispatch)) return false;
             if (evt.type == 'queued') {
               try {
                 final full = await _refreshDetails(client, session);
@@ -870,8 +915,29 @@ class SessionStreamManager extends ChangeNotifier {
             // The host already started this turn and will stream it via GET.
             return false;
           }
-          throw Exception('未收到电脑端确认，请先核对会话');
+          // Leaving await-for can itself wait for cancellation. Check ownership
+          // here too, including a revocation through a different public alias.
+          if (!_receipts.contains(dispatch)) return false;
+          final status = failure?.httpStatus;
+          if (stale()) {
+            // A run failure or unknown delivery is not a rejected submission.
+            if (failure != null &&
+                failure.type == 'error' &&
+                failure.runId.isEmpty &&
+                failure.outcome.isEmpty &&
+                (status == null || const {400, 409, 413, 422, 429}.contains(status))) {
+              dispatch.rejected = rawText;
+              _emitSession(session.id);
+            }
+            return false;
+          }
+          if (failure == null) throw Exception('未收到电脑端确认，请先核对会话');
+          if (const {401, 403, 404, 410}.contains(status)) {
+            throw SessionRequestException(status, BridgeFailure.auth);
+          }
+          throw Exception(failure.type == 'error' ? failure.text : '发送结果未确认，请先核对会话');
         } finally {
+          if (dispatch.rejected == null) _receipts.remove(dispatch);
           if (st._pendingDispatch == dispatch) st._pendingDispatch = null;
         }
       }

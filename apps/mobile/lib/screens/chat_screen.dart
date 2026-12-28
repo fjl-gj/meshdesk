@@ -497,6 +497,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (_detached) return;
+    _collectRejectedDrafts();
     final cnt = _st.messages.length;
     setState(() {});
     if (!_loadingOlder && (_st.streaming || cnt > _lastMsgCount)) {
@@ -689,6 +690,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  // A delayed refusal belongs only to its verified composer. Keep it as a
+  // manual, chat-only copy even when the current editor happens to be empty.
+  void _collectRejectedDrafts() {
+    final draft = _draft;
+    if (!_writable || draft == null) return;
+    final copies = _mgr.takeRejectedDrafts(_session, draft.key);
+    if (copies.isEmpty) return;
+    for (final text in copies) {
+      draft.keepCopy(text);
+    }
+    _flushDraftNow();
+  }
+
   // Only authoritative detail may bind a draft. A drawer summary can lack a
   // canonical session ID, or its public ID may since have moved projects.
   void _bindDraft(SharedPreferences prefs) {
@@ -702,6 +716,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draft!.reconcile();
     _syncDraftText();
     _flushDraftNow();
+    _collectRejectedDrafts();
   }
 
   // A single visible match does not rule out a hidden CLI or desktop twin.
@@ -942,6 +957,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowInFlight = false;
     final denied = _isAccessFailure(error);
+    if (denied) _mgr.forgetDraftReceipts(_session);
     _clearSearch();
     setState(() {
       _loading = false;
@@ -1161,9 +1177,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
       if (_isAccessFailure(e)) {
-        submitted?.reconcile();
-        submitted?.keepCopy(rawText);
-        _flushDraftNow();
         _failAccess(e);
         return;
       }

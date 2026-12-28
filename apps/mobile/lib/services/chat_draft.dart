@@ -15,27 +15,36 @@ class ChatDraft {
     if (_persistent) _load();
   }
 
-  void _load() {
-    _dirty = false;
-    _edited = false;
-    text = '';
-    chatOnly = false;
-    _alternates.clear();
-    final value = _saved = _prefs.get(key);
-    if (value is! String) return;
+  static ({String text, bool chatOnly, List<String> copies}) _decode(Object? value) {
+    const empty = (text: '', chatOnly: false, copies: <String>[]);
+    if (value is! String) return empty;
     try {
       final fields = jsonDecode(value);
       if (fields is Map && fields['text'] is String) {
-        text = fields['text'] as String;
-        chatOnly = fields['access'] != 'control';
         final alternates = fields['alternates'];
-        if (alternates is List) {
-          _alternates.addAll(alternates.whereType<String>().where((s) => s.isNotEmpty));
-        }
+        return (
+          text: fields['text'] as String,
+          chatOnly: fields['access'] != 'control',
+          copies: alternates is List
+              ? alternates.whereType<String>().where((s) => s.isNotEmpty).toList()
+              : const <String>[],
+        );
       }
     } on FormatException {
       // Never insert a damaged record or treat it as plain prompt text.
     }
+    return empty;
+  }
+
+  void _load() {
+    _dirty = false;
+    _edited = false;
+    final record = _decode(_saved = _prefs.get(key));
+    text = record.text;
+    chatOnly = record.chatOnly;
+    _alternates
+      ..clear()
+      ..addAll(record.copies);
   }
 
   // A replacement credential may reuse both IDs. Keep the credential itself
@@ -73,14 +82,25 @@ class ChatDraft {
   // update must never replace (or resurrect) another composer's text.
   void reconcile() {
     if (!changedElsewhere) return;
-    final local = _edited ? text : '';
+    final base = _decode(_saved);
+    final edited = _edited;
+    final local = text;
     final restricted = chatOnly;
+    final additions = _dirty ? _alternates.where((s) => !base.copies.contains(s)).toList() : const <String>[];
     _load();
-    if (local.isEmpty) return;
-    if (local == text) {
-      if (restricted) edit(local, restrictToChat: true);
-    } else {
+    // A background rejection can append a copy during the foreground
+    // debounce. Only a different primary text conflicts with a local edit.
+    // An explicit clear is an edit too. Never relax a newer restriction.
+    if (edited && text == base.text) {
+      edit(local, restrictToChat: restricted);
+      _alternates.remove(local);
+    } else if (edited && local != text) {
       keepCopy(local);
+    } else if (restricted && text == local) {
+      edit(text, restrictToChat: true);
+    }
+    for (final copy in additions) {
+      keepCopy(copy);
     }
   }
 
