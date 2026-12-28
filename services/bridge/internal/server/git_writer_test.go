@@ -279,7 +279,7 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 	id := s.store.Create("codex", "worktree", wt.Path, "").ID
 	d, _ := s.loadAnySession(id)
 	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
-	remove := func(want int) {
+	remove := func(want int) string {
 		body, _ := json.Marshal(map[string]any{"workdir": root, "worktreePath": wt.Path,
 			"sessionId": id, "expectedTarget": target})
 		w := httptest.NewRecorder()
@@ -287,6 +287,11 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("remove %d want %d: %s", w.Code, want, w.Body.String())
 		}
+		var result struct{ RecoveryPath string }
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.RecoveryPath
 	}
 	unlock = hold(wt.Path)
 	remove(409)
@@ -301,13 +306,32 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 	target.CanonicalSessionID += "-other"
 	remove(409)
 	target = original
-	if err := removeGitWorktree(t.Context(), root, wt.Path, func() bool { return false }); err == nil {
+	if _, err := removeGitWorktree(t.Context(), root, wt.Path, func() bool { return false }); err == nil {
 		t.Fatal("ignored target change after status read")
 	}
-	remove(200)
+	recovery := remove(200)
 	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
 		t.Fatal("clean worktree was not removed")
 	}
+	if pathKey(filepath.Dir(recovery)) != pathKey(filepath.Join(root, ".git")) {
+		t.Fatalf("backup outside the repository's Git directory: %q", recovery)
+	}
+	saved := gitTxnFixture{t: t, dir: filepath.Join(recovery, "files")}
+	saved.check("main.txt", "v1\n")
+	if _, err := os.Lstat(filepath.Join(saved.dir, ".git")); !os.IsNotExist(err) {
+		t.Fatal("retired files could attach to a future checkout")
+	}
+	for _, file := range []string{"git-link", "admin/index", "admin/HEAD"} {
+		if st, err := os.Stat(filepath.Join(recovery, file)); err != nil || st.Size() == 0 {
+			t.Fatalf("missing retired Git state %s: %v", file, err)
+		}
+	}
+	if _, err := s.createWorkspaceTree(t.Context(), root, "topic"); err != nil {
+		t.Fatalf("could not reuse retired branch: %v", err)
+	}
+	active := gitTxnFixture{t: t, dir: wt.Path}
+	active.write("main.txt", "new checkout\n")
+	saved.check("main.txt", "v1\n")
 }
 
 func TestProjectGitWorktreeCleanup(t *testing.T) {
@@ -322,6 +346,7 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 	d, _ := s.loadAnySession(id)
 	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
 	g := gitTxnFixture{t, wt.Path, s, false, id, &target}
+	mainText := "v1\n"
 	reject := func(force, legacy bool, want int) {
 		t.Helper()
 		payload := map[string]any{"workdir": root, "worktreePath": wt.Path, "force": force}
@@ -334,7 +359,7 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("cleanup status %d want %d: %s", w.Code, want, w.Body.String())
 		}
-		g.check("main.txt", "v1\n")
+		g.check("main.txt", mainText)
 	}
 	// Missing or stale reviews must fail even while the checkout is clean.
 	reject(true, true, 409)
@@ -346,6 +371,15 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 	target.Workdir = root
 	reject(false, false, 409)
 	target.Workdir = wt.Path
+	release, err := s.reserveRestore(id, wt.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject(false, false, 409)
+	release()
+	g.git("worktree", "lock", wt.Path)
+	reject(false, false, 409)
+	g.git("worktree", "unlock", wt.Path)
 	gitDir := g.git("rev-parse", "--absolute-git-dir")
 	for _, name := range []string{"index.lock", "meshdesk-recovery-test/index"} {
 		file := filepath.Join(gitDir, name)
@@ -378,6 +412,19 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 	if err := os.Remove(filepath.Join(wt.Path, "local.cache")); err != nil {
 		t.Fatal(err)
 	}
+	mainText = "uncommitted\n"
+	g.write("main.txt", mainText)
+	reject(false, false, 409)
+	for _, flag := range []string{"assume-unchanged", "skip-worktree"} {
+		g.git("update-index", "--"+flag, "main.txt")
+		if status := collectGitStatus(t.Context(), wt.Path); !status.IsGitRepo || len(status.Files) != 0 {
+			t.Fatalf("%s should hide this edit in the normal file list", flag)
+		}
+		reject(false, false, 409)
+		g.git("update-index", "--no-"+flag, "main.txt")
+	}
+	mainText = "v1\n"
+	g.write("main.txt", mainText)
 	g.write("note.txt", "new file")
 	reject(false, false, 409)
 	g.check("note.txt", "new file")
@@ -392,6 +439,54 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 	reject(false, false, 409)
 	g.check("note.txt", "local edits")
 	g.check("new.txt", "new file")
+}
+
+func TestProjectGitWorktreeLateSave(t *testing.T) {
+	ctx := t.Context()
+	root := canonicalDir(initTempGitRepo(t))
+	main := gitTxnFixture{t: t, dir: root}
+	main.write(".gitignore", "late.cache\n")
+	main.git("add", ".gitignore")
+	main.git("commit", "-m", "ignore test cache")
+	wt, err := createGitWorktree(ctx, root, "saving")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"late.cache", "new.txt", "main.txt"} {
+		t.Run(name, func(t *testing.T) {
+			g := gitTxnFixture{t: t, dir: wt.Path}
+			recovery, err := removeGitWorktree(ctx, root, wt.Path, func() bool {
+				g.write(name, "late editor save")
+				return true
+			})
+			if err == nil || recovery != "" || !strings.Contains(err.Error(), "未提交") {
+				t.Fatalf("expected checkout restored after late save, got %q %v", recovery, err)
+			}
+			g.check(name, "late editor save")
+			main.check("main.txt", "v1\n")
+			if g.git("branch", "--show-current") != "saving" {
+				t.Fatal("checkout registration lost")
+			}
+			if name != "main.txt" {
+				if err := os.Remove(filepath.Join(wt.Path, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectGitWorktreeOtherRepository(t *testing.T) {
+	root := canonicalDir(initTempGitRepo(t))
+	other := canonicalDir(initTempGitRepo(t))
+	tree := filepath.Join(root, ".meshdesk-worktrees", "unrelated")
+	g := gitTxnFixture{t: t, dir: other}
+	g.git("worktree", "add", "-b", "unrelated", tree)
+	if _, err := removeGitWorktree(t.Context(), root, tree, func() bool { return true }); err == nil {
+		t.Fatal("retired another repository's checkout")
+	}
+	g.dir = tree
+	g.check("main.txt", "v1\n")
 }
 
 func TestProjectGitConcurrentClients(t *testing.T) {

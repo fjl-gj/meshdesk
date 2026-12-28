@@ -140,47 +140,6 @@ func createGitWorktree(ctx context.Context, repoDir, branchRaw string) (GitWorkt
 	return GitWorktreeInfo{Path: wtPath, Branch: branch, Head: strings.TrimSpace(head)}, nil
 }
 
-// A normal Git removal can still erase ignored files and the private
-// index recovery copy left by a partially completed write.
-func removeGitWorktree(ctx context.Context, repoDir, wtPath string, current func() bool) error {
-	if pathKey(filepath.Dir(wtPath)) != pathKey(filepath.Join(repoDir, ".meshdesk-worktrees")) {
-		return fmt.Errorf("工作区不属于当前项目")
-	}
-	for _, dir := range []string{repoDir, wtPath} {
-		top, err := runGitCmd(ctx, dir, "rev-parse", "--show-toplevel")
-		if err != nil || pathKey(canonicalDir(strings.TrimRight(top, "\r\n"))) != pathKey(dir) {
-			return fmt.Errorf("工作树已变化，请刷新后重新核对")
-		}
-	}
-	status, err := runGitCmd(ctx, wtPath, "--no-optional-locks", "status", "--porcelain=v1", "-z",
-		"--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
-	if err != nil {
-		return fmt.Errorf("无法核对工作树，已停止清理")
-	}
-	if status != "" {
-		return fmt.Errorf("工作树含未提交、未跟踪或被忽略的文件，请先在本机核对并保存")
-	}
-	gitDir, err := runGitCmd(ctx, wtPath, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(strings.TrimRight(gitDir, "\r\n"))
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name() == "index.lock" || strings.HasPrefix(entry.Name(), "meshdesk-recovery-") {
-			return fmt.Errorf("工作树的 Git 索引正在使用或仍有恢复副本，请先在本机核对")
-		}
-	}
-	if !current() {
-		return fmt.Errorf("%s", changedTarget)
-	}
-	// Let Git recheck changes and locks. Never prune unrelated worktrees.
-	_, err = runGitCmd(ctx, repoDir, "worktree", "remove", "--", wtPath)
-	return err
-}
-
 func listWorkspaceFiles(dir, query string, limit int) []string {
 	if limit <= 0 || limit > 80 {
 		limit = 30
@@ -296,13 +255,17 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		err = removeGitWorktree(r.Context(), root, target, current)
+		recovery, err := removeGitWorktree(r.Context(), root, target, current)
 		release()
 		if err != nil {
-			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			result := map[string]string{"error": err.Error()}
+			if recovery != "" {
+				result["status"], result["recoveryPath"] = "partial", recovery
+			}
+			writePlainJSON(w, http.StatusConflict, result)
 			return
 		}
-		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true})
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "recoveryPath": recovery})
 	default:
 		http.NotFound(w, r)
 	}

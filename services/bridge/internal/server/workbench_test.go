@@ -82,7 +82,7 @@ func TestWorktreeAndHiddenRefCheckpointRevert(t *testing.T) {
 	}
 
 	// A restored but uncommitted checkpoint is still local work.
-	if err := removeGitWorktree(ctx, repo, wt.Path, func() bool { return true }); err == nil {
+	if _, err := removeGitWorktree(ctx, repo, wt.Path, func() bool { return true }); err == nil {
 		t.Fatal("removed a worktree with uncommitted checkpoint changes")
 	}
 	if got, err := os.ReadFile(targetFile); err != nil || string(got) != "v2\n" {
