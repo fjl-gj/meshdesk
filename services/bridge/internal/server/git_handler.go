@@ -30,10 +30,12 @@ type GitFileChange struct {
 }
 
 type GitStatusResult struct {
-	IsGitRepo bool            `json:"isGitRepo"`
-	Branch    string          `json:"branch"`
-	Workdir   string          `json:"workdir"`
-	Files     []GitFileChange `json:"files"`
+	head           string          // Full object ID from the same porcelain read as Branch and Files.
+	WorktreeReview string          `json:"worktreeReview,omitempty"`
+	IsGitRepo      bool            `json:"isGitRepo"`
+	Branch         string          `json:"branch"`
+	Workdir        string          `json:"workdir"`
+	Files          []GitFileChange `json:"files"`
 }
 
 func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) {

@@ -256,6 +256,16 @@ func TestProjectGitCommitScope(t *testing.T) {
 	}
 }
 
+func reviewedWorktreeStatus(t *testing.T, s *Server, id string) GitStatusResult {
+	t.Helper()
+	w := policyRequest(s, false, "GET", id+"/git/status")
+	var st GitStatusResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || !st.IsGitRepo || len(st.Files) != 0 || st.WorktreeReview == "" {
+		t.Fatalf("expected a reviewed clean worktree, got %d %s", w.Code, w.Body.String())
+	}
+	return st
+}
+
 func TestProjectGitWorktreeWriter(t *testing.T) {
 	s, _, _, _, _ := newPolicyFixture(t)
 	root := canonicalDir(initTempGitRepo(t))
@@ -277,11 +287,12 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := s.store.Create("codex", "worktree", wt.Path, "").ID
+	review := reviewedWorktreeStatus(t, s, id).WorktreeReview
 	d, _ := s.loadAnySession(id)
 	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
 	remove := func(want int) string {
 		body, _ := json.Marshal(map[string]any{"workdir": root, "worktreePath": wt.Path,
-			"sessionId": id, "expectedTarget": target})
+			"sessionId": id, "expectedTarget": target, "worktreeReview": review})
 		w := httptest.NewRecorder()
 		s.handleLocalWorktrees(w, httptest.NewRequest("DELETE", "/local/git/worktrees", bytes.NewReader(body)))
 		if w.Code != want {
@@ -306,7 +317,7 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 	target.CanonicalSessionID += "-other"
 	remove(409)
 	target = original
-	if _, err := removeGitWorktree(t.Context(), root, wt.Path, func() bool { return false }); err == nil {
+	if _, err := removeGitWorktree(t.Context(), root, wt.Path, id, review, func() bool { return false }); err == nil || err.Error() != changedTarget {
 		t.Fatal("ignored target change after status read")
 	}
 	recovery := remove(200)
@@ -343,6 +354,7 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := s.store.Create("codex", "cleanup", wt.Path, "").ID
+	review := reviewedWorktreeStatus(t, s, id).WorktreeReview
 	d, _ := s.loadAnySession(id)
 	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
 	g := gitTxnFixture{t, wt.Path, s, false, id, &target}
@@ -352,6 +364,7 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 		payload := map[string]any{"workdir": root, "worktreePath": wt.Path, "force": force}
 		if !legacy {
 			payload["sessionId"], payload["expectedTarget"] = id, target
+			payload["worktreeReview"] = review
 		}
 		body, _ := json.Marshal(payload)
 		w := httptest.NewRecorder()
@@ -406,6 +419,7 @@ func TestProjectGitWorktreeCleanup(t *testing.T) {
 	g.write(".gitignore", "local.cache\n")
 	g.git("add", ".gitignore")
 	g.git("commit", "-m", "fixture ignore")
+	review = reviewedWorktreeStatus(t, s, id).WorktreeReview
 	g.write("local.cache", "local")
 	reject(false, false, 409)
 	g.check("local.cache", "local")
@@ -452,10 +466,14 @@ func TestProjectGitWorktreeLateSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s, _, _, _, _ := newPolicyFixture(t)
+	s.allowedDirs = []string{root}
+	id := s.store.Create("codex", "saving", wt.Path, "").ID
+	review := reviewedWorktreeStatus(t, s, id).WorktreeReview
 	for _, name := range []string{"late.cache", "new.txt", "main.txt"} {
 		t.Run(name, func(t *testing.T) {
 			g := gitTxnFixture{t: t, dir: wt.Path}
-			recovery, err := removeGitWorktree(ctx, root, wt.Path, func() bool {
+			recovery, err := removeGitWorktree(ctx, root, wt.Path, id, review, func() bool {
 				g.write(name, "late editor save")
 				return true
 			})
@@ -482,7 +500,7 @@ func TestProjectGitWorktreeOtherRepository(t *testing.T) {
 	tree := filepath.Join(root, ".meshdesk-worktrees", "unrelated")
 	g := gitTxnFixture{t: t, dir: other}
 	g.git("worktree", "add", "-b", "unrelated", tree)
-	if _, err := removeGitWorktree(t.Context(), root, tree, func() bool { return true }); err == nil {
+	if _, err := removeGitWorktree(t.Context(), root, tree, "other", "", func() bool { return true }); err == nil || !strings.Contains(err.Error(), "仓库不匹配") {
 		t.Fatal("retired another repository's checkout")
 	}
 	g.dir = tree

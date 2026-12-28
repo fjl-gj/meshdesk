@@ -211,6 +211,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Workdir        string        `json:"workdir"`
 			WorktreePath   string        `json:"worktreePath"`
+			WorktreeReview string        `json:"worktreeReview"`
 			SessionID      string        `json:"sessionId"`
 			ExpectedTarget *promptTarget `json:"expectedTarget"`
 			Force          bool          `json:"force"`
@@ -219,9 +220,8 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "参数无效"})
 			return
 		}
-		// Older Studio windows requested unconditional removal without
-		// identifying the session. Require a fresh review in the current UI.
-		if body.Force || body.SessionID == "" || body.ExpectedTarget == nil {
+		// The session and path alone cannot identify a reviewed checkout.
+		if body.Force || body.SessionID == "" || body.ExpectedTarget == nil || body.WorktreeReview == "" {
 			writePlainJSON(w, http.StatusConflict, map[string]string{"error": "请刷新 Studio 并在原会话重新核对工作树，禁止强制清理"})
 			return
 		}
@@ -255,7 +255,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		recovery, err := removeGitWorktree(r.Context(), root, target, current)
+		recovery, err := removeGitWorktree(r.Context(), root, target, body.SessionID, body.WorktreeReview, current)
 		release()
 		if err != nil {
 			result := map[string]string{"error": err.Error()}

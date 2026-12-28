@@ -41,7 +41,7 @@ func initTempGitRepo(t *testing.T) string {
 
 func TestWorktreeAndHiddenRefCheckpointRevert(t *testing.T) {
 	ctx := context.Background()
-	repo := initTempGitRepo(t)
+	repo := canonicalDir(initTempGitRepo(t))
 
 	// 1. Create isolated Git worktree
 	wt, err := createGitWorktree(ctx, repo, "feat/t3-bench")
@@ -55,6 +55,10 @@ func TestWorktreeAndHiddenRefCheckpointRevert(t *testing.T) {
 	if err != nil || len(wts) < 2 {
 		t.Fatalf("expected >=2 worktrees, got %d (err=%v)", len(wts), err)
 	}
+	s, _, _, _, _ := newPolicyFixture(t)
+	s.allowedDirs = []string{repo}
+	id := s.store.Create("codex", "checkpoint", wt.Path, "").ID
+	review := reviewedWorktreeStatus(t, s, id).WorktreeReview
 
 	// 2. Capture hidden checkpoint after modifying main.txt to v2, then overwrite to v3 and revert to v2
 	targetFile := filepath.Join(wt.Path, "main.txt")
@@ -82,8 +86,8 @@ func TestWorktreeAndHiddenRefCheckpointRevert(t *testing.T) {
 	}
 
 	// A restored but uncommitted checkpoint is still local work.
-	if _, err := removeGitWorktree(ctx, repo, wt.Path, func() bool { return true }); err == nil {
-		t.Fatal("removed a worktree with uncommitted checkpoint changes")
+	if _, err := removeGitWorktree(ctx, repo, wt.Path, id, review, func() bool { return true }); err == nil || !strings.Contains(err.Error(), "未提交") {
+		t.Fatalf("expected uncommitted checkpoint changes to block cleanup: %v", err)
 	}
 	if got, err := os.ReadFile(targetFile); err != nil || string(got) != "v2\n" {
 		t.Fatalf("lost restored file %q: %v", got, err)

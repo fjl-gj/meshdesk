@@ -3,12 +3,68 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+var errWorktreeReview = errors.New("工作树实例、分支或提交已变化，请刷新后重新核对")
+
+// The checkout and its private registration can be recreated under identical
+// names, even on the same branch and commit. Bind both links and their parent
+// directories without writing a marker into an existing checkout on GET.
+func worktreeInstance(root, tree, admin string) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00", pathKey(root), pathKey(admin))
+	for _, entry := range []struct {
+		path string
+		dir  bool
+	}{
+		{root, true}, {tree, true}, {filepath.Dir(filepath.Dir(admin)), true}, {admin, true},
+		{filepath.Join(tree, ".git"), false}, {filepath.Join(admin, "gitdir"), false},
+		{filepath.Join(admin, "HEAD"), false},
+	} {
+		id := worktreeFileID(entry.path, entry.dir)
+		if id == "" {
+			return ""
+		}
+		fmt.Fprintf(h, "%s\x00", id)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// This is a precondition for one session, not an access grant.
+func worktreeReview(id, tree, instance, branch, head string) string {
+	if instance == "" || branch == "" || head == "" || head == "(initial)" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{id, pathKey(tree), instance, branch, head}, "\x00"))))
+}
+
+func (s *Server) localGitStatus(ctx context.Context, id, tree string) GitStatusResult {
+	parent := filepath.Dir(tree)
+	if filepath.Base(parent) != ".meshdesk-worktrees" {
+		return collectGitStatus(ctx, tree)
+	}
+	root, rootErr := s.explicitDir(filepath.Dir(parent), control)
+	_, treeErr := s.explicitDir(tree, control)
+	if rootErr != nil || treeErr != nil {
+		return collectGitStatus(ctx, tree)
+	}
+	_, admin, err := worktreeAdmin(ctx, root, tree)
+	if err != nil {
+		return collectGitStatus(ctx, tree)
+	}
+	before := worktreeInstance(root, tree, admin)
+	res := collectGitStatus(ctx, tree)
+	if before != "" && len(res.Files) == 0 && before == worktreeInstance(root, tree, admin) {
+		res.WorktreeReview = worktreeReview(id, tree, before, res.Branch, res.head)
+	}
+	return res
+}
 
 // Verify both links. A directory under .meshdesk-worktrees can be a separate
 // repository, or another checkout with its own branch and private index.
@@ -52,7 +108,7 @@ func worktreeAdmin(ctx context.Context, root, tree string) (string, string, erro
 	return common, admin, nil
 }
 
-func checkWorktreeClean(ctx context.Context, tree, admin string) error {
+func checkWorktreeClean(ctx context.Context, tree, admin string, reviewed func(branch, head string) bool) error {
 	entries, err := os.ReadDir(admin)
 	if err != nil {
 		return err
@@ -82,13 +138,23 @@ func checkWorktreeClean(ctx context.Context, tree, admin string) error {
 			return errors.New("工作树含隐藏的索引项、冲突或子模块，请先在本机核对 git ls-files -v")
 		}
 	}
-	status, err := git("status", "--porcelain=v1", "-z", "--untracked-files=normal",
+	status, err := git("status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=normal",
 		"--ignored=matching", "--ignore-submodules=none")
 	if err != nil {
 		return errors.New("无法核对工作树，已停止清理")
 	}
-	if status != "" {
-		return errors.New("工作树含未提交、未跟踪或被忽略的文件，请先在本机核对并保存")
+	var branch, head string
+	for row := range strings.SplitSeq(status, "\x00") {
+		if v, ok := strings.CutPrefix(row, "# branch.oid "); ok {
+			head = v
+		} else if v, ok := strings.CutPrefix(row, "# branch.head "); ok {
+			branch = v
+		} else if row != "" && !strings.HasPrefix(row, "# ") {
+			return errors.New("工作树含未提交、未跟踪或被忽略的文件，请先在本机核对并保存")
+		}
+	}
+	if !reviewed(branch, head) {
+		return errWorktreeReview
 	}
 	return nil
 }
@@ -97,7 +163,7 @@ func checkWorktreeClean(ctx context.Context, tree, admin string) error {
 // ignored file. Retire the checkout by same-volume renames only. Keeping
 // the actual files (not a copy of HEAD) also preserves writes through open
 // handles. Never prune other worktrees or recursively delete a user path.
-func removeGitWorktree(ctx context.Context, root, tree string, current func() bool) (string, error) {
+func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string, current func() bool) (string, error) {
 	common, admin, err := worktreeAdmin(ctx, root, tree)
 	if err != nil {
 		return "", err
@@ -106,7 +172,11 @@ func removeGitWorktree(ctx context.Context, root, tree string, current func() bo
 	if err != nil || !before.IsDir() {
 		return "", errors.New("工作树已变化，请刷新后重新核对")
 	}
-	if err := checkWorktreeClean(ctx, tree, admin); err != nil {
+	instance := worktreeInstance(root, tree, admin)
+	reviewed := func(branch, head string) bool {
+		return review != "" && review == worktreeReview(sessionID, tree, instance, branch, head)
+	}
+	if err := checkWorktreeClean(ctx, tree, admin, reviewed); err != nil {
 		return "", err
 	}
 	pointer, err := os.ReadFile(filepath.Join(tree, ".git"))
@@ -143,8 +213,8 @@ func removeGitWorktree(ctx context.Context, root, tree string, current func() bo
 		return "", errors.New(changedTarget)
 	}
 	now, err := os.Lstat(tree)
-	if err != nil || !os.SameFile(before, now) || !ownsLock() || ctx.Err() != nil {
-		return "", errors.New("工作树已变化，请刷新后重新核对")
+	if err != nil || !os.SameFile(before, now) || !ownsLock() || ctx.Err() != nil || worktreeInstance(root, tree, admin) != instance {
+		return "", errWorktreeReview
 	}
 	files := filepath.Join(backup, "files")
 	if err := os.Rename(tree, files); err != nil {
@@ -159,7 +229,7 @@ func removeGitWorktree(ctx context.Context, root, tree string, current func() bo
 		}
 		return "", cause
 	}
-	if err := checkWorktreeClean(ctx, files, admin); err != nil {
+	if err := checkWorktreeClean(ctx, files, admin, reviewed); err != nil {
 		return restore(err)
 	}
 
@@ -167,8 +237,8 @@ func removeGitWorktree(ctx context.Context, root, tree string, current func() bo
 	// reuses the same branch name. Save it separately alongside the index.
 	link, saved := filepath.Join(files, ".git"), filepath.Join(backup, "git-link")
 	got, err := os.ReadFile(link)
-	if err != nil || !bytes.Equal(got, pointer) || !ownsLock() || ctx.Err() != nil {
-		return restore(errors.New("工作树已变化，请刷新后重新核对"))
+	if err != nil || !bytes.Equal(got, pointer) || !ownsLock() || ctx.Err() != nil || worktreeInstance(root, files, admin) != instance {
+		return restore(errWorktreeReview)
 	}
 	if err := os.Rename(link, saved); err != nil {
 		return restore(err)

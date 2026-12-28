@@ -38,7 +38,6 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 	}
 	defer root.Close()
 	project := pathKey(canonicalDir(dir))
-	head := ""
 	seen := make(map[string]int)
 	rows := strings.Split(raw, "\x00")
 	for i := 0; i < len(rows); i++ {
@@ -51,7 +50,7 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 		switch record[0] {
 		case '#':
 			if v, ok := strings.CutPrefix(record, "# branch.oid "); ok {
-				head = v
+				res.head = v
 			}
 			if v, ok := strings.CutPrefix(record, "# branch.head "); ok {
 				res.Branch = v
@@ -92,7 +91,7 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 			continue
 		}
 		file := GitFileChange{Path: strings.TrimPrefix(name, prefix), OriginalPath: original, Status: "M", Untracked: xy == "??"}
-		file.head, file.prefix = head, prefix
+		file.head, file.prefix = res.head, prefix
 		switch {
 		case file.Untracked:
 			file.Status = "?"
@@ -109,8 +108,8 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 			res.Files[prev].Version = ""
 			supported = false
 		}
-		if supported && head != "" && (wanted == nil || wanted[file.Path]) {
-			file.Version = gitFileVersion(ctx, root, project, head, res.Branch, record, file)
+		if supported && res.head != "" && (wanted == nil || wanted[file.Path]) {
+			file.Version = gitFileVersion(ctx, root, project, res.head, res.Branch, record, file)
 		}
 		seen[file.Path] = len(res.Files)
 		res.Files = append(res.Files, file)
