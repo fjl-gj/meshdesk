@@ -51,7 +51,9 @@ class _GitClient implements DirectBridgeClient {
   GitStatusSnapshot status = snapshot();
   final requests = <Invocation>[];
   final discard = Completer<GitStatusSnapshot>();
-  final checkedSession = Completer<AgentSession>();
+  var checkedSession = Completer<AgentSession>();
+  Iterable<Invocation> get writes => requests.where(
+      (r) => r.memberName == #commitSessionGitChanges || r.memberName == #discardSessionGitFile);
   final diff = Completer<({String diff, bool truncated})>();
   @override
   dynamic noSuchMethod(Invocation call) {
@@ -73,11 +75,20 @@ class _GitClient implements DirectBridgeClient {
   }
 }
 
+AgentSession gitSession({String dir = '/a', String access = 'control', String id = 'same'}) =>
+    AgentSession.fromJson({
+      'id': id,
+      'workdir': dir,
+      'providerId': 'codex',
+      'projectAccess': access,
+    });
+
 Future<void> open(
   WidgetTester tester,
   DirectBridgeClient client, {
   String dir = '/a',
   String access = 'control',
+  String id = 'same',
   bool settle = true,
 }) async {
   await tester.pumpWidget(
@@ -85,12 +96,7 @@ Future<void> open(
       theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
       home: GitDiffScreen(
         client: client,
-        session: AgentSession.fromJson({
-          'id': 'same',
-          'workdir': dir,
-          'providerId': 'codex',
-          'projectAccess': access,
-        }),
+        session: gitSession(dir: dir, access: access, id: id),
       ),
     ),
   );
@@ -411,6 +417,213 @@ void main() {
     expect(client.requests, hasLength(1));
     expect(find.text(S.t('提交 (0 文件)', 'Commit (0)')), findsOneWidget);
   });
+
+  const message = 'custom review message';
+  final rows = find.byType(CheckboxListTile);
+  final editor = find.byType(TextField);
+  final saved = find.text(S.t('提交说明已保留，请重新打开提交窗口并勾选文件。',
+      'Commit message saved. Reopen Commit and select files again.'));
+  final submit = find.text(S.t('提交 (1 文件)', 'Commit (1)'));
+  final delete = find.text(S.t('删除', 'Delete'));
+  final empty = find.text(S.t('提交 (0 文件)', 'Commit (0)'));
+  FilledButton button(WidgetTester tester, Finder label) => tester.widget<FilledButton>(
+      find.ancestor(of: label, matching: find.byWidgetPredicate((w) => w is FilledButton)));
+  GitStatusSnapshot single(String path) => GitStatusSnapshot.fromJson({
+    'isGitRepo': true, 'workdir': '/a',
+    'files': [{'path': path, 'version': 'rev-$path', 'status': '?', 'untracked': true}],
+  });
+
+  Future<void> editCommit(WidgetTester tester, _GitClient client) async {
+    client.status = single('alpha.txt');
+    await open(tester, client);
+    await tester.tap(commit);
+    await tester.pumpAndSettle();
+    await tester.enterText(editor, message);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> accessChanged(WidgetTester tester, _GitClient client) async {
+    BridgeEventBus.forDevice(client.device.id).emitForTest(
+      const BridgeHubEvent(type: 'project_access_changed'),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(client.requests.last.memberName, #getSession);
+    expect(find.textContaining('alpha.txt'), findsNothing);
+    expect(editor, findsNothing);
+    expect(delete, findsNothing);
+    expect(submit, findsNothing);
+    expect(saved, findsNothing);
+    expect(client.writes, isEmpty);
+  }
+
+  for (final mode in ['same', 'new files', 'late first check']) {
+    testWidgets('review Git files again without losing the message ($mode)', (tester) async {
+      final client = _GitClient();
+      await editCommit(tester, client);
+      final oldConfirm = button(tester, submit).onPressed!;
+      await accessChanged(tester, client);
+      final first = client.checkedSession;
+      if (mode == 'late first check') {
+        client.checkedSession = Completer<AgentSession>();
+        await accessChanged(tester, client);
+      }
+      final path = mode == 'same' ? 'alpha.txt' : 'beta.txt';
+      client.status = single(path);
+      client.checkedSession.complete(gitSession());
+      await tester.pumpAndSettle();
+      if (mode == 'late first check') {
+        first.complete(gitSession(dir: '/other'));
+        await tester.pumpAndSettle();
+      }
+      expect(saved, findsOneWidget);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      oldConfirm(); // A stale callback cannot act on the new sheet.
+      await tester.pumpAndSettle();
+      expect(client.writes, isEmpty);
+      expect(tester.widget<TextField>(editor).controller!.text, message);
+      expect(tester.widget<CheckboxListTile>(rows).value, isFalse);
+      expect(button(tester, empty).onPressed, isNull);
+      await tester.tap(rows);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      final write = client.writes.single;
+      expect(write.memberName, #commitSessionGitChanges);
+      expect(write.namedArguments[#message], message);
+      expect(write.namedArguments[#paths], [path]);
+      expect(write.namedArguments[#versions], {path: 'rev-$path'});
+      expect(write.namedArguments[#stageAll], isFalse);
+      expect(saved, findsNothing);
+    });
+  }
+
+  for (final mode in ['denied', 'view', 'chat', 'other session', 'other project']) {
+    testWidgets('Git refresh forgets edits on access or target loss ($mode)', (tester) async {
+      final client = _GitClient();
+      await editCommit(tester, client);
+      await accessChanged(tester, client);
+      if (mode == 'denied') {
+        client.checkedSession.completeError(const SessionAccessDenied());
+      } else {
+        client.checkedSession.complete(gitSession(
+          access: mode == 'view' || mode == 'chat' ? mode : 'control',
+          id: mode == 'other session' ? 'other' : 'same',
+          dir: mode == 'other project' ? '/other' : '/a',
+        ));
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('alpha.txt'), findsNothing);
+      expect(commit, findsNothing);
+      expect(client.writes, isEmpty);
+      client.checkedSession = Completer<AgentSession>()..complete(gitSession());
+      await tester.tap(find.text(S.t('重试', 'Retry')));
+      await tester.pumpAndSettle();
+      expect(saved, findsNothing);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, 'chore: add alpha.txt');
+      expect(client.writes, isEmpty);
+    });
+  }
+
+  for (final mode in ['pairing', 'session', 'project']) {
+    testWidgets('open Git sheet and late access cannot follow another $mode', (tester) async {
+      final client = _GitClient();
+      await editCommit(tester, client);
+      if (mode == 'pairing') await accessChanged(tester, client);
+      final dir = mode == 'project' ? '/b' : '/a';
+      final next = _GitClient(pairing: mode == 'pairing' ? 17 : 1)..status = snapshot(dir: dir);
+      await open(tester, next, id: mode == 'session' ? 'other' : 'same', dir: dir);
+      if (mode == 'pairing') {
+        client.checkedSession.complete(gitSession());
+        await tester.pumpAndSettle();
+      }
+      expect(editor, findsNothing);
+      expect(saved, findsNothing);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, isNot(contains(message)));
+      expect(client.writes, isEmpty);
+      expect(next.writes, isEmpty);
+    });
+  }
+
+  for (final access in ['view', 'control']) {
+    testWidgets('permission refresh invalidates delete confirmation ($access)', (tester) async {
+      final client = _GitClient()..status = single('alpha.txt');
+      await open(tester, client);
+      await tester.tap(undo.first);
+      await tester.pumpAndSettle();
+      final oldDelete = button(tester, delete).onPressed!;
+      await accessChanged(tester, client);
+      client.status = single('beta.txt');
+      client.checkedSession.complete(gitSession(access: access));
+      await tester.pumpAndSettle();
+      oldDelete();
+      await tester.pumpAndSettle();
+      expect(client.writes, isEmpty);
+      expect(delete, findsNothing);
+      expect(find.text('beta.txt'), access == 'control' ? findsOneWidget : findsNothing);
+    });
+  }
+
+  testWidgets('permission loss hides full-screen Git details too', (tester) async {
+    final client = _GitClient()..status = single('alpha.txt');
+    await open(tester, client);
+    await tester.tap(find.text('alpha.txt'));
+    client.diff.complete((diff: '+old', truncated: false));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(S.t('全屏/横屏查看 Diff', 'Fullscreen diff')));
+    await tester.pumpAndSettle();
+    expect(find.text('+old'), findsOneWidget);
+    await accessChanged(tester, client);
+    client.checkedSession.completeError(const SessionAccessDenied());
+    await tester.pumpAndSettle();
+    expect(find.byType(GitDiffScreen), findsOneWidget);
+    expect(find.text('+old'), findsNothing);
+  });
+
+  for (final dir in ['/a', '/b']) {
+    testWidgets('only a concurrent writer in the same repo invalidates a covered sheet ($dir)', (tester) async {
+      final client = _GitClient();
+      await editCommit(tester, client);
+      final top = _GitClient()..status = snapshot(dir: dir);
+      final navigator = Navigator.of(tester.element(editor));
+      unawaited(navigator.push<void>(MaterialPageRoute(
+        builder: (_) => GitDiffScreen(client: top, session: gitSession(dir: dir, id: 'other')),
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(undo.first);
+      await tester.pumpAndSettle();
+      await tester.tap(delete);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(top.writes.single.memberName, #discardSessionGitFile);
+      client.status = single('new.txt');
+      top.discard.complete(snapshot(dir: dir));
+      await tester.pumpAndSettle();
+      expect(find.text('old → draft.txt'), findsOneWidget);
+      expect(editor, findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      if (dir == '/a') {
+        expect(editor, findsNothing);
+        expect(saved, findsOneWidget);
+        await tester.tap(commit);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(rows).value, isFalse);
+        expect(find.text('new.txt'), findsWidgets);
+      } else {
+        expect(tester.widget<CheckboxListTile>(rows).value, isTrue);
+        expect(find.text('alpha.txt'), findsWidgets);
+      }
+      expect(tester.widget<TextField>(editor).controller!.text, message);
+      expect(client.writes, isEmpty);
+      expect(top.writes, hasLength(1));
+    });
+  }
 
   final checked = find.text(S.t('已核对 Git 状态，刷新列表', 'Checked Git status. Refresh files'));
   for (final action in ['commit', 'discard']) {

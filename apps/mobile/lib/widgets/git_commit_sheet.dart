@@ -29,36 +29,62 @@ String suggestCommitMessage(List<GitFileChange> files) {
   return 'chore: update ${files.length} files ($names${files.length > 2 ? ', ...' : ''})';
 }
 
-Future<GitCommitInput?> showGitCommitSheet(
+ModalBottomSheetRoute<GitCommitInput> gitCommitSheetRoute(
   BuildContext context, {
   required String branch,
   required List<GitFileChange> files,
   required GitReplacements replacements,
+  required String? message,
+  required ValueChanged<String> onEdit,
+  required bool reviewFiles,
 }) {
-  return showModalBottomSheet<GitCommitInput>(
-    context: context,
+  final labels = MaterialLocalizations.of(context);
+  return ModalBottomSheetRoute<GitCommitInput>(
+    capturedThemes: InheritedTheme.capture(from: context, to: Navigator.of(context).context),
+    barrierLabel: labels.scrimLabel,
+    barrierOnTapHint: labels.scrimOnTapHint(labels.bottomSheetLabel),
+    modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _GitCommitSheet(branch: branch, files: files, replacements: replacements),
+    builder: (_) => _GitCommitSheet(
+      branch: branch,
+      files: files,
+      replacements: replacements,
+      message: message,
+      onEdit: onEdit,
+      reviewFiles: reviewFiles,
+    ),
   );
 }
 
 class _GitCommitSheet extends StatefulWidget {
-  const _GitCommitSheet({required this.branch, required this.files, required this.replacements});
+  const _GitCommitSheet({
+    required this.branch,
+    required this.files,
+    required this.replacements,
+    required this.message,
+    required this.onEdit,
+    required this.reviewFiles,
+  });
 
   final String branch;
   final List<GitFileChange> files;
   final GitReplacements replacements;
+  final String? message;
+  final ValueChanged<String> onEdit;
+  final bool reviewFiles;
 
   @override
   State<_GitCommitSheet> createState() => _GitCommitSheetState();
 }
 
 class _GitCommitSheetState extends State<_GitCommitSheet> {
-  late final Set<String> _selected = widget.files.map((f) => f.path).toSet();
+  // Never carry a selection or a generated suggestion across a refresh.
+  late final Set<String> _selected = widget.reviewFiles ? {} : widget.files.map((f) => f.path).toSet();
+  late bool _edited = widget.message != null;
   bool _reviewSelection = false;
   late final TextEditingController _msgCtrl = TextEditingController(
-    text: suggestCommitMessage(widget.files),
+    text: widget.message ?? suggestCommitMessage(_selectedFiles),
   );
 
   List<GitFileChange> get _selectedFiles =>
@@ -70,7 +96,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
 
   void _confirm(List<GitFileChange> displayed, {bool delegateToAi = false}) {
     // Checkbox callbacks can run after build and before this tap, in the same frame.
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     final files = _selectedFiles;
     final message = _msgCtrl.text.trim();
     if (files.isEmpty || widget.replacements.hasPartialGroup(_selected)) return;
@@ -133,7 +159,10 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
             controller: _msgCtrl,
             maxLines: 3,
             minLines: 2,
-            onChanged: (_) => setState(() {}),
+            onChanged: (text) {
+              widget.onEdit(text);
+              setState(() => _edited = true);
+            },
             style: TextStyle(color: p.textPrimary, fontSize: 14),
             decoration: InputDecoration(
               hintText: S.t('输入提交说明（例如 feat: 优化语音交互）', 'Enter commit message'),
@@ -163,11 +192,10 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
                     controlAffinity: ListTileControlAffinity.leading,
                     value: _selected.contains(f.path),
                     onChanged: (_) => setState(() {
-                      final suggested = _msgCtrl.text == suggestCommitMessage(_selectedFiles);
                       // Multiple taps can arrive before CheckboxListTile rebuilds.
                       _reviewSelection = false;
                       if (!_selected.remove(f.path)) _selected.add(f.path);
-                      if (suggested) {
+                      if (!_edited) {
                         _msgCtrl.text = suggestCommitMessage(_selectedFiles);
                       }
                     }),
@@ -186,6 +214,8 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
           Text(
             _reviewSelection
                 ? S.t('已选文件有变化，请核对后再次提交。', 'Selection changed. Review the files and confirm again.')
+                : widget.reviewFiles && selectedFiles.isEmpty
+                ? S.t('列表已更新，请重新勾选要提交的文件。', 'The list was refreshed. Select files again.')
                 : hasReplacement
                 ? S.t('文件与目录互换，请同时勾选或取消同一路径下的关联项。',
                     'Select or clear each file/directory replacement as a group.')

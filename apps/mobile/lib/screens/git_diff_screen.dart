@@ -43,8 +43,12 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   bool _loading = true;
   bool get _writing => _busy.contains(_repo);
   int _generation = 0;
-  bool get _canWrite => !_loading && !_writing && !_reviews.containsKey(_repo) &&
+  bool get _canWrite => !_loading && !_verifyAccess && _status?.isGitRepo == true &&
+      !_writing && !_reviews.containsKey(_repo) &&
       widget.session.sendTarget.projectAccess == 'control';
+  Route<dynamic>? _detail;
+  String? _messageDraft;
+  bool _reviewAgain = false;
   String? _error;
   final Set<String> _expanded = {};
   final Set<String> _loadingDiffs = {};
@@ -56,6 +60,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     _updates = _changes.stream.listen((change) {
       if (change.$1 != _repo || change.$2 == this) return;
       if (_writing) {
+        _invalidateDetail();
         setState(() => _generation++);
       } else {
         _refresh();
@@ -69,14 +74,45 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       ? path.replaceAll('\\', '/').toLowerCase().replaceFirst(RegExp(r'/+$'), '')
       : path;
 
-  void _bind() {
+  Future<T?> _present<T>(Route<T> route) async {
+    if (!mounted || _detail != null || ModalRoute.of(context)?.isCurrent != true) return null;
+    _detail = route;
+    try {
+      return await Navigator.of(context).push(route);
+    } finally {
+      if (_detail == route) _detail = null;
+    }
+  }
+
+  void _invalidateDetail() {
+    final route = _detail;
+    if (route == null) return;
+    _detail = null;
+    _reviewAgain = true;
+    // A new page can cover the dialog, and a rebind can happen during build.
+    // Remove exactly our stale route, after the navigator unlocks.
+    scheduleMicrotask(() {
+      if (route.isActive) route.navigator!.removeRoute(route);
+    });
+  }
+
+  void _forgetDraft() {
+    _messageDraft = null;
+    _reviewAgain = false;
+  }
+
+  void _bind([GitDiffScreen? previous]) {
     _events?.cancel();
+    _invalidateDetail();
     final device = widget.client.device;
     final identity = jsonEncode([
       device.id, device.clientDeviceId, device.sharedKey, _directory(widget.session.workdir),
     ]);
-    _repo = base64Url.encode(const DartSha256().hashSync(utf8.encode(identity)).bytes);
-    _verifyAccess = false;
+    final repo = base64Url.encode(const DartSha256().hashSync(utf8.encode(identity)).bytes);
+    _verifyAccess = previous != null && repo == _repo &&
+        previous.session.id == widget.session.id && previous.session.sendTarget == widget.session.sendTarget;
+    if (!_verifyAccess) _forgetDraft();
+    _repo = repo;
     _events = BridgeEventBus.forDevice(device.id).events.listen((event) {
       if (event.type != 'project_access_changed') return;
       _verifyAccess = true;
@@ -87,6 +123,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
 
   @override
   void dispose() {
+    _invalidateDetail();
     _events?.cancel();
     _updates.cancel();
     super.dispose();
@@ -98,7 +135,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     if (oldWidget.client != widget.client ||
         oldWidget.session.id != widget.session.id ||
         oldWidget.session.sendTarget != widget.session.sendTarget) {
-      _bind();
+      _bind(oldWidget);
     }
   }
 
@@ -106,6 +143,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
 
   void _showStatus(GitStatusSnapshot st) {
     if (st.isGitRepo && (st.workdir.isEmpty || _directory(st.workdir) != _directory(widget.session.workdir))) {
+      _forgetDraft();
       throw StateError(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
     }
     setState(() {
@@ -121,10 +159,14 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
 
   Future<void> _refresh({GitPartialWrite? acknowledged}) async {
     final generation = ++_generation;
+    _invalidateDetail();
     setState(() {
       _status = null;
       _loading = true;
       _error = null;
+      _diffCache.clear();
+      _loadingDiffs.clear();
+      _expanded.clear();
     });
     if (_writing) return; // The pending operation will trigger a fresh read.
     try {
@@ -132,6 +174,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         final session = await widget.client.getSession(widget.session.id, limit: 1);
         if (!_current(generation)) return;
         if (session.sendTarget != widget.session.sendTarget || !session.canView) {
+          _forgetDraft();
           throw StateError(S.t('会话权限已变化，请重新打开会话', 'Session access changed. Reopen the session.'));
         }
         _verifyAccess = false;
@@ -145,6 +188,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       }
     } catch (e) {
       if (!_current(generation)) return;
+      if (e is SessionAccessDenied ||
+          (e is SessionRequestException && const {401, 403, 404, 409, 410}.contains(e.statusCode))) {
+        _forgetDraft();
+      }
       setState(() {
         _error = '$e';
         _loading = false;
@@ -223,7 +270,12 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       return;
     }
     final generation = _generation;
-    final ok = await showDialog<bool>(
+    void close(BuildContext ctx, bool result) {
+      if (_current(generation) && ctx.mounted && ModalRoute.of(ctx)?.isCurrent == true) {
+        Navigator.of(ctx).pop(result);
+      }
+    }
+    final ok = await _present(DialogRoute<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(file.untracked
@@ -238,21 +290,21 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => close(ctx, false),
             child: Text(S.t('取消', 'Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: context.palette.danger,
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () => close(ctx, true),
             child: Text(file.untracked
                 ? S.t('删除', 'Delete')
                 : S.t('放弃修改', 'Discard')),
           ),
         ],
       ),
-    );
+    ));
     if (ok != true || !_current(generation)) return;
     await _write(() => widget.client.discardSessionGitFile(
       widget.session.id,
@@ -316,7 +368,20 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
           ),
         ],
       ),
-      body: _buildBody(p, st, files),
+      body: Column(children: [
+        if (_reviewAgain && _canWrite)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text(
+              _messageDraft == null
+                  ? S.t('列表已刷新，请重新核对文件后再操作。', 'Files refreshed. Review them before continuing.')
+                  : S.t('提交说明已保留，请重新打开提交窗口并勾选文件。',
+                      'Commit message saved. Reopen Commit and select files again.'),
+              style: TextStyle(color: p.textSecondary, fontSize: 13),
+            ),
+          ),
+        Expanded(child: _buildBody(p, st, files)),
+      ]),
       bottomNavigationBar: st?.isGitRepo == true ? _buildActionBar(p, files) : null,
     );
   }
@@ -389,6 +454,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   }
 
   Widget _buildFileCard(AppPalette p, GitFileChange f) {
+    final generation = _generation;
     final open = _expanded.contains(f.path);
     final loadingDiff = _loadingDiffs.contains(f.path);
     final cached = _diffCache[f.path];
@@ -465,6 +531,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                     tooltip: S.t('针对此文件提问', 'Ask about this file'),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
+                      if (!_current(generation) || _writing || ModalRoute.of(context)?.isCurrent != true) return;
                       AppPreferences.instance.hapticLight();
                       final draft = S.t(
                         'DRAFT:请检查 `${f.path}` 当前改动：',
@@ -479,9 +546,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                       tooltip: S.t('全屏/横屏查看 Diff', 'Fullscreen diff'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
+                        if (!_current(generation) || _writing) return;
                         AppPreferences.instance.hapticLight();
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
+                        _present(
+                          MaterialPageRoute<void>(
                             builder: (_) => FullscreenCodeScreen(
                               title: f.displayPath,
                               content: cached.diff,
@@ -493,7 +561,9 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                                   'DRAFT:Please review the diff in `${f.path}`: ',
                                 );
                                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                                  if (mounted && _status?.files.contains(f) == true) Navigator.of(context).pop(draft);
+                                  if (_current(generation) && ModalRoute.of(context)?.isCurrent == true) {
+                                    Navigator.of(context).pop(draft);
+                                  }
                                 });
                               },
                             ),
@@ -539,15 +609,25 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   }
 
   Future<void> _openCommitSheet(List<GitFileChange> files, String aiCommitPrompt) async {
-    if (!_canWrite || files != _status?.files) return;
+    if (!_canWrite || files != _status?.files || _detail != null) return;
     final generation = _generation;
-    final input = await showGitCommitSheet(
+    final input = await _present(gitCommitSheetRoute(
       context,
       branch: _status?.branch ?? '',
       files: files,
       replacements: _replacements,
-    );
-    if (input == null || !mounted || generation != _generation || !_canWrite) return;
+      message: _messageDraft,
+      reviewFiles: _reviewAgain,
+      onEdit: (text) {
+        if (_current(generation)) _messageDraft = text;
+      },
+    ));
+    if (!mounted || generation != _generation || !_canWrite || ModalRoute.of(context)?.isCurrent != true) return;
+    if (input == null) {
+      if (!_reviewAgain) _forgetDraft();
+      return;
+    }
+    setState(_forgetDraft);
     if (input.delegateToAi) {
       Navigator.of(context).pop(aiCommitPrompt);
       return;
@@ -634,6 +714,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () {
+                  if (!_canWrite || files != _status?.files || ModalRoute.of(context)?.isCurrent != true) return;
                   AppPreferences.instance.hapticLight();
                   Navigator.of(context).pop(reviewPrompt);
                 },
