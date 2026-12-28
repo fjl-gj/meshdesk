@@ -733,7 +733,7 @@
       document.getElementById('deskChatTitle').textContent = '正在打开会话…';
       document.getElementById('deskChatMeta').replaceChildren();
       document.getElementById('deskChatAvatar').style.display = 'none';
-      window.onWorkbenchSessionChange?.(null);
+      window.onWorkbenchSessionChange?.(null, recheck ? id : '');
     }
     window.renderDesktopSessions();
     try {

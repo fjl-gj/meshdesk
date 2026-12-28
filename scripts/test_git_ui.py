@@ -43,6 +43,10 @@ class StudioGit(unittest.TestCase):
         p.route('**/*', lambda r: r.fulfill(content_type='text/html', body=fixture)
                 if r.request.url == 'https://studio.test/' else r.abort())
         p.goto('https://studio.test/')
+        self.mount_workbench()
+
+    def mount_workbench(self):
+        p = self.page
         p.add_style_tag(path=ASSETS / 'style.css')
         p.evaluate("""() => {
           window.writes = []; window.diffs = []; window.toasts = []; window.pending = {};
@@ -60,14 +64,17 @@ class StudioGit(unittest.TestCase):
               return new Promise(resolve => reads.push((status=200,patch={}) =>
                 resolve(reply(status,{...copy,...patch}))));
             }
-            if (action === 'checkpoints' && !options.method) return reply(200,{checkpoints:[]});
+            if (action === 'checkpoints' && !options.method) return reply(200,{checkpoints:[
+              {hash:'abc',summary:'demo',ref:'refs/meshdesk/checkpoints/alias/x'}
+            ]});
             if (action === 'diff') {
               diffs.push({pathname, query:Object.fromEntries(searchParams)});
               if (!window.holdDiff) return reply(200,{diff:'+'+searchParams.get('path')});
             } else {
               writes.push({pathname,method:options.method,body:JSON.parse(options.body)});
             }
-            return new Promise(resolve => pending[action]=(status,body)=>resolve(reply(status,body)));
+            return new Promise((resolve,reject) => pending[action]=(status,body)=>
+              status ? resolve(reply(status,body)) : reject(new TypeError('Network error')));
           };
         }""")
         p.add_script_tag(path=ASSETS / 'workbench_ui.js')
@@ -81,6 +88,43 @@ class StudioGit(unittest.TestCase):
         self.ack = self.note.locator('button')
         self.cleanup = p.locator('#wbGitBranchBar button')
         self.refresh = p.locator('[title="刷新当前面板"]')
+        self.save = p.locator('[onclick="wbCreateCheckpoint()"]')
+        self.preview = p.locator('#wbCheckpointList button').first
+        self.modal = p.locator('dialog.wb-restore')
+
+    def mount_session(self):
+        p = self.page
+        p.evaluate("""target => {
+          document.body.insertAdjacentHTML('beforeend', '<textarea id=deskChatInput></textarea>' +
+            ['ChatTitle','ChatAvatar','ChatMeta','ChatMsgs','QueueBox','BtnSend']
+              .map(k => '<div id=desk'+k+'></div>').join(''));
+          window.access='control';
+          window.EventSource=class { constructor(url){ if (url.startsWith('/local/events')) window.hub=this; }
+            close(){} };
+          window.snapshot={isGitRepo:true,workdir:target.workdir,files:[{path:'a',version:'v1'}],
+                           branch:'develop',isWorktree:true};
+          const prev=fetch;
+          window.fetch=async (url,opts={})=>{
+            if (!url.startsWith('/local/sessions/alias?')) return prev(url,opts);
+            const session={...target,id:'alias',projectAccess:access,messages:[]};
+            return {ok:true,json:async()=>({session,canonicalSessionId:target.canonicalSessionId,hasLiveRun:false})};
+          };
+        }""", WORKTREE)
+        p.add_script_tag(path=ASSETS / 'sessions_ui.js')
+        p.evaluate("""()=>{
+          reconnectHubEvents();
+          window.loadDesktopApprovals = window.loadDesktopSessions = () => {};
+          window.policyEvent=()=>hub.onmessage({data:JSON.stringify({type:'project_access_changed'})});
+          return openDesktopSession('alias');
+        }""")
+        self.toggle.click()
+        self.rows.first.wait_for()
+
+    def recheck(self):
+        self.page.evaluate("policyEvent()")
+        self.page.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
+        self.toggle.click()
+        self.rows.first.wait_for()
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
@@ -121,6 +165,218 @@ class StudioGit(unittest.TestCase):
         self.assertTrue(self.note.is_visible())
         self.assertTrue(self.commit.is_disabled())
         self.assertTrue(self.discard.first.is_disabled())
+
+    def test_same_control_recheck_preserves_only_the_active_editor(self):
+        self.mount_session()
+        p = self.page
+        p.locator('#deskChatInput').fill('chat draft')
+        self.message.fill('git draft')
+        p.evaluate("openDesktopSession('alias',true)")
+        self.assertEqual(self.message.input_value(), 'git draft')
+        p.evaluate('policyEvent(); policyEvent()')
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
+        self.toggle.click()
+        self.assertEqual(p.locator('#deskChatInput').input_value(), 'chat draft')
+        self.assertEqual(self.message.input_value(), 'git draft')
+        self.commit.click()
+        self.recheck()
+        self.message.fill('later edit')
+        p.evaluate("pending.commit(200,{ok:true,commitHash:'first'})")
+        self.assertEqual(self.message.input_value(), 'later edit')
+        self.commit.click()
+        p.evaluate("policyEvent(); pending.commit(200,{ok:true,commitHash:'second'})")
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display !== 'none'")
+        self.assertEqual(self.message.input_value(), '')
+        self.assertEqual(p.evaluate('writes.length'), 2)
+
+    def test_downgrade_removes_restore_preview_and_forgets_git_editor(self):
+        self.mount_session()
+        p = self.page
+        self.message.fill('private')
+        p.locator('#wbTabCp').click()
+        self.preview.click()
+        p.evaluate("pending.preview(200,{version:'v1',changed:['oldfile.txt'],added:['later'],staged:[]})")
+        self.modal.locator('[value=full]').evaluate('button=>{window.stale=button}')
+        p.evaluate("window.access='chat'; policyEvent()")
+        p.wait_for_function("!deskChatInput.disabled && deskDiffToggleBtn.style.display === 'none'")
+        self.assertEqual(self.modal.count(), 0)
+        self.assertNotIn('oldfile.txt', p.locator('body').text_content())
+        p.evaluate("stale.click(); window.access='control'; policyEvent()")
+        p.wait_for_function("deskDiffToggleBtn.style.display !== 'none'")
+        self.assertEqual(self.message.input_value(), '')
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.assertEqual(self.prompts, [])
+
+    def test_snapshot_and_cleanup_are_mutually_exclusive_in_both_orders(self):
+        self.mount_session()
+        p = self.page
+        p.evaluate("snapshot.files=[]")
+        self.refresh.click()
+        self.cleanup.wait_for()
+        p.locator('#wbTabCp').click()
+        self.save.click()
+        self.save.click()
+        self.preview.click()
+        p.locator('#wbTabDiff').click()
+        self.assertFalse(self.cleanup.is_visible())
+        self.assertEqual(p.evaluate('writes.map(w=>w.method)'), ['POST'])
+        self.assertEqual(p.evaluate('writes[0].body.expectedTarget'), WORKTREE)
+        p.evaluate("pending.checkpoints(200,{ok:true,checkpoint:{hash:'abc'}})")
+        self.cleanup.click()
+        p.locator('#wbTabCp').click()
+        self.save.click()
+        self.assertEqual(p.evaluate('writes.map(w=>w.method)'), ['POST', 'DELETE'])
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_restore_in_progress_blocks_snapshot_and_uncertain_restore_requires_review(self):
+        self.mount_session()
+        p = self.page
+        p.locator('#wbTabCp').click()
+        self.preview.click()
+        p.evaluate("pending.preview(200,{version:'v1',changed:['a']})")
+        self.modal.locator('[value=overlay]').click()
+        self.save.click()
+        self.assertEqual(p.evaluate('writes.length'), 2)
+        self.assertEqual(p.evaluate('writes[1].body.expectedTarget'), WORKTREE)
+        p.evaluate("pending.revert(200,{ok:true})")  # no backup confirmation
+        p.locator('#wbTabDiff').click()
+        self.note.wait_for()
+        self.assertTrue(self.commit.is_disabled())
+        self.assert_checkpoint_blocked(2)
+
+    def test_preview_arriving_after_partial_write_is_ignored(self):
+        self.mount_session()
+        p = self.page
+        p.locator('#wbTabCp').click()
+        self.preview.click()
+        p.locator('#wbTabDiff').click()
+        self.message.fill('next')
+        self.commit.click()
+        p.evaluate("pending.commit(409,{status:'partial',error:'inspect'})")
+        self.note.wait_for()
+        p.evaluate("pending.preview(200,{version:'v1',changed:['oldfile.txt']})")
+        self.assertEqual(self.modal.count(), 0)
+        self.assertTrue(self.commit.is_disabled())
+
+    def test_partial_cleanup_location_survives_missing_tree_but_not_target_change(self):
+        p = self.page
+        self.mount_session()
+        p.evaluate('snapshot.files=[]')
+        self.refresh.click()
+        self.cleanup.click()
+        p.evaluate("""window.holdStatus=true;
+          pending.worktrees(409,{status:'partial',error:'incomplete',recoveryPath:'/backup/retained'})""")
+        p.wait_for_function("reads.length === 1")
+        p.evaluate('reads.shift()(404,{error:"missing"})')
+        retained = p.locator('#wbGitRetained')
+        self.assertIn('/backup/retained', retained.inner_text())
+        self.assertTrue(self.ack.is_disabled())
+        self.assertEqual(self.cleanup.count(), 0)
+        self.assertNotIn('retained', p.evaluate('JSON.stringify(sessionStorage)'))
+        p.evaluate("window.access='chat';policyEvent()")
+        self.assertTrue(retained.is_hidden())
+        self.assertNotIn('retained', retained.text_content())
+
+    def test_windows_alias_shares_only_the_review_barrier(self):
+        p = self.page
+        target = dict(WORKTREE, workdir='E:/App/.meshdesk-worktrees/Test')
+        self.open_project([dict(path='alpha', version='before')], target)
+        self.message.fill('first')
+        self.commit.click()
+        p.evaluate("pending.commit(409,{status:'partial',error:'inspect first'})")
+        self.note.wait_for()
+        other = dict(target, workdir=r'e:\APP\.MeshDesk-worktrees\test', originForm='cli')
+        self.open_project([dict(path='beta', version='after')], other)
+        self.assertTrue(self.note.is_visible())
+        self.assertNotIn('inspect first', self.note.inner_text())
+        self.assertEqual(self.message.input_value(), '')
+        self.assert_checkpoint_blocked(1)
+
+    def test_reload_during_write_or_after_partial_preserves_only_review_marker(self):
+        p = self.page
+        for partial in (True, False):
+            with self.subTest(partial=partial):
+                self.open_project([dict(path='draft', version='v1')], WORKTREE)
+                self.message.fill('private editor')
+                self.commit.click()
+                if partial:
+                    p.evaluate("pending.commit(409,{status:'partial',error:'private reply'})")
+                    self.note.wait_for()
+                self.assertNotIn('private', p.evaluate('JSON.stringify([sessionStorage,localStorage])'))
+                p.reload()
+                self.mount_workbench()
+                self.open_project([dict(path='other', version='v')])
+                self.assertTrue(self.commit.is_enabled())
+                p.evaluate("""t=>{
+                  window.snapshot={isGitRepo:true,workdir:t.workdir,isWorktree:true,files:[]};
+                  onWorkbenchSessionChange({...t,id:'alias',expectedTarget:t});
+                }""", WORKTREE)
+                self.toggle.click()
+                self.note.wait_for()
+                self.assertEqual(self.message.input_value(), '')
+                self.assertNotIn('private', self.note.text_content())
+                self.assertEqual(self.cleanup.count(), 0)
+                self.refresh.click()
+                self.assertTrue(self.note.is_visible())
+                self.ack.click()
+                self.cleanup.wait_for()
+                self.assertTrue(self.note.is_hidden())
+                self.assertEqual(p.evaluate('sessionStorage.length'), 0)
+                self.assertEqual(p.evaluate('writes.length'), 0)
+                p.reload()
+                self.mount_workbench()
+
+    def test_unconfirmed_commit_in_clean_worktree_requires_explicit_review(self):
+        p = self.page
+        self.mount_session()
+        for code in (0, 503, 200):
+            with self.subTest(status=code):
+                self.message.fill('pending')
+                self.commit.click()
+                p.evaluate("code=>{snapshot.files=[];pending.commit(code,{})}", code)
+                self.note.wait_for()
+                self.assertIn('未确认', self.note.inner_text())
+                self.assertEqual(self.cleanup.count(), 0)
+                self.assertEqual(self.message.input_value(), 'pending')
+                p.evaluate("snapshot.files=[{path:'new',version:'v2'}]")
+                self.ack.click()
+                self.rows.first.wait_for()
+        self.assertEqual(p.evaluate('writes.map(w=>w.method)'), ['POST'] * 3)
+        self.assertEqual(self.prompts, [])
+
+    def test_review_response_after_recheck_or_closing_drawer_is_stale(self):
+        p = self.page
+        self.mount_session()
+        self.message.fill('first')
+        self.commit.click()
+        p.evaluate("pending.commit(409,{status:'partial',error:'review first'})")
+        self.note.wait_for()
+        for policy in (True, False):
+            p.evaluate('window.holdStatus=true')
+            self.ack.click()
+            if policy:
+                self.recheck()
+            else:
+                self.toggle.click()
+            p.evaluate('reads.shift()(200,{files:[]})')
+            if not policy:
+                self.toggle.click()
+            self.rows.first.wait_for()
+            self.assertTrue(self.note.is_visible())
+            self.assertFalse(self.cleanup.is_visible())
+            self.assert_checkpoint_blocked(1)
+        p.evaluate('snapshot.files=[]')
+        self.ack.click()
+        self.cleanup.click()
+        self.assertIn(WORKTREE['workdir'], self.prompts[-1])
+        self.assertIn('本机 Git 备份目录', self.prompts[-1])
+        self.assertEqual(p.evaluate('writes[1].body.worktreePath'), WORKTREE['workdir'])
+        p.evaluate("pending.worktrees(200,{ok:true,recoveryPath:'/one/.git/backup-123'})")
+        retained = p.locator('#wbGitRetained')
+        self.assertIn('/one/.git/backup-123', retained.inner_text())
+        self.open_project([dict(path='other', version='v')])
+        self.assertTrue(retained.is_hidden())
+        self.assertNotIn('backup-123', p.locator('body').text_content())
 
     def test_failed_acknowledgement_keeps_workspace_blocked_until_explicit_retry(self):
         p = self.page
@@ -265,7 +521,7 @@ class StudioGit(unittest.TestCase):
         self.assertEqual(p.evaluate('writes'), [dict(pathname='/local/sessions/alias/git/discard',
                          method='POST', body=dict(path=paths[-1], untracked=True, version='v6',
                                                   expectedTarget=TARGET))])
-        p.evaluate("pending.discard(200,{})")
+        p.evaluate("pending.discard(200,snapshot)")
         self.rows.first.wait_for()
         self.assertIn(expected[-1], p.evaluate('toasts[0]'))
 

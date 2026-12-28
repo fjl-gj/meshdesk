@@ -6,6 +6,10 @@
   // A write belongs to the working directory even if the drawer is closed
   // or another session opens it. Keep only pending and unreviewed results.
   const gitOperations = new Map();
+  const reviewKey = workspace => 'meshdesk.git.review.v1:' + workspace;
+  const unconfirmed = '操作结果未确认，请先在本机 Git 中核对提交、暂存区和文件。';
+  let commitEditor = null;
+  let checkpointVersion = 0, previewVersion = 0, restoreDialog = null;
   let replacements = new Set();
   let drawerOpen = false;
   let drawerTab = 'diff';
@@ -32,7 +36,13 @@
     applySessListState();
   };
 
-  window.onWorkbenchSessionChange = function (sess) {
+  window.onWorkbenchSessionChange = function (sess, recheckingId = '') {
+    // Hold a single in-memory editor across overlapping host policy events.
+    // Explicit navigation, a failed lookup or a downgrade discards it.
+    if (!sess) {
+      if (!recheckingId || recheckingId !== commitEditor?.id) commitEditor = null;
+      else if (curSess && gitAccess()) commitEditor.text = $('wbCommitMsg')?.value || '';
+    }
     if (curSess?.id !== sess?.id || curSess?.workdir !== sess?.workdir ||
         curSess?.providerId !== sess?.providerId ||
         curSess?.expectedTarget?.providerId !== sess?.expectedTarget?.providerId ||
@@ -43,6 +53,8 @@
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
       hideGitRecovery();
+      $('wbGitRetained')?.replaceChildren();
+      if ($('wbGitRetained')) $('wbGitRetained').hidden = true;
       resetGitList();
       if ($('deskDiffToggleBtn')) $('deskDiffToggleBtn').textContent = '工作区';
       clearTimeout(atTimer);
@@ -57,6 +69,25 @@
     }
     curSess = sess || null;
     const has = canControl();
+    if (sess && gitAccess()) {
+      const workspace = gitWorkspace(), owner = gitOwner();
+      if (commitEditor?.id !== sess.id || commitEditor.workspace !== workspace || commitEditor.owner !== owner) {
+        commitEditor = {id: sess.id, workspace, owner};
+      } else if (commitEditor.text !== undefined) {
+        if ($('wbCommitMsg')) $('wbCommitMsg').value = commitEditor.text;
+        delete commitEditor.text;
+      }
+      // A page reload can interrupt a request before its first response.
+      // Recover only a generic workspace barrier. Never persist the editor,
+      // operation details, file list or response.
+      if (!gitOperations.has(workspace)) {
+        try {
+          if (sessionStorage.getItem(reviewKey(workspace))) gitOperations.set(workspace, {message: unconfirmed});
+        } catch (_) {
+          gitOperations.set(workspace, {message: '无法读取核对记录，请检查浏览器存储。'});
+        }
+      }
+    } else if (sess) commitEditor = null;
     if ($('deskPermSel')) {
       $('deskPermSel').style.display = has && curSess.providerId === 'codex' ? '' : 'none';
       if (has) $('deskPermSel').value = curSess.permissionMode || 'supervised';
@@ -99,6 +130,9 @@
     if (drawerOpen) {
       if (drawerTab === 'terminal') $('deskTermInput')?.focus();
       else window.wbRefreshGitPanel(false);
+    } else {
+      ++statusVersion;
+      invalidateRestore();
     }
   };
 
@@ -167,7 +201,16 @@
     return '';
   }
 
+  function invalidateRestore() {
+    ++previewVersion;
+    if (!restoreDialog) return;
+    restoreDialog.close();
+    restoreDialog.remove();
+    restoreDialog = null;
+  }
+
   function resetGitList() {
+    invalidateRestore();
     ++statusVersion;
     ++diffVersion;
     gitFiles = [];
@@ -196,11 +239,21 @@
     note.querySelector('button').onclick = null;
   }
 
+  function finishGitOperation(workspace, operation) {
+    if (gitOperations.get(workspace) !== operation) return;
+    try {
+      sessionStorage.removeItem(reviewKey(workspace));
+      gitOperations.delete(workspace);
+    } catch (_) {
+      operation.message = '无法更新核对记录，请检查浏览器存储。';
+    }
+  }
+
   function renderGitRecovery(verified) {
     const workspace = gitWorkspace(), view = panelVersion;
     const operation = gitOperations.get(workspace);
     if (!operation?.message || !gitAccess()) return hideGitRecovery();
-    const message = verified && operation.owner === gitOwner() ? operation.message
+    const message = verified && (!operation.owner || operation.owner === gitOwner()) ? operation.message
       : '该工作区有未核对的 Git 操作，请先在本机 Git 中检查暂存区和文件。';
     const note = $('wbGitRecovery');
     if (!note) return window.showToast?.(message);
@@ -260,7 +313,7 @@
       }
       if (badgeOnly) return;
       if (acknowledged && d.isGitRepo && gitAccess() && gitOperations.get(workspace) === acknowledged) {
-        gitOperations.delete(workspace);
+        finishGitOperation(workspace, acknowledged);
       }
       renderGitRecovery(d.isGitRepo);
       gitFiles = files;
@@ -337,12 +390,21 @@
 
   function writeGit(action, body, done) {
     if (!gitWritable()) return;
-    return runGitOperation('POST', '/local/sessions/' + encodeURIComponent(curSess.id) + '/git/' + action, body, done);
+    return runGitOperation('POST', '/local/sessions/' + encodeURIComponent(curSess.id) + '/git/' + action, body, done,
+      d => action === 'commit' ? !!d.commitHash : d.isGitRepo === true);
   }
 
-  async function runGitOperation(method, url, body, done) {
+  async function runGitOperation(method, url, body, done, confirmed = d => d.ok === true) {
+    if (!canModifyWorkspace()) return;
     const view = panelVersion, workspace = gitWorkspace();
     const operation = {owner: gitOwner(), message: ''};
+    try {
+      // Write ahead of the request, including an in-flight snapshot or cleanup.
+      sessionStorage.setItem(reviewKey(workspace), '1');
+    } catch (_) {
+      window.showToast?.('无法保存核对记录，已停止操作。请检查浏览器存储。');
+      return;
+    }
     gitOperations.set(workspace, operation);
     resetGitList();
     if ($('wbGitFileList')) $('wbGitFileList').textContent = '处理中…';
@@ -352,17 +414,30 @@
         body: JSON.stringify({ ...body, expectedTarget: curSess.expectedTarget }),
       });
       const d = await r.json();
-      if (d.status === 'partial') {
-        operation.message = d.error || '操作已部分完成，请在 Git 中核对后再继续';
-      } else if (view === panelVersion) {
-        if (r.ok) done(d);
-        else window.showToast?.(d.error || '操作失败，请重新核对文件');
+      if (view === panelVersion && method === 'DELETE' && d.recoveryPath &&
+          (d.status === 'partial' || (r.ok && d.ok === true))) {
+        // The original directory can already be gone. Don't rely on its
+        // subsequent status read to show the location of the retained files.
+        showRetainedWorktree(d);
+      }
+      if (d.status === 'partial' || (!r.ok && d.backup)) {
+        operation.message = (d.error || '操作已部分完成，请在 Git 中核对后再继续') + (d.backup ? '。备份 ' + d.backup : '');
+      } else if (r.ok && d.ok !== false && confirmed(d)) {
+        if (view === panelVersion) done(d);
+        return true;
+      } else if (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 408 && d.error) {
+        if (view === panelVersion) window.showToast?.(d.error);
+      } else {
+        operation.message = unconfirmed;
       }
     } catch (_) {
-      if (view === panelVersion) window.showToast?.('操作结果未确认，请重新核对工作区');
+      operation.message = unconfirmed;
     } finally {
-      if (!operation.message) gitOperations.delete(workspace);
-      if (canControl() && workspace === gitWorkspace()) window.wbRefreshGitPanel(false);
+      if (!operation.message) finishGitOperation(workspace, operation);
+      if (gitAccess() && workspace === gitWorkspace()) {
+        if (operation.message && drawerTab !== 'diff') window.showToast?.('请在「变更」中核对 Git 操作');
+        window.wbRefreshGitPanel(false);
+      }
     }
   }
 
@@ -374,7 +449,7 @@
       () => window.showToast?.('已撤销：' + name));
   }
 
-  window.wbCommitAll = function () {
+  window.wbCommitAll = async function () {
     if (!gitWritable()) return;
     const inp = $('wbCommitMsg');
     const raw = inp?.value || '';
@@ -383,21 +458,24 @@
     if (replacements.size && !confirm('文件与目录互换，以下路径将一起变更：\n' +
         [...replacements].map(displayPath).join('\n') + '\n确认提交列表中的全部改动？')) return;
     const versions = Object.fromEntries(gitFiles.map(f => [f.path, f.version]));
-    return writeGit('commit', { message, stageAll: true, versions }, d => {
+    const editor = commitEditor;
+    const accepted = await writeGit('commit', { message, stageAll: true, versions },
+      d => window.showToast?.('提交成功 (' + d.commitHash + ')'));
+    if (accepted && editor === commitEditor) {
+      if (editor.text === raw) delete editor.text;
       if (inp?.value === raw) inp.value = '';
-      window.showToast?.('提交成功 (' + (d.commitHash || '') + ')');
-    });
+    }
   };
 
   window.wbLoadCheckpoints = async function () {
-    const view = panelVersion;
+    const view = panelVersion, request = ++checkpointVersion;
     if (!canControl()) return;
     const box = $('wbCheckpointList');
     if (!box) return;
     try {
       const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`);
       const d = await r.json();
-      if (view !== panelVersion) return;
+      if (view !== panelVersion || request !== checkpointVersion) return;
       const list = Array.isArray(d.checkpoints) ? d.checkpoints : [];
       box.innerHTML = !list.length
         ? '<div class="muted" style="padding:10px;font-size:12px">暂无轮次快照；每轮对话结束会自动生成</div>'
@@ -407,38 +485,38 @@
               <div style="font-size:12.5px;font-weight:600">${esc(cp.summary || 'Turn 快照')}</div>
               <div class="muted mono" style="font-size:11px">${esc(cp.hash)} · ${esc(String(cp.createdAt || '').replace('T', ' ').slice(0, 19))}</div>
             </div>
-            <button class="btn sm" type="button" onclick="wbRevertCheckpoint('${esc(cp.ref)}')">回滚</button>
+            <button class="btn sm" type="button">回滚</button>
           </div>`).join('');
+      box.querySelectorAll('button').forEach((button, i) => {
+        button.onclick = () => {
+          if (view === panelVersion && request === checkpointVersion) window.wbRevertCheckpoint(list[i].ref);
+        };
+      });
     } catch (_) {}
   };
 
-  window.wbCreateCheckpoint = async function () {
-    const view = panelVersion;
-    if (!canModifyWorkspace()) return;
-    const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: '手动快照', expectedTarget: curSess.expectedTarget }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (view !== panelVersion) return;
-    if (!r.ok) { window.showToast?.(d.error || '创建快照失败'); return; }
-    if (r.ok) { if (window.showToast) window.showToast('已创建隐藏 Git 快照'); window.wbLoadCheckpoints(); }
+  window.wbCreateCheckpoint = function () {
+    if (!gitAccess()) return;
+    return runGitOperation('POST', `/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`,
+      {summary: '手动快照'}, () => window.showToast?.('已创建隐藏 Git 快照'));
   };
 
   window.wbRevertCheckpoint = async function (ref) {
     if (!canModifyWorkspace()) return;
+    invalidateRestore();
+    const preview = previewVersion;
     const view = panelVersion, id = curSess.id, expectedTarget = curSess.expectedTarget;
-    const current = () => view === panelVersion && curSess?.id === id && gitAccess() && !gitOperations.has(gitWorkspace());
-    const call = async (action, data) => {
-      const res = await fetch(`/local/sessions/${encodeURIComponent(id)}/checkpoints/${action}`, {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, ...data, expectedTarget}),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error((result.error || '操作未完成') + (result.backup ? '。备份 ' + result.backup : ''));
-      return result;
-    };
+    const current = () => view === panelVersion && preview === previewVersion &&
+      curSess?.id === id && gitAccess() && !gitOperations.has(gitWorkspace());
+    const url = `/local/sessions/${encodeURIComponent(id)}/checkpoints/`;
     let plan;
-    try { plan = await call('preview', {}); }
-    catch (err) { if (current()) window.showToast?.(err.message); return; }
+    try {
+      const res = await fetch(url + 'preview', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, expectedTarget}),
+      });
+      plan = await res.json();
+      if (!res.ok || !plan.version) throw new Error(plan.error || '无法核对快照，请刷新');
+    } catch (err) { if (current()) window.showToast?.(err.message); return; }
     if (!current()) return;
     const changed = plan.changed || [], added = plan.added || [], staged = plan.staged || [];
     if (!changed.length && !added.length) { window.showToast?.('工作区与快照一致'); return; }
@@ -455,30 +533,40 @@
       <button class="btn sm" value="overlay">覆盖全部并保留新增</button>
       <button class="btn primary sm" value="selected">仅恢复所选</button></div>`;
     document.body.append(modal);
-    modal.onclose = () => modal.remove();
-    modal.addEventListener('click', async e => {
+    restoreDialog = modal;
+    modal.onclose = () => {
+      if (restoreDialog === modal) restoreDialog = null;
+      modal.remove();
+    };
+    modal.addEventListener('click', e => {
       const mode = e.target.closest('button')?.value;
-      if (!mode || modal.dataset.busy) return;
+      if (!mode || !modal.open || modal !== restoreDialog) return;
       if (mode === 'cancel' || !current()) { modal.close(); return; }
       const paths = [...modal.querySelectorAll('input:checked')].map(el => changed[Number(el.value)]);
       if (mode === 'selected' && !paths.length) { window.showToast?.('请先勾选文件'); return; }
       const count = mode === 'selected' ? paths.length : changed.length;
       const effect = mode === 'full' ? `从工作区移除 ${added.length} 个新增文件，其内容保留在备份快照中` : '保留新增文件';
       if (!confirm(`确认覆盖或补回 ${count} 个文件，${effect}？暂存区不变。`) || !current()) return;
-      modal.dataset.busy = '1';
       modal.close();
-      try {
-        const result = await call('revert', {mode, paths, version:plan.version});
-        if (!result.ok || !result.backup) throw new Error('恢复状态未确认，请检查工作区');
-        if (current()) {
-          window.showToast?.('已恢复并核对文件，暂存区未变。恢复前的备份可在快照列表查看。');
-          window.wbRefreshGitPanel(false);
-          window.wbLoadCheckpoints();
-        }
-      } catch (err) { if (current()) window.showToast?.(err.message); }
+      runGitOperation('POST', url + 'revert', {ref, mode, paths, version:plan.version},
+        () => window.showToast?.('已恢复并核对文件，暂存区未变。恢复前的备份可在快照列表查看。'),
+        d => d.ok === true && !!d.backup);
     });
     modal.showModal();
   };
+
+  function showRetainedWorktree(result) {
+    const note = $('wbGitRetained');
+    if (!note) return;
+    note.textContent = result.status === 'partial'
+      ? '清理未完成。请勿重试，请在本机核对下方备份目录。'
+      : '文件已保留。请打开以下目录中的 files 文件夹找回文件。';
+    const path = document.createElement('div');
+    path.className = 'mono';
+    path.textContent = result.recoveryPath;
+    note.append(path);
+    note.hidden = false;
+  }
 
   window.wbCleanupWorktree = function (request) {
     const current = () => request === statusVersion && !gitFiles.length && canModifyWorkspace();
@@ -486,7 +574,7 @@
     const worktreePath = curSess.workdir;
     const workdir = worktreePath.split(/[\\/]\.meshdesk-worktrees[\\/]/)[0];
     if (workdir === worktreePath ||
-        !confirm(`确认移除以下隔离工作区？\n${worktreePath}\n有未提交、未跟踪或被忽略的文件时将停止清理。`) || !current()) return;
+        !confirm(`确认移除以下隔离工作区？\n${worktreePath}\n有未提交、未跟踪或被忽略的文件时将停止清理。\n清理后文件将保留在本机 Git 备份目录。`) || !current()) return;
     return runGitOperation('DELETE', '/local/git/worktrees', { workdir, worktreePath, sessionId: curSess.id },
       () => window.showToast?.('已清理隔离 Worktree'));
   };

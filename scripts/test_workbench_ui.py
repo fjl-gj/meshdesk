@@ -520,9 +520,10 @@ class Workbench(unittest.TestCase):
         self.assertEqual(writes, [dict(ref='ref', mode='selected', version='t:w:i',
                                       paths=['second.txt'], expectedTarget=target)])
         page.evaluate(start)
+        dialog.locator('[value=overlay]').evaluate('button => {window.staleRestore = button}')
         page.evaluate("onWorkbenchSessionChange({id:'B',projectAccess:'control'})")
-        dialog.locator('[value=overlay]').click()
-        self.assertEqual(dialog.count(), 0)
+        self.assertEqual(page.locator('dialog.wb-restore').count(), 0)
+        page.evaluate('staleRestore.click()')
         self.assertEqual(len(writes), 1)
         self.assertEqual(errors, [])
 
