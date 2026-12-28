@@ -607,7 +607,8 @@
       worktreeReview && !gitFiles.length && canModifyWorkspace();
     if (!current() || !curSess.workdir) return;
     const worktreePath = curSess.workdir;
-    const workdir = worktreePath.split(/[\\/]\.meshdesk-worktrees[\\/]/)[0];
+    // An outer worktree may itself be an explicitly selected project.
+    const workdir = worktreePath.replace(/[\\/]\.meshdesk-worktrees[\\/][^\\/]+[\\/]?$/, '');
     if (workdir === worktreePath ||
         !confirm(`确认移除以下隔离工作区？\n${worktreePath}\n分支：${branch || 'HEAD'}\n有未提交、未跟踪或被忽略的文件时将停止清理。\n清理后文件将保留在本机 Git 备份目录。`) || !current()) return;
     return runGitOperation('DELETE', '/local/git/worktrees', { workdir, worktreePath, worktreeReview, sessionId: curSess.id },

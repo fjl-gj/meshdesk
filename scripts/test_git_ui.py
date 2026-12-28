@@ -773,6 +773,19 @@ class StudioGit(StudioGitFixture):
         self.discard.first.click()
         self.assertEqual(p.evaluate('writes[1].body.version'), 'latest')
 
+    def test_nested_cleanup_uses_direct_parent(self):
+        p = self.page
+        parent = '/one/.meshdesk-worktrees/outer'
+        target = dict(WORKTREE, workdir=parent + '/.meshdesk-worktrees/inner')
+        self.open_project([dict(path='a', version='before')], target)
+        p.evaluate("snapshot.files=[]; wbRefreshGitPanel(false)")
+        self.cleanup.click()
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn(target['workdir'], self.prompts[0])
+        self.assertEqual(p.evaluate('writes[0].body'), dict(
+            sessionId='alias', workdir=parent, worktreePath=target['workdir'],
+            worktreeReview='review-1', expectedTarget=target))
+
     def test_cleanup_only_for_fresh_clean_worktree_without_force(self):
         p = self.page
         self.open_project([dict(path='a', version='dirty')], WORKTREE)
