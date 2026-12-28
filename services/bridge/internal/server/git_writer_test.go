@@ -276,8 +276,12 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := s.store.Create("codex", "worktree", wt.Path, "").ID
+	d, _ := s.loadAnySession(id)
+	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
 	remove := func(want int) {
-		body, _ := json.Marshal(map[string]string{"workdir": root, "worktreePath": wt.Path})
+		body, _ := json.Marshal(map[string]any{"workdir": root, "worktreePath": wt.Path,
+			"sessionId": id, "expectedTarget": target})
 		w := httptest.NewRecorder()
 		s.handleLocalWorktrees(w, httptest.NewRequest("DELETE", "/local/git/worktrees", bytes.NewReader(body)))
 		if w.Code != want {
@@ -287,5 +291,176 @@ func TestProjectGitWorktreeWriter(t *testing.T) {
 	unlock = hold(wt.Path)
 	remove(409)
 	unlock()
+	original := target
+	target.ProjectAccess = "chat"
+	remove(409)
+	target = original
+	target.OriginForm += "-other"
+	remove(409)
+	target = original
+	target.CanonicalSessionID += "-other"
+	remove(409)
+	target = original
+	if err := removeGitWorktree(t.Context(), root, wt.Path, func() bool { return false }); err == nil {
+		t.Fatal("ignored target change after status read")
+	}
 	remove(200)
+	if _, err := os.Stat(wt.Path); !os.IsNotExist(err) {
+		t.Fatal("clean worktree was not removed")
+	}
+}
+
+func TestProjectGitWorktreeCleanup(t *testing.T) {
+	root := canonicalDir(initTempGitRepo(t))
+	s, _, _, _, _ := newPolicyFixture(t)
+	s.allowedDirs = []string{root}
+	wt, err := s.createWorkspaceTree(t.Context(), root, "cleanup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.store.Create("codex", "cleanup", wt.Path, "").ID
+	d, _ := s.loadAnySession(id)
+	target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
+	g := gitTxnFixture{t, wt.Path, s, false, id, &target}
+	reject := func(force, legacy bool, want int) {
+		t.Helper()
+		payload := map[string]any{"workdir": root, "worktreePath": wt.Path, "force": force}
+		if !legacy {
+			payload["sessionId"], payload["expectedTarget"] = id, target
+		}
+		body, _ := json.Marshal(payload)
+		w := httptest.NewRecorder()
+		s.handleLocalWorktrees(w, httptest.NewRequest("DELETE", "/local/git/worktrees", bytes.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("cleanup status %d want %d: %s", w.Code, want, w.Body.String())
+		}
+		g.check("main.txt", "v1\n")
+	}
+	// Missing or stale reviews must fail even while the checkout is clean.
+	reject(true, true, 409)
+	reject(false, true, 409)
+	reject(true, false, 409)
+	s.accessRules = map[string]string{pathKey(root): "chat"}
+	reject(false, false, 403)
+	s.accessRules = nil
+	target.Workdir = root
+	reject(false, false, 409)
+	target.Workdir = wt.Path
+	gitDir := g.git("rev-parse", "--absolute-git-dir")
+	for _, name := range []string{"index.lock", "meshdesk-recovery-test/index"} {
+		file := filepath.Join(gitDir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("saved"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject(false, false, 409)
+		if b, err := os.ReadFile(file); err != nil || string(b) != "saved" {
+			t.Fatal("lost recovery file")
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if name != "index.lock" {
+			if err := os.Remove(filepath.Dir(file)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Test ignored files separately before making any ordinary changes.
+	g.write(".gitignore", "local.cache\n")
+	g.git("add", ".gitignore")
+	g.git("commit", "-m", "fixture ignore")
+	g.write("local.cache", "local")
+	reject(false, false, 409)
+	g.check("local.cache", "local")
+	if err := os.Remove(filepath.Join(wt.Path, "local.cache")); err != nil {
+		t.Fatal(err)
+	}
+	g.write("note.txt", "new file")
+	reject(false, false, 409)
+	g.check("note.txt", "new file")
+	g.git("add", "note.txt")
+	reject(false, false, 409)
+	if g.git("show", ":note.txt") != "new file" {
+		t.Fatal("lost staged file")
+	}
+	g.write("note.txt", "local edits")
+	g.write("new.txt", "new file")
+	reject(true, true, 409)
+	reject(false, false, 409)
+	g.check("note.txt", "local edits")
+	g.check("new.txt", "new file")
+}
+
+func TestProjectGitConcurrentClients(t *testing.T) {
+	for _, mode := range []string{"both-commit", "both-discard", "mixed", "mixed-reverse"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := canonicalDir(initTempGitRepo(t))
+			s, _, _, _, _ := newPolicyFixture(t)
+			s.allowedDirs = []string{repo}
+			gs := [2]*gitTxnFixture{}
+			for i, n := range []string{"pc", "mobile"} {
+				id := s.store.Create("codex", n, repo, "").ID
+				d, _ := s.loadAnySession(id)
+				gs[i] = &gitTxnFixture{t, repo, s, i == 1, id, &promptTarget{"codex", repo, d.OriginForm, id, "control"}}
+			}
+			g := gs[0]
+			name := "main.txt"
+			g.write(name, "desired")
+			g.write("unrelated", "stage")
+			g.git("add", "unrelated")
+			g.write("unrelated", "work")
+			before := g.state()
+			version := gitTestVersion(t, repo, name)
+			var code [2]int
+			var commit [2]bool
+			// Both clients reviewed the same snapshot. Parallel subtests start
+			// together without deadlocking a runner configured with -parallel=1.
+			t.Run("race", func(t *testing.T) {
+				for i, n := range []string{"pc", "mobile"} {
+					t.Run(n, func(t *testing.T) {
+						t.Parallel()
+						f := *gs[i]
+						f.t = t
+						commit[i] = mode == "both-commit" || mode == "mixed" && i == 0 || mode == "mixed-reverse" && i == 1
+						if commit[i] {
+							code[i] = f.commit(map[string]string{name: version}, name)
+						} else {
+							code[i] = f.discard(name, version, false)
+						}
+					})
+				}
+			})
+			delta := g.git("rev-list", "--count", before[0]+"..HEAD")
+			winner := 0
+			if code[1] == 200 {
+				winner = 1
+			}
+			if code[winner] != 200 || code[1-winner] != 409 {
+				t.Fatal("expected one successful request and one conflict")
+			}
+			expect, nb := "v1", "0"
+			if commit[winner] {
+				expect = "desired"
+				nb = "1"
+			}
+			if delta != nb || g.git("show", "HEAD:"+name) != expect || g.git("show", ":"+name) != expect {
+				t.Error("winner did not match HEAD and index")
+			}
+			if commit[winner] {
+				g.check(name, "desired")
+			} else {
+				g.check(name, "v1\n")
+			}
+			g.check("unrelated", "work")
+			if g.git("show", ":unrelated") != "stage" {
+				t.Error("lost other stage")
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".git", "index.lock")); !os.IsNotExist(err) {
+				t.Error("left a lock")
+			}
+		})
+	}
 }

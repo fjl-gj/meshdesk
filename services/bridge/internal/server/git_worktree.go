@@ -140,20 +140,44 @@ func createGitWorktree(ctx context.Context, repoDir, branchRaw string) (GitWorkt
 	return GitWorktreeInfo{Path: wtPath, Branch: branch, Head: strings.TrimSpace(head)}, nil
 }
 
-func removeGitWorktree(ctx context.Context, repoDir, wtPath string, force bool) error {
-	clean := filepath.Clean(strings.TrimSpace(wtPath))
-	if !strings.Contains(filepath.ToSlash(clean), "/.meshdesk-worktrees/") {
-		return fmt.Errorf("出于安全保护，仅允许移除 .meshdesk-worktrees 下的隔离工作区")
+// A normal Git removal can still erase ignored files and the private
+// index recovery copy left by a partially completed write.
+func removeGitWorktree(ctx context.Context, repoDir, wtPath string, current func() bool) error {
+	if pathKey(filepath.Dir(wtPath)) != pathKey(filepath.Join(repoDir, ".meshdesk-worktrees")) {
+		return fmt.Errorf("工作区不属于当前项目")
 	}
-	args := []string{"worktree", "remove"}
-	if force {
-		args = append(args, "--force")
+	for _, dir := range []string{repoDir, wtPath} {
+		top, err := runGitCmd(ctx, dir, "rev-parse", "--show-toplevel")
+		if err != nil || pathKey(canonicalDir(strings.TrimRight(top, "\r\n"))) != pathKey(dir) {
+			return fmt.Errorf("工作树已变化，请刷新后重新核对")
+		}
 	}
-	args = append(args, clean)
-	_, err := runGitCmd(ctx, repoDir, args...)
-	if err == nil {
-		_, _ = runGitCmd(ctx, repoDir, "worktree", "prune")
+	status, err := runGitCmd(ctx, wtPath, "--no-optional-locks", "status", "--porcelain=v1", "-z",
+		"--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
+	if err != nil {
+		return fmt.Errorf("无法核对工作树，已停止清理")
 	}
+	if status != "" {
+		return fmt.Errorf("工作树含未提交、未跟踪或被忽略的文件，请先在本机核对并保存")
+	}
+	gitDir, err := runGitCmd(ctx, wtPath, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(strings.TrimRight(gitDir, "\r\n"))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "index.lock" || strings.HasPrefix(entry.Name(), "meshdesk-recovery-") {
+			return fmt.Errorf("工作树的 Git 索引正在使用或仍有恢复副本，请先在本机核对")
+		}
+	}
+	if !current() {
+		return fmt.Errorf("%s", changedTarget)
+	}
+	// Let Git recheck changes and locks. Never prune unrelated worktrees.
+	_, err = runGitCmd(ctx, repoDir, "worktree", "remove", "--", wtPath)
 	return err
 }
 
@@ -226,32 +250,56 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wt})
 	case http.MethodDelete:
 		var body struct {
-			Workdir      string `json:"workdir"`
-			WorktreePath string `json:"worktreePath"`
-			Force        bool   `json:"force"`
+			Workdir        string        `json:"workdir"`
+			WorktreePath   string        `json:"worktreePath"`
+			SessionID      string        `json:"sessionId"`
+			ExpectedTarget *promptTarget `json:"expectedTarget"`
+			Force          bool          `json:"force"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "参数无效"})
 			return
 		}
-		safeDir, err := s.newProjectDir(body.Workdir, control)
+		// Older Studio windows requested unconditional removal without
+		// identifying the session. Require a fresh review in the current UI.
+		if body.Force || body.SessionID == "" || body.ExpectedTarget == nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": "请刷新 Studio 并在原会话重新核对工作树，禁止强制清理"})
+			return
+		}
+		root, err := s.explicitDir(body.Workdir, control)
 		if err != nil {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
 		}
-		root, release, err := s.reserveWorktree(r.Context(), safeDir)
-		if err != nil {
-			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-			return
-		}
-		defer release()
 		target, err := s.explicitDir(body.WorktreePath, control)
 		if err != nil || pathKey(filepath.Dir(target)) != pathKey(filepath.Join(root, ".meshdesk-worktrees")) {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "工作区不属于当前项目"})
 			return
 		}
-		if err := removeGitWorktree(r.Context(), root, target, body.Force); err != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		current := func() bool {
+			base, err := s.explicitDir(body.Workdir, control)
+			if err != nil || pathKey(base) != pathKey(root) {
+				return false
+			}
+			dir, err := s.explicitDir(body.WorktreePath, control)
+			return err == nil && pathKey(dir) == pathKey(target) &&
+				s.gitTargetCurrent(r, true, body.SessionID, target, body.ExpectedTarget)
+		}
+		if !current() {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
+			return
+		}
+		// Removal, like restore, excludes readers, queued turns and writers
+		// in this tree, and pins the session during the filesystem operation.
+		release, err := s.reserveRestore(body.SessionID, target)
+		if err != nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		err = removeGitWorktree(r.Context(), root, target, current)
+		release()
+		if err != nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true})

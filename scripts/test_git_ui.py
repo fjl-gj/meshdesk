@@ -13,6 +13,7 @@ else:
 ASSETS = Path(__file__).resolve().parents[1] / 'services/bridge/internal/server/ui_assets'
 TARGET = dict(providerId='codex', workdir='/one/app', originForm='desktop',
               canonicalSessionId='canonical', projectAccess='control')
+WORKTREE = dict(TARGET, workdir='/one/.meshdesk-worktrees/topic')
 
 
 class StudioGit(unittest.TestCase):
@@ -37,22 +38,29 @@ class StudioGit(unittest.TestCase):
         p.on('dialog', confirm)
         html = (ASSETS / 'index.html').read_text(encoding='utf8')
         toggle = next(line for line in html.splitlines() if 'id="deskDiffToggleBtn"' in line)
-        pane = html[html.index('<div class="wb-drawer-body" id="wbDiffPane"'):
-                    html.index('<div class="wb-drawer-body" id="wbTermPane"')]
-        fixture = '<meta charset="utf-8">' + toggle + '<aside id="deskDiffDrawer">' + pane + '</aside>'
+        start = html.index('<aside class="wb-diff-drawer')
+        fixture = '<meta charset="utf-8">' + toggle + html[start:html.index('</aside>', start) + 8]
         p.route('**/*', lambda r: r.fulfill(content_type='text/html', body=fixture)
                 if r.request.url == 'https://studio.test/' else r.abort())
         p.goto('https://studio.test/')
         p.add_style_tag(path=ASSETS / 'style.css')
         p.evaluate("""() => {
           window.writes = []; window.diffs = []; window.toasts = []; window.pending = {};
+          window.reads = [];
           window.showToast = msg => toasts.push(msg);
           window.fetch = async (url, options = {}) => {
             const {pathname,searchParams} = new URL(url,location.href);
             if (pathname === '/local/keep-awake') return {json:async()=>({})};
             const action = pathname.split('/').pop();
             const reply = (status,body) => ({ok:status===200,status,json:async()=>body});
-            if (action === 'status') return reply(200,structuredClone(snapshot));
+            if (action === 'status') {
+              const copy = structuredClone(snapshot);
+              if (!window.holdStatus) return reply(200, copy);
+              window.holdStatus = false;
+              return new Promise(resolve => reads.push((status=200,patch={}) =>
+                resolve(reply(status,{...copy,...patch}))));
+            }
+            if (action === 'checkpoints' && !options.method) return reply(200,{checkpoints:[]});
             if (action === 'diff') {
               diffs.push({pathname, query:Object.fromEntries(searchParams)});
               if (!window.holdDiff) return reply(200,{diff:'+'+searchParams.get('path')});
@@ -69,6 +77,10 @@ class StudioGit(unittest.TestCase):
         self.diff = p.locator('#wbGitDiffCode')
         self.message = p.locator('#wbCommitMsg')
         self.commit = p.locator('#wbCommitBtn')
+        self.note = p.locator('#wbGitRecovery')
+        self.ack = self.note.locator('button')
+        self.cleanup = p.locator('#wbGitBranchBar button')
+        self.refresh = p.locator('[title="刷新当前面板"]')
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
@@ -77,11 +89,156 @@ class StudioGit(unittest.TestCase):
         # Reuse the alias and canonical id so a project change alone must
         # invalidate the old file list and all outstanding callbacks.
         self.page.evaluate("""([files,target]) => {
-          window.snapshot = {isGitRepo:true, workdir:target.workdir, files, branch:'develop'};
+          window.snapshot = {isGitRepo:true, workdir:target.workdir, files, branch:'develop',
+                             isWorktree:target.workdir.includes('/.meshdesk-worktrees/')};
           onWorkbenchSessionChange({...target,id:'alias',expectedTarget:target});
         }""", [files, target])
         self.toggle.click()
         self.rows.first.wait_for()
+
+    def partial_worktree_write(self, action='commit'):
+        self.open_project([dict(path='a', version='before')], WORKTREE)
+        self.message.fill('first')
+        (self.commit if action == 'commit' else self.discard.first).click()
+        self.page.evaluate("""action => {
+          snapshot.files[0].version='after';
+          pending[action](409,{status:'partial',error:'inspect original'});
+        }""", action)
+        self.rows.first.wait_for()
+        self.assertIn('inspect original', self.note.text_content())
+        self.assertTrue(self.commit.is_disabled())
+        self.assertTrue(self.discard.first.is_disabled())
+
+    def assert_checkpoint_blocked(self, count):
+        p = self.page
+        p.locator('#wbTabCp').click()
+        p.locator('[onclick="wbCreateCheckpoint()"]').click()
+        p.evaluate("() => { wbRevertCheckpoint('ref'); }")
+        self.assertEqual(p.evaluate('writes.length'), count)
+        self.assertIn('核对', p.evaluate('toasts.at(-1)'))
+        p.locator('#wbTabDiff').click()
+        self.rows.first.wait_for()
+        self.assertTrue(self.note.is_visible())
+        self.assertTrue(self.commit.is_disabled())
+        self.assertTrue(self.discard.first.is_disabled())
+
+    def test_failed_acknowledgement_keeps_workspace_blocked_until_explicit_retry(self):
+        p = self.page
+        for i, (action, code, patch) in enumerate([
+            ('commit', 503, dict(error='offline')),
+            ('discard', 503, dict(error='offline')),
+            ('commit', 200, dict(workdir='/other')),
+            ('commit', 200, dict(isGitRepo=False, files=[])),
+            ('commit', 200, dict(files=None)),
+            ('commit', 200, dict(files=[dict(version='missing-path')])),
+        ], 1):
+            with self.subTest(action=action, status=code, response=patch):
+                if i > 1:
+                    self.toggle.click()
+                self.partial_worktree_write(action)
+                p.evaluate("window.holdStatus=true")
+                self.ack.click()
+                p.evaluate("args => reads.shift()(...args)", [code, patch])
+                self.assertTrue(self.note.is_visible())
+                self.assertTrue(self.ack.is_disabled())
+                self.assertTrue(self.commit.is_disabled())
+                self.assertEqual(self.rows.count(), 0)
+                self.assertEqual(self.cleanup.count(), 0)
+                # A successful ordinary refresh cannot finish a failed acknowledgement.
+                self.assert_checkpoint_blocked(i)
+                self.ack.click()
+                self.rows.first.wait_for()
+                self.assertTrue(self.note.is_hidden())
+                self.assertTrue(self.commit.is_enabled())
+                self.assertEqual(p.evaluate('writes.length'), i)
+
+    def test_cleanup_and_checkpoints_wait_for_reviewed_status(self):
+        p = self.page
+        self.partial_worktree_write()
+        self.assert_checkpoint_blocked(1)
+        for button in (self.refresh, self.ack):
+            p.evaluate('window.holdStatus=true')
+            button.click()
+            self.assertTrue(self.ack.is_disabled())
+            self.assertEqual(self.cleanup.count(), 0)
+            p.evaluate("() => { wbCommitAll(); wbCreateCheckpoint(); wbRevertCheckpoint('ref'); }")
+            self.assertEqual(p.evaluate('writes.length'), 1)
+            if button is self.refresh:
+                p.evaluate("reads.shift()(503,{error:'offline'})")
+                self.assertTrue(self.ack.is_disabled())
+                self.assert_checkpoint_blocked(1)
+        p.evaluate("reads.shift()(200,{files:[]})")
+        self.cleanup.wait_for()
+        self.assertTrue(self.note.is_hidden())
+        self.assertTrue(self.cleanup.is_enabled())
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        self.assertEqual(self.prompts, [])
+
+    def test_late_review_response_cannot_unlock_another_view(self):
+        p = self.page
+        files = [dict(path='a', version='latest')]
+        self.partial_worktree_write('discard')
+        for change in ['refresh', 'project', 'sibling', 'origin', 'chat']:
+            with self.subTest(change=change):
+                p.evaluate("window.holdStatus=true")
+                self.ack.click()
+                if change == 'refresh':
+                    self.refresh.click()
+                    self.rows.first.wait_for()
+                elif change == 'chat':
+                    p.evaluate("""t => onWorkbenchSessionChange({...t,id:'alias',expectedTarget:t})""",
+                               dict(WORKTREE, projectAccess='chat'))
+                    self.assertTrue(self.toggle.is_hidden())
+                    self.assertTrue(self.note.is_hidden())
+                else:
+                    target = {'project': TARGET, 'sibling': dict(WORKTREE, canonicalSessionId='other'),
+                              'origin': dict(WORKTREE, originForm='cli')}[change]
+                    self.open_project(files, target)
+                    self.assertNotIn('inspect original', self.note.text_content())
+                    if change == 'project':
+                        self.assertTrue(self.commit.is_enabled())
+                    else:
+                        self.assert_checkpoint_blocked(1)
+                if change != 'refresh':
+                    self.open_project(files, WORKTREE)
+                # Even going back to the original project cannot revive its stale callback.
+                p.evaluate('reads.shift()(200,{files:[]})')
+                self.assertIn('inspect original', self.note.text_content())
+                self.assertTrue(self.commit.is_disabled())
+                self.assertTrue(self.discard.first.is_disabled())
+                self.assertEqual(p.evaluate('writes.length'), 1)
+        self.ack.click()
+        self.assertTrue(self.commit.is_enabled())
+        self.discard.first.click()
+        self.assertEqual(p.evaluate('writes[1].body.version'), 'latest')
+
+    def test_cleanup_only_for_fresh_clean_worktree_without_force(self):
+        p = self.page
+        self.open_project([dict(path='a', version='dirty')], WORKTREE)
+        self.assertTrue(self.cleanup.is_disabled())
+        self.assertIn('未提交', self.cleanup.get_attribute('title'))
+        self.cleanup.evaluate("el => el.dispatchEvent(new MouseEvent('click'))")
+        p.evaluate("snapshot.files=[]; wbRefreshGitPanel(false)")
+        self.cleanup.evaluate("el => {window.staleCleanup=el}")
+        self.refresh.click()
+        p.evaluate('staleCleanup.click()')
+        self.assertEqual(p.evaluate('writes'), [])
+        self.assertEqual(self.prompts, [])
+        self.cleanup.evaluate("el => {window.repeatCleanup=el}")
+        self.cleanup.click()
+        p.evaluate("() => { repeatCleanup.click(); wbCreateCheckpoint(); }")
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIn(WORKTREE['workdir'], self.prompts[0])
+        self.assertEqual(p.evaluate('writes'), [
+            dict(method='DELETE', pathname='/local/git/worktrees', body=dict(
+                sessionId='alias', worktreePath=WORKTREE['workdir'], workdir='/one', expectedTarget=WORKTREE))])
+        # An edit after status was read must not trigger a forced retry.
+        p.evaluate("""snapshot.files=[{path:'new',version:'dirty'}];
+                      pending.worktrees(409,{error:'worktree has changed'})""")
+        self.rows.first.wait_for()
+        self.assertTrue(self.cleanup.is_disabled())
+        self.assertIn('worktree has changed', p.evaluate('toasts'))
+        self.assertEqual(p.evaluate('writes.length'), 1)
 
     def test_exact_paths_in_list_diff_and_discard(self):
         p = self.page

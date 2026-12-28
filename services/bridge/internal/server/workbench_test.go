@@ -81,9 +81,12 @@ func TestWorktreeAndHiddenRefCheckpointRevert(t *testing.T) {
 		t.Fatalf("expected reverted content v2, got %q", string(got))
 	}
 
-	// 3. Remove worktree safely
-	if err := removeGitWorktree(ctx, repo, wt.Path, true); err != nil {
-		t.Fatalf("removeGitWorktree failed: %v", err)
+	// A restored but uncommitted checkpoint is still local work.
+	if err := removeGitWorktree(ctx, repo, wt.Path, func() bool { return true }); err == nil {
+		t.Fatal("removed a worktree with uncommitted checkpoint changes")
+	}
+	if got, err := os.ReadFile(targetFile); err != nil || string(got) != "v2\n" {
+		t.Fatalf("lost restored file %q: %v", got, err)
 	}
 }
 
