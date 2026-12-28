@@ -66,8 +66,8 @@ jobs:
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
       # On Windows a file in place of an ancestor may look like a missing child.
-      - name: Check Git index readers, nested repositories and file replacements on Windows
-        run: go test -mod=readonly -count=1 -timeout=5m -run '^TestProjectGit(PathOverlap|CommitTransaction|IndexPublication)' ./internal/server
+      - name: Check Git transactions, concurrent clients and safe worktree cleanup on Windows
+        run: go test -mod=readonly -count=1 -timeout=5m -run '^TestProjectGit(PathOverlap|CommitTransaction|IndexPublication|Worktree|ConcurrentClients)' ./internal/server
 
   windows-installer:
     name: Windows installer lifecycle
@@ -115,7 +115,7 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
-      - name: Check rejected sends across revalidation, alias edits, rapid Git toggles and partial writes
+      - name: Check first and queued sends, alias draft recovery, Git dialogs and partial writes
         run: flutter test --no-pub
 
   web:
@@ -138,7 +138,7 @@ jobs:
           python-version: '3.12'
       - name: Test release eligibility offline
         run: python -B scripts/test_release_guard.py
-      - name: Test permission refreshes, drafts, pending Git recovery across projects and channels in WebKit
+      - name: Test permissions, drafts, channels, Git recovery and worktree cleanup in WebKit
         run: |
           python -m pip install playwright==1.57.0
           python -m playwright install --with-deps webkit
@@ -146,7 +146,7 @@ jobs:
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
           python scripts/test_git_ui.py
-      - name: Check permission refreshes, drafts, pending Git recovery across projects and reconnects in Chrome
+      - name: Check permissions, drafts, reconnects, Git recovery and worktree cleanup in Chrome
         run: |
           if command -v google-chrome >/dev/null; then
             export MESHDESK_TEST_CHROME="$(command -v google-chrome)"
