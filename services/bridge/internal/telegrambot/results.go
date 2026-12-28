@@ -67,13 +67,21 @@ func (m *Manager) sendResultLocked(c *connection, r *resultNotice, j *Job, answe
 	if !m.live(c) || r.busy {
 		return
 	}
-	s, th, ok := m.eligible(j)
-	if ok && m.validResult(r) {
-		r.busy = true
-		sent := m.deliverLocked(j, r.Run, "telegram", r.Outcome, answer, s, th, retry)
-		r.busy = false
-		if !m.live(c) || (!sent && m.validResult(r)) {
+	th, ok := m.eligibleRoute(j)
+	if ok && m.validResult(r) && j.Target.ID != "" {
+		s, found := m.backend.ResolveSession(j.Target.ID)
+		// A missing row is inconclusive. Leave the notice in the rotating
+		// outbox until the next pass, revocation, topic closure or expiry.
+		if !found {
 			return
+		}
+		if matchesSession(j.Target, s) {
+			r.busy = true
+			sent := m.deliverLocked(j, r.Run, "telegram", r.Outcome, answer, s, th, retry)
+			r.busy = false
+			if !m.live(c) || (!sent && m.validResult(r)) {
+				return
+			}
 		}
 	}
 	m.state.Results = slices.DeleteFunc(m.state.Results, func(n *resultNotice) bool { return n == r })

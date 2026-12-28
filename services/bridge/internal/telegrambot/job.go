@@ -112,16 +112,24 @@ func (m *Manager) submit(c *connection, th int64, t Target, prompt string, rec *
 	}
 	m.clearReceiptLocked(c, rec)
 }
-func (m *Manager) eligible(j *Job) (messaging.Session, int64, bool) {
+func (m *Manager) eligibleRoute(j *Job) (int64, bool) {
 	if j == nil || j.Grant == nil || j.Grant.owner != m.state.Owner || j.Grant.binding != m.state.Key || j.Grant.device != m.device || j.Grant != m.Capture(j.Target.Dir) {
-		return messaging.Session{}, 0, false
+		return 0, false
 	}
 	th := m.threadOf(j.Target)
 	if j.Own() {
 		if j.Thread != th || (m.state.Settings.Topics && th == 0) || !m.permitted(j.Target.Dir, true) {
-			return messaging.Session{}, 0, false
+			return 0, false
 		}
 	} else if stamp, ok := m.state.Subscriptions[j.Target.Dir]; !ok || stamp.After(j.created) {
+		return 0, false
+	}
+	return th, true
+}
+
+func (m *Manager) eligible(j *Job) (messaging.Session, int64, bool) {
+	th, ok := m.eligibleRoute(j)
+	if !ok {
 		return messaging.Session{}, 0, false
 	}
 	s, ok := m.resolve(j.Target)
@@ -152,19 +160,24 @@ func (m *Manager) Notify(j *Job, runID, source, outcome, answer string) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if j.finished {
+		return
+	}
+	// A terminal result for our own job has a known message to edit.
+	// Keep it even if the session catalog is temporarily unavailable.
+	if j.Own() && outcome != "approval" {
+		if _, ok := m.eligibleRoute(j); ok {
+			j.finished = true
+			m.notifyResultLocked(j, runID, outcome, answer)
+		}
+		return
+	}
 	s, th, ok := m.eligible(j)
 	if !ok {
 		return
 	}
-	if j.finished {
-		return
-	}
 	if outcome != "approval" {
 		j.finished = true
-		if j.Own() {
-			m.notifyResultLocked(j, runID, outcome, answer)
-			return
-		}
 	}
 	m.deliverLocked(j, runID, source, outcome, answer, s, th, false)
 }

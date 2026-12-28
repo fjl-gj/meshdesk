@@ -124,9 +124,13 @@ func (m *Manager) resolve(t Target) (messaging.Session, bool) {
 		return messaging.Session{}, false
 	}
 	s, ok := m.backend.ResolveSession(t.ID)
+	return s, ok && matchesSession(t, s)
+}
+
+func matchesSession(t Target, s messaging.Session) bool {
 	// ResolveSession may return a canonical Bridge ID for a former native
 	// alias. Never accept a different workspace or provider as an alias.
-	return s, ok && s.ID != "" && s.ProviderID == t.Provider && s.Workdir == t.Dir &&
+	return s.ID != "" && s.ProviderID == t.Provider && s.Workdir == t.Dir &&
 		(t.OriginForm == "" || t.OriginForm == s.OriginForm) && s.Access != "locked" && s.Access != "hidden"
 }
 

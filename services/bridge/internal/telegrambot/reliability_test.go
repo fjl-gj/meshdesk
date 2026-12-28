@@ -13,6 +13,68 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
+func TestTelegramReceiptMultiBatchMissingSession(t *testing.T) {
+	for _, mode := range []string{"at-completion", "on-retry", "revoke", "moved", "expired"} {
+		t.Run(mode, func(t *testing.T) {
+			h, m, c, a, b := pendingTopics(t)
+			rows := slices.Clone(h.b.rows)
+			h.offline.Store(true)
+			if mode == "at-completion" {
+				h.b.rows = rows[1:]
+			}
+			m.Notify(a, "run-a", "telegram", "succeeded", "answer a")
+			m.Notify(b, "run-b", "telegram", "succeeded", "answer b")
+			if len(m.state.Results) != 2 {
+				t.Fatal("both notices should survive an interruption")
+			}
+			h.offline.Store(false)
+			h.b.rows = rows[1:]
+			n := len(h.log())
+			m.retryReceipts(c)
+			if len(m.state.Results) != 1 || m.state.Results[0].Message != a.Message {
+				t.Fatal("missing session should wait without delaying the other topic")
+			}
+			m.Stop()
+			m = New(m.file, "host", h.b)
+			defer m.Stop()
+			c = m.active.Load()
+			c.api = h.c.api
+			if len(m.state.Results) != 1 {
+				t.Fatal("pending result not persisted")
+			}
+			switch mode {
+			case "revoke":
+				m.Revoke(func(dir string) bool { return dir != "a" })
+				waitFor(t, func() bool {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return len(m.state.Settings.Dirs) == 1
+				})
+			case "moved":
+				h.b.rows = slices.Clone(rows)
+				h.b.rows[0].Workdir = "elsewhere"
+			case "expired":
+				m.state.Results[0].Expires = time.Now().Unix() - 1
+			}
+			m.retryReceipts(c)
+			h.b.rows = rows
+			m.retryReceipts(c)
+			m.retryReceipts(c)
+			log := h.log()[n:]
+			want := 1
+			if mode == "at-completion" || mode == "on-retry" {
+				want = 2
+			}
+			if len(log) != want || len(m.state.Results) != 0 || len(h.b.jobs) != 3 ||
+				log[0].Edit != b.Message || !strings.Contains(log[0].Text, "run-b") ||
+				(want == 2 && (log[1].Edit != a.Message || !strings.Contains(log[1].Text, "run-a") ||
+					strings.Contains(log[1].Text, "answer a"))) {
+				t.Fatalf("unexpected delivery after recovery: %v", log)
+			}
+		})
+	}
+}
+
 func TestTelegramResultRecovery(t *testing.T) {
 	for _, mode := range []string{"online", "restart", "revoke", "topic_reset"} {
 		t.Run(mode, func(t *testing.T) {
