@@ -4,11 +4,138 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// A clean file list can also mean the user resolved every conflict with
+// "ours", but has not continued or aborted the operation yet.
+func TestProjectGitWorktreeOperation(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker string
+		args         []string
+	}{
+		{"resolved", "MERGE_HEAD", []string{"merge", "--no-ff", "--no-commit"}},
+		{"dirty", "MERGE_HEAD", []string{"merge", "--no-ff", "--no-commit"}},
+		{"empty", "MERGE_HEAD", []string{"merge", "--no-ff", "--no-commit"}},
+		{"late", "MERGE_HEAD", []string{"merge", "--no-ff", "--no-commit"}},
+		{"pick", "CHERRY_PICK_HEAD", []string{"cherry-pick"}},
+		{"revert", "REVERT_HEAD", []string{"revert"}},
+		{"mergeBackend", "rebase-merge", []string{"rebase", "--merge"}},
+		{"applyBackend", "rebase-apply", []string{"rebase", "--apply"}},
+		{"sequence", "sequencer", []string{"cherry-pick"}},
+	} {
+		root := canonicalDir(initTempGitRepo(t))
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _, _, _, _ := newPolicyFixture(t)
+			s.allowedDirs = []string{root}
+			main := gitTxnFixture{t: t, dir: root}
+			start := main.git("rev-parse", "HEAD")
+			empty := tc.name == "empty" || tc.name == "late"
+			conflict := !empty && tc.name != "dirty"
+			if !empty {
+				main.write("main.txt", "upstream\n")
+			}
+			main.git("commit", "--allow-empty", "-am", "upstream")
+			ref := main.git("rev-parse", "HEAD")
+			args := append(tc.args, ref)
+			if tc.name == "revert" {
+				start = ref
+			}
+			if tc.name == "sequence" {
+				main.git("commit", "--allow-empty", "-m", "next")
+				args = append(args, main.git("rev-parse", "HEAD"))
+			}
+			main.git("branch", "topic", start)
+			wt, err := s.createWorkspaceTree(t.Context(), root, "topic")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := gitTxnFixture{t: t, dir: wt.Path}
+			if conflict {
+				g.write("main.txt", "local\n")
+				g.git("commit", "-am", "local")
+			}
+			id := s.store.Create("codex", "fixture", wt.Path, "").ID
+			d, _ := s.loadAnySession(id)
+			target := promptTarget{d.ProviderID, wt.Path, d.OriginForm, d.ID, "control"}
+			remove := func(review string, want int) string {
+				t.Helper()
+				raw, err := json.Marshal(map[string]any{"workdir": root, "worktreePath": wt.Path,
+					"sessionId": id, "expectedTarget": target, "worktreeReview": review})
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := httptest.NewRecorder()
+				s.handleLocalWorktrees(w, httptest.NewRequest("DELETE", "/local/git/worktrees", bytes.NewReader(raw)))
+				var result struct{ RecoveryPath, Error string }
+				if w.Code != want || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+					(want == 200) != (result.RecoveryPath != "") || want == 409 && result.Error != errGitInProgress.Error() {
+					t.Fatalf("cleanup got %d %s, want %d", w.Code, w.Body.String(), want)
+				}
+				return result.RecoveryPath
+			}
+			admin := g.git("rev-parse", "--absolute-git-dir")
+			marker := filepath.Join(admin, tc.marker)
+			old := reviewedWorktreeStatus(t, s, id).WorktreeReview
+			if tc.name == "late" {
+				saved, err := removeGitWorktree(t.Context(), root, wt.Path, id, old, func() bool {
+					g.git(args...)
+					return true
+				})
+				if saved != "" || !errors.Is(err, errGitInProgress) {
+					t.Fatalf("late merge changed checkout: %q %v", saved, err)
+				}
+			} else if conflict {
+				if _, err := runGitCmd(t.Context(), wt.Path, args...); err == nil || g.git("ls-files", "--unmerged") == "" {
+					t.Fatalf("expected conflict, got %v", err)
+				}
+				g.git("checkout", "--ours", "--", "main.txt")
+				g.git("add", "main.txt")
+			} else {
+				g.git(args...)
+			}
+			before := g.state()
+			if _, err := os.Lstat(marker); err != nil || (before[2] == "") != (tc.name != "dirty") {
+				t.Fatalf("missing pending operation: %v %q", err, before)
+			}
+			w := policyRequest(s, false, "GET", id+"/git/status")
+			var st GitStatusResult
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || !st.IsGitRepo ||
+				st.WorktreeReview != "" || st.WorktreeBlockReason != errGitInProgress.Error() {
+				t.Fatalf("offered cleanup while %s exists: %s", tc.marker, w.Body.String())
+			}
+			remove(old, 409)
+			if _, err := os.Lstat(marker); err != nil || g.state() != before {
+				t.Fatal("changed pending operation")
+			}
+			g.git(tc.args[0], "--abort")
+			if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+				t.Fatal("operation still active after abort")
+			}
+			// Operations in other checkouts must not block this one.
+			main.write(".git/MERGE_HEAD", ref+"\n")
+			fresh := reviewedWorktreeStatus(t, s, id)
+			saved := remove(fresh.WorktreeReview, 200)
+			main.check(".git/MERGE_HEAD", ref+"\n")
+			for _, name := range []string{"locked", "index.lock"} {
+				if _, err := os.Lstat(filepath.Join(saved, "admin", name)); !os.IsNotExist(err) {
+					t.Fatalf("retired lock %s: %v", name, err)
+				}
+			}
+			backup := gitTxnFixture{t: t, dir: filepath.Join(saved, "files")}
+			if conflict {
+				backup.check("main.txt", "local\n")
+			} else {
+				backup.check("main.txt", "v1\n")
+			}
+		})
+	}
+}
 
 func TestProjectGitWorktreeReview(t *testing.T) {
 	ctx := t.Context()

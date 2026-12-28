@@ -60,7 +60,9 @@ func (s *Server) localGitStatus(ctx context.Context, id, tree string) GitStatusR
 	}
 	before := worktreeInstance(root, tree, admin)
 	res := collectGitStatus(ctx, tree)
-	if before != "" && len(res.Files) == 0 && before == worktreeInstance(root, tree, admin) {
+	if err := checkGitOperation(admin); err != nil {
+		res.WorktreeBlockReason = err.Error()
+	} else if before != "" && len(res.Files) == 0 && before == worktreeInstance(root, tree, admin) {
 		res.WorktreeReview = worktreeReview(id, tree, before, res.Branch, res.head)
 	}
 	return res
@@ -108,13 +110,19 @@ func worktreeAdmin(ctx context.Context, root, tree string) (string, string, erro
 	return common, admin, nil
 }
 
-func checkWorktreeClean(ctx context.Context, tree, admin string, reviewed func(branch, head string) bool) error {
+func checkWorktreeClean(ctx context.Context, tree, admin string, reviewed func(branch, head string) bool, indexLock *worktreeLock) error {
+	if err := checkGitOperation(admin); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(admin)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if indexLock != nil && name == "index.lock" && indexLock.held() {
+			continue
+		}
 		if strings.HasSuffix(name, ".lock") || strings.HasPrefix(name, "meshdesk-recovery-") {
 			return errors.New("工作树的 Git 索引正在使用或仍有恢复副本，请先在本机核对")
 		}
@@ -159,6 +167,38 @@ func checkWorktreeClean(ctx context.Context, tree, admin string, reviewed func(b
 	return nil
 }
 
+// Both Git locks move with the private registration. Release only our own
+// lock files, even if another process recreates a checkout under this name.
+type worktreeLock struct {
+	path  string
+	owner os.FileInfo
+}
+
+func takeWorktreeLock(admin, name string) (*worktreeLock, error) {
+	path := filepath.Join(admin, name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	owner, err := f.Stat()
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	return &worktreeLock{path, owner}, nil
+}
+
+func (l *worktreeLock) held() bool {
+	info, err := os.Lstat(l.path)
+	return err == nil && os.SameFile(l.owner, info)
+}
+
+func (l *worktreeLock) release() {
+	if l.held() {
+		_ = os.Remove(l.path)
+	}
+}
+
 // Even a non-forced git worktree remove can permanently erase a late
 // ignored file. Retire the checkout by same-volume renames only. Keeping
 // the actual files (not a copy of HEAD) also preserves writes through open
@@ -176,7 +216,7 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 	reviewed := func(branch, head string) bool {
 		return review != "" && review == worktreeReview(sessionID, tree, instance, branch, head)
 	}
-	if err := checkWorktreeClean(ctx, tree, admin, reviewed); err != nil {
+	if err := checkWorktreeClean(ctx, tree, admin, reviewed, nil); err != nil {
 		return "", err
 	}
 	pointer, err := os.ReadFile(filepath.Join(tree, ".git"))
@@ -184,25 +224,11 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 		return "", err
 	}
 	// Prevent Git from pruning the registration while its old path is absent.
-	lock := filepath.Join(admin, "locked")
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := takeWorktreeLock(admin, "locked")
 	if err != nil {
 		return "", errors.New("工作树已锁定或无法锁定，请在本机核对")
 	}
-	owner, err := f.Stat()
-	_ = f.Close()
-	ownsLock := func() bool {
-		info, statErr := os.Lstat(lock)
-		return statErr == nil && os.SameFile(owner, info)
-	}
-	defer func() {
-		if ownsLock() {
-			_ = os.Remove(lock)
-		}
-	}()
-	if err != nil {
-		return "", err
-	}
+	defer lock.release()
 	backup, err := os.MkdirTemp(common, "meshdesk-worktree-"+filepath.Base(admin)+"-")
 	if err != nil {
 		return "", err
@@ -213,8 +239,18 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 		return "", errors.New(changedTarget)
 	}
 	now, err := os.Lstat(tree)
-	if err != nil || !os.SameFile(before, now) || !ownsLock() || ctx.Err() != nil || worktreeInstance(root, tree, admin) != instance {
+	if err != nil || !os.SameFile(before, now) || !lock.held() || ctx.Err() != nil || worktreeInstance(root, tree, admin) != instance {
 		return "", errWorktreeReview
+	}
+	// "locked" prevents pruning, not ordinary Git writers. Exclude index
+	// writers across both renames and recheck operations after taking it.
+	indexLock, err := takeWorktreeLock(admin, "index.lock")
+	if err != nil {
+		return "", errors.New("工作树的 Git 索引正在使用或无法锁定，请先在本机核对")
+	}
+	defer indexLock.release()
+	if err := checkGitOperation(admin); err != nil {
+		return "", err
 	}
 	files := filepath.Join(backup, "files")
 	if err := os.Rename(tree, files); err != nil {
@@ -229,7 +265,7 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 		}
 		return "", cause
 	}
-	if err := checkWorktreeClean(ctx, files, admin, reviewed); err != nil {
+	if err := checkWorktreeClean(ctx, files, admin, reviewed, indexLock); err != nil {
 		return restore(err)
 	}
 
@@ -237,8 +273,11 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 	// reuses the same branch name. Save it separately alongside the index.
 	link, saved := filepath.Join(files, ".git"), filepath.Join(backup, "git-link")
 	got, err := os.ReadFile(link)
-	if err != nil || !bytes.Equal(got, pointer) || !ownsLock() || ctx.Err() != nil || worktreeInstance(root, files, admin) != instance {
+	if err != nil || !bytes.Equal(got, pointer) || !lock.held() || !indexLock.held() || ctx.Err() != nil || worktreeInstance(root, files, admin) != instance {
 		return restore(errWorktreeReview)
+	}
+	if err := checkGitOperation(admin); err != nil {
+		return restore(err)
 	}
 	if err := os.Rename(link, saved); err != nil {
 		return restore(err)
@@ -250,6 +289,7 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 		}
 		return restore(err)
 	}
-	lock = filepath.Join(retired, "locked")
+	lock.path = filepath.Join(retired, "locked")
+	indexLock.path = filepath.Join(retired, "index.lock")
 	return backup, nil
 }

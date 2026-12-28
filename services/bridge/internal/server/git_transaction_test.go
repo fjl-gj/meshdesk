@@ -268,6 +268,15 @@ func TestProjectGitCommitTransaction(t *testing.T) {
 		if code := g.commit(single, "draft"); code != 409 {
 			t.Fatalf("hook introduced an unreviewed path: %d", code)
 		}
+		// No CHERRY_PICK_HEAD between steps. The sequencer alone must
+		// protect against both a late change and a second client's retry.
+		g.write(".git/hooks/pre-commit", "#!/bin/sh\nmkdir .git/sequencer\n")
+		if g.commit(single, "draft") != 409 || g.commit(single, "draft") != 409 {
+			t.Fatal("commit ignored a pending Git operation")
+		}
+		if err := os.Remove(filepath.Join(g.dir, ".git", "sequencer")); err != nil {
+			t.Fatal(err)
+		}
 		if after := g.state(); after != before {
 			t.Fatalf("failure changed state: %q -> %q", before, after)
 		}

@@ -199,14 +199,10 @@ func (s *Server) handleLocalSessionGitRoute(w http.ResponseWriter, r *http.Reque
 	case sub == "/git/status" && r.Method == http.MethodGet:
 		res := s.localGitStatus(r.Context(), id, dir)
 		isWt := strings.Contains(filepath.ToSlash(dir), "/.meshdesk-worktrees/")
-		writePlainJSON(w, http.StatusOK, map[string]any{
-			"isGitRepo":      res.IsGitRepo,
-			"branch":         res.Branch,
-			"workdir":        res.Workdir,
-			"files":          res.Files,
-			"isWorktree":     isWt,
-			"worktreeReview": res.WorktreeReview,
-		})
+		writePlainJSON(w, http.StatusOK, struct {
+			GitStatusResult
+			IsWorktree bool `json:"isWorktree"`
+		}{res, isWt})
 	case sub == "/git/diff" && r.Method == http.MethodGet:
 		p := r.URL.Query().Get("path")
 		untracked := r.URL.Query().Get("untracked") == "1"

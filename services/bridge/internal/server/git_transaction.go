@@ -13,6 +13,18 @@ import (
 
 var errGitOverlap = fmt.Errorf("文件和目录路径冲突，请在 Git 中处理，或确认完整的替换范围。%w", errGitReview)
 var errGitIndexBusy = errors.New("暂存区正在使用或无法替换，本次未提交或撤销。请关闭占用程序，刷新后重新核对")
+var errGitInProgress = errors.New("请先在 Git 中完成或中止当前合并、变基、拣选或还原操作")
+
+// A resolved conflict can leave no diff while Git still expects --continue.
+// These markers belong to the individual checkout, not the shared Git dir.
+func checkGitOperation(admin string) error {
+	for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
+		if _, err := os.Lstat(filepath.Join(admin, marker)); !os.IsNotExist(err) {
+			return errGitInProgress
+		}
+	}
+	return nil
+}
 
 type gitIndexTxn struct {
 	index, lock string
@@ -291,11 +303,8 @@ func commitGitIndex(ctx context.Context, dir, msg string, files []GitFileChange,
 	var hash string
 	err = withGitIndex(ctx, dir, true, func(tx *gitIndexTxn) error {
 		index := tx.lock
-		// A partial commit must not complete an in-progress merge or pick.
-		for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"} {
-			if _, err := os.Lstat(filepath.Join(filepath.Dir(index), marker)); !os.IsNotExist(err) {
-				return fmt.Errorf("请先在 Git 中完成当前合并、变基或拣选")
-			}
+		if err := checkGitOperation(filepath.Dir(index)); err != nil {
+			return err
 		}
 		if err := checkGitIndexScope(ctx, dir, selection); err != nil {
 			return err
@@ -385,6 +394,10 @@ func (tx *gitIndexTxn) commitGitTree(ctx context.Context, dir, candidate, base, 
 	}
 	if !current() || ctx.Err() != nil {
 		return "", errGitReview
+	}
+	// Hooks run against the candidate index and can change Git state.
+	if err := checkGitOperation(filepath.Dir(tx.index)); err != nil {
+		return "", err
 	}
 	if err := tx.reserve(); err != nil {
 		return "", err

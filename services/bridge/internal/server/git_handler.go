@@ -30,12 +30,13 @@ type GitFileChange struct {
 }
 
 type GitStatusResult struct {
-	head           string          // Full object ID from the same porcelain read as Branch and Files.
-	WorktreeReview string          `json:"worktreeReview,omitempty"`
-	IsGitRepo      bool            `json:"isGitRepo"`
-	Branch         string          `json:"branch"`
-	Workdir        string          `json:"workdir"`
-	Files          []GitFileChange `json:"files"`
+	head                string          // Full object ID from the same porcelain read as Branch and Files.
+	WorktreeReview      string          `json:"worktreeReview,omitempty"`
+	WorktreeBlockReason string          `json:"worktreeBlockReason,omitempty"`
+	IsGitRepo           bool            `json:"isGitRepo"`
+	Branch              string          `json:"branch"`
+	Workdir             string          `json:"workdir"`
+	Files               []GitFileChange `json:"files"`
 }
 
 func runGitCmd(ctx context.Context, dir string, args ...string) (string, error) {
@@ -229,7 +230,7 @@ type commitRequest struct {
 
 func gitWriteStatus(err error) int {
 	var partial *gitPartialWrite
-	if errors.Is(err, errGitReview) || errors.Is(err, errGitIndexBusy) || errors.As(err, &partial) {
+	if errors.Is(err, errGitReview) || errors.Is(err, errGitIndexBusy) || errors.Is(err, errGitInProgress) || errors.As(err, &partial) {
 		return http.StatusConflict
 	}
 	return http.StatusBadRequest
