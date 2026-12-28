@@ -40,12 +40,13 @@
 - **操作结果**　重复点击左栏已选会话时，Studio 会重新核对权限。若仍能控制同一目标，重新打开工作区可看到未提交的说明，以及等待期间返回的提交结果或清理备份位置。即使原目录已移走，也能在工作区查看备份路径。切换项目、来源、会话、降权或核验失败后，旧操作详情不再显示。若未看到结果，请先核对本机状态，避免重复操作。
 - **工作树清理**　确认仅对所查看的工作树、分支和提交有效。同路径重建、切换分支、提交变化或旧窗口缺少核对信息时，先刷新工作区并再次检查。遇到本地改动、忽略文件、被隐藏的索引项、子模块、锁或恢复副本时，先到本机核对。
 - **未完成的 Git 操作**　解决冲突后，即使变更列表为空，仍可能有合并、变基、拣选或还原正在进行。此时不能清理该工作树或通过 MeshDesk 提交。请在原目录用 `git status` 确认进度，自行完成或中止后刷新工作区。MeshDesk 不会自动中止这些操作。
+- **二分查找和备注合并**　当前工作树进行 `git bisect` 或 `git notes merge` 时，Studio 会暂停清理。即使分支和文件列表未变，也会在执行时重新核对。请先在本机结束二分查找，或完成、中止备注合并，再刷新工作区。此限制仅用于清理当前工作树，不影响其他工作树和普通提交。
 - **找回工作树文件**　清理成功后打开 Studio 显示的保留目录，从 `files` 复制所需文件。目录位于仓库的 Git 公共目录下，名称以 `meshdesk-worktree-` 开头。可在主工作区运行 `git rev-parse --path-format=absolute --git-common-dir` 查找。该目录还保留原工作树的私有索引和登记信息，请勿直接覆盖当前仓库。保留目录占用本机磁盘，不自动清除。若提示清理未完成，请先检查原目录和保留目录，避免重复操作。
 
 ## 验证安排
 
 1. 在 `services/bridge` 和 `services/relay` 运行 `go vet`、`go test`。按 `.github/workflows/develop.yml` 对存储、会话、路由和通知运行竞态检测。Git 测试使用临时仓库。
-2. 在 `apps/mobile` 执行 `flutter analyze` 和 `flutter test`，并打乱顺序复测 `image draft lifecycle`。在仓库根目录运行 `scripts/test_pwa_layout.py`、`scripts/test_workbench_ui.py`、`scripts/test_git_ui.py` 和 `scripts/test_telegram_ui.py`。设置环境变量 `MESHDESK_TEST_STUDIO_BROWSER=1` 后运行 `go -C services/bridge test -count=1 -run '^TestStudioWorktreeReceipt$' ./internal/server`，用临时仓库实际清理响应复测重复选择、降权和撤权。默认使用 Playwright WebKit，也可设置 `MESHDESK_TEST_CHROME` 在本机 Chrome 验证。
+2. 在 `apps/mobile` 执行 `flutter analyze` 和 `flutter test`，并打乱顺序复测 `image draft lifecycle`。在仓库根目录运行 `scripts/test_pwa_layout.py`、`scripts/test_workbench_ui.py`、`scripts/test_git_ui.py` 和 `scripts/test_telegram_ui.py`。设置环境变量 `MESHDESK_TEST_STUDIO_BROWSER=1` 后运行 `go -C services/bridge test -count=1 -run '^TestStudio(WorktreeReceipt|PendingWorktree)$' ./internal/server`，用临时仓库实际清理响应复测重复选择、降权、撤权、二分查找、备注合并以及确认后才开始的操作。默认使用 Playwright WebKit，也可设置 `MESHDESK_TEST_CHROME` 在本机 Chrome 验证。
 3. 真机验收使用两个同名测试目录、两台主机和两个独立 Telegram 话题。各发一条带不同编号的无副作用消息，核对主机、目录、智能体、会话及回复话题。再模拟锁屏、切网、电脑休眠、排队时撤权和回执超时。记录每条消息的实际执行次数、最终状态和接收方，排除重复执行、错误投递和撤权后数据回填。
 4. 本地模拟通过后，仍需单独验证真实微信、Telegram、Android 与 iOS 真机、实际智能体及中继环境。自动化用例不能替代这些验收。
 

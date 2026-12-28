@@ -43,7 +43,7 @@ jobs:
       - name: Check session isolation, Weixin and Telegram routing for races
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=1 -timeout=5m -run '^Test(Native|Project|SessionStore|Weixin|Telegram|RoutingOwnerLock|Queue|SessionIdentity|Antigravity|RunAlias|Origin)' ./internal/store ./internal/server ./internal/weixinbot ./internal/provider ./internal/telegrambot ./internal/discovery
-      - name: Repeat pending Git operations, worktree identity, transactions, project moves, stops and channel routing
+      - name: Repeat Git transactions, bisect and notes cleanup races, project moves, stops and channel routing
         if: matrix.service == 'bridge'
         run: go test -race -mod=readonly -count=3 -timeout=8m -run '^Test(NativeCodex|NativeAgyCrossMode|Project(Gateway|Git)|Telegram(DelayedClose|Offline|InterruptedSelection|RestartWhilePaused|ReceiptMultiBatch)|Weixin(ApprovalLateAck|SelectionStorage))' ./internal/provider ./internal/server ./internal/telegrambot ./internal/weixinbot
 
@@ -66,7 +66,7 @@ jobs:
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^Test(TermRunCancelLifecycle|BuildShellCommandCancelKillsProcessTree)$' ./internal/server
       - run: go test -mod=readonly -count=1 -timeout=3m -run '^TestACPClientEarlyExitDoesNotDeadlockAndSurfacesStderr$' ./internal/provider
       # On Windows a file in place of an ancestor may look like a missing child.
-      - name: Check Git transactions, concurrent clients and worktree cleanup during unfinished operations on Windows
+      - name: Check Git transactions, concurrent clients and pending worktree operations including bisect and notes on Windows
         run: go test -mod=readonly -count=1 -timeout=5m -run '^TestProjectGit(PathOverlap|CommitTransaction|IndexPublication|Worktree|ConcurrentClients)' ./internal/server
 
   windows-installer:
@@ -153,11 +153,11 @@ jobs:
           python scripts/test_pwa_layout.py
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
-      - name: Test Git confirmations, session reselection and actual cleanup receipts in WebKit
+      - name: Test Git confirmations, pending bisects and notes merges, session reselection and cleanup receipts in WebKit
         run: |
           python scripts/test_git_ui.py
-          go -C services/bridge test -mod=readonly -count=1 -timeout=2m -run '^TestStudioWorktreeReceipt$' ./internal/server
-      - name: Check permissions, drafts, reconnects, session reselection and actual cleanup receipts in Chrome
+          go -C services/bridge test -mod=readonly -count=1 -timeout=2m -run '^TestStudio(WorktreeReceipt|PendingWorktree)$' ./internal/server
+      - name: Check permissions, drafts, reconnects, session reselection, pending worktrees and cleanup receipts in Chrome
         run: |
           if command -v google-chrome >/dev/null; then
             export MESHDESK_TEST_CHROME="$(command -v google-chrome)"
@@ -169,4 +169,4 @@ jobs:
           python scripts/test_telegram_ui.py
           python scripts/test_workbench_ui.py
           python scripts/test_git_ui.py
-          go -C services/bridge test -mod=readonly -count=1 -timeout=2m -run '^TestStudioWorktreeReceipt$' ./internal/server
+          go -C services/bridge test -mod=readonly -count=1 -timeout=2m -run '^TestStudio(WorktreeReceipt|PendingWorktree)$' ./internal/server
