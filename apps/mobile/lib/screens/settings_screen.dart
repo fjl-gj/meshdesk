@@ -164,7 +164,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final relayCount = widget.relayRepo?.relays.length ?? 0;
         final updTag = alerts.availableUpdateTag;
         final isShortScreen = MediaQuery.sizeOf(context).height < 720;
-        final sectionGap = isShortScreen ? 8.0 : 10.0;
+        final sectionGap = isShortScreen ? 8.0 : 12.0;
         final bottomPad = widget.embedded ? context.dockInset : MediaQuery.paddingOf(context).bottom + 24;
         return Scaffold(
           appBar: AppBar(automaticallyImplyLeading: !widget.embedded, title: Text(S.t('设置', 'Settings'))),
@@ -330,6 +330,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final loggedIn = cloud.isLoggedIn;
     final hosts = widget.repo.exportVaultHosts();
     final synced = cloud.matchesBackup(hosts);
+    final confirmedBackup = loggedIn && !cloud.retryPending && !cloud.restoring &&
+        cloud.vaultVersion > 0 && hosts.isNotEmpty && synced == true;
     final email = (cloud.user?['email'] as String?) ?? '';
     return ShadCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -388,7 +390,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: loggedIn
+                color: confirmedBackup
                     ? p.onlineGreen.withValues(alpha: 0.14)
                     : p.textPrimary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(999),
@@ -410,7 +412,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? S.t('待同步', 'Pending')
                     : S.t('已登录', 'Signed in'),
                 style: TextStyle(
-                  color: loggedIn ? p.onlineGreen : p.textPrimary,
+                  color: confirmedBackup ? p.onlineGreen : p.textSecondary,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),

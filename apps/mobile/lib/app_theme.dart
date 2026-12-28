@@ -88,8 +88,8 @@ extension AppPaletteX on BuildContext {
   AppPalette get palette =>
       Theme.of(this).extension<AppPalette>() ?? AppPalette.dark;
 
-  // Lists under MainShell's floating dock need one safe-area inset only.
-  double get dockInset => MediaQuery.paddingOf(this).bottom + 60 + 12 + 12;
+  // The shell lays out its navigation bar separately. Only reserve list breathing room.
+  double get dockInset => MediaQuery.paddingOf(this).bottom + 12;
 }
 
 abstract final class AppLayout {

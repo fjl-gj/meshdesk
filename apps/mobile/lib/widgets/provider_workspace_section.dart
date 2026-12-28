@@ -110,13 +110,15 @@ class ProviderHeading extends StatelessWidget {
       child: InkWell(
         onTap: onToggle,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          constraints: const BoxConstraints(minHeight: AppLayout.target),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
+            color: p.surface,
             border: Border(bottom: BorderSide(color: p.border)),
           ),
           child: Row(
             children: [
-              AgentBrandLogo(providerId: provider, size: 24),
+              AgentBrandLogo(providerId: provider, size: 22),
               const SizedBox(width: 8),
               Expanded(
                 child: Wrap(
@@ -127,10 +129,17 @@ class ProviderHeading extends StatelessWidget {
                       providerShortLabel(provider),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.textPrimary),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.textPrimary),
                     ),
                     if (origin != null)
-                      Text(origin!, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(origin!, style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                      ),
                   ],
                 ),
               ),

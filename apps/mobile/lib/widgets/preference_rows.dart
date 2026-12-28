@@ -62,51 +62,52 @@ Widget preferenceChoice<T>(
   required T value,
   required List<(T, String)> options,
   required ValueChanged<T> onSelect,
-}) => Wrap(
-  alignment: WrapAlignment.spaceBetween,
-  crossAxisAlignment: WrapCrossAlignment.center,
-  spacing: 8,
-  children: [
-    Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: p.textSecondary),
-          const SizedBox(width: 10),
-          Flexible(child: Text(title, style: AppLayout.item)),
-        ],
+}) => SizedBox(
+  width: double.infinity,
+  child: Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: p.textSecondary),
+            const SizedBox(width: 10),
+            Flexible(child: Text(title, style: AppLayout.item)),
+          ],
+        ),
       ),
-    ),
-    Wrap(
-      children: [
-        for (final opt in options)
-          Semantics(
-            selected: value == opt.$1,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                minimumSize: const Size.square(AppLayout.target),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                foregroundColor: value == opt.$1 ? p.textPrimary : p.textSecondary,
-              ),
-              onPressed: () => onSelect(opt.$1),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      width: 2,
-                      color: value == opt.$1 ? p.brandStart : Colors.transparent,
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: p.surfaceElevated,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Wrap(
+          children: [
+            for (final opt in options)
+              Semantics(
+                selected: value == opt.$1,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(AppLayout.target, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    backgroundColor: value == opt.$1 ? p.surface : null,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9),
+                      side: BorderSide(color: value == opt.$1 ? p.border : Colors.transparent),
                     ),
+                    foregroundColor: value == opt.$1 ? p.brandStart : p.textSecondary,
                   ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Text(opt.$2, style: AppLayout.section),
+                  onPressed: () => onSelect(opt.$1),
+                  child: Text(opt.$2, style: value == opt.$1 ? AppLayout.section : AppLayout.detail),
                 ),
               ),
-            ),
-          ),
-      ],
-    ),
-  ],
+          ],
+        ),
+      ),
+    ],
+  ),
 );

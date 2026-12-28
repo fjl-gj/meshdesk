@@ -304,85 +304,76 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
         final unreadDone = alerts.unreadDoneCount;
         final hasRunning = alerts.runningSessionCount > 0;
         return Scaffold(
-          body: Stack(
+          body: IndexedStack(
+            index: _tab,
             children: [
-              IndexedStack(
-                index: _tab,
-                children: [
-                  _mountedTabs.contains(0)
-                      ? TickerMode(
-                          enabled: _tab == 0,
-                          child: SessionsHubScreen(
-                            repo: widget.deviceRepo,
-                            selectedId: _selectedHost,
-                            onHostSelected: _selectHost,
-                            onScanTap: _openScanner,
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                  _mountedTabs.contains(1)
-                      ? HomeScreen(
-                          repo: widget.deviceRepo,
-                          relayRepo: widget.relayRepo,
-                          embedded: true,
-                          sectionNotifier: _hostSection,
-                        )
-                      : const SizedBox.shrink(),
-                  _mountedTabs.contains(2)
-                      ? TerminalHubScreen(
-                          deviceRepo: widget.deviceRepo,
-                          embedded: true,
-                        )
-                      : const SizedBox.shrink(),
-                  _mountedTabs.contains(3)
-                      ? SettingsScreen(
-                          repo: widget.deviceRepo,
-                          relayRepo: widget.relayRepo,
-                          embedded: true,
-                        )
-                      : const SizedBox.shrink(),
-                ],
+              _mountedTabs.contains(0)
+                  ? TickerMode(
+                      enabled: _tab == 0,
+                      child: SessionsHubScreen(
+                        repo: widget.deviceRepo,
+                        selectedId: _selectedHost,
+                        onHostSelected: _selectHost,
+                        onScanTap: _openScanner,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+              _mountedTabs.contains(1)
+                  ? HomeScreen(
+                      repo: widget.deviceRepo,
+                      relayRepo: widget.relayRepo,
+                      embedded: true,
+                      sectionNotifier: _hostSection,
+                    )
+                  : const SizedBox.shrink(),
+              _mountedTabs.contains(2)
+                  ? TerminalHubScreen(
+                      deviceRepo: widget.deviceRepo,
+                      embedded: true,
+                    )
+                  : const SizedBox.shrink(),
+              _mountedTabs.contains(3)
+                  ? SettingsScreen(
+                      repo: widget.deviceRepo,
+                      relayRepo: widget.relayRepo,
+                      embedded: true,
+                    )
+                  : const SizedBox.shrink(),
+            ],
+          ),
+          bottomNavigationBar: FloatingDockBar(
+            currentIndex: _tab,
+            onSelect: _selectTab,
+            onScanTap: _openScanner,
+            items: [
+              DockTabItem(
+                label: S.t('会话', 'Sessions'),
+                icon: LucideIcons.messageSquare,
+                activeIcon: LucideIcons.messageSquare,
+                badgeCount: unreadDone,
+                badgeDot: unreadDone == 0 && hasRunning,
+                badgeTone: unreadDone > 0
+                    ? DockBadgeTone.info
+                    : DockBadgeTone.active,
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: FloatingDockBar(
-                  currentIndex: _tab,
-                  onSelect: _selectTab,
-                  onScanTap: _openScanner,
-                  items: [
-                    DockTabItem(
-                      label: S.t('会话', 'Sessions'),
-                      icon: LucideIcons.messageSquare,
-                      activeIcon: LucideIcons.messageSquare,
-                      badgeCount: unreadDone,
-                      badgeDot: unreadDone == 0 && hasRunning,
-                      badgeTone: unreadDone > 0
-                          ? DockBadgeTone.info
-                          : DockBadgeTone.active,
-                    ),
-                    DockTabItem(
-                      label: S.t('主机', 'Hosts'),
-                      icon: LucideIcons.monitor,
-                      activeIcon: LucideIcons.monitor,
-                      badgeDot: alerts.hasHostWarning || alerts.hasRelayWarning,
-                      badgeTone: DockBadgeTone.warning,
-                    ),
-                    DockTabItem(
-                      label: S.t('终端', 'Terminal'),
-                      icon: LucideIcons.terminal,
-                      activeIcon: LucideIcons.terminal,
-                    ),
-                    DockTabItem(
-                      label: S.t('设置', 'Settings'),
-                      icon: LucideIcons.settings,
-                      activeIcon: LucideIcons.settings,
-                      badgeDot: alerts.hasUpdateNotice,
-                      badgeTone: DockBadgeTone.info,
-                    ),
-                  ],
-                ),
+              DockTabItem(
+                label: S.t('主机', 'Hosts'),
+                icon: LucideIcons.monitor,
+                activeIcon: LucideIcons.monitor,
+                badgeDot: alerts.hasHostWarning || alerts.hasRelayWarning,
+                badgeTone: DockBadgeTone.warning,
+              ),
+              DockTabItem(
+                label: S.t('终端', 'Terminal'),
+                icon: LucideIcons.terminal,
+                activeIcon: LucideIcons.terminal,
+              ),
+              DockTabItem(
+                label: S.t('设置', 'Settings'),
+                icon: LucideIcons.settings,
+                activeIcon: LucideIcons.settings,
+                badgeDot: alerts.hasUpdateNotice,
+                badgeTone: DockBadgeTone.info,
               ),
             ],
           ),

@@ -464,22 +464,26 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
       button: true,
       child: InkWell(
         onTap: () => setState(() => _view = view),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: _view == view ? p.brandStart : Colors.transparent, width: 2),
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 36, minWidth: 48),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              color: _view == view ? p.surface : null,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: _view == view ? p.border : Colors.transparent),
             ),
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            style: TextStyle(
-              color: _view == view ? p.brandStart : p.textSecondary,
-              fontSize: 14,
-              fontWeight: _view == view ? FontWeight.w600 : FontWeight.w400,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                color: _view == view ? p.textPrimary : p.textSecondary,
+                fontSize: 13,
+                fontWeight: _view == view ? FontWeight.w600 : FontWeight.w400,
+              ),
             ),
           ),
         ),
@@ -496,7 +500,7 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
     final label = _scope == null ? S.t('全部来源', 'All sources') : scopeLabel(_scope!);
     final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
       child: Row(
         children: [
           Expanded(
@@ -508,6 +512,7 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
               key: const ValueKey('workspace_scope'),
               onPressed: () => _chooseScope(catalog),
               style: TextButton.styleFrom(
+                foregroundColor: p.textSecondary,
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 4),
               ),
@@ -782,7 +787,25 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                     else
                       SliverList.builder(
                         itemCount: items.length,
-                        itemBuilder: (_, i) => _item(items[i], expansion),
+                        itemBuilder: (_, i) {
+                          final child = _item(items[i], expansion);
+                          if (_view != WorkspaceView.projects) return child;
+                          final first = i == 0 || items[i] is CatalogSection;
+                          final last = i == items.length - 1 || items[i + 1] is CatalogSection;
+                          const radius = Radius.circular(AppLayout.panelRadius);
+                          return Padding(
+                            padding: EdgeInsets.fromLTRB(12, first && i > 0 ? 12 : 0, 12, 0),
+                            child: Material(
+                              color: ctx.palette.surface,
+                              clipBehavior: Clip.antiAlias,
+                              borderRadius: BorderRadius.vertical(
+                                top: first ? radius : Radius.zero,
+                                bottom: last ? radius : Radius.zero,
+                              ),
+                              child: child,
+                            ),
+                          );
+                        },
                       ),
                     SliverToBoxAdapter(child: SizedBox(height: bottom)),
                   ],

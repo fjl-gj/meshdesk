@@ -8,6 +8,10 @@ import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/settings_screen.dart';
+import 'package:meshdesk_mobile/screens/main_shell_screen.dart';
+import 'package:meshdesk_mobile/services/relay_repository.dart';
+import 'package:meshdesk_mobile/widgets/floating_dock_bar.dart';
+import 'package:meshdesk_mobile/widgets/project_session_group.dart';
 import 'package:meshdesk_mobile/screens/system_config_screen.dart';
 import 'package:meshdesk_mobile/screens/terminal_session_screen.dart';
 import 'package:meshdesk_mobile/services/approval_center.dart';
@@ -59,7 +63,10 @@ void main() {
       expect(parsed.matchesPairing('pc:home', 'pair:second'), isTrue);
       expect(parsed.matchesPairing('pc:home', 'pair:first'), isFalse);
       expect(parsed.matchesPairing('other', 'pair:second'), isFalse);
-      expect(SessionLink.parse('md1:host:old')!.matchesPairing('host', 'new'), isFalse);
+      expect(
+        SessionLink.parse('md1:host:old')!.matchesPairing('host', 'new'),
+        isFalse,
+      );
       expect(SessionLink.parse('old')!.matchesPairing('host', 'new'), isFalse);
       expect(SessionLink.parse('md2:host::old'), isNull);
       expect(SessionLink.parse('md2:host:bad'), isNull);
@@ -249,7 +256,96 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+  testWidgets(
+    'project expands to reveal the full path without stealing the create action',
+    (t) async {
+      viewport(t, const Size(360, 640), 1);
+      const path =
+          r'E:\apps\projects\a-very-long-project-directory\packages\server';
+      var expanded = false;
+      var created = 0;
+      await t.pumpWidget(
+        shell(
+          Scaffold(
+            body: StatefulBuilder(
+              builder: (_, setState) => ListView(
+                children: [
+                  ProjectHeading(
+                    name: 'server',
+                    detail: path,
+                    count: 119,
+                    expanded: expanded,
+                    pinned: false,
+                    running: false,
+                    onCreate: () => created++,
+                    onToggle: () => setState(() => expanded = !expanded),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          false,
+        ),
+      );
+      final detail = find.text(path);
+      final shortHeight = t.getSize(detail).height;
+      expect(t.widget<Text>(detail).maxLines, 1);
+      await t.tap(find.byIcon(Icons.add));
+      await t.pump();
+      expect(created, 1);
+      expect(expanded, isFalse);
+      await t.tap(find.text('server'));
+      await t.pumpAndSettle();
+      expect(t.widget<Text>(detail).maxLines, isNull);
+      expect(t.getSize(detail).height, greaterThan(shortHeight));
+      expect(t.takeException(), isNull);
+    },
+  );
+
   for (final language in [AppLanguage.en, AppLanguage.zh]) {
+    testWidgets('settings and navigation align at phone width $language', (
+      t,
+    ) async {
+      viewport(t, const Size(360, 720), 1);
+      await AppStrings.instance.setLanguage(language);
+      final repo = DeviceRepository();
+      await repo.load();
+      await t.pumpWidget(
+        shell(
+          MainShellScreen(deviceRepo: repo, relayRepo: RelayRepository()),
+          language == AppLanguage.en,
+        ),
+      );
+      await t.pumpAndSettle();
+      final dock = find.byType(FloatingDockBar);
+      final zh = language == AppLanguage.zh;
+      final settings = find.descendant(
+        of: dock,
+        matching: find.text(zh ? '设置' : 'Settings'),
+      );
+      await t.tap(settings);
+      await t.pumpAndSettle();
+      final page = find.byType(SettingsScreen);
+      final list = find
+          .descendant(of: page, matching: find.byType(ListView))
+          .first;
+      expect(
+        t.getBottomLeft(list).dy,
+        lessThanOrEqualTo(t.getTopLeft(dock).dy),
+      );
+      final left = t.getTopLeft(find.text(zh ? '语音助手' : 'Voice Assistant')).dx;
+      for (final name in zh ? ['外观主题', '显示语言'] : ['Theme', 'Language']) {
+        expect(t.getTopLeft(find.text(name)).dx, closeTo(left, 1));
+      }
+      await t.tap(
+        find.descendant(of: dock, matching: find.text(zh ? '会话' : 'Sessions')),
+      );
+      await t.pumpAndSettle();
+      expect(page, findsNothing);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('host and settings wrap on narrow screens $language', (
       t,
     ) async {

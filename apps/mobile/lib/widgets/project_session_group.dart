@@ -129,7 +129,7 @@ class ProjectHeading extends StatelessWidget {
               onTap: onToggle,
               onLongPress: onLongPress,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 52),
+                constraints: const BoxConstraints(minHeight: AppLayout.target),
                 padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                 child: Row(
                   children: [
@@ -139,7 +139,7 @@ class ProjectHeading extends StatelessWidget {
                           : expanded
                           ? Icons.folder_open_rounded
                           : Icons.folder_outlined,
-                      size: 20,
+                      size: 18,
                       color: pinned ? p.brandStart : p.textSecondary,
                     ),
                     const SizedBox(width: 8),
@@ -152,18 +152,18 @@ class ProjectHeading extends StatelessWidget {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 16,
-                              height: 1.5,
+                              fontSize: 14.5,
+                              height: 1.4,
                               color: p.textPrimary,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                           if (detail != null)
                             Text(
                               detail!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 13, height: 1.45, color: p.textSecondary),
+                              maxLines: expanded ? null : 1,
+                              overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, height: 1.45, color: p.textSecondary),
                             ),
                           if (large)
                             Wrap(spacing: 8, children: [if (!expanded && running) activity, total]),
