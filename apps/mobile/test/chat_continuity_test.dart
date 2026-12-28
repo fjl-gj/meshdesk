@@ -356,14 +356,14 @@ void main() {
     expect(client.targets.single, expected);
   });
 
-  Future<void> attachImage(WidgetTester tester) async {
+  Future<void> attachImage(WidgetTester tester, {String name = 'fixture.png'}) async {
     const channel = MethodChannel('com.meshdesk.app/device_info');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       channel,
       (call) async => call.method == 'pickImage'
           ? {
-              'name': 'fixture.png',
+              'name': name,
               'bytes': base64Decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
               ),
@@ -375,7 +375,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(LucideIcons.image));
     await tester.pumpAndSettle();
-    expect(find.text('fixture.png'), findsOneWidget);
+    expect(find.text(name), findsOneWidget);
+  }
+
+  Future<void> switchTo(WidgetTester tester, String from, AgentSession target) async {
+    await tester.tap(find.text('thread-$from'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(target.title));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(client.calls.last, target.id);
+    expect(find.text('fixture.png'), findsNothing);
+    client.checks.last.complete(target);
+    await tester.pumpAndSettle();
   }
 
   for (final moved in [true, false]) {
@@ -391,21 +403,9 @@ void main() {
       client.checks.single.complete(first);
       await tester.pumpAndSettle();
       await attachImage(tester);
-      Future<void> switchTo(String from, AgentSession target) async {
-        await tester.tap(find.text('thread-$from'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(target.title));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(client.calls.last, target.id);
-        expect(find.text('fixture.png'), findsNothing);
-        client.checks.last.complete(target);
-        await tester.pumpAndSettle();
-      }
-
-      await switchTo('A', row('B'));
+      await switchTo(tester, 'A', row('B'));
       expect(find.text('fixture.png'), findsNothing);
-      await switchTo('B', detail(moved ? 'replacement' : 'original', 'control'));
+      await switchTo(tester, 'B', detail(moved ? 'replacement' : 'original', 'control'));
       expect(find.byType(TextField), findsOneWidget);
       expect(client.uploads, isEmpty);
       if (moved) {
@@ -1840,6 +1840,201 @@ void main() {
       }));
     });
   }
+
+  group('image draft lifecycle', () {
+    final root = canonical('A', access: 'control');
+    final other = row('B', level: 'control');
+
+    Future<void> upload(WidgetTester tester, String caption) async {
+      await openComposer(tester, root);
+      await attachImage(tester);
+      if (caption.isNotEmpty) await tester.enterText(find.byType(TextField), caption);
+      client.uploading = Completer<String>()..complete('/work/app/fixture.png');
+      await tapSend(tester);
+      expect(client.sent, hasLength(1));
+      await startPolicyCheck(tester);
+      client.checks.last.complete(root);
+      await settleRoute(tester, streaming: true);
+    }
+
+    Future<void> refuse(WidgetTester tester) async {
+      final first = client.streams.single;
+      first.add(const BridgeStreamEvent(type: 'error', httpStatus: 409));
+      unawaited(first.close());
+      await settleRoute(tester, streaming: true);
+    }
+
+    Future<void> recover(WidgetTester tester, String caption, {String name = 'fixture.png'}) async {
+      expect(find.text(name), findsNothing);
+      expect(find.byKey(copy), findsOneWidget);
+      await tester.tap(find.byKey(copy));
+      await tester.pump();
+      expect(find.text(name), findsOneWidget);
+      expect(editor(tester), caption);
+      expect(mgr.stateOf('A').queue, isEmpty);
+      expect(client.uploads, hasLength(1));
+      expect(client.sent, hasLength(1));
+    }
+
+    Future<void> remove(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await tester.pump();
+    }
+
+    for (final mode in [
+      'direct', 'waitPolicy', 'exitPending', 'exitTimeout', 'cancel', 'denied', 'readOnly',
+      'otherProject', 'drawerBack', 'drawerClose', 'drawerPolicy', 'drawerImageOnly',
+      'drawerEdit', 'drawerRevoke', 'drawerUnpair',
+    ]) {
+      testWidgets('recovered attachment on leaving the editor: $mode', (tester) async {
+        final caption = mode == 'drawerImageOnly' ? '' : 'caption';
+        await upload(tester, caption);
+        await refuse(tester);
+        if (mode.startsWith('drawer')) {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpWidget(chat(initial: root, sessions: [root, other]));
+          BridgeEventBus.forDevice(client.device.id).disconnect();
+          await tester.pump();
+          expect(find.byKey(copy), findsNothing);
+          client.checks.last.complete(root);
+          await tester.pumpAndSettle();
+        }
+        await recover(tester, caption);
+        if (mode == 'cancel') await remove(tester);
+        if (mode == 'otherProject') {
+          await openAbove(tester, canonical('Alias', dir: '/else'));
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+          expect(editor(tester), isEmpty);
+          await backBelow(tester);
+        }
+        if (mode.startsWith('drawer')) {
+          if (mode == 'drawerEdit') await tester.enterText(find.byType(TextField), 'edited A');
+          await switchTo(tester, 'A', other);
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+          expect(editor(tester), isEmpty);
+          if (mode == 'drawerBack') {
+            await switchTo(tester, 'B', root);
+            expect(find.text('fixture.png'), findsOneWidget);
+          } else if (mode == 'drawerRevoke') {
+            mgr.syncDetails(canonical('Alias', access: 'view'));
+          } else if (mode == 'drawerUnpair') {
+            SessionStreamManager.release(client.device.id);
+          } else if (mode == 'drawerEdit') {
+            await tester.enterText(find.byType(TextField), 'unrelated B');
+          }
+        }
+        if (const {'waitPolicy', 'exitPending', 'exitTimeout', 'denied', 'readOnly', 'drawerPolicy'}
+            .contains(mode)) {
+          await startPolicyCheck(tester);
+          expect(find.text('fixture.png'), findsNothing);
+          expect(find.byKey(copy), findsNothing);
+          if (mode == 'denied') {
+            client.checks.last.completeError(const SessionAccessDenied());
+          } else if (mode == 'exitTimeout') {
+            client.checks.last.completeError(TimeoutException('fixture timeout'));
+          } else if (mode == 'readOnly') {
+            client.checks.last.complete(canonical('A', access: 'view'));
+          } else if (mode != 'exitPending') {
+            client.checks.last.complete(mode == 'drawerPolicy' ? other : root);
+          }
+          await settleRoute(tester, streaming: true);
+        }
+        await tester.pumpWidget(const SizedBox());
+        if (mode == 'exitPending') {
+          client.checks.last.complete(root);
+          await tester.pump();
+        }
+        await openComposer(tester, root);
+        expect(find.text('fixture.png'), findsNothing);
+        if (const {'denied', 'cancel', 'readOnly', 'drawerRevoke', 'drawerUnpair'}.contains(mode)) {
+          expect(find.byKey(copy), findsNothing);
+        } else {
+          await recover(tester, mode == 'drawerEdit' ? 'edited A' : caption);
+        }
+        expect(client.uploads, hasLength(1));
+        expect(client.sent, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    for (final mode in [
+      'aliasHandoff', 'sameHandoff', 'otherProject', 'rotate', 'release', 'cancelNew',
+      'retainBoth', 'newDeny',
+    ]) {
+      testWidgets('overlapping photos and captions: $mode', (tester) async {
+        final alias = canonical('Alias', dir: mode == 'otherProject' ? '/else' : '/work/app');
+        await upload(tester, 'first caption');
+        final handoff = const {'aliasHandoff', 'sameHandoff', 'otherProject'}.contains(mode);
+        if (handoff) await openAbove(tester, mode == 'sameHandoff' ? root : alias);
+        if (const {'cancelNew', 'retainBoth', 'newDeny'}.contains(mode)) {
+          await attachImage(tester, name: 'second.png');
+        }
+        await tester.enterText(find.byType(TextField), 'second caption');
+        await refuse(tester);
+        expect(editor(tester), 'second caption');
+        expect(find.text('fixture.png'), findsNothing);
+        final original = client;
+        if (mode == 'rotate' || mode == 'release') {
+          await tester.pumpWidget(const SizedBox());
+          if (mode == 'release') {
+            SessionStreamManager.release(client.device.id);
+          } else {
+            client = _Fixture('device-A', client.device.copyWith(sharedKey: base64.encode(List.filled(32, 3))));
+          }
+          await openComposer(tester, root);
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+          if (mode == 'rotate') {
+            expect(editor(tester), isEmpty);
+            expect(client.sent, isEmpty);
+            expect(client.uploads, isEmpty);
+          }
+        } else if (handoff) {
+          if (mode == 'otherProject') {
+            expect(find.byKey(copy), findsNothing);
+            await backBelow(tester);
+          }
+          await recover(tester, 'first caption');
+          if (mode != 'otherProject') {
+            await backBelow(tester);
+            await recover(tester, 'first caption');
+          }
+        } else {
+          expect(find.text('second.png'), findsOneWidget);
+          expect(find.byKey(copy), findsNothing);
+          if (mode == 'newDeny') {
+            await startPolicyCheck(tester);
+            client.checks.last.completeError(const SessionAccessDenied());
+            await settleRoute(tester, streaming: true);
+            await tester.pumpWidget(const SizedBox());
+            await openComposer(tester, root);
+            expect(find.byKey(copy), findsNothing);
+            expect(find.text('fixture.png'), findsNothing);
+            expect(find.text('second.png'), findsNothing);
+          } else if (mode == 'cancelNew') {
+            await remove(tester);
+            await recover(tester, 'first caption');
+            final prefs = await SharedPreferences.getInstance();
+            final draft = ChatDraft(prefs, client.device, root.sendTarget);
+            expect(draft.hasAlternate, isTrue);
+            draft.switchAlternate();
+            expect(draft.text, 'second caption');
+          } else {
+            await tester.pumpWidget(const SizedBox());
+            await openComposer(tester, root);
+            await recover(tester, 'first caption');
+            await remove(tester);
+            await recover(tester, 'second caption', name: 'second.png');
+          }
+        }
+        expect(original.uploads, hasLength(1));
+        expect(original.sent, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  });
 
   for (final mode in [
     'firstSecond', 'secondFirst', 'accepted', 'deadline', 'secondDenied',

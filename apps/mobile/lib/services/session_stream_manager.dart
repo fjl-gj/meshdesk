@@ -67,6 +67,18 @@ class DraftCopy {
   final PickedImage? image;
 }
 
+// One editor owns the photo until it is sent, removed or returned for
+// manual recovery. A parked photo keeps its own caption when the editor
+// switches sessions or reconciles another page's text.
+class ComposerImage {
+  ComposerImage._(this._target, this.image, this.text, this.chatOnly);
+  final SessionTarget _target;
+  final PickedImage image;
+  String text;
+  bool chatOnly;
+  bool parked = false;
+}
+
 // A dispatch can outlive its view. Receipts are never queued for execution.
 class _DraftReceipt {
   _DraftReceipt(this.key, this.target, {this.pending});
@@ -235,6 +247,7 @@ class SessionStreamManager extends ChangeNotifier {
       receipt.cancel();
     }
     manager._receipts.clear();
+    manager._composerImages.clear();
     unawaited(manager._draftChanges.close());
     for (final state in manager._states.values.toList()) {
       state.recoveryEpoch++;
@@ -283,6 +296,7 @@ class SessionStreamManager extends ChangeNotifier {
 
   final Map<String, ActiveSessionState> _states = {};
   final _receipts = <_DraftReceipt>{};
+  final _composerImages = <(Object, String), ComposerImage>{};
   final _draftChanges = StreamController<String>.broadcast();
   Stream<String> get draftChanges => _draftChanges.stream;
 
@@ -599,6 +613,11 @@ class SessionStreamManager extends ChangeNotifier {
   }
 
   void _discardReceipts((String, String, String, String) scope) {
+    _composerImages.removeWhere((slot, image) {
+      if (image._target.scope != scope) return false;
+      notifyDraftCopy(slot.$2);
+      return true;
+    });
     _receipts.removeWhere((r) {
       if (r.target.scope != scope) return false;
       if (r.recovery?.image != null) notifyDraftCopy(r.key);
@@ -633,11 +652,35 @@ class SessionStreamManager extends ChangeNotifier {
     return !_released && st != null && st._lastSession != null && st.acceptsInput(session);
   }
 
-  // Closing an editor after recovering a photo should not reduce it to
-  // a text-only draft. Reopening still requires an explicit recovery tap.
-  void keepImageDraft(AgentSession session, String key, String text, PickedImage image) {
+  // The owner is an opaque per-page token, never a reference to the widget.
+  // The key also pins the pairing and the complete canonical session scope.
+  ComposerImage? composerImage(Object owner, String? key) => _composerImages[(owner, key)];
+
+  void attachImage(Object owner, AgentSession session, String key, PickedImage image,
+      {required String text, required bool chatOnly}) {
     if (!_canRecover(session)) return;
-    _receipts.add(_DraftReceipt(key, session.sendTarget)..recovery = DraftCopy(text, image));
+    final previous = _composerImages[(owner, key)];
+    if (previous != null) _returnImage(key, previous);
+    final target = session.sendTarget;
+    _composerImages[(owner, key)] =
+        ComposerImage._(target, image, text, chatOnly || target.projectAccess != 'control');
+  }
+
+  void removeImage(Object owner, String key) => _composerImages.remove((owner, key));
+
+  // Pausing access hides the editor and blocks consumption, but leaves its
+  // already verified photos intact. Explicit denial and unpairing clear them
+  // immediately, so a late dispose cannot recreate a revoked draft.
+  void closeImageEditor(Object owner) {
+    _composerImages.removeWhere((slot, image) {
+      if (!identical(slot.$1, owner)) return false;
+      _returnImage(slot.$2, image);
+      return true;
+    });
+  }
+
+  void _returnImage(String key, ComposerImage image) {
+    _receipts.add(_DraftReceipt(key, image._target)..recovery = DraftCopy(image.text, image.image));
     notifyDraftCopy(key);
   }
 

@@ -86,7 +86,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _selectedEffort = '';
   bool _userPickedModel = false;
   bool _userPickedEffort = false;
-  PickedImage? _pendingImage;
+  final _imageOwner = Object();
+  ComposerImage? get _composerImage => _mgr.composerImage(_imageOwner, _draft?.key);
+  PickedImage? get _pendingImage {
+    final photo = _composerImage;
+    return photo == null || photo.parked ? null : photo.image;
+  }
+
   bool _voiceInputMode = false;
   bool _voiceDraftReview = false;
   bool _showArtifacts = false;
@@ -97,8 +103,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _accessDenied = false;
   String? _accessError;
   int? _checkingView;
-  final _images = <String, ({PickedImage image, bool chatOnly, String text})>{};
-  bool _imageChatOnly = false;
   ChatDraft? _draft;
   bool _routeCurrent = false;
   bool _detached = false;
@@ -263,7 +267,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _drawer.invalidate();
     _catalogInvalidated = true;
     _policyRevision++;
-    _images.clear();
   }
 
   void _catalogChanged() {
@@ -427,10 +430,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _hubSub?.cancel();
     _draftSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
-    final image = _pendingImage;
-    if (_writable && image != null && _draft?.key == _draftKey) {
-      _mgr.keepImageDraft(_session, _draftKey, _inputCtrl.text, image);
-    }
+    _mgr.closeImageEditor(_imageOwner);
     _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
     _mgr.hideSession(this);
@@ -465,8 +465,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _viewVersion++;
       _historyVersion++;
       _draftDebounce?.cancel();
-      _images.clear();
-      _pendingImage = null;
       _liveFollowTimer?.cancel();
       _syncVoiceFocus();
       setState(() {});
@@ -605,7 +603,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _userPickedEffort = false;
       _applyModelString(next.model);
       _remoteRunning = next.running;
-      _pendingImage = null;
       _showArtifacts = false;
       _loadingOlder = false;
       _stickToBottom = true;
@@ -667,20 +664,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _parkImage() {
-    final image = _pendingImage;
-    if (image != null && _writable) {
-      _images[_draftKey] = (image: image, chatOnly: _imageChatOnly, text: _inputCtrl.text);
-      _pendingImage = null;
-    }
+    _composerImage?.parked = true;
   }
 
   void _restoreImage() {
-    if (!_writable || _pendingImage != null) return;
-    final cached = _images.remove(_draftKey);
-    if (cached == null) return;
+    final cached = _composerImage;
+    if (!_writable || cached == null || !cached.parked || !_st.acceptsInput(_session)) return;
     setState(() {
-      _pendingImage = cached.image;
-      _imageChatOnly = cached.chatOnly || _session.sendTarget.projectAccess != 'control';
+      cached.parked = false;
+      cached.text = _inputCtrl.text;
+      if (_session.sendTarget.projectAccess != 'control') cached.chatOnly = true;
     });
   }
 
@@ -693,7 +686,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _setDraftText(draft.text);
     }
     if (_session.sendTarget.projectAccess != 'control') {
-      if (_pendingImage != null) _imageChatOnly = true;
+      _composerImage?.chatOnly = true;
       draft.edit(draft.text, restrictToChat: true);
     }
   }
@@ -732,7 +725,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _flushDraftNow(leaving: true);
       _draft = ChatDraft(prefs, widget.client.device, target);
       _setDraftText(_draft!.text);
-      if (_images[_draftKey]?.text == _draft!.text) _restoreImage();
+      if (_composerImage?.text == _draft!.text) _restoreImage();
     }
     _draft!.reconcile();
     _syncDraftText();
@@ -886,6 +879,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _scheduleSaveDraft() {
     final draft = _draft;
     if (_restoringDraft || !_canEditDraft || draft == null || draft.key != _draftKey) return;
+    final photo = _composerImage;
+    if (photo != null && !photo.parked) photo.text = _inputCtrl.text;
     if (!draft.edit(_inputCtrl.text, restrictToChat: _session.sendTarget.projectAccess != 'control')) {
       return;
     }
@@ -938,8 +933,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         draft.keepCopy(previous);
         setState(() {
           _syncDraftText();
-          _pendingImage = imageCopy.image;
-          _imageChatOnly = true;
+          _mgr.attachImage(_imageOwner, _session, draft.key, imageCopy.image!,
+              text: imageCopy.text, chatOnly: true);
         });
       }
     }
@@ -954,9 +949,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final img = await NativeBridge.pickImage();
       if (img != null && _current(view) && _writable && key == _draftKey) {
         AppPreferences.instance.hapticSelection();
-        _imageChatOnly = chatOnly || _session.sendTarget.projectAccess != 'control';
-        _images.remove(key);
-        setState(() => _pendingImage = img);
+        setState(() => _mgr.attachImage(_imageOwner, _session, key, img,
+            text: _inputCtrl.text, chatOnly: chatOnly));
       }
     } catch (e) {
       if (!mounted || !_current(view) || !_writable) return;
@@ -1014,9 +1008,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _invalidateCatalog();
         } else {
           _drawer.hideProject(_session);
-          _images.remove(_draftKey);
         }
-        _pendingImage = null;
       }
     });
     _syncVoiceFocus();
@@ -1058,7 +1050,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       if (!full.canSend && _session.canSend) {
         if (!_st.replaced(_session)) _mgr.revokeSession(targetId);
-        _pendingImage = null;
       }
       _session = full;
       _mgr.syncDetails(full);
@@ -1075,8 +1066,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _flushDraftNow();
         _draft = null;
         _setDraftText('');
-        _images.remove(_draftKey);
-        _pendingImage = null;
       }
       _syncVoiceFocus();
       _mgr.seedHistory(
@@ -1152,7 +1141,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final img = overrideText == null ? _pendingImage : null;
     if (rawText.isEmpty && img == null) return;
     final chatOnly = overrideText == null &&
-        (_draft?.chatOnly == true || (img != null && _imageChatOnly));
+        (_draft?.chatOnly == true || (img != null && _composerImage?.chatOnly == true));
     final submitted = _draft;
     if (overrideText == null) {
       _inputCtrl.clear();
@@ -1192,7 +1181,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     setState(() {
-      if (overrideText == null) _pendingImage = null;
+      if (img != null) _mgr.removeImage(_imageOwner, _draftKey);
       _stickToBottom = true;
     });
     final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
@@ -1236,11 +1225,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _pendingImage == null) {
         _displayRevision++;
         _inputCtrl.text = rawText;
-        if (chatOnly) {
-          _draft?.edit(rawText, restrictToChat: true);
-          _imageChatOnly = true;
+        if (chatOnly) _draft?.edit(rawText, restrictToChat: true);
+        if (img != null) {
+          setState(() => _mgr.attachImage(_imageOwner, _session, _draftKey, img,
+              text: rawText, chatOnly: chatOnly));
         }
-        setState(() => _pendingImage = img);
       } else if (submitted != null) {
         _flushDraftNow();
         setState(() => submitted.keepCopy(rawText));
@@ -1655,7 +1644,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     ? _session.remoteSessionId
                                     : null,
                               ),
-                            if (_writable && _pendingImage == null && _images.containsKey(_draft?.key))
+                            if (_writable && _composerImage?.parked == true)
                               TextButton(
                                 key: const Key('restore_draft_image'),
                                 onPressed: () {
@@ -2166,6 +2155,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Widget _buildComposer(AppPalette p, bool streaming) {
     final view = _viewVersion;
+    final attached = _pendingImage;
     final id = _session.id;
     final queue = _st.combinedQueue;
     final next = queue.where((q) => !q.id.startsWith('srv:') || !q.interrupted).firstOrNull;
@@ -2252,7 +2242,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
-            if (_pendingImage != null) ...[
+            if (attached != null) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -2266,7 +2256,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(6),
                       child: Image.memory(
-                        _pendingImage!.bytes,
+                        attached.bytes,
                         width: 36,
                         height: 36,
                         fit: BoxFit.cover,
@@ -2275,7 +2265,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        _pendingImage!.name,
+                        attached.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: p.textPrimary, fontSize: 12),
@@ -2284,7 +2274,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
-                      onPressed: () => setState(() => _pendingImage = null),
+                      onPressed: () {
+                        if (canAct() && identical(attached, _pendingImage)) {
+                          setState(() => _mgr.removeImage(_imageOwner, _draftKey));
+                        }
+                      },
                     ),
                   ],
                 ),
