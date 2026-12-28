@@ -10,6 +10,7 @@ import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/git_diff_screen.dart';
+import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 
 GitStatusSnapshot snapshot({String dir = '/a', String version = 'v1'}) =>
@@ -34,14 +35,30 @@ GitStatusSnapshot snapshot({String dir = '/a', String version = 'v1'}) =>
     });
 
 class _GitClient implements DirectBridgeClient {
+  _GitClient({int pairing = 1})
+      : device = RemoteDevice(
+          id: 'git-fixture',
+          name: 'test',
+          mode: ConnectionMode.directBridge,
+          endpoint: 'https://git.example.invalid',
+          createdAt: DateTime.utc(2026),
+          clientDeviceId: 'fixture',
+          sharedKey: base64.encode(List.filled(32, pairing)),
+        );
+
+  @override
+  final RemoteDevice device;
   GitStatusSnapshot status = snapshot();
   final requests = <Invocation>[];
   final discard = Completer<GitStatusSnapshot>();
+  final checkedSession = Completer<AgentSession>();
   final diff = Completer<({String diff, bool truncated})>();
   @override
   dynamic noSuchMethod(Invocation call) {
     requests.add(call);
     switch (call.memberName) {
+      case #getSession:
+        return checkedSession.future;
       case #getSessionGitStatus:
         return Future.value(status);
       case #getSessionGitDiff:
@@ -61,6 +78,7 @@ Future<void> open(
   DirectBridgeClient client, {
   String dir = '/a',
   String access = 'control',
+  bool settle = true,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -76,7 +94,7 @@ Future<void> open(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 void main() {
@@ -268,6 +286,63 @@ void main() {
     expect(find.text(S.t('提交 (1 文件)', 'Commit (1)')), findsOneWidget);
   });
 
+  for (final mode in ['same frame', 'repaint before commit', 'separate frames']) {
+    testWidgets('two taps toggle a Git path twice ($mode)', (tester) async {
+      final client = _GitClient();
+      await open(tester, client);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      final tile = find.byType(CheckboxListTile).last;
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(tile).value, isFalse);
+      Future<void> tapAt(Finder target, int start) async {
+        final gesture = await tester.createGesture();
+        await gesture.down(tester.getCenter(target), timeStamp: Duration(milliseconds: start));
+        await gesture.up(timeStamp: Duration(milliseconds: start + 45));
+      }
+      await tapAt(tile, 1000);
+      if (mode == 'separate frames') await tester.pumpAndSettle();
+      await tapAt(tile, 1120);
+      if (mode != 'same frame') await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(tile).value, isFalse);
+      await tapAt(find.text(S.t('提交 (1 文件)', 'Commit (1)')), 1240);
+      await tester.pumpAndSettle();
+      expect(client.requests, hasLength(2));
+      final write = client.requests.last;
+      expect(write.memberName, #commitSessionGitChanges);
+      expect(write.namedArguments[#paths], [' draft.txt']);
+      expect(write.namedArguments[#versions], {' draft.txt': 'v1'});
+      expect(write.namedArguments[#message], 'chore: add  draft.txt');
+    });
+  }
+
+  for (final swap in [false, true]) {
+    testWidgets('commit must display newly selected paths first (swap: $swap)', (tester) async {
+      final client = _GitClient();
+      await open(tester, client);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      final rows = find.byType(CheckboxListTile);
+      await tester.tap(rows.last);
+      await tester.pumpAndSettle();
+      await tester.tap(rows.last);
+      if (swap) await tester.tap(rows.first);
+      await tester.tap(find.text(S.t('提交 (1 文件)', 'Commit (1)')));
+      await tester.pumpAndSettle();
+      expect(client.requests, hasLength(1));
+      expect(tester.widget<CheckboxListTile>(rows.last).value, isTrue);
+      expect(tester.widget<CheckboxListTile>(rows.first).value, !swap);
+      final count = swap ? 1 : 2;
+      await tester.tap(find.text(S.t('提交 ($count 文件)', 'Commit ($count)')));
+      await tester.pumpAndSettle();
+      expect(client.requests, hasLength(2));
+      final write = client.requests.last;
+      expect(write.namedArguments[#paths], [if (!swap) ' draft.txt', 'draft.txt']);
+      expect(write.namedArguments[#stageAll], isFalse);
+    });
+  }
+
   testWidgets('same-frame changes and double tap submit the final suggestion once', (tester) async {
     final client = _GitClient()
       ..status = GitStatusSnapshot.fromJson({
@@ -337,8 +412,9 @@ void main() {
     expect(find.text(S.t('提交 (0 文件)', 'Commit (0)')), findsOneWidget);
   });
 
+  final checked = find.text(S.t('已核对 Git 状态，刷新列表', 'Checked Git status. Refresh files'));
   for (final action in ['commit', 'discard']) {
-    testWidgets('partial Git $action shows the error and refreshes without replay', (tester) async {
+    testWidgets('partial Git $action blocks writes until acknowledgement and a fresh list', (tester) async {
       final device = RemoteDevice(
         id: 'partial-$action',
         name: 'test',
@@ -349,6 +425,13 @@ void main() {
         sharedKey: base64.encode(List.filled(32, 1)),
       );
       final calls = <String>[];
+      final reload = Completer<http.Response>();
+      http.Response status(String name) => http.Response(jsonEncode({
+        'isGitRepo': true, 'workdir': '/a',
+        'files': [
+          {'path': '$name.txt', 'status': '?', 'untracked': true, 'version': name},
+        ],
+      }), 200);
       const message = 'Git operation applied. Check the index.';
       addTearDown(() => DirectBridgeClient.resetConnectionPool(device.id));
       await http.runWithClient(() async {
@@ -358,26 +441,121 @@ void main() {
         await tester.tap(find.text(action == 'commit'
             ? S.t('提交 (1 文件)', 'Commit (1)')
             : S.t('删除', 'Delete')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pump();
+        expect(commit, findsNothing);
+        expect(undo, findsNothing);
+        reload.complete(status('after'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
         await tester.pumpAndSettle();
         expect(calls, ['GET status', 'POST $action', 'GET status']);
         expect(find.text(message), findsOneWidget);
         expect(find.text('before.txt'), findsNothing);
         expect(find.text('after.txt'), findsOneWidget);
+        expect(commit, findsNothing);
+        expect(tester.widget<IconButton>(undo.first).onPressed, isNull);
+        await tester.tap(checked);
+        await tester.pumpAndSettle();
+        expect(commit, findsNothing);
+        await tester.tap(find.text(S.t('重试', 'Retry')));
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsOneWidget);
+        expect(commit, findsNothing);
+        await tester.tap(checked);
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsNothing);
+        expect(find.text('confirmed.txt'), findsOneWidget);
+        await tester.tap(commit);
+        await tester.pumpAndSettle();
+        final row = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+        expect((row.title as Text).data, 'confirmed.txt');
+        expect(calls.where((s) => s.startsWith('POST')), ['POST $action']);
+        await tester.tap(find.text(S.t('提交 (1 文件)', 'Commit (1)')));
+        await tester.pumpAndSettle();
+        expect(calls, ['GET status', 'POST $action', 'GET status',
+          'GET status', 'GET status', 'GET status', 'POST commit']);
       }, () => MockClient((request) async {
         calls.add('${request.method} ${request.url.pathSegments.last}');
-        if (request.method == 'POST') {
-          return http.Response(jsonEncode({'status': 'partial', 'error': message}), 409);
-        }
+        if (calls.length == 1) return status('before');
+        if (calls.length == 2) return http.Response(jsonEncode({'status': 'partial', 'error': message}), 409);
+        if (calls.length == 3) return reload.future;
+        if (calls.length == 4) return http.Response('{"error":"offline"}', 503);
+        if (calls.length == 5) return status('retry');
+        if (calls.length == 6) return status('confirmed');
         return http.Response(jsonEncode({
-          'isGitRepo': true, 'workdir': '/a',
-          'files': [
-            {
-              'path': calls.length == 1 ? 'before.txt' : 'after.txt',
-              'status': '?', 'untracked': true, 'version': 'v${calls.length}',
-            },
-          ],
+          'status': {'isGitRepo': true, 'workdir': '/a', 'files': []},
         }), 200);
       }));
+    });
+  }
+
+  for (final timing in ['before leaving', 'while away', 'after return']) {
+    testWidgets('partial discard stays with pairing and workdir ($timing)', (tester) async {
+      final pairing = timing == 'before leaving' ? 3 : timing == 'while away' ? 4 : 5;
+      final client = _GitClient(pairing: pairing);
+      const message = 'Check index in A';
+      Future<void> partial() async {
+        client.discard.completeError(const GitPartialWrite(message));
+        await tester.pumpAndSettle();
+      }
+      await open(tester, client);
+      await tester.tap(undo.first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(S.t('删除', 'Delete')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(client.requests.last.memberName, #discardSessionGitFile);
+      if (timing == 'before leaving') {
+        await partial();
+        expect(find.text(message), findsOneWidget);
+      }
+      client.status = snapshot(dir: '/b');
+      await open(tester, client, dir: '/b');
+      if (timing == 'while away') await partial();
+      expect(find.text(message), findsNothing);
+      expect(commit, findsOneWidget);
+      await open(tester, _GitClient(pairing: 2));
+      expect(find.text(message), findsNothing);
+      expect(commit, findsOneWidget);
+      // A new route and client instance with the same pairing must also wait.
+      await tester.pumpWidget(const SizedBox());
+      final next = _GitClient(pairing: pairing);
+      await open(tester, next, settle: timing != 'after return');
+      if (timing == 'after return') {
+        expect(commit, findsNothing);
+        await partial();
+      }
+      expect(find.text(message), findsOneWidget);
+      expect(commit, findsNothing);
+      await open(tester, next, access: 'chat');
+      expect(find.text(message), findsNothing);
+      expect(checked, findsNothing);
+      expect(commit, findsNothing);
+      await open(tester, next);
+      expect(find.text(message), findsOneWidget);
+      BridgeEventBus.forDevice(next.device.id).emitForTest(
+        const BridgeHubEvent(type: 'project_access_changed'),
+      );
+      await tester.pump(); // Deliver the asynchronous permission broadcast.
+      expect(next.requests.last.memberName, #getSession);
+      await tester.pump(); // Rebuild before the access check can complete.
+      expect(find.text(message), findsNothing);
+      expect(checked, findsNothing);
+      next.checkedSession.complete(AgentSession.fromJson({
+        'id': 'same', 'workdir': '/a', 'providerId': 'codex', 'projectAccess': 'view',
+      }));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsNothing);
+      expect(commit, findsNothing);
+      await open(tester, next, access: 'view');
+      await open(tester, next);
+      expect(find.text(message), findsOneWidget);
+      await tester.tap(checked);
+      await tester.pumpAndSettle();
+      expect(commit, findsOneWidget);
+      expect(client.requests.where((r) => r.memberName == #discardSessionGitFile), hasLength(1));
     });
   }
 

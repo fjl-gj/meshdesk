@@ -124,6 +124,16 @@ class BridgeHealthResult {
   final String activeEndpoint;
 }
 
+/// The host applied the operation but could not synchronize the Git index.
+/// Replaying it as an ordinary conflict could commit or discard other edits.
+class GitPartialWrite implements Exception {
+  const GitPartialWrite(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class SessionAccessDenied implements Exception {
   const SessionAccessDenied([this.reason]);
   final String? reason;
@@ -923,6 +933,17 @@ class DirectBridgeClient {
     );
   }
 
+  void _checkGitWrite(int code, Map<String, dynamic> data, String fallback) {
+    if (code == 409 && data['status'] == 'partial') {
+      final reason = data['error'];
+      throw GitPartialWrite(reason is String && reason.trim().isNotEmpty
+          ? reason
+          : S.t('操作已部分完成，请在电脑上核对 Git 状态，避免重复操作。',
+              'Operation partially applied. Check Git on the computer before continuing.'));
+    }
+    if (code != 200) throw Exception(data['error'] ?? '$fallback (HTTP $code)');
+  }
+
   Future<GitStatusSnapshot> discardSessionGitFile(
     String sessionId,
     String relPath, {
@@ -945,9 +966,7 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: ctx.aad,
     );
-    if (resp.statusCode != 200) {
-      throw Exception(data['error'] ?? '回退文件失败 (HTTP ${resp.statusCode})');
-    }
+    _checkGitWrite(resp.statusCode, data, '回退文件失败');
     return GitStatusSnapshot.fromJson(data);
   }
 
@@ -980,9 +999,7 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: ctx.aad,
     );
-    if (resp.statusCode != 200) {
-      throw Exception(data['error'] ?? '提交失败 (HTTP ${resp.statusCode})');
-    }
+    _checkGitWrite(resp.statusCode, data, '提交失败');
     final rawStatus = data['status'] as Map<String, dynamic>? ?? const {};
     return (
       commitHash: data['commitHash'] as String? ?? '',

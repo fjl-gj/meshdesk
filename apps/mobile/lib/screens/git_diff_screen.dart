@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:cryptography/dart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
+import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
 import '../widgets/git_commit_sheet.dart';
 import '../widgets/git_diff_viewer.dart';
@@ -24,12 +29,21 @@ class GitDiffScreen extends StatefulWidget {
 }
 
 class _GitDiffScreenState extends State<GitDiffScreen> {
+  // Writing and recovery belong to this pairing and working directory, even
+  // while the initiating route is closed or showing a different project.
+  static final _busy = <String>{};
+  static final _reviews = <String, ({SessionTarget target, GitPartialWrite error})>{};
+  static final _changes = StreamController<(String, _GitDiffScreenState?)>.broadcast(sync: true);
+  late final StreamSubscription<(String, _GitDiffScreenState?)> _updates;
+  StreamSubscription<BridgeHubEvent>? _events;
+  late String _repo;
+  bool _verifyAccess = false;
   GitStatusSnapshot? _status;
   late GitReplacements _replacements;
   bool _loading = true;
-  bool _writing = false;
+  bool get _writing => _busy.contains(_repo);
   int _generation = 0;
-  bool get _canWrite => !_loading && !_writing &&
+  bool get _canWrite => !_loading && !_writing && !_reviews.containsKey(_repo) &&
       widget.session.sendTarget.projectAccess == 'control';
   String? _error;
   final Set<String> _expanded = {};
@@ -39,7 +53,43 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   @override
   void initState() {
     super.initState();
+    _updates = _changes.stream.listen((change) {
+      if (change.$1 != _repo || change.$2 == this) return;
+      if (_writing) {
+        setState(() => _generation++);
+      } else {
+        _refresh();
+      }
+    });
+    _bind();
+  }
+
+  // Windows sessions can use either slash and drive-letter case.
+  String _directory(String path) => RegExp(r'^[a-zA-Z]:[\\/]|^\\\\').hasMatch(path)
+      ? path.replaceAll('\\', '/').toLowerCase().replaceFirst(RegExp(r'/+$'), '')
+      : path;
+
+  void _bind() {
+    _events?.cancel();
+    final device = widget.client.device;
+    final identity = jsonEncode([
+      device.id, device.clientDeviceId, device.sharedKey, _directory(widget.session.workdir),
+    ]);
+    _repo = base64Url.encode(const DartSha256().hashSync(utf8.encode(identity)).bytes);
+    _verifyAccess = false;
+    _events = BridgeEventBus.forDevice(device.id).events.listen((event) {
+      if (event.type != 'project_access_changed') return;
+      _verifyAccess = true;
+      _refresh();
+    });
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    _events?.cancel();
+    _updates.cancel();
+    super.dispose();
   }
 
   @override
@@ -48,43 +98,51 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     if (oldWidget.client != widget.client ||
         oldWidget.session.id != widget.session.id ||
         oldWidget.session.sendTarget != widget.session.sendTarget) {
-      _writing = false;
-      _refresh();
+      _bind();
     }
   }
 
   bool _current(int generation) => mounted && generation == _generation;
 
   void _showStatus(GitStatusSnapshot st) {
-    // Windows sessions can use either slash and drive-letter case.
-    String key(String path) => RegExp(r'^[a-zA-Z]:[\\/]|^\\\\').hasMatch(path)
-        ? path.replaceAll('\\', '/').toLowerCase().replaceFirst(RegExp(r'/+$'), '')
-        : path;
-    if (st.isGitRepo && (st.workdir.isEmpty || key(st.workdir) != key(widget.session.workdir))) {
+    if (st.isGitRepo && (st.workdir.isEmpty || _directory(st.workdir) != _directory(widget.session.workdir))) {
       throw StateError(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
     }
     setState(() {
       _generation++;
       _status = st;
       _replacements = GitReplacements(st);
-      _loading = _writing = false;
+      _loading = false;
       _diffCache.clear();
       _loadingDiffs.clear();
       _expanded.clear();
     });
   }
 
-  Future<void> _refresh() async {
-    if (_writing) return;
+  Future<void> _refresh({GitPartialWrite? acknowledged}) async {
     final generation = ++_generation;
     setState(() {
       _status = null;
       _loading = true;
       _error = null;
     });
+    if (_writing) return; // The pending operation will trigger a fresh read.
     try {
+      if (_verifyAccess) {
+        final session = await widget.client.getSession(widget.session.id, limit: 1);
+        if (!_current(generation)) return;
+        if (session.sendTarget != widget.session.sendTarget || !session.canView) {
+          throw StateError(S.t('会话权限已变化，请重新打开会话', 'Session access changed. Reopen the session.'));
+        }
+        _verifyAccess = false;
+      }
       final st = await widget.client.getSessionGitStatus(widget.session.id);
-      if (_current(generation)) _showStatus(st);
+      if (!_current(generation)) return;
+      _showStatus(st);
+      if (acknowledged != null && st.isGitRepo && _reviews[_repo]?.error == acknowledged) {
+        _reviews.remove(_repo);
+        _changes.add((_repo, this));
+      }
     } catch (e) {
       if (!_current(generation)) return;
       setState(() {
@@ -96,23 +154,32 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
 
   Future<void> _write(Future<GitStatusSnapshot> Function() send, {String Function()? success}) async {
     if (!_canWrite) return;
-    final generation = ++_generation;
-    setState(() => _writing = true);
+    final repo = _repo;
+    final target = widget.session.sendTarget;
+    _busy.add(repo);
+    _changes.add((repo, null));
+    final generation = _generation;
+    var updated = false;
     try {
       final next = await send();
       if (!mounted || generation != _generation) return;
       _showStatus(next);
+      updated = true;
       AppPreferences.instance.hapticMedium();
       if (success != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(success())));
       }
+    } on GitPartialWrite catch (e) {
+      _reviews[repo] = (target: target, error: e);
     } catch (e) {
       if (!mounted || generation != _generation) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
-      _writing = false;
-      await _refresh(); // Never retry a write from a stale list.
+    } finally {
+      _busy.remove(repo);
+      // Refresh other open views and every failed write. Never replay a POST.
+      _changes.add((repo, updated ? this : null));
     }
   }
 
@@ -250,7 +317,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         ],
       ),
       body: _buildBody(p, st, files),
-      bottomNavigationBar: files.isEmpty ? null : _buildActionBar(p, files),
+      bottomNavigationBar: st?.isGitRepo == true ? _buildActionBar(p, files) : null,
     );
   }
 
@@ -505,8 +572,39 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     }, success: () => S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart'));
   }
 
-  Widget _buildActionBar(AppPalette p, List<GitFileChange> files) {
+  Widget? _buildActionBar(AppPalette p, List<GitFileChange> files) {
     if (_writing) return const SafeArea(child: LinearProgressIndicator());
+    final review = _reviews[_repo];
+    if (review != null && widget.session.sendTarget.projectAccess == 'control') {
+      final generation = _generation;
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .25),
+              child: SingleChildScrollView(
+                child: Text(
+                  review.target == widget.session.sendTarget
+                      ? review.error.message
+                      : S.t('此目录有部分完成的操作，请在电脑上核对 Git 状态。',
+                          'A Git operation was partially applied here. Check Git on the computer.'),
+                  style: TextStyle(color: p.danger, fontSize: 13),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                if (_current(generation)) _refresh(acknowledged: review.error);
+              },
+              child: Text(S.t('已核对 Git 状态，刷新列表', 'Checked Git status. Refresh files')),
+            ),
+          ]),
+        ),
+      );
+    }
+    if (files.isEmpty) return null;
     if (!_canWrite || files.any((f) => f.version.isEmpty)) {
       return SafeArea(child: Padding(
         padding: const EdgeInsets.all(12),
