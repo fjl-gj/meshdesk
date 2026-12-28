@@ -814,6 +814,11 @@ void main() {
     });
     mgr.syncDetails(row('A', dir: '/other', level: 'control'));
     await mgr.flushNextQueued('A', client: client);
+    client.streams.last.add(const BridgeStreamEvent(type: 'error', httpStatus: 409));
+    await tester.pump();
+    expect(client.streams.last.hasListener, isFalse);
+    final other = row('A', dir: '/other', level: 'control');
+    expect(mgr.takeRecoveryDrafts(other, ChatDraft.keyFor(client.device, other.sendTarget)), isEmpty);
     expect(client.sent, ['first']);
     expect(mgr.stateOf('A').queue, isEmpty);
     expect(mgr.stateOf('A').messages, isEmpty);
@@ -1609,6 +1614,7 @@ void main() {
       await finishReceipt(tester);
       expect(editor(tester), expected);
       expect(saved(top).text, expected);
+      expect(find.byKey(copy), mode == 'otherProject' ? findsNothing : findsOneWidget);
       if (mode == 'otherProject') expect(saved(top).hasAlternate, isFalse);
       if (mode != 'returned') await backBelow(tester, streaming: true);
       expect(editor(tester), mode == 'otherProject' ? '' : expected);
@@ -1621,12 +1627,235 @@ void main() {
     });
   }
 
+  for (final mode in ['editing', 'saved', 'empty', 'sameId', 'twoAliases', 'otherProject']) {
+    testWidgets('a late HTTP refusal updates the front composer before its first tap: $mode', (
+      tester,
+    ) async {
+      final root = canonical('A', access: 'control');
+      final top = mode == 'sameId'
+          ? root
+          : canonical('Alias', dir: mode == 'otherProject' ? '/other' : '/work/app');
+      final prefs = await SharedPreferences.getInstance();
+      ChatDraft saved(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget);
+      final reply = Completer<http.Response>();
+      final calls = <String>[];
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(client.device.id));
+      await http.runWithClient(() async {
+        await startPendingTurn(tester, root, httpReply: true);
+        if (mode == 'twoAliases') await openAbove(tester, canonical('B'), streaming: true);
+        await openAbove(tester, top, streaming: true);
+        final input = mode == 'empty' ? '' : 'foreground';
+        if (input.isNotEmpty) await tester.enterText(find.byType(TextField), input);
+        if (mode != 'editing') await tester.pump(const Duration(milliseconds: 500));
+        reply.complete(http.Response('{}', 409));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        await tester.pump(Duration(milliseconds: mode == 'editing' ? 100 : 2000));
+        await tester.pump();
+        expect(client.httpReply?.httpStatus, 409);
+        expect(client.sent, ['first turn', 'pending text']);
+        expect(saved(root).hasAlternate, isTrue);
+        expect(editor(tester), input);
+        expect(find.byKey(copy), mode == 'otherProject' ? findsNothing : findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
+        if (input.isEmpty) {
+          await tester.tap(find.byKey(copy));
+          await tester.pump();
+          expect(editor(tester), 'pending text');
+          expect(saved(top).chatOnly, isTrue);
+        } else {
+          client.forwardPrompt = false;
+          final send = find.byKey(const Key('chat-send')).hitTestable();
+          expect(send, findsOneWidget);
+          await tester.tap(send);
+          await tester.pump();
+          expect(client.sent, ['first turn', 'pending text', input]);
+          expect(client.targets.last, top.sendTarget);
+          expect(editor(tester), isEmpty);
+          expect(saved(root).hasAlternate, isTrue);
+        }
+        expect(calls, ['POST /api/v1/sessions/A/messages']);
+        await tester.pumpWidget(const SizedBox());
+      }, () => MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/api/v1/events') {
+          return http.Response('', 200);
+        }
+        calls.add('${request.method} ${request.url.path}');
+        return reply.future;
+      }));
+    });
+  }
+
+  for (final change in ['copy', 'primary', 'restriction']) {
+    testWidgets('same-frame copy merge requires unchanged text and rights: $change', (tester) async {
+      final root = canonical('A', access: 'control');
+      final prefs = await SharedPreferences.getInstance();
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'reviewed');
+      await tester.pump(const Duration(milliseconds: 500));
+      final other = ChatDraft(prefs, client.device, root.sendTarget)
+        ..edit(change == 'primary' ? 'replacement' : 'reviewed', restrictToChat: change == 'restriction')
+        ..keepCopy('late refusal');
+      expect(await other.save(), isTrue);
+      final send = find.byKey(const Key('chat-send'));
+      await tester.tap(send);
+      await tester.tap(send);
+      await tester.pump();
+      expect(client.sent, change == 'copy' ? ['reviewed'] : isEmpty);
+      expect(mgr.stateOf('A').queue, isEmpty);
+      expect(find.byKey(copy), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   Future<void> startPolicyCheck(WidgetTester tester) async {
     BridgeEventBus.forDevice(client.device.id).emitForTest(
       const BridgeHubEvent(type: 'project_access_changed'),
     );
     await tester.pump();
     expect(client.checks.last.isCompleted, isFalse);
+  }
+
+  for (final mode in [
+    'beforeApproval', 'same', 'newEdit', 'chatOnly', 'recheckTwice', 'covered',
+    'denied', 'readOnly', 'unpaired', 'http401', 'http403', 'http503',
+  ]) {
+    testWidgets('first POST settlement across a permission refresh: $mode', (tester) async {
+      client = _Fixture('device-A', client.device.copyWith(sharedKey: base64.encode(List.filled(32, 2))));
+      final root = canonical('A', access: 'control');
+      final prefs = await SharedPreferences.getInstance();
+      ChatDraft saved() => ChatDraft(prefs, client.device, root.sendTarget);
+      final reply = Completer<http.Response>();
+      final calls = <String>[];
+      final status = mode.startsWith('http') ? int.parse(mode.substring(4)) : 409;
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(client.device.id));
+      await http.runWithClient(() async {
+        await openComposer(tester, root);
+        client.forwardPrompt = true;
+        await tester.enterText(find.byType(TextField), 'first request');
+        await tapSend(tester);
+        await tester.pump();
+        expect(calls, ['POST /api/v1/sessions/A/messages']);
+        expect(editor(tester), isEmpty);
+        Future<void> respond() async {
+          reply.complete(http.Response('{}', status));
+          await tester.pump();
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump();
+        }
+
+        await startPolicyCheck(tester);
+        if (mode == 'beforeApproval') {
+          await respond();
+          expect(find.byKey(copy), findsNothing);
+          expect(saved().hasAlternate, isFalse);
+        }
+        if (mode == 'recheckTwice') {
+          final obsolete = client.checks.last;
+          await startPolicyCheck(tester);
+          obsolete.complete(root);
+          await tester.pump();
+          expect(find.byType(TextField), findsNothing);
+        }
+        if (mode == 'denied') {
+          client.checks.last.completeError(const SessionAccessDenied());
+        } else if (mode == 'unpaired') {
+          SessionStreamManager.release(client.device.id);
+        } else if (mode == 'readOnly') {
+          client.checks.last.complete(canonical('A', access: 'view'));
+        } else {
+          client.checks.last.complete(mode == 'chatOnly' ? canonical('A') : root);
+        }
+        await settleRoute(tester, streaming: true);
+        if (mode == 'newEdit') await tester.enterText(find.byType(TextField), 'later draft');
+        if (mode == 'covered') await openAbove(tester, row('B', dir: '/other'));
+        if (!reply.isCompleted) await respond();
+        if (mode == 'covered') {
+          expect(editor(tester), isEmpty);
+          expect(find.byKey(copy), findsNothing);
+          await backBelow(tester);
+        }
+        expect(mgr.stateOf('A').queue, isEmpty);
+        expect(saved().text, mode == 'newEdit' ? 'later draft' : '');
+        if (const {'denied', 'readOnly', 'unpaired', 'http401', 'http403'}.contains(mode)) {
+          expect(saved().hasAlternate, isFalse);
+          await tester.pumpWidget(const SizedBox());
+          await openComposer(tester, root);
+          expect(find.byKey(copy), findsNothing);
+          expect(editor(tester), isEmpty);
+        } else {
+          expect(client.httpReply?.httpStatus, status);
+          expect(editor(tester), mode == 'newEdit' ? 'later draft' : '');
+          expect(find.byKey(copy), findsOneWidget);
+          await tester.tap(find.byKey(copy));
+          await tester.pump();
+          expect(editor(tester), 'first request');
+          expect(saved().chatOnly, isTrue);
+          expect(saved().hasAlternate, mode == 'newEdit');
+        }
+        expect(calls, hasLength(1));
+        expect(client.sent, ['first request']);
+        await tester.pumpWidget(const SizedBox());
+      }, () => MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/api/v1/events') {
+          return http.Response('', 200);
+        }
+        calls.add('${request.method} ${request.url.path}');
+        return reply.future;
+      }));
+    });
+  }
+
+  for (final kind in ['queued', 'status', 'failed', 'transport_lost', 'timeout', 'closed', 'revoked']) {
+    testWidgets('a detached first receipt cannot affect a successor: $kind', (tester) async {
+      final root = canonical('A', access: 'control');
+      final moved = canonical('A', dir: '/other', access: 'control');
+      final prefs = await SharedPreferences.getInstance();
+      ChatDraft saved(AgentSession s) => ChatDraft(prefs, client.device, s.sendTarget);
+      await openComposer(tester, root);
+      await tester.enterText(find.byType(TextField), 'old request');
+      await tapSend(tester);
+      final first = client.streams.single;
+      await openAbove(tester, moved, streaming: true);
+      await tester.enterText(find.byType(TextField), 'other request');
+      await tapSend(tester);
+      final successor = client.streams.last;
+      successor.add(const BridgeStreamEvent(type: 'status', runId: 'other-run'));
+      await tester.pump();
+      if (kind == 'revoked') mgr.forgetDraftReceipts(canonical('Alias'));
+      if (kind == 'timeout') {
+        await tester.pump(const Duration(seconds: 66));
+      } else if (kind == 'closed') {
+        unawaited(first.close());
+      } else {
+        first.add(kind == 'failed'
+            ? const BridgeStreamEvent(type: 'error', runId: 'old-run', outcome: 'failed')
+            : BridgeStreamEvent(type: kind == 'revoked' ? 'error' : kind));
+      }
+      await tester.pump();
+      expect(first.hasListener, isFalse);
+      expect(successor.hasListener, isTrue);
+      expect(mgr.stateOf('A').liveRunId, 'other-run');
+      expect(saved(moved).hasAlternate, isFalse);
+      expect(saved(root).hasAlternate, isFalse);
+      expect(find.byKey(copy), findsNothing);
+      expect(mgr.stateOf('A').queue, isEmpty);
+      await backBelow(tester, streaming: true);
+      client.checks.last.complete(root);
+      await settleRoute(tester, streaming: true);
+      final unknown = const {'transport_lost', 'timeout', 'closed'}.contains(kind);
+      expect(find.byKey(copy), unknown ? findsOneWidget : findsNothing);
+      if (unknown) {
+        await tester.tap(find.byKey(copy));
+        await tester.pump();
+        expect(editor(tester), 'old request');
+        expect(saved(root).chatOnly, isTrue);
+      }
+      expect(client.sent, ['old request', 'other request']);
+      await tester.pumpWidget(const SizedBox());
+    });
   }
 
   for (final mode in [

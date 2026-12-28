@@ -74,6 +74,18 @@ class ChatDraft {
   bool chatOnly = false;
 
   bool get changedElsewhere => _persistent && _prefs.get(key) != _saved;
+  // A background receipt may add a recovery copy while the foreground
+  // composer is being edited. Only this change can be merged before a tap
+  // without asking the user to review a different prompt or access level.
+  bool get onlyCopiesChanged {
+    if (!changedElsewhere) return false;
+    final before = _decode(_saved);
+    final after = _decode(_prefs.get(key));
+    return after.copies.isNotEmpty &&
+        before.text == after.text &&
+        before.chatOnly == after.chatOnly;
+  }
+
   bool get hasAlternate => _alternates.isNotEmpty;
   bool get needsSave => _persistent && _dirty;
 

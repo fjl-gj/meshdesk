@@ -129,6 +129,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Timer? _draftDebounce;
   Timer? _liveFollowTimer;
   StreamSubscription<BridgeHubEvent>? _hubSub;
+  StreamSubscription<String>? _draftSub;
   bool _liveFollowInFlight = false;
   late bool _remoteRunning = widget.session.running;
 
@@ -214,6 +215,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _watch.addListener(_catalogChanged);
     _catalogChanged();
     _hubSub = _bus.events.listen(_onHubEvent);
+    _draftSub = _mgr.draftChanges.listen(_onDraftCopy);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
     _loadHistory();
@@ -248,6 +250,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _flushDraftNow();
       if (current && !_detached) {
         _mgr.showSession(this, _session.id);
+        _collectRecoveryDrafts();
       } else {
         _mgr.hideSession(this);
         if (current && !_accessDenied && _accessError == null) unawaited(_loadHistory());
@@ -422,6 +425,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _watch.removeListener(_catalogChanged);
     _hubSub?.cancel();
+    _draftSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
     _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
@@ -497,7 +501,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (_detached) return;
-    _collectRejectedDrafts();
+    _collectRecoveryDrafts();
     final cnt = _st.messages.length;
     setState(() {});
     if (!_loadingOlder && (_st.streaming || cnt > _lastMsgCount)) {
@@ -690,17 +694,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  // A delayed refusal belongs only to its verified composer. Keep it as a
-  // manual, chat-only copy even when the current editor happens to be empty.
-  void _collectRejectedDrafts() {
+  void _onDraftCopy(String key) {
     final draft = _draft;
-    if (!_writable || draft == null) return;
-    final copies = _mgr.takeRejectedDrafts(_session, draft.key);
-    if (copies.isEmpty) return;
+    if (!mounted || !_routeCurrent || !_writable || draft == null ||
+        key != draft.key || key != _draftKey || !_st.acceptsInput(_session)) {
+      return;
+    }
+    if (draft.onlyCopiesChanged) _flushDraftNow();
+    if (_collectRecoveryDrafts()) setState(() {});
+  }
+
+  // A delayed refusal or unconfirmed POST belongs only to its verified
+  // composer. Keep a manual, chat-only copy even in an empty editor.
+  bool _collectRecoveryDrafts() {
+    final draft = _draft;
+    if (!_writable || draft == null) return false;
+    final copies = _mgr.takeRecoveryDrafts(_session, draft.key);
+    if (copies.isEmpty) return false;
     for (final text in copies) {
       draft.keepCopy(text);
     }
     _flushDraftNow();
+    return true;
   }
 
   // Only authoritative detail may bind a draft. A drawer summary can lack a
@@ -716,7 +731,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _draft!.reconcile();
     _syncDraftText();
     _flushDraftNow();
-    _collectRejectedDrafts();
+    _collectRecoveryDrafts();
   }
 
   // A single visible match does not rule out a hidden CLI or desktop twin.
@@ -886,7 +901,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _persistDraft(ChatDraft draft) async {
     final view = _viewVersion;
-    if (await draft.save() || !mounted || !_current(view) || !_canEditDraft || draft != _draft) return;
+    if (await draft.save()) {
+      if (draft.hasAlternate) _mgr.notifyDraftCopy(draft.key);
+      return;
+    }
+    if (!mounted || !_current(view) || !_canEditDraft || draft != _draft) return;
     if (draft.changedElsewhere) {
       _flushDraftNow();
     } else if (draft.needsSave && _routeCurrent) {
@@ -1099,8 +1118,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (overrideText == null && _draft?.changedElsewhere == true) {
+      final copiesOnly = _draft!.onlyCopiesChanged;
+      // A permission-only change also invalidates a second tap on the
+      // already rendered button, even when the text stays identical.
+      if (!copiesOnly) _displayRevision++;
       _flushDraftNow();
-      return;
+      if (!copiesOnly) return;
     }
     final version = _viewVersion;
     final rawText = (overrideText ?? _inputCtrl.text).trim();
@@ -1172,7 +1195,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (!_mgr.released && submitted != null && !_isAccessFailure(e)) {
           submitted.reconcile();
           submitted.keepCopy(rawText);
-          await submitted.save();
+          if (await submitted.save()) _mgr.notifyDraftCopy(submitted.key);
         }
         return;
       }
@@ -1625,7 +1648,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   if (_current(view)) _switchDraft();
                                 },
                                 child: Text(
-                                  S.t('另有一份草稿，保留当前内容并切换', 'Keep this draft and switch copies'),
+                                  S.t('切换草稿，发送前请核对会话记录', 'Switch drafts. Check history before sending.'),
                                 ),
                               )
                             else if (_writable && _olderDraft != null && _pendingImage == null)

@@ -59,13 +59,23 @@ class _SessionTick extends ValueNotifier<int> {
   bool get observed => hasListeners;
 }
 
-// A dispatch can outlive the subscription that prompted it. Keep an explicit
-// rejection separate from both queues until its original composer is verified.
+// A dispatch can outlive its view. Receipts are never queued for execution.
 class _DraftReceipt {
-  _DraftReceipt(this.key, this.target);
+  _DraftReceipt(this.key, this.target, {this.pending});
   final String key;
   final SessionTarget target;
-  String? rejected;
+  String? pending;
+  String? recovery;
+  StreamSubscription<BridgeStreamEvent>? detached;
+  Timer? deadline;
+
+  void cancel() {
+    pending = null;
+    deadline?.cancel();
+    deadline = null;
+    unawaited(detached?.cancel());
+    detached = null;
+  }
 }
 
 class ActiveSessionState {
@@ -177,6 +187,7 @@ class ActiveSessionState {
         serverQueue.any((q) => q.canRemove == null || q.id.isEmpty);
   }
   bool _submitting = false;
+  _DraftReceipt? _firstReceipt;
   // Only the pre-dispatch upload can safely be offered for manual retry.
   QueuedPrompt? _uploading;
   Object? accessFailure;
@@ -211,7 +222,11 @@ class SessionStreamManager extends ChangeNotifier {
     final manager = _byHost.remove(id);
     if (manager == null) return;
     manager._released = true;
+    for (final receipt in manager._receipts) {
+      receipt.cancel();
+    }
     manager._receipts.clear();
+    unawaited(manager._draftChanges.close());
     for (final state in manager._states.values.toList()) {
       state.recoveryEpoch++;
       state._throttleTimer?.cancel();
@@ -259,6 +274,15 @@ class SessionStreamManager extends ChangeNotifier {
 
   final Map<String, ActiveSessionState> _states = {};
   final _receipts = <_DraftReceipt>{};
+  final _draftChanges = StreamController<String>.broadcast();
+  Stream<String> get draftChanges => _draftChanges.stream;
+
+  // Aliases can have distinct public IDs and independent session ticks.
+  // Wake only a composer with the same pairing and canonical draft key.
+  void notifyDraftCopy(String key) {
+    if (!_released) _draftChanges.add(key);
+  }
+
   final ValueNotifier<Set<String>> streamingIdsNotifier = ValueNotifier<Set<String>>(const {});
   String? activeVisibleSessionId;
   Object? _visibleOwner;
@@ -531,7 +555,17 @@ class SessionStreamManager extends ChangeNotifier {
     final st = _states[id];
     if (st == null) return;
     st.recoveryEpoch++;
-    unawaited(st._sub?.cancel());
+    final first = st._firstReceipt;
+    st._firstReceipt = null;
+    if (first != null && _receipts.contains(first) && st._sub != null) {
+      // Stop publishing immediately, but distinguish a late acceptance from
+      // a refusal. Bound the wait to opening the POST and its first frame
+      // (20s + 45s). Never keep a detached conversation stream running.
+      first.detached = st._sub;
+      first.deadline = Timer(const Duration(seconds: 65), () => _finishFirst(first, null));
+    } else {
+      unawaited(st._sub?.cancel());
+    }
     st._sub = null;
     st.streaming = false;
     st._sendsCompletion = false;
@@ -552,10 +586,36 @@ class SessionStreamManager extends ChangeNotifier {
   // Authorization is tied to the canonical target. A different project may
   // reuse the same public ID without acquiring the old project's replies.
   void forgetDraftReceipts(AgentSession session) {
-    _receipts.removeWhere((r) => r.target.scope == session.sendTarget.scope);
+    _discardReceipts(session.sendTarget.scope);
   }
 
-  List<String> takeRejectedDrafts(AgentSession session, String key) {
+  void _discardReceipts((String, String, String, String) scope) {
+    _receipts.removeWhere((r) {
+      if (r.target.scope != scope) return false;
+      r.cancel();
+      return true;
+    });
+  }
+
+  void _finishFirst(_DraftReceipt first, BridgeStreamEvent? event) {
+    if (first.detached == null || !_receipts.contains(first)) return;
+    final text = first.pending;
+    first.cancel();
+    // A run failure is evidence the host accepted the message. Never offer
+    // an accepted turn or an authorization failure as a new draft.
+    if (event != null &&
+        (event.runId.isNotEmpty ||
+            event.outcome.isNotEmpty ||
+            (event.type != 'error' && event.type != 'transport_lost') ||
+            const {401, 403, 404, 410}.contains(event.httpStatus))) {
+      _receipts.remove(first);
+      return;
+    }
+    first.recovery = text;
+    notifyDraftCopy(first.key);
+  }
+
+  List<String> takeRecoveryDrafts(AgentSession session, String key) {
     if (_receipts.isEmpty) return const [];
     final st = _states[session.id];
     if (_released || st == null || st._lastSession == null || !st.acceptsInput(session)) {
@@ -563,7 +623,7 @@ class SessionStreamManager extends ChangeNotifier {
     }
     final copies = <String>[];
     _receipts.removeWhere((r) {
-      final text = r.rejected;
+      final text = r.recovery;
       if (text == null || r.key != key || r.target.scope != session.sendTarget.scope) return false;
       copies.add(text);
       return true;
@@ -573,7 +633,7 @@ class SessionStreamManager extends ChangeNotifier {
 
   void revokeSession(String id, {Object? error}) {
     final scope = _states[id]?._stopScope;
-    if (scope != null) _receipts.removeWhere((r) => r.target.scope == scope);
+    if (scope != null) _discardReceipts(scope);
     _resetSession(id, error: error);
   }
 
@@ -926,7 +986,8 @@ class SessionStreamManager extends ChangeNotifier {
                 failure.runId.isEmpty &&
                 failure.outcome.isEmpty &&
                 (status == null || const {400, 409, 413, 422, 429}.contains(status))) {
-              dispatch.rejected = rawText;
+              dispatch.recovery = rawText;
+              notifyDraftCopy(dispatch.key);
               _emitSession(session.id);
             }
             return false;
@@ -937,7 +998,7 @@ class SessionStreamManager extends ChangeNotifier {
           }
           throw Exception(failure.type == 'error' ? failure.text : '发送结果未确认，请先核对会话');
         } finally {
-          if (dispatch.rejected == null) _receipts.remove(dispatch);
+          if (dispatch.recovery == null) _receipts.remove(dispatch);
           if (st._pendingDispatch == dispatch) st._pendingDispatch = null;
         }
       }
@@ -1061,11 +1122,29 @@ class SessionStreamManager extends ChangeNotifier {
     var wasQueued = false;
     var transportLost = false;
     String? lostDetail;
+    final first = rawText.isEmpty ? null : _DraftReceipt(
+      ChatDraft.keyFor(client.device, target), target, pending: rawText,
+    );
+    if (first != null) {
+      st._firstReceipt = first;
+      _receipts.add(first);
+    }
+    void settleFirst(BridgeStreamEvent? event) {
+      if (first == null) return;
+      if (st._firstReceipt == first) {
+        st._firstReceipt = null;
+        first.pending = null;
+        _receipts.remove(first);
+      } else {
+        _finishFirst(first, event);
+      }
+    }
     st._sub = client
         .streamPrompt(session.id, promptToSend,
             expectedTarget: target, model: model, reasoningEffort: reasoningEffort)
         .listen(
           (evt) {
+            settleFirst(evt);
             if (stale()) return;
             var immediate = true;
             if (st._submitting && evt.type == 'error' && evt.runId.isEmpty) {
@@ -1127,6 +1206,7 @@ class SessionStreamManager extends ChangeNotifier {
             _emitSession(session.id, immediate: immediate);
           },
           onDone: () {
+            settleFirst(null);
             if (stale()) return;
             st._sub = null;
             if (transportLost && !hadError) {
@@ -1217,6 +1297,7 @@ class SessionStreamManager extends ChangeNotifier {
             if (!hadError) _advanceQueue(st, client, session);
           },
           onError: (e) {
+            settleFirst(null);
             if (stale()) return;
             st._sub = null;
             st.streaming = false;
