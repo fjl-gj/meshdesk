@@ -1864,7 +1864,10 @@ void main() {
       await settleRoute(tester, streaming: true);
     }
 
-    Future<void> recover(WidgetTester tester, String caption, {String name = 'fixture.png'}) async {
+    Future<void> recover(WidgetTester tester, String caption, {
+      String name = 'fixture.png',
+      int sends = 1,
+    }) async {
       expect(find.text(name), findsNothing);
       expect(find.byKey(copy), findsOneWidget);
       await tester.tap(find.byKey(copy));
@@ -1872,8 +1875,8 @@ void main() {
       expect(find.text(name), findsOneWidget);
       expect(editor(tester), caption);
       expect(mgr.stateOf('A').queue, isEmpty);
-      expect(client.uploads, hasLength(1));
-      expect(client.sent, hasLength(1));
+      expect(client.uploads, hasLength(sends));
+      expect(client.sent, hasLength(sends));
     }
 
     Future<void> remove(WidgetTester tester) async {
@@ -2031,6 +2034,146 @@ void main() {
         }
         expect(original.uploads, hasLength(1));
         expect(original.sent, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    Future<void> reopen(WidgetTester tester, AgentSession session) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+      await openComposer(tester, session);
+    }
+
+    DraftCopy? pendingPhoto() => mgr.imageDraft(root, ChatDraft.keyFor(client.device, root.sendTarget));
+
+    for (final change in ['project', 'origin', 'provider', 'canonical']) {
+      testWidgets('a reused public ID with another $change cannot claim a photo', (tester) async {
+        await upload(tester, 'original');
+        await refuse(tester);
+        await reopen(tester, AgentSession.fromJson({
+          ...row(
+            root.id,
+            dir: change == 'project' ? '/else/app' : '/work/app',
+            origin: change == 'origin' ? 'cli' : 'desktop',
+            provider: change == 'provider' ? 'codex' : 'antigravity',
+            level: 'control',
+          ).toSummaryJson(),
+          'canonicalSessionId': change == 'canonical' ? 'canonical-B' : 'canonical-A',
+        }));
+        expect(find.byKey(copy), findsNothing);
+        expect(find.text('fixture.png'), findsNothing);
+        expect(editor(tester), isEmpty);
+        await tester.enterText(find.byType(TextField), 'other');
+        await reopen(tester, root);
+        await recover(tester, 'original');
+        expect(pendingPhoto(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    for (final mode in [
+      'repeat', 'alias', 'aliasEdit', 'sameEdit', 'twoImages', 'staleDenial', 'aliasRevoked',
+    ]) {
+      testWidgets('a claimed photo has a single editor: $mode', (tester) async {
+        final alias = canonical('Alias', access: 'control');
+        await upload(tester, 'original');
+        await refuse(tester);
+        await recover(tester, 'original');
+        if (mode == 'repeat') {
+          for (final page in [root, alias, root]) {
+            await reopen(tester, page);
+            await recover(tester, 'original');
+          }
+        } else if (mode == 'staleDenial') {
+          await startPolicyCheck(tester);
+          final stale = client.checks.last;
+          await startPolicyCheck(tester);
+          client.checks.last.complete(root);
+          await settleRoute(tester, streaming: true);
+          stale.completeError(const SessionAccessDenied());
+          await settleRoute(tester, streaming: true);
+        } else if (mode == 'aliasRevoked') {
+          mgr.syncDetails(canonical('Alias', access: 'view'));
+          await tester.pumpAndSettle();
+          expect(find.text('fixture.png'), findsNothing);
+        } else {
+          await openAbove(tester, mode == 'sameEdit' ? root : alias);
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+          if (mode == 'twoImages') await attachImage(tester, name: 'second.png');
+          if (mode != 'alias') await tester.enterText(find.byType(TextField), 'other');
+          await backBelow(tester);
+        }
+        await reopen(tester, root);
+        if (mode == 'aliasRevoked') {
+          expect(find.byKey(copy), findsNothing);
+        } else {
+          // The upper page closes first, returning its own caption with its photo.
+          if (mode == 'twoImages') {
+            await recover(tester, 'other', name: 'second.png');
+            await remove(tester);
+          }
+          await recover(tester, 'original');
+        }
+        expect(pendingPhoto(), isNull);
+        expect(client.sent, hasLength(1));
+        expect(client.uploads, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    for (final mode in [
+      'accepted', 'late409', 'closed', 'forbidden', 'active409', 'timeout', 'newEdit', 'revoked',
+    ]) {
+      testWidgets('manual photo retry keeps at most one edited copy: $mode', (tester) async {
+        await upload(tester, 'original');
+        await refuse(tester);
+        await recover(tester, 'original');
+        await tester.enterText(find.byType(TextField), 'edited');
+        await tapSend(tester);
+        expect(client.sent.last, contains('edited'));
+        expect(client.targets.last, canonical('A').sendTarget);
+        expect(client.uploads.last, canonical('A').sendTarget);
+        final retry = client.streams.last;
+        if (mode != 'active409') {
+          await startPolicyCheck(tester);
+          if (mode == 'revoked') {
+            client.checks.last.completeError(const SessionAccessDenied());
+          } else {
+            client.checks.last.complete(root);
+          }
+          await settleRoute(tester, streaming: true);
+        }
+        if (mode == 'newEdit') await tester.enterText(find.byType(TextField), 'later');
+        if (mode == 'closed') await tester.pumpWidget(const SizedBox());
+        if (mode == 'accepted') {
+          retry.add(const BridgeStreamEvent(type: 'done', runId: 'accepted'));
+        } else if (mode == 'timeout') {
+          await tester.pump(const Duration(seconds: 67));
+        } else {
+          retry.add(BridgeStreamEvent(type: 'error', httpStatus: mode == 'forbidden' ? 403 : 409));
+        }
+        unawaited(retry.close());
+        await settleRoute(tester, streaming: true);
+        if (mode == 'newEdit') expect(editor(tester), 'later');
+        await reopen(tester, root);
+        final queue = mgr.stateOf(root.id).queue;
+        if (mode == 'active409') {
+          expect(queue.single.image?.name, 'fixture.png');
+          expect(queue.single.rawText, 'edited');
+          expect(queue.single.interrupted, isTrue);
+        } else {
+          expect(queue, isEmpty);
+        }
+        if (const {'late409', 'closed', 'timeout', 'newEdit'}.contains(mode)) {
+          await recover(tester, 'edited', sends: 2);
+        } else {
+          expect(find.text('fixture.png'), findsNothing);
+          expect(find.byKey(copy), findsNothing);
+        }
+        expect(pendingPhoto(), isNull);
+        expect(client.sent, hasLength(2));
+        expect(client.uploads, hasLength(2));
         await tester.pumpWidget(const SizedBox());
       });
     }
