@@ -2,7 +2,10 @@
   let curSess = null;
   let panelVersion = 0, diffVersion = 0;
   const canControl = () => curSess?.id && (!curSess.projectAccess || curSess.projectAccess === 'control');
-  let gitFiles = [], statusVersion = 0, gitWriting = false;
+  let gitFiles = [], statusVersion = 0;
+  // A write belongs to the working directory even if the drawer is closed
+  // or another session opens it. Keep only pending and unreviewed results.
+  const gitOperations = new Map();
   let replacements = new Set();
   let drawerOpen = false;
   let drawerTab = 'diff';
@@ -33,10 +36,11 @@
     if (curSess?.id !== sess?.id || curSess?.workdir !== sess?.workdir ||
         curSess?.providerId !== sess?.providerId ||
         curSess?.expectedTarget?.canonicalSessionId !== sess?.expectedTarget?.canonicalSessionId ||
+        curSess?.expectedTarget?.projectAccess !== sess?.expectedTarget?.projectAccess ||
+        curSess?.expectedTarget?.workdir !== sess?.expectedTarget?.workdir ||
         curSess?.projectAccess !== sess?.projectAccess || curSess?.originForm !== sess?.originForm) {
       panelVersion++;
-      gitWriting = false;
-      clearGitRecovery();
+      hideGitRecovery();
       resetGitList();
       if ($('deskDiffToggleBtn')) $('deskDiffToggleBtn').textContent = '工作区';
       clearTimeout(atTimer);
@@ -171,7 +175,15 @@
     if ($('wbCommitBtn')) $('wbCommitBtn').disabled = true;
   }
 
-  function clearGitRecovery() {
+  const gitWorkspace = () => gitDir(curSess?.workdir || curSess?.expectedTarget?.workdir || '');
+  const gitAccess = () => canControl() && curSess.expectedTarget?.projectAccess === 'control' &&
+    gitWorkspace() && gitWorkspace() === gitDir(curSess.expectedTarget.workdir || '');
+  const gitOwner = () => {
+    const t = curSess.expectedTarget;
+    return JSON.stringify([t.providerId, t.originForm, t.canonicalSessionId || curSess.id]);
+  };
+
+  function hideGitRecovery() {
     const note = $('wbGitRecovery');
     if (!note) return;
     note.hidden = true;
@@ -179,25 +191,46 @@
     note.querySelector('button').onclick = null;
   }
 
-  function showGitRecovery(message) {
+  function renderGitRecovery(verified) {
+    const workspace = gitWorkspace(), view = panelVersion;
+    const operation = gitOperations.get(workspace);
+    if (!operation?.message || !gitAccess()) return hideGitRecovery();
+    const message = verified && operation.owner === gitOwner() ? operation.message
+      : '该工作区有未核对的 Git 操作，请先在本机 Git 中检查暂存区和文件。';
     const note = $('wbGitRecovery');
     if (!note) return window.showToast?.(message);
     note.querySelector('span').textContent = message;
     note.hidden = false;
-    note.querySelector('button').onclick = () => {
-      clearGitRecovery();
+    const button = note.querySelector('button');
+    const request = statusVersion;
+    button.disabled = !verified;
+    button.onclick = () => {
+      if (!verified || view !== panelVersion || request !== statusVersion || !gitAccess() ||
+          workspace !== gitWorkspace() || gitOperations.get(workspace) !== operation) return;
+      gitOperations.delete(workspace);
+      hideGitRecovery();
       window.wbRefreshGitPanel(false);
     };
   }
 
-  const gitWritable = () => canControl() && !gitWriting && $('wbGitRecovery')?.hidden !== false &&
-    curSess.expectedTarget?.projectAccess === 'control' && gitFiles.length &&
+  const gitWritable = () => gitAccess() && !gitOperations.has(gitWorkspace()) && gitFiles.length &&
     gitFiles.every(f => f.version);
+
+  function canModifyWorkspace() {
+    if (!gitAccess()) return false;
+    const operation = gitOperations.get(gitWorkspace());
+    if (!operation) return true;
+    window.showToast?.(operation.message ? '请先在「变更」中核对 Git 操作' : 'Git 操作进行中，请稍候');
+    return false;
+  }
 
   window.wbRefreshGitPanel = async function (badgeOnly) {
     // Never replace the user's reviewed snapshot on a background session refresh.
-    if (!canControl() || gitWriting || (badgeOnly && drawerOpen)) return;
-    if (!badgeOnly) resetGitList();
+    if (!canControl() || (badgeOnly && drawerOpen)) return;
+    if (!badgeOnly) {
+      resetGitList();
+      renderGitRecovery(false);
+    }
     const request = ++statusVersion;
     const btn = $('deskDiffToggleBtn');
     try {
@@ -217,6 +250,7 @@
           : '工作区';
       }
       if (badgeOnly) return;
+      renderGitRecovery(d.isGitRepo);
       gitFiles = files;
       replacements = replacementRows(files, d.workdir);
       const writable = gitWritable();
@@ -226,7 +260,9 @@
         bar.innerHTML = d.isGitRepo
           ? `<span>⎇ ${esc(d.branch || 'HEAD')}${d.isWorktree ? ' (Worktree)' : ''}</span>${d.isWorktree ? `<button class="link-btn" type="button" onclick="wbCleanupWorktree()">清理 Worktree</button>` : ''}`
           : '<span>当前目录非 Git 仓库</span>';
-        if (files.length && !writable && $('wbGitRecovery')?.hidden !== false) bar.append(' · 仅可查看，请核对权限或更新 Studio');
+        const operation = gitOperations.get(gitWorkspace());
+        if (operation && !operation.message && gitAccess()) bar.append(' · Git 操作进行中…');
+        else if (files.length && !writable && $('wbGitRecovery')?.hidden !== false) bar.append(' · 仅可查看，请核对权限或更新 Studio');
         else if (replacements.size) bar.append(' · 文件与目录互换，相关路径须一起提交，不能单独撤销');
       }
       const listEl = $('wbGitFileList');
@@ -262,7 +298,7 @@
   };
 
   async function openFileDiff(file) {
-    if (!canControl() || gitWriting || !gitFiles.includes(file)) return;
+    if (!canControl() || !gitFiles.includes(file)) return;
     const diff = ++diffVersion;
     const el = $('wbGitDiffCode');
     if (el) el.textContent = '加载 Diff 中...';
@@ -279,8 +315,9 @@
 
   async function writeGit(action, body, done) {
     if (!gitWritable()) return;
-    const view = panelVersion;
-    gitWriting = true;
+    const view = panelVersion, workspace = gitWorkspace();
+    const operation = {owner: gitOwner(), message: ''};
+    gitOperations.set(workspace, operation);
     resetGitList();
     if ($('wbGitFileList')) $('wbGitFileList').textContent = '处理中…';
     try {
@@ -289,17 +326,17 @@
         body: JSON.stringify({ ...body, expectedTarget: curSess.expectedTarget }),
       });
       const d = await r.json();
-      if (view !== panelVersion) return;
-      if (r.ok) done(d);
-      else if (d.status === 'partial') showGitRecovery(d.error || '操作已部分完成，请在 Git 中核对后再继续');
-      else window.showToast?.(d.error || '操作失败，请重新核对文件');
+      if (d.status === 'partial') {
+        operation.message = d.error || '操作已部分完成，请在 Git 中核对后再继续';
+      } else if (view === panelVersion) {
+        if (r.ok) done(d);
+        else window.showToast?.(d.error || '操作失败，请重新核对文件');
+      }
     } catch (_) {
       if (view === panelVersion) window.showToast?.('操作结果未确认，请重新核对工作区');
     } finally {
-      if (view === panelVersion) {
-        gitWriting = false;
-        window.wbRefreshGitPanel(false);
-      }
+      if (!operation.message) gitOperations.delete(workspace);
+      if (canControl() && workspace === gitWorkspace()) window.wbRefreshGitPanel(false);
     }
   }
 
@@ -351,7 +388,7 @@
 
   window.wbCreateCheckpoint = async function () {
     const view = panelVersion;
-    if (!canControl()) return;
+    if (!canModifyWorkspace()) return;
     const r = await fetch(`/local/sessions/${encodeURIComponent(curSess.id)}/checkpoints`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: '手动快照', expectedTarget: curSess.expectedTarget }),
     });
@@ -362,9 +399,9 @@
   };
 
   window.wbRevertCheckpoint = async function (ref) {
-    if (!canControl()) return;
+    if (!canModifyWorkspace()) return;
     const view = panelVersion, id = curSess.id, expectedTarget = curSess.expectedTarget;
-    const current = () => view === panelVersion && curSess?.id === id && canControl();
+    const current = () => view === panelVersion && curSess?.id === id && gitAccess() && !gitOperations.has(gitWorkspace());
     const call = async (action, data) => {
       const res = await fetch(`/local/sessions/${encodeURIComponent(id)}/checkpoints/${action}`, {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ref, ...data, expectedTarget}),
@@ -419,7 +456,7 @@
 
   window.wbCleanupWorktree = async function () {
     const view = panelVersion;
-    if (!canControl() || !curSess?.workdir || !confirm('确认移除当前隔离 Worktree 工作区？')) return;
+    if (!canModifyWorkspace() || !curSess?.workdir || !confirm('确认移除当前隔离 Worktree 工作区？')) return;
     const repoDir = curSess.workdir.split(/[\\/]\.meshdesk-worktrees[\\/]/)[0];
     const r = await fetch('/local/git/worktrees', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },

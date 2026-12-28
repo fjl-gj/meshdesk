@@ -223,6 +223,122 @@ class StudioGit(unittest.TestCase):
         self.assertTrue(self.commit.is_enabled())
         self.assertEqual(p.evaluate('writes.length'), 2)
 
+    def test_partial_result_survives_drawer_and_project_switches(self):
+        p = self.page
+        note = p.locator('#wbGitRecovery')
+        files = [dict(path='draft', status='M', version='old')]
+        for action in ('commit', 'discard'):
+            for timing in ('drawer', 'before', 'away', 'back'):
+                with self.subTest(action=action, timing=timing):
+                    target = dict(TARGET, workdir=f'/original/{action}/{timing}')
+                    self.open_project(files, target)
+                    start = p.evaluate('writes.length')
+                    self.message.fill('review this')
+                    (self.commit if action == 'commit' else self.discard.first).click()
+                    partial = """action => pending[action](409, {status:'partial', error:'inspect original'})"""
+                    if timing in ('drawer', 'before'):
+                        p.evaluate(partial, action)
+                        self.rows.first.wait_for()
+                        self.assertTrue(note.is_visible())
+                    if timing == 'drawer':
+                        self.toggle.click()
+                        self.toggle.click()
+                    else:
+                        self.open_project(files, dict(TARGET, workdir='/other'))
+                        if timing == 'away':
+                            p.evaluate(partial, action)
+                        self.assertTrue(note.is_hidden())
+                        self.assertNotIn('inspect original', note.text_content())
+                        self.assertTrue(self.commit.is_enabled())
+                        self.open_project(files, target)
+                        if timing == 'back':
+                            # Returning before the response must not unlock another write.
+                            self.assertTrue(self.commit.is_disabled())
+                            self.assertTrue(self.discard.first.is_disabled())
+                            self.message.fill('new draft')
+                            p.evaluate('wbCommitAll()')
+                            p.evaluate(partial, action)
+                            self.assertEqual(self.message.input_value(), 'new draft')
+                    self.rows.first.wait_for()
+                    self.assertTrue(note.is_visible())
+                    self.assertIn('inspect original', note.text_content())
+                    self.assertTrue(self.commit.is_disabled())
+                    self.assertTrue(self.discard.first.is_disabled())
+                    self.message.fill('no retries')
+                    p.evaluate("wbCommitAll(); snapshot.files[0].version='reviewed'")
+                    self.assertEqual(p.evaluate('writes.length'), start + 1)
+                    note.locator('button').click()
+                    self.rows.first.wait_for()
+                    self.assertTrue(note.is_hidden())
+                    self.assertTrue(self.commit.is_enabled())
+                    self.assertEqual(p.evaluate('writes.length'), start + 1)
+        self.assertEqual(p.evaluate('toasts'), [])
+
+    def test_workspace_review_requires_control_and_fresh_status(self):
+        p = self.page
+        files = [dict(path='a', version='v')]
+        note = p.locator('#wbGitRecovery')
+        ack = note.locator('button')
+        original = dict(TARGET, workdir='D:/Work/App')
+        self.open_project(files, original)
+        self.discard.first.click()
+        p.evaluate("""target => {
+            onWorkbenchSessionChange({...target,id:'alias',expectedTarget:target});
+            pending.discard(409,{status:'partial',error:'original recovery details'});
+        }""", dict(original, projectAccess='chat'))
+        self.assertTrue(self.toggle.is_hidden())
+        self.assertTrue(note.is_hidden())
+        self.assertNotIn('original recovery details', note.text_content())
+        self.assertEqual(p.evaluate('toasts'), [])
+        # Another session on this same working directory shares the write
+        # barrier but must not receive the first session's result text.
+        self.open_project(files, dict(original, workdir=r'd:\work\app', canonicalSessionId='sibling'))
+        self.assertTrue(note.is_visible())
+        self.assertNotIn('original recovery details', note.text_content())
+        self.assertTrue(self.commit.is_disabled())
+        ack.evaluate('el => { window.oldAck = el.onclick }')
+        self.open_project(files, original)
+        p.evaluate('oldAck(); wbCreateCheckpoint(); wbRevertCheckpoint("ref"); wbCleanupWorktree()')
+        self.assertIn('original recovery details', note.text_content())
+        self.assertTrue(self.discard.first.is_disabled())
+        self.assertEqual(p.evaluate('writes.length'), 1)
+        ack.evaluate('el => { window.oldAck = el.onclick }')
+        p.evaluate("snapshot.workdir='/wrong'; wbRefreshGitPanel(false)")
+        self.assertTrue(ack.is_disabled())
+        p.evaluate("oldAck(); snapshot.workdir='D:/Work/App'; wbRefreshGitPanel(false)")
+        self.rows.first.wait_for()
+        self.assertTrue(note.is_visible())
+        self.assertTrue(self.commit.is_disabled())
+        p.evaluate("snapshot.files[0].version='checked'")
+        ack.click()
+        self.discard.first.click()
+        self.assertEqual(p.evaluate('writes[1].body.version'), 'checked')
+
+    def test_pending_writes_in_two_projects_settle_independently(self):
+        p = self.page
+        files = [dict(path='a', version='1')]
+        note = p.locator('#wbGitRecovery')
+        other = dict(TARGET, workdir='/other')
+        self.open_project(files)
+        self.message.fill('first project')
+        self.commit.click()
+        self.open_project(files, other)
+        self.discard.first.click()
+        self.open_project(files)
+        self.message.fill('do not clear')
+        p.evaluate("""pending.discard(409,{status:'partial',error:'inspect other'});
+                      pending.commit(200,{commitHash:'late success'})""")
+        self.rows.first.wait_for()
+        self.assertTrue(self.commit.is_enabled())
+        self.assertTrue(note.is_hidden())
+        self.assertEqual(self.message.input_value(), 'do not clear')
+        self.assertEqual(p.evaluate('toasts'), [])
+        self.open_project(files, other)
+        self.assertIn('inspect other', note.text_content())
+        self.assertTrue(self.commit.is_disabled())
+        self.assertTrue(self.discard.first.is_disabled())
+        self.assertEqual(p.evaluate('writes.length'), 2)
+
     def test_unversioned_listing_permissions_and_project_mismatch(self):
         p = self.page
         self.open_project([dict(path='known', version='v'), dict(path='legacy')])
