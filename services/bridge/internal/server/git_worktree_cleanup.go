@@ -12,6 +12,38 @@ import (
 )
 
 var errWorktreeReview = errors.New("工作树实例、分支或提交已变化，请刷新后重新核对")
+var errWorktreeBisect = errors.New("此工作树正在进行 Git 二分查找，请先在本机结束二分查找后再清理")
+var errWorktreeNotes = errors.New("此工作树仍有 Git 备注合并状态，请先在本机核对并完成或中止备注合并")
+
+// Bisect and notes merges can leave a clean index and an unchanged HEAD.
+// They belong to this checkout and prevent retirement, not ordinary commits.
+func checkWorktreeOperation(admin string) error {
+	if err := checkGitOperation(admin); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(admin, "BISECT_START")); !os.IsNotExist(err) {
+		return errWorktreeBisect
+	}
+	for _, marker := range []string{"NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF"} {
+		if _, err := os.Lstat(filepath.Join(admin, marker)); !os.IsNotExist(err) {
+			return errWorktreeNotes
+		}
+	}
+	// A completed merge may leave an empty directory. Preserve unresolved
+	// edits even if the refs disappeared, and never follow a replacement link.
+	notes := filepath.Join(admin, "NOTES_MERGE_WORKTREE")
+	info, err := os.Lstat(notes)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return errWorktreeNotes
+	}
+	if files, err := os.ReadDir(notes); err != nil || len(files) != 0 {
+		return errWorktreeNotes
+	}
+	return nil
+}
 
 // The checkout and its private registration can be recreated under identical
 // names, even on the same branch and commit. Bind both links and their parent
@@ -60,7 +92,7 @@ func (s *Server) localGitStatus(ctx context.Context, id, tree string) GitStatusR
 	}
 	before := worktreeInstance(root, tree, admin)
 	res := collectGitStatus(ctx, tree)
-	if err := checkGitOperation(admin); err != nil {
+	if err := checkWorktreeOperation(admin); err != nil {
 		res.WorktreeBlockReason = err.Error()
 	} else if before != "" && len(res.Files) == 0 && before == worktreeInstance(root, tree, admin) {
 		res.WorktreeReview = worktreeReview(id, tree, before, res.Branch, res.head)
@@ -111,7 +143,7 @@ func worktreeAdmin(ctx context.Context, root, tree string) (string, string, erro
 }
 
 func checkWorktreeClean(ctx context.Context, tree, admin string, reviewed func(branch, head string) bool, indexLock *worktreeLock) error {
-	if err := checkGitOperation(admin); err != nil {
+	if err := checkWorktreeOperation(admin); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(admin)
@@ -249,7 +281,7 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 		return "", errors.New("工作树的 Git 索引正在使用或无法锁定，请先在本机核对")
 	}
 	defer indexLock.release()
-	if err := checkGitOperation(admin); err != nil {
+	if err := checkWorktreeOperation(admin); err != nil {
 		return "", err
 	}
 	files := filepath.Join(backup, "files")
@@ -276,20 +308,33 @@ func removeGitWorktree(ctx context.Context, root, tree, sessionID, review string
 	if err != nil || !bytes.Equal(got, pointer) || !lock.held() || !indexLock.held() || ctx.Err() != nil || worktreeInstance(root, files, admin) != instance {
 		return restore(errWorktreeReview)
 	}
-	if err := checkGitOperation(admin); err != nil {
+	if err := checkWorktreeOperation(admin); err != nil {
 		return restore(err)
 	}
 	if err := os.Rename(link, saved); err != nil {
 		return restore(err)
 	}
-	retired := filepath.Join(backup, "admin")
-	if err := os.Rename(admin, retired); err != nil {
+	restoreLink := func(cause error) (string, error) {
 		if _, stat := os.Lstat(link); !os.IsNotExist(stat) || os.Rename(saved, link) != nil {
 			return partial()
 		}
-		return restore(err)
+		return restore(cause)
+	}
+	retired := filepath.Join(backup, "admin")
+	if err := os.Rename(admin, retired); err != nil {
+		return restoreLink(err)
 	}
 	lock.path = filepath.Join(retired, "locked")
 	indexLock.path = filepath.Join(retired, "index.lock")
+	// Neither Git lock serializes notes or bisect metadata. Inspect the
+	// registration we actually moved, not a new checkout at the old path.
+	if err := checkWorktreeOperation(retired); err != nil {
+		if _, stat := os.Lstat(admin); !os.IsNotExist(stat) || !lock.held() || !indexLock.held() || os.Rename(retired, admin) != nil {
+			return partial()
+		}
+		lock.path = filepath.Join(admin, "locked")
+		indexLock.path = filepath.Join(admin, "index.lock")
+		return restoreLink(err)
+	}
 	return backup, nil
 }
