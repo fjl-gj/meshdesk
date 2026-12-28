@@ -942,18 +942,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickImage() async {
-    final view = _viewVersion;
+    final draft = _draft;
     final key = _draftKey;
-    final chatOnly = _session.sendTarget.projectAccess != 'control';
+    if (!_writable || draft == null || draft.key != key) return;
+    final caption = _inputCtrl.text;
+    final previous = _composerImage;
+    AgentSession? editor() {
+      // A fast picker can finish before the options sheet has animated
+      // out. The draft and owner identify the editor even while covered.
+      if (!mounted || _mgr.released || _accessDenied ||
+          _st.replaced(_session) || !_session.canSend || _draft != draft ||
+          _draftKey != key || _inputCtrl.text != caption || _composerImage != previous) {
+        return null;
+      }
+      return _session;
+    }
+
     try {
-      final img = await NativeBridge.pickImage();
-      if (img != null && _current(view) && _writable && key == _draftKey) {
+      final attached = await _mgr.pickComposerImage(_imageOwner, _session, key, caption, editor: editor);
+      if (attached && mounted && _writable) {
         AppPreferences.instance.hapticSelection();
-        setState(() => _mgr.attachImage(_imageOwner, _session, key, img,
-            text: _inputCtrl.text, chatOnly: chatOnly));
+        setState(() {});
       }
     } catch (e) {
-      if (!mounted || !_current(view) || !_writable) return;
+      if (!mounted || !_writable || editor() == null) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
     }

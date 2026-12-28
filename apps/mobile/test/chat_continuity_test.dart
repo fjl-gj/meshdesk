@@ -356,12 +356,15 @@ void main() {
     expect(client.targets.single, expected);
   });
 
-  Future<void> attachImage(WidgetTester tester, {String name = 'fixture.png'}) async {
+  Future<void> attachImage(WidgetTester tester, {
+    String name = 'fixture.png',
+    Completer<bool>? picker,
+  }) async {
     const channel = MethodChannel('com.meshdesk.app/device_info');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       channel,
-      (call) async => call.method == 'pickImage'
+      (call) async => call.method == 'pickImage' && (picker == null || await picker.future)
           ? {
               'name': name,
               'bytes': base64Decode(
@@ -375,7 +378,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(LucideIcons.image));
     await tester.pumpAndSettle();
-    expect(find.text(name), findsOneWidget);
+    expect(find.text(name), picker == null ? findsOneWidget : findsNothing);
   }
 
   Future<void> switchTo(WidgetTester tester, String from, AgentSession target) async {
@@ -1844,6 +1847,86 @@ void main() {
   group('image draft lifecycle', () {
     final root = canonical('A', access: 'control');
     final other = row('B', level: 'control');
+
+    for (final mode in [
+      'same', 'pending', 'chat', 'denied', 'readOnly', 'moved', 'cancel', 'changed',
+      'exitPending', 'unpair', 'regrant', 'pendingDeny', 'pendingView', 'timeout',
+    ]) {
+      testWidgets('picker across policy refresh: $mode', (tester) async {
+        await openComposer(tester, root);
+        await tester.enterText(find.byType(TextField), 'caption');
+        await tester.pump(const Duration(milliseconds: 500));
+        final picker = Completer<bool>();
+        await attachImage(tester, picker: picker);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await startPolicyCheck(tester);
+        final check = client.checks.last;
+        if (mode == 'denied' || mode == 'regrant') {
+          check.completeError(const SessionAccessDenied());
+        } else if (mode == 'readOnly') {
+          check.complete(canonical('A', access: 'view'));
+        } else if (mode == 'moved') {
+          check.complete(canonical('A', dir: '/else'));
+        } else if (!mode.startsWith('pending') && mode != 'exitPending' && mode != 'timeout') {
+          check.complete(mode == 'chat' ? canonical('A') : root);
+        }
+        if (check.isCompleted) await tester.pumpAndSettle();
+        if (mode == 'changed') await tester.enterText(find.byType(TextField), 'new caption');
+        if (mode == 'unpair') SessionStreamManager.release(client.device.id);
+        if (mode == 'regrant') {
+          await startPolicyCheck(tester);
+          client.checks.last.complete(root);
+          await tester.pumpAndSettle();
+        }
+        picker.complete(mode != 'cancel');
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        if (!check.isCompleted) {
+          expect(find.text('fixture.png'), findsNothing);
+          expect(find.byKey(copy), findsNothing);
+          if (mode == 'exitPending') await tester.pumpWidget(const SizedBox());
+          if (mode == 'pendingDeny') {
+            check.completeError(const SessionAccessDenied());
+          } else if (mode == 'pendingView') {
+            check.complete(canonical('A', access: 'view'));
+          } else if (mode == 'timeout') {
+            check.completeError(TimeoutException('fixture timeout'));
+          } else {
+            check.complete(root);
+          }
+        }
+        await tester.pumpAndSettle();
+        expect(client.uploads, isEmpty);
+        expect(client.sent, isEmpty);
+        if (const {'same', 'pending', 'chat'}.contains(mode)) {
+          expect(find.text('fixture.png'), findsOneWidget);
+          expect(editor(tester), 'caption');
+          expect(find.byKey(copy), findsNothing);
+          client.uploading = Completer<String>()..complete('/work/app/fixture.png');
+          await tapSend(tester);
+          final target = (mode == 'chat' ? canonical('A') : root).sendTarget;
+          expect(client.uploads.single, target);
+          expect(client.targets.single, target);
+        } else if (const {'exitPending', 'changed', 'timeout'}.contains(mode)) {
+          if (mode == 'timeout') await tester.pumpWidget(const SizedBox());
+          if (mode != 'changed') await openComposer(tester, root);
+          if (mode == 'changed') expect(editor(tester), 'new caption');
+          expect(find.text('fixture.png'), findsNothing);
+          await tester.tap(find.byKey(copy));
+          await tester.pump();
+          expect(find.text('fixture.png'), findsOneWidget);
+          expect(editor(tester), 'caption');
+          expect(client.sent, isEmpty);
+        } else {
+          expect(find.text('fixture.png'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await openComposer(tester, root);
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
 
     Future<void> upload(WidgetTester tester, String caption) async {
       await openComposer(tester, root);

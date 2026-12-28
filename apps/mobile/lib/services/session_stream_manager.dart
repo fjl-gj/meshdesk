@@ -656,14 +656,45 @@ class SessionStreamManager extends ChangeNotifier {
   // The key also pins the pairing and the complete canonical session scope.
   ComposerImage? composerImage(Object owner, String? key) => _composerImages[(owner, key)];
 
+  // Register before opening the native picker. A policy refresh can pause
+  // the editor, but denial or unpairing cancels this exact selection even
+  // if the user regains access before the picker returns.
+  Future<bool> pickComposerImage(Object owner, AgentSession session, String key, String text,
+      {required AgentSession? Function() editor}) async {
+    if (!_canRecover(session)) return false;
+    final target = session.sendTarget;
+    final selection = _DraftReceipt(key, target);
+    _receipts.add(selection);
+    try {
+      final image = await NativeBridge.pickImage();
+      if (image == null || !_receipts.contains(selection)) return false;
+      final current = editor();
+      if (current == null || current.sendTarget.scope != target.scope) {
+        selection.recovery = DraftCopy(text, image);
+        notifyDraftCopy(key);
+        return false;
+      }
+      // Like a photo already in the editor, keep it hidden while paused.
+      // The editor only becomes usable after the same chat is verified.
+      _storeImage(owner, key, ComposerImage._(target, image, text,
+          target.projectAccess != 'control' || current.sendTarget.projectAccess != 'control'));
+      return true;
+    } finally {
+      if (selection.recovery == null) _receipts.remove(selection);
+    }
+  }
+
   void attachImage(Object owner, AgentSession session, String key, PickedImage image,
       {required String text, required bool chatOnly}) {
     if (!_canRecover(session)) return;
+    final target = session.sendTarget;
+    _storeImage(owner, key, ComposerImage._(target, image, text, chatOnly || target.projectAccess != 'control'));
+  }
+
+  void _storeImage(Object owner, String key, ComposerImage photo) {
     final previous = _composerImages[(owner, key)];
     if (previous != null) _returnImage(key, previous);
-    final target = session.sendTarget;
-    _composerImages[(owner, key)] =
-        ComposerImage._(target, image, text, chatOnly || target.projectAccess != 'control');
+    _composerImages[(owner, key)] = photo;
   }
 
   void removeImage(Object owner, String key) => _composerImages.remove((owner, key));
