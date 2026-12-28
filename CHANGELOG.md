@@ -2,6 +2,30 @@
 
 All notable changes to **MeshDesk AI** are documented in this file.
 
+## [v0.12.38](https://github.com/fjl-gj/meshdesk/releases/tag/v0.12.38) — 2026-12-29
+
+Studio / Bridge `0.12.38` · Android `0.12.22+102` · Relay `0.10.9`
+
+### 中文
+
+- **更容易区分项目和会话** — 按最近、项目或运行中浏览会话。展开同名项目可查看完整路径。底栏为内容留出空间，扫码移至中间。设置中的主题和语言与其他选项左对齐。
+- **在原会话找回待发送内容** — 选图时遇到权限复核，确认仍可聊天后可继续编辑。若已改写说明或离开页面，可在原会话点「找回图片和草稿」。撤权、解绑或结束进程后需重新选图。
+- **重连后核对原任务进度** — 切换主机或恢复网络后，任务状态、停止操作和排队回执跟随原会话。网页端和手机端会重新检查当前项目的操作权限。
+- **重建工作树后重新核对文件** — 同一路径的工作树重建后，旧列表不能继续提交或撤销。刷新并确认差异后再操作。Studio 会按直接所属项目核对嵌套工作树，保护未完成的 Git 操作。
+- **用 Telegram 话题分别跟进任务** — 可在 Telegram 私聊中用不同话题跟进不同会话。会话暂时不可用时，完成通知会保留并重试。微信切换会话时会解除旧目标，减少误发。
+- **先更新电脑端，再覆盖安装手机端** — 建议同时使用 Studio 0.12.38 和 MeshDesk Go 0.12.22，保留原配对，勿卸载或清除应用数据。使用网页版时请先保存未发送内容，再关闭并重新打开页面。
+
+### English
+
+- **Find a project or an active session** — Browse recent sessions, projects or running tasks. Expand a project to check its full path. Navigation now has its own space, with Scan in the middle. Theme and language controls align with other settings.
+- **Recover a photo in the original chat** — If access is checked while the picker is open, you can continue editing once chat access is confirmed. Return to the original chat to recover the photo and caption after editing or navigating away. Pick the photo again after access is revoked, the host is unpaired or the app process exits.
+- **Check the original task after reconnecting** — Progress, stop requests and queue receipts stay with the original session when you switch hosts or reconnect. Web and mobile clients recheck project access before acting.
+- **Review changes again after recreating a worktree** — A stale file list cannot commit or discard changes in a replacement worktree. Refresh the diff first. Studio checks the immediate parent project when cleaning up nested worktrees and preserves unfinished Git operations.
+- **Follow sessions in separate Telegram topics** — Use topics in a private Telegram chat to follow different sessions. Completion notices retry if a session is temporarily unavailable. Switching Weixin sessions clears the previous target.
+- **Update Studio and install over the existing Android app** — Use Studio 0.12.38 with MeshDesk Go 0.12.22. Keep the original pairing and app data. Save unsent text before closing and reopening the web client.
+
+[Full comparison](https://github.com/fjl-gj/meshdesk/compare/v0.12.37...v0.12.38)
+
 ## [v0.12.37](https://github.com/fjl-gj/meshdesk/releases/tag/v0.12.37) — 2026-12-24
 
 Studio / Bridge `0.12.37` · Android `0.12.21+85` · Relay `0.10.9`

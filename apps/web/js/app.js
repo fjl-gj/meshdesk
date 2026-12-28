@@ -1,5 +1,5 @@
 import { createAccountController } from './account_ui.js?v=16';
-import { BridgeApi, pairHost } from './api.js?v=15';
+import { BridgeApi, pairHost } from './api.js?v=16';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
