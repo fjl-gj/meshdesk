@@ -14,6 +14,19 @@ import (
 
 var errGitReview = errors.New("文件版本或选择范围已变化，请刷新 Git 列表后重新确认；旧版客户端请先升级")
 
+// Paths and Git objects can all be identical after a checkout is recreated.
+// Include the project's directory and private Git registration in every
+// file review, even for deletions where there is no file left to identify.
+func gitReviewScope(project, admin string) string {
+	dirID := worktreeFileID(project, true)
+	adminID := worktreeFileID(admin, true)
+	headID := worktreeFileID(filepath.Join(admin, "HEAD"), false)
+	if dirID == "" || adminID == "" || headID == "" {
+		return ""
+	}
+	return strings.Join([]string{pathKey(project), dirID, adminID, headID}, "\x00")
+}
+
 // Read the same NUL-delimited status for the list and for mutation checks.
 // Porcelain v2 gives the staged blob, modes and the actual rename pair shown
 // by status, without guessing additional renames via a separate diff.
@@ -22,11 +35,15 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 	if strings.TrimSpace(dir) == "" {
 		return res
 	}
-	prefix, err := runGitCmd(ctx, dir, "rev-parse", "--show-prefix")
-	if err != nil {
+	location, err := runGitCmd(ctx, dir, "rev-parse", "--absolute-git-dir", "--show-prefix")
+	admin, prefix, ok := strings.Cut(location, "\n")
+	if err != nil || !ok {
 		return res
 	}
+	admin = filepath.FromSlash(strings.TrimSuffix(admin, "\r"))
 	prefix = strings.TrimRight(prefix, "\r\n")
+	project := canonicalDir(dir)
+	scope := gitReviewScope(project, admin)
 	raw, err := runGitCmd(ctx, dir, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "-uall", "--", ".")
 	if err != nil {
 		return res
@@ -37,7 +54,6 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 		return res
 	}
 	defer root.Close()
-	project := pathKey(canonicalDir(dir))
 	seen := make(map[string]int)
 	rows := strings.Split(raw, "\x00")
 	for i := 0; i < len(rows); i++ {
@@ -108,11 +124,16 @@ func gitSnapshot(ctx context.Context, dir string, wanted map[string]bool) GitSta
 			res.Files[prev].Version = ""
 			supported = false
 		}
-		if supported && res.head != "" && (wanted == nil || wanted[file.Path]) {
-			file.Version = gitFileVersion(ctx, root, project, res.head, res.Branch, record, file)
+		if supported && scope != "" && res.head != "" && (wanted == nil || wanted[file.Path]) {
+			file.Version = gitFileVersion(ctx, root, scope, res.head, res.Branch, record, file)
 		}
 		seen[file.Path] = len(res.Files)
 		res.Files = append(res.Files, file)
+	}
+	if len(res.Files) > 0 && scope != gitReviewScope(project, admin) {
+		for i := range res.Files {
+			res.Files[i].Version = ""
+		}
 	}
 	return res
 }

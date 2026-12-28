@@ -53,6 +53,63 @@ func gitTestVersion(t *testing.T, dir, path string) string {
 	return ""
 }
 
+// A replacement checkout can have the same branch, HEAD, deleted paths and
+// copied files (including timestamps). A review belongs to the old checkout.
+func TestProjectGitWorktreeFileReview(t *testing.T) {
+	runGitTxnClients(t, func(t *testing.T, base *gitTxnFixture) {
+		add := func() string {
+			t.Helper()
+			tree, err := base.s.createWorkspaceTree(t.Context(), base.dir, "topic")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tree.Path
+		}
+		dir := add()
+		id := base.s.store.Create("codex", "fixture", dir, "").ID
+		d, _ := base.s.loadAnySession(id)
+		g := gitTxnFixture{t, dir, base.s, base.mobile, id, &promptTarget{"codex", dir, d.OriginForm, id, "control"}}
+		const draft = "draft.txt"
+		prepare := func() (string, string) {
+			t.Helper()
+			g.write(draft, "draft\n")
+			stamp := time.Unix(1700000000, 0)
+			if err := os.Chtimes(filepath.Join(dir, draft), stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(dir, "main.txt")); err != nil {
+				t.Fatal(err)
+			}
+			return gitTestVersion(t, dir, draft), gitTestVersion(t, dir, "main.txt")
+		}
+		oldDraft, oldDeletion := prepare()
+		// Capture identity eagerly: on Windows os.SameFile can look up both
+		// directory IDs by name after the replacement has already happened.
+		first := worktreeFileID(dir, true)
+		g.git("switch", "--detach")
+		base.git("worktree", "move", dir, dir+"-saved")
+		if add() != dir || first == "" || worktreeFileID(dir, true) == first {
+			t.Fatal("expected a distinct checkout at the same path")
+		}
+		draftVersion, deletion := prepare()
+		before := g.state()
+		if got := g.discard(draft, oldDraft, true); got != 409 {
+			t.Errorf("discard with old review: %d", got)
+		}
+		if got := g.commit(map[string]string{"main.txt": oldDeletion}, "main.txt"); got != 409 {
+			t.Errorf("commit with old review: %d", got)
+		}
+		if g.state() != before {
+			t.Fatal("stale operation changed the replacement checkout")
+		}
+		g.check(draft, "draft\n")
+		if g.discard(draft, draftVersion, true) != 200 ||
+			g.commit(map[string]string{"main.txt": deletion}, "main.txt") != 200 {
+			t.Fatal("fresh reviews should allow both operations")
+		}
+	})
+}
+
 // Exercise both HTTP adapters, including mobile request and response encryption.
 // Keep Git's test-only config in the outer non-parallel test.
 func TestProjectGitReview(t *testing.T) {
