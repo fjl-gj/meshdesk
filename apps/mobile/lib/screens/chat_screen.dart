@@ -427,6 +427,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _hubSub?.cancel();
     _draftSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
+    final image = _pendingImage;
+    if (_writable && image != null && _draft?.key == _draftKey) {
+      _mgr.keepImageDraft(_session, _draftKey, _inputCtrl.text, image);
+    }
     _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
     _mgr.hideSession(this);
@@ -701,21 +705,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (draft.onlyCopiesChanged) _flushDraftNow();
-    if (_collectRecoveryDrafts()) setState(() {});
+    _collectRecoveryDrafts();
+    // An attachment can become available or be consumed by an alias without
+    // changing the text in preferences.
+    setState(() {});
   }
 
   // A delayed refusal or unconfirmed POST belongs only to its verified
   // composer. Keep a manual, chat-only copy even in an empty editor.
-  bool _collectRecoveryDrafts() {
+  void _collectRecoveryDrafts() {
     final draft = _draft;
-    if (!_writable || draft == null) return false;
+    if (!_writable || draft == null) return;
     final copies = _mgr.takeRecoveryDrafts(_session, draft.key);
-    if (copies.isEmpty) return false;
+    if (copies.isEmpty) return;
     for (final text in copies) {
       draft.keepCopy(text);
     }
     _flushDraftNow();
-    return true;
   }
 
   // Only authoritative detail may bind a draft. A drawer summary can lack a
@@ -915,12 +921,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _switchDraft() {
+  void _switchDraft(DraftCopy? imageCopy) {
     final draft = _draft;
-    if (!_writable || draft == null || draft.key != _draftKey || _pendingImage != null) return;
+    if (!_routeCurrent || !_writable || draft == null || draft.key != _draftKey ||
+        _pendingImage != null || !_st.acceptsInput(_session)) {
+      return;
+    }
     if (!draft.changedElsewhere) {
-      draft.switchAlternate();
-      setState(_syncDraftText);
+      if (imageCopy == null) {
+        draft.switchAlternate();
+        setState(_syncDraftText);
+      } else {
+        if (_mgr.imageDraft(_session, draft.key, consume: imageCopy) == null) return;
+        final previous = draft.text;
+        draft.edit(imageCopy.text, restrictToChat: true);
+        draft.keepCopy(previous);
+        setState(() {
+          _syncDraftText();
+          _pendingImage = imageCopy.image;
+          _imageChatOnly = true;
+        });
+      }
     }
     _flushDraftNow();
   }
@@ -1375,6 +1396,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     final messages = _st.messages;
     final artifacts = _st.artifacts;
+    final imageCopy = _writable && _pendingImage == null && _draft != null
+        ? _mgr.imageDraft(_session, _draft!.key)
+        : null;
     final streaming = _st.streaming;
     final statusHint =
         _st.statusHint ??
@@ -1641,14 +1665,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   S.t('草稿已变化，重新附加原图片', 'Draft changed. Reattach image'),
                                 ),
                               ),
-                            if (_writable && _pendingImage == null && _draft?.hasAlternate == true)
+                            if (_writable && _pendingImage == null &&
+                                (imageCopy != null || _draft?.hasAlternate == true))
                               TextButton(
                                 key: const Key('switch_draft_copy'),
                                 onPressed: () {
-                                  if (_current(view)) _switchDraft();
+                                  if (_current(view)) _switchDraft(imageCopy);
                                 },
                                 child: Text(
-                                  S.t('切换草稿，发送前请核对会话记录', 'Switch drafts. Check history before sending.'),
+                                  imageCopy == null
+                                      ? S.t('切换草稿，发送前请核对会话记录', 'Switch drafts. Check history before sending.')
+                                      : S.t('找回图片和草稿，发送前请核对会话记录', 'Recover image and draft. Check history before sending.'),
                                 ),
                               )
                             else if (_writable && _olderDraft != null && _pendingImage == null)

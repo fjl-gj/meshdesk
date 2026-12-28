@@ -59,18 +59,27 @@ class _SessionTick extends ValueNotifier<int> {
   bool get observed => hasListeners;
 }
 
+// An upload is not acceptance of the message that references it. Keep the
+// original caption and bytes together, never the host's temporary file path.
+class DraftCopy {
+  const DraftCopy(this.text, [this.image]);
+  final String text;
+  final PickedImage? image;
+}
+
 // A dispatch can outlive its view. Receipts are never queued for execution.
 class _DraftReceipt {
   _DraftReceipt(this.key, this.target, {this.pending});
   final String key;
   final SessionTarget target;
-  String? pending;
-  String? recovery;
+  DraftCopy? pending;
+  DraftCopy? recovery;
   StreamSubscription<BridgeStreamEvent>? detached;
   Timer? deadline;
 
   void cancel() {
     pending = null;
+    recovery = null;
     deadline?.cancel();
     deadline = null;
     unawaited(detached?.cancel());
@@ -188,7 +197,7 @@ class ActiveSessionState {
   }
   bool _submitting = false;
   _DraftReceipt? _firstReceipt;
-  // Only the pre-dispatch upload can safely be offered for manual retry.
+  // Only the pre-dispatch upload can go directly into the interrupted queue.
   QueuedPrompt? _uploading;
   Object? accessFailure;
   Object? _pendingDispatch;
@@ -592,40 +601,72 @@ class SessionStreamManager extends ChangeNotifier {
   void _discardReceipts((String, String, String, String) scope) {
     _receipts.removeWhere((r) {
       if (r.target.scope != scope) return false;
+      if (r.recovery?.image != null) notifyDraftCopy(r.key);
       r.cancel();
       return true;
     });
   }
 
+  // A run failure is evidence of acceptance. Never offer an accepted turn
+  // or an authorization failure as a new draft, even before a policy refresh.
+  bool _mayRecoverFirst(BridgeStreamEvent? event) =>
+      event == null ||
+      (event.runId.isEmpty &&
+          event.outcome.isEmpty &&
+          (event.type == 'error' || event.type == 'transport_lost') &&
+          !const {401, 403, 404, 410}.contains(event.httpStatus));
+
   void _finishFirst(_DraftReceipt first, BridgeStreamEvent? event) {
-    if (first.detached == null || !_receipts.contains(first)) return;
-    final text = first.pending;
+    final draft = first.pending;
+    if (draft == null || !_receipts.contains(first)) return;
     first.cancel();
-    // A run failure is evidence the host accepted the message. Never offer
-    // an accepted turn or an authorization failure as a new draft.
-    if (event != null &&
-        (event.runId.isNotEmpty ||
-            event.outcome.isNotEmpty ||
-            (event.type != 'error' && event.type != 'transport_lost') ||
-            const {401, 403, 404, 410}.contains(event.httpStatus))) {
+    if (!_mayRecoverFirst(event)) {
       _receipts.remove(first);
       return;
     }
-    first.recovery = text;
+    first.recovery = draft;
     notifyDraftCopy(first.key);
   }
 
-  List<String> takeRecoveryDrafts(AgentSession session, String key) {
-    if (_receipts.isEmpty) return const [];
+  bool _canRecover(AgentSession session) {
     final st = _states[session.id];
-    if (_released || st == null || st._lastSession == null || !st.acceptsInput(session)) {
-      return const [];
+    return !_released && st != null && st._lastSession != null && st.acceptsInput(session);
+  }
+
+  // Closing an editor after recovering a photo should not reduce it to
+  // a text-only draft. Reopening still requires an explicit recovery tap.
+  void keepImageDraft(AgentSession session, String key, String text, PickedImage image) {
+    if (!_canRecover(session)) return;
+    _receipts.add(_DraftReceipt(key, session.sendTarget)..recovery = DraftCopy(text, image));
+    notifyDraftCopy(key);
+  }
+
+  // Keep image bytes in memory across route changes. Only the exact copy
+  // presented to a verified composer can be consumed, once, on a user tap.
+  DraftCopy? imageDraft(AgentSession session, String key, {DraftCopy? consume}) {
+    if (_receipts.isEmpty || !_canRecover(session)) return null;
+    final receipt = _receipts.where((r) =>
+        r.recovery?.image != null && r.key == key && r.target.scope == session.sendTarget.scope).firstOrNull;
+    final copy = receipt?.recovery;
+    if (consume != null) {
+      if (receipt == null || !identical(copy, consume)) return null;
+      _receipts.remove(receipt);
+      receipt.cancel();
+      notifyDraftCopy(key);
     }
+    return copy;
+  }
+
+  List<String> takeRecoveryDrafts(AgentSession session, String key) {
+    if (_receipts.isEmpty || !_canRecover(session)) return const [];
     final copies = <String>[];
     _receipts.removeWhere((r) {
-      final text = r.recovery;
-      if (text == null || r.key != key || r.target.scope != session.sendTarget.scope) return false;
-      copies.add(text);
+      final copy = r.recovery;
+      if (copy == null || copy.image != null || r.key != key ||
+          r.target.scope != session.sendTarget.scope) {
+        return false;
+      }
+      copies.add(copy.text);
       return true;
     });
     return copies;
@@ -986,7 +1027,7 @@ class SessionStreamManager extends ChangeNotifier {
                 failure.runId.isEmpty &&
                 failure.outcome.isEmpty &&
                 (status == null || const {400, 409, 413, 422, 429}.contains(status))) {
-              dispatch.recovery = rawText;
+              dispatch.recovery = DraftCopy(rawText);
               notifyDraftCopy(dispatch.key);
               _emitSession(session.id);
             }
@@ -1122,32 +1163,34 @@ class SessionStreamManager extends ChangeNotifier {
     var wasQueued = false;
     var transportLost = false;
     String? lostDetail;
-    final first = rawText.isEmpty ? null : _DraftReceipt(
-      ChatDraft.keyFor(client.device, target), target, pending: rawText,
+    final first = _DraftReceipt(
+      ChatDraft.keyFor(client.device, target), target, pending: DraftCopy(rawText, image),
     );
-    if (first != null) {
-      st._firstReceipt = first;
-      _receipts.add(first);
-    }
-    void settleFirst(BridgeStreamEvent? event) {
-      if (first == null) return;
+    st._firstReceipt = first;
+    _receipts.add(first);
+    bool settleFirst(BridgeStreamEvent? event) {
+      if (first.pending == null) return false;
       if (st._firstReceipt == first) {
         st._firstReceipt = null;
-        first.pending = null;
-        _receipts.remove(first);
-      } else {
-        _finishFirst(first, event);
+        // An explicit refusal on the active route uses the interrupted
+        // queue. An unknown delivery must only be recoverable manually.
+        if (event != null && event.type != 'transport_lost') {
+          first.cancel();
+          return _receipts.remove(first) && _mayRecoverFirst(event);
+        }
       }
+      _finishFirst(first, event);
+      return false;
     }
     st._sub = client
         .streamPrompt(session.id, promptToSend,
             expectedTarget: target, model: model, reasoningEffort: reasoningEffort)
         .listen(
           (evt) {
-            settleFirst(evt);
+            final refused = settleFirst(evt);
             if (stale()) return;
             var immediate = true;
-            if (st._submitting && evt.type == 'error' && evt.runId.isEmpty) {
+            if (st._submitting && refused) {
               st.queue.insert(0, retainedDraft());
             }
             st._submitting = false;

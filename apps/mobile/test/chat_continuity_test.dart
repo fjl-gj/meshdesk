@@ -1718,6 +1718,244 @@ void main() {
   }
 
   for (final mode in [
+    'baseline', 'beforeUpload', 'imageOnly', 'caption', 'laterEdit', 'alias', 'otherProject',
+    'reopen', 'auth403', 'active403', 'denied', 'readOnly', 'unpaired',
+  ]) {
+    testWidgets('restore only the original image and caption after a refused POST: $mode', (
+      tester,
+    ) async {
+      client = _Fixture('device-A', client.device.copyWith(sharedKey: base64.encode(List.filled(32, 2))));
+      final root = canonical('A', access: 'control');
+      final reply = Completer<http.Response>();
+      final calls = <String>[];
+      final prefs = await SharedPreferences.getInstance();
+      final caption = mode == 'imageOnly' ? '' : 'check this image';
+      final status = mode.endsWith('403') ? 403 : 409;
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(client.device.id));
+      await http.runWithClient(() async {
+        await openComposer(tester, root);
+        await attachImage(tester);
+        if (caption.isNotEmpty) await tester.enterText(find.byType(TextField), caption);
+        client.forwardPrompt = true;
+        client.uploading = Completer<String>();
+        await tapSend(tester);
+        expect(client.uploads, [root.sendTarget]);
+        void completeUpload() => client.uploading!.complete('/work/app/fixture.png');
+        if (mode != 'beforeUpload') {
+          completeUpload();
+          await tester.pump();
+          expect(calls, ['POST /api/v1/sessions/A/messages']);
+          expect(client.sent.single, contains('/work/app/fixture.png'));
+        }
+        if (mode != 'baseline' && mode != 'active403') {
+          await startPolicyCheck(tester);
+          if (mode == 'denied') {
+            client.checks.last.completeError(const SessionAccessDenied());
+          } else if (mode == 'unpaired') {
+            SessionStreamManager.release(client.device.id);
+          } else {
+            client.checks.last.complete(mode == 'readOnly' ? canonical('A', access: 'view') : root);
+          }
+          await settleRoute(tester, streaming: true);
+          if (mode == 'beforeUpload') completeUpload();
+          if (mode == 'alias' || mode == 'otherProject') {
+            final other = canonical('B', dir: mode == 'alias' ? '/work/app' : '/else');
+            await openAbove(tester, other, streaming: true);
+          }
+          if (mode == 'laterEdit') await tester.enterText(find.byType(TextField), 'new text');
+          if (mode == 'reopen') await tester.pumpWidget(const SizedBox());
+        }
+        reply.complete(http.Response('{}', status));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await settleRoute(tester, streaming: true);
+        final q = mgr.stateOf('A').queue;
+        expect(calls, hasLength(mode == 'beforeUpload' ? 0 : 1));
+        expect(client.uploads, hasLength(1));
+        expect(find.text('fixture.png'), findsNothing);
+        if (mode == 'baseline' || mode == 'beforeUpload') {
+          expect(q.single.interrupted, isTrue);
+          expect(q.single.image?.name, 'fixture.png');
+          expect(q.single.rawText, caption);
+          expect(find.byKey(copy), findsNothing);
+        } else if (status == 403 || const {'denied', 'readOnly', 'unpaired'}.contains(mode)) {
+          expect(q, isEmpty);
+          expect(find.byKey(copy), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await openComposer(tester, root);
+          expect(find.byKey(copy), findsNothing);
+          expect(find.text('fixture.png'), findsNothing);
+          expect(editor(tester), isEmpty);
+        } else {
+          expect(q, isEmpty);
+          expect(client.httpReply?.httpStatus, 409);
+          if (mode == 'otherProject') {
+            expect(find.byKey(copy), findsNothing);
+            await backBelow(tester);
+          } else if (mode == 'reopen') {
+            await openComposer(tester, root);
+          }
+          expect(editor(tester), mode == 'laterEdit' ? 'new text' : '');
+          expect(find.byKey(copy), findsOneWidget);
+          await tester.tap(find.byKey(copy));
+          await tester.pump();
+          expect(editor(tester), caption);
+          expect(find.text('fixture.png'), findsOneWidget);
+          expect(client.sent, hasLength(1));
+          expect(client.uploads, hasLength(1));
+          final saved = ChatDraft(prefs, client.device, root.sendTarget);
+          expect(saved.hasAlternate, mode == 'laterEdit');
+          if (caption.isNotEmpty) expect(saved.chatOnly, isTrue);
+          if (mode == 'laterEdit') {
+            saved.switchAlternate();
+            expect(saved.text, 'new text');
+          }
+          if (mode == 'reopen') {
+            await tester.pumpWidget(const SizedBox());
+            await openComposer(tester, root);
+            expect(find.text('fixture.png'), findsNothing);
+            await tester.tap(find.byKey(copy));
+            await tester.pump();
+            expect(find.text('fixture.png'), findsOneWidget);
+            expect(editor(tester), caption);
+            expect(client.sent, hasLength(1));
+          }
+          // Even a pure image on a control route must not regain write access.
+          if (mode == 'imageOnly' || mode == 'caption') {
+            client.forwardPrompt = false;
+            await tapSend(tester);
+            expect(client.uploads.last, canonical('A').sendTarget);
+            expect(client.targets.last, canonical('A').sendTarget);
+            expect(client.sent, hasLength(2));
+            expect(client.sent.last, client.sent.first);
+          }
+        }
+        await tester.pumpWidget(const SizedBox());
+      }, () => MockClient((request) async {
+        if (request.method == 'GET' && request.url.path == '/api/v1/events') {
+          return http.Response('', 200);
+        }
+        calls.add('${request.method} ${request.url.path}');
+        return reply.future;
+      }));
+    });
+  }
+
+  for (final mode in [
+    'firstSecond', 'secondFirst', 'accepted', 'deadline', 'secondDenied',
+    'otherProject', 'alias', 'samePublic', 'localQueue', 'queueAck',
+  ]) {
+    testWidgets('overlapping first receipts preserve exactly their own drafts: $mode', (tester) async {
+      final root = canonical('A', access: 'control');
+      final alias = canonical('Alias', dir: mode == 'otherProject' ? '/else' : '/work/app');
+      final prefs = await SharedPreferences.getInstance();
+      final queued = mode == 'localQueue' || mode == 'queueAck';
+      await openComposer(tester, root);
+      Future<void> send(String text) async {
+        await tester.enterText(find.byType(TextField), text);
+        await tapSend(tester);
+      }
+      Future<void> recheck() async {
+        await startPolicyCheck(tester);
+        client.checks.last.complete(root);
+        await settleRoute(tester, streaming: true);
+      }
+      void finish(StreamController<BridgeStreamEvent> stream, {int status = 409}) {
+        stream.add(status == 200
+            ? const BridgeStreamEvent(type: 'status', runId: 'firstOk')
+            : BridgeStreamEvent(type: 'error', httpStatus: status));
+        unawaited(stream.close());
+      }
+
+      await send('one');
+      final first = client.streams.single;
+      if (!queued) await recheck();
+      await send('two');
+      final second = client.streams.last;
+      final st = mgr.stateOf('A');
+      if (queued) expect(st.queue.single.rawText, 'two');
+      await recheck();
+      if (const {'alias', 'otherProject', 'samePublic'}.contains(mode)) {
+        await openAbove(tester, mode == 'samePublic' ? root : alias, streaming: true);
+      }
+      await tester.enterText(find.byType(TextField), 'background');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.enterText(find.byType(TextField), 'new edit');
+      final expected = {'new edit'};
+      if (mode == 'secondFirst') finish(second);
+      if (mode == 'deadline') await tester.pump(const Duration(seconds: 66));
+      final accepted = mode == 'accepted' || mode == 'queueAck';
+      finish(first, status: accepted ? 200 : 409);
+      if (!accepted) expected.add('one');
+      if (!queued) {
+        if (mode != 'secondFirst') finish(second, status: mode == 'secondDenied' ? 403 : 409);
+        if (mode != 'secondDenied') expected.add('two');
+      }
+      await settleRoute(tester, streaming: true);
+      expect(editor(tester), 'new edit');
+      if (mode == 'otherProject') {
+        expect(find.byKey(copy), findsNothing);
+        await backBelow(tester, streaming: true);
+        expected.remove('new edit');
+      }
+      final texts = <String>{};
+      for (int i = 0; i < 5; i++) {
+        final text = editor(tester);
+        if (text.isNotEmpty && !texts.add(text)) break;
+        if (text == 'one' || text == 'two') {
+          expect(ChatDraft(prefs, client.device, root.sendTarget).chatOnly, isTrue);
+        }
+        if (find.byKey(copy).evaluate().isEmpty) break;
+        await tester.tap(find.byKey(copy));
+        await tester.pump();
+      }
+      expect(client.sent, queued ? ['one'] : ['one', 'two']);
+      expect(st.queue.map((item) => item.rawText), queued ? ['two'] : isEmpty);
+      expect(texts, expected);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('out-of-order photo replies cannot swap images or move across pairings', (tester) async {
+    final root = canonical('A', access: 'control');
+    final alias = canonical('B');
+    final other = canonical('C', dir: '/other');
+    final key = ChatDraft.keyFor(client.device, root.sendTarget);
+    final rotated = ChatDraft.keyFor(client.device.copyWith(sharedKey: 'replacement'), root.sendTarget);
+    final photos = [
+      for (int i = 1; i <= 2; i++) PickedImage(name: 'same.png', bytes: Uint8List.fromList([i])),
+    ];
+    mgr.syncDetails(root);
+    mgr.syncDetails(alias);
+    mgr.syncDetails(other);
+    for (final photo in photos) {
+      client.uploading = Completer<String>()..complete('/work/app/same.png');
+      await mgr.enqueueOrSend(client: client, session: root, rawText: 'same caption', image: photo);
+      mgr.pauseSession(root.id);
+      mgr.syncDetails(root);
+    }
+    expect(client.streams, hasLength(2));
+    client.streams.last.add(const BridgeStreamEvent(type: 'error', httpStatus: 409));
+    await tester.pump();
+    final second = mgr.imageDraft(alias, key)!;
+    expect(second.image, same(photos.last));
+    expect(mgr.imageDraft(root, rotated), isNull);
+    expect(mgr.imageDraft(other, key), isNull);
+    expect(mgr.takeRecoveryDrafts(root, key), isEmpty);
+    await tester.pump(const Duration(seconds: 66));
+    final first = mgr.imageDraft(root, key)!;
+    expect(first.image, same(photos.first));
+    expect(mgr.imageDraft(alias, key, consume: second), isNull);
+    expect(mgr.imageDraft(alias, key, consume: first), same(first));
+    expect(mgr.imageDraft(root, key, consume: first), isNull);
+    expect(mgr.imageDraft(root, key), same(second));
+    mgr.forgetDraftReceipts(alias);
+    expect(mgr.imageDraft(root, key, consume: second), isNull);
+    expect(mgr.stateOf(root.id).queue, isEmpty);
+    expect(client.sent, hasLength(2));
+  });
+
+  for (final mode in [
     'beforeApproval', 'same', 'newEdit', 'chatOnly', 'recheckTwice', 'covered',
     'denied', 'readOnly', 'unpaired', 'http401', 'http403', 'http503',
   ]) {
