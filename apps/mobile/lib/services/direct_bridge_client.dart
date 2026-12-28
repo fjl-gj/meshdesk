@@ -124,10 +124,26 @@ class BridgeHealthResult {
   final String activeEndpoint;
 }
 
-/// The host applied the operation but could not synchronize the Git index.
-/// Replaying it as an ordinary conflict could commit or discard other edits.
-class GitPartialWrite implements Exception {
-  const GitPartialWrite(this.message);
+/// Never retry an indeterminate or partially applied Git write as a rejection.
+class GitReviewRequired implements Exception {
+  const GitReviewRequired(this.message);
+  GitReviewRequired.unconfirmed() : message = S.t(
+    '无法确认操作结果，请先在电脑上核对 Git 状态和提交记录。',
+    'Result unknown. Check Git status and commit history on the computer first.',
+  );
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class GitPartialWrite extends GitReviewRequired {
+  const GitPartialWrite(super.message);
+}
+
+/// A conflict can also mean that the session target has changed.
+class GitWriteRejected implements Exception {
+  const GitWriteRejected(this.message);
   final String message;
 
   @override
@@ -892,6 +908,7 @@ class DirectBridgeClient {
     final resp = await _http
         .get(Uri.parse('$_base$path'), headers: ctx.headers)
         .timeout(const Duration(seconds: 12));
+    _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
@@ -933,7 +950,37 @@ class DirectBridgeClient {
     );
   }
 
-  void _checkGitWrite(int code, Map<String, dynamic> data, String fallback) {
+  void _checkGitAccess(http.Response resp) {
+    if (const {401, 403, 404, 410}.contains(resp.statusCode)) {
+      throw SessionRequestException(resp.statusCode, BridgeFailure.response(resp,
+          relay: !EndpointRouter.isLanEndpoint(_base)));
+    }
+  }
+
+  Future<T> _postGitWrite<T>(
+    String path, SignedContext ctx, Map<String, dynamic> env, {
+    required Duration timeout,
+    required String fallback,
+    required T Function(Map<String, dynamic>) read,
+  }) async {
+    final http.Response resp;
+    final Map<String, dynamic> data;
+    try {
+      resp = await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(timeout);
+      _checkGitAccess(resp);
+      data = await E2eeHttp.decodeResponse(resp: resp, sharedKey: device.sharedKey!, aad: ctx.aad);
+      if (resp.statusCode == 200 && data['error'] == null) return read(data);
+    } on SessionRequestException {
+      rethrow;
+    } on TypeError {
+      // A malformed success response cannot establish that nothing changed.
+      throw GitReviewRequired.unconfirmed();
+    } on Exception {
+      throw GitReviewRequired.unconfirmed();
+    }
+    final code = resp.statusCode;
     if (code == 409 && data['status'] == 'partial') {
       final reason = data['error'];
       throw GitPartialWrite(reason is String && reason.trim().isNotEmpty
@@ -941,7 +988,10 @@ class DirectBridgeClient {
           : S.t('操作已部分完成，请在电脑上核对 Git 状态，避免重复操作。',
               'Operation partially applied. Check Git on the computer before continuing.'));
     }
-    if (code != 200) throw Exception(data['error'] ?? '$fallback (HTTP $code)');
+    if (code == 400 || code == 409 || code == 429) {
+      throw GitWriteRejected(data['error']?.toString() ?? '$fallback (HTTP $code)');
+    }
+    throw GitReviewRequired.unconfirmed();
   }
 
   Future<GitStatusSnapshot> discardSessionGitFile(
@@ -958,16 +1008,11 @@ class DirectBridgeClient {
       payload: {'path': relPath, 'untracked': untracked, 'version': version, 'expectedTarget': expectedTarget.toJson()},
       aad: ctx.aad,
     );
-    final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 15));
-    final data = await E2eeHttp.decodeResponse(
-      resp: resp,
-      sharedKey: device.sharedKey!,
-      aad: ctx.aad,
+    return _postGitWrite(path, ctx, env,
+      timeout: const Duration(seconds: 15),
+      fallback: '回退文件失败',
+      read: GitStatusSnapshot.fromJson,
     );
-    _checkGitWrite(resp.statusCode, data, '回退文件失败');
-    return GitStatusSnapshot.fromJson(data);
   }
 
   Future<({String commitHash, GitStatusSnapshot status})> commitSessionGitChanges(
@@ -991,19 +1036,13 @@ class DirectBridgeClient {
       },
       aad: ctx.aad,
     );
-    final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 20));
-    final data = await E2eeHttp.decodeResponse(
-      resp: resp,
-      sharedKey: device.sharedKey!,
-      aad: ctx.aad,
-    );
-    _checkGitWrite(resp.statusCode, data, '提交失败');
-    final rawStatus = data['status'] as Map<String, dynamic>? ?? const {};
-    return (
-      commitHash: data['commitHash'] as String? ?? '',
-      status: GitStatusSnapshot.fromJson(rawStatus),
+    return _postGitWrite(path, ctx, env,
+      timeout: const Duration(seconds: 20),
+      fallback: '提交失败',
+      read: (data) => (
+        commitHash: data['commitHash'] as String? ?? '',
+        status: GitStatusSnapshot.fromJson(data['status'] as Map<String, dynamic>? ?? const {}),
+      ),
     );
   }
 

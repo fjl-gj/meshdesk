@@ -51,6 +51,7 @@ class _GitClient implements DirectBridgeClient {
   GitStatusSnapshot status = snapshot();
   final requests = <Invocation>[];
   final discard = Completer<GitStatusSnapshot>();
+  Completer<({String commitHash, GitStatusSnapshot status})>? pendingCommit;
   var checkedSession = Completer<AgentSession>();
   Iterable<Invocation> get writes => requests.where(
       (r) => r.memberName == #commitSessionGitChanges || r.memberName == #discardSessionGitFile);
@@ -68,7 +69,7 @@ class _GitClient implements DirectBridgeClient {
       case #discardSessionGitFile:
         return discard.future;
       case #commitSessionGitChanges:
-        return Future.value((commitHash: 'hash', status: status));
+        return pendingCommit?.future ?? Future.value((commitHash: 'hash', status: status));
       default:
         return super.noSuchMethod(call);
     }
@@ -626,6 +627,274 @@ void main() {
   }
 
   final checked = find.text(S.t('已核对 Git 状态，刷新列表', 'Checked Git status. Refresh files'));
+
+  Future<void> startWrite(WidgetTester tester, Finder action) async {
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> policyEvent(WidgetTester tester, DirectBridgeClient client) async {
+    BridgeEventBus.forDevice(client.device.id).emitForTest(
+      const BridgeHubEvent(type: 'project_access_changed'),
+    );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> expectUnselected(WidgetTester tester, String proposal) async {
+    await tester.tap(commit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller!.text, proposal);
+    expect(tester.widgetList<CheckboxListTile>(rows).map((r) => r.value), everyElement(isFalse));
+    expect(button(tester, empty).onPressed, isNull);
+  }
+
+  for (final action in ['commit', 'discard']) {
+    for (final refresh in [false, true]) {
+      testWidgets('rejected $action keeps its original scope and shows the result (refresh $refresh)', (tester) async {
+        GitStatusSnapshot files(bool after) => GitStatusSnapshot.fromJson({
+          'isGitRepo': true, 'workdir': '/a',
+          'files': [
+            {'path': 'first.txt', 'version': after ? 'v2' : 'v1', 'status': '?', 'untracked': true},
+            {'path': 'exclude.txt', 'version': 'skip', 'status': '?', 'untracked': true},
+            if (after) {'path': 'new.txt', 'version': 'new', 'status': '?', 'untracked': true},
+          ],
+        });
+        final client = _GitClient()
+          ..status = files(false)
+          ..pendingCommit = Completer();
+        await open(tester, client);
+        await tester.tap(action == 'commit' ? commit : undo.first);
+        await tester.pumpAndSettle();
+        if (action == 'commit') {
+          await tester.tap(rows.last);
+          await tester.enterText(editor, message);
+          await tester.pumpAndSettle();
+        }
+        await startWrite(tester, action == 'commit' ? submit : delete);
+        final request = client.writes.single;
+        if (action == 'commit') {
+          expect(request.namedArguments[#message], message);
+          expect(request.namedArguments[#paths], ['first.txt']);
+          expect(request.namedArguments[#versions], {'first.txt': 'v1'});
+          expect(request.namedArguments[#stageAll], isFalse);
+        } else {
+          expect(request.positionalArguments, ['same', 'first.txt']);
+          expect(request.namedArguments[#version], 'v1');
+        }
+        if (refresh) await policyEvent(tester, client);
+        client.status = files(true);
+        const changed = 'File selection changed';
+        if (action == 'commit') {
+          client.pendingCommit!.completeError(Exception(changed));
+        } else {
+          client.discard.completeError(Exception(changed));
+        }
+        if (refresh) {
+          await tester.pump();
+          expect(find.text(changed), findsNothing);
+          expect(commit, findsNothing);
+          client.checkedSession.complete(gitSession());
+        }
+        await tester.pumpAndSettle();
+        expect(find.text(changed), findsOneWidget);
+        expect(find.text('new.txt'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        if (action == 'commit') {
+          await expectUnselected(tester, message);
+          expect(rows, findsNWidgets(3));
+          expect(client.writes, hasLength(1));
+          await tester.tap(rows.first);
+          await tester.pumpAndSettle();
+          client.pendingCommit = null;
+          await tester.tap(submit);
+          await tester.pumpAndSettle();
+          expect(client.writes, hasLength(2));
+          expect(client.writes.last.namedArguments[#paths], ['first.txt']);
+          expect(client.writes.last.namedArguments[#versions], {'first.txt': 'v2'});
+          expect(client.writes.last.namedArguments[#message], message);
+          expect(saved, findsNothing);
+        } else {
+          expect(client.writes, hasLength(1));
+        }
+      });
+    }
+  }
+
+  for (final mode in ['ordinary', 'restored', 'edited again']) {
+    testWidgets('closing the Git sheet keeps only interrupted edits ($mode)', (tester) async {
+      final client = _GitClient();
+      await editCommit(tester, client);
+      if (mode != 'ordinary') {
+        await accessChanged(tester, client);
+        client.status = single('beta.txt');
+        client.checkedSession.complete(gitSession());
+        await tester.pumpAndSettle();
+        await expectUnselected(tester, message);
+        if (mode == 'edited again') {
+          await tester.tap(rows);
+          await tester.enterText(editor, 'another message');
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      if (mode == 'ordinary') {
+        await tester.tap(commit);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(editor).controller!.text, 'chore: add alpha.txt');
+      } else {
+        await expectUnselected(tester, mode == 'restored' ? message : 'another message');
+      }
+      expect(client.writes, isEmpty);
+    });
+  }
+
+  for (final mode in ['pairing', 'session', 'project', 'return to same']) {
+    testWidgets('in-flight Git rejection never follows another $mode', (tester) async {
+      final client = _GitClient()..pendingCommit = Completer();
+      await editCommit(tester, client);
+      await startWrite(tester, submit);
+      expect(client.writes, hasLength(1));
+      final dir = mode == 'project' ? '/b' : '/a';
+      final next = _GitClient(pairing: mode == 'pairing' ? 2 : 1)..status = snapshot(dir: dir);
+      final id = mode == 'session' || mode == 'return to same' ? 'other' : 'same';
+      await open(tester, next, dir: dir, id: id, settle: false);
+      if (mode == 'return to same') await open(tester, client, settle: false);
+      client.pendingCommit!.completeError(Exception('Private failure'));
+      await tester.pumpAndSettle();
+      expect(find.text('Private failure'), findsNothing);
+      expect(saved, findsNothing);
+      await tester.tap(commit);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(editor).controller!.text, isNot(contains(message)));
+      expect(client.writes, hasLength(1));
+      expect(next.writes, isEmpty);
+    });
+  }
+
+  testWidgets('only the latest Git permission check can expose a rejected draft', (tester) async {
+    final client = _GitClient()..pendingCommit = Completer();
+    await editCommit(tester, client);
+    await startWrite(tester, submit);
+    final first = client.checkedSession;
+    client.pendingCommit!.completeError(const GitWriteRejected('Private failure'));
+    await tester.pump();
+    expect(client.requests.last.memberName, #getSession);
+    client.checkedSession = Completer();
+    await policyEvent(tester, client);
+    first.complete(gitSession());
+    await tester.pump();
+    expect(find.text('Private failure'), findsNothing);
+    expect(commit, findsNothing);
+    client.checkedSession.complete(gitSession(access: 'chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Private failure'), findsNothing);
+    expect(saved, findsNothing);
+    expect(commit, findsNothing);
+    client.checkedSession = Completer<AgentSession>()..complete(gitSession());
+    await tester.tap(find.text(S.t('重试', 'Retry')));
+    await tester.pumpAndSettle();
+    expect(find.text('Private failure'), findsNothing);
+    expect(saved, findsNothing);
+    expect(commit, findsOneWidget);
+    expect(client.writes, hasLength(1));
+  });
+
+  for (final mode in [
+    'reject', 'refresh reject', 'refresh success', 'refresh partial', 'revoked', 'moved',
+    'closed', 'forbidden', 'lost reply', 'gateway error', 'empty success', 'malformed success',
+  ]) {
+    testWidgets('Git commit response after confirmation ($mode)', (tester) async {
+      final device = RemoteDevice(
+        id: 'git-$mode', name: 'test', mode: ConnectionMode.directBridge,
+        endpoint: 'https://git.example.invalid', createdAt: DateTime.utc(2026),
+        clientDeviceId: 'fixture', sharedKey: base64.encode(List.filled(32, 1)),
+      );
+      final client = DirectBridgeClient(device);
+      final calls = <String>[];
+      final reply = Completer<http.Response>();
+      const failure = 'file changed';
+      const partial = 'partial result';
+      Map<String, dynamic> status(bool before) => {
+        'isGitRepo': true, 'workdir': '/a',
+        'files': [
+          if (before || mode != 'refresh success')
+            {'path': 'first.txt', 'status': '?', 'untracked': true, 'version': 'v1'},
+          if (!before) {'path': 'new.txt', 'status': '?', 'untracked': true, 'version': 'v2'},
+        ],
+      };
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(device.id));
+      await http.runWithClient(() async {
+        await open(tester, client);
+        await tester.tap(commit);
+        await tester.pumpAndSettle();
+        await tester.enterText(editor, message);
+        await tester.pumpAndSettle();
+        await startWrite(tester, submit);
+        expect(calls, ['GET status', 'POST commit']);
+        if (mode.startsWith('refresh') || mode == 'revoked' || mode == 'moved') {
+          await policyEvent(tester, client);
+        }
+        if (mode == 'closed') await tester.pumpWidget(const SizedBox.shrink());
+        if (mode == 'lost reply') {
+          reply.completeError(http.ClientException('reset'));
+        } else {
+          reply.complete(switch (mode) {
+            'refresh success' => http.Response(jsonEncode({
+              'ok': true, 'commitHash': 'abc', 'status': status(false),
+            }), 200),
+            'refresh partial' => http.Response(jsonEncode({'status': 'partial', 'error': partial}), 409),
+            'forbidden' => http.Response('{}', 403),
+            'gateway error' => http.Response('{}', 502),
+            'empty success' => http.Response('{}', 200),
+            'malformed success' => http.Response('{"status":"invalid"}', 200),
+            _ => http.Response(jsonEncode({'error': failure}), 409),
+          });
+        }
+        await tester.pumpAndSettle();
+        if (mode == 'reject' || mode == 'refresh reject') {
+          expect(find.text(failure), findsOneWidget);
+          expect(saved, findsOneWidget);
+          await tester.pump(const Duration(seconds: 6));
+          await tester.pumpAndSettle();
+          await expectUnselected(tester, message);
+          expect(rows, findsNWidgets(2));
+        } else if (mode == 'refresh success') {
+          expect(find.textContaining('(abc)'), findsOneWidget);
+          expect(saved, findsNothing);
+          expect(find.text('new.txt'), findsOneWidget);
+        } else {
+          expect(find.text(failure), findsNothing);
+          expect(saved, findsNothing);
+          expect(commit, findsNothing);
+          final review = ['refresh partial', 'lost reply', 'gateway error',
+            'empty success', 'malformed success'].contains(mode);
+          expect(checked, review ? findsOneWidget : findsNothing);
+          if (mode == 'refresh partial') expect(find.text(partial), findsOneWidget);
+        }
+        if (mode.startsWith('refresh')) expect(calls[2], 'GET same');
+        expect(calls.where((call) => call.startsWith('POST')), ['POST commit']);
+      }, () => MockClient((request) async {
+        final path = request.url.pathSegments.last;
+        calls.add('${request.method} $path');
+        return switch (path) {
+          'status' => http.Response(jsonEncode(status(calls.length == 1)), 200),
+          'commit' => reply.future,
+          'same' => http.Response(jsonEncode({'session': {
+            'id': 'same', 'workdir': mode == 'moved' ? '/b' : '/a', 'providerId': 'codex',
+            'projectAccess': mode == 'revoked' || mode == 'forbidden' ? 'view' : 'control',
+          }}), 200),
+          _ => throw StateError('Unexpected request'),
+        };
+      }));
+    });
+  }
+
   for (final action in ['commit', 'discard']) {
     testWidgets('partial Git $action blocks writes until acknowledgement and a fresh list', (tester) async {
       final device = RemoteDevice(

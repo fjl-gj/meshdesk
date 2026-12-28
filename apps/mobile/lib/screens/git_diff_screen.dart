@@ -32,7 +32,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   // Writing and recovery belong to this pairing and working directory, even
   // while the initiating route is closed or showing a different project.
   static final _busy = <String>{};
-  static final _reviews = <String, ({SessionTarget target, GitPartialWrite error})>{};
+  static final _reviews = <String, ({SessionTarget target, GitReviewRequired error})>{};
   static final _changes = StreamController<(String, _GitDiffScreenState?)>.broadcast(sync: true);
   late final StreamSubscription<(String, _GitDiffScreenState?)> _updates;
   StreamSubscription<BridgeHubEvent>? _events;
@@ -47,6 +47,11 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       !_writing && !_reviews.containsKey(_repo) &&
       widget.session.sendTarget.projectAccess == 'control';
   Route<dynamic>? _detail;
+  // Status reads can be invalidated without changing the owner of a write.
+  // Change the owner even on A -> B -> A, so a late reply cannot reattach.
+  int _owner = 0;
+  String? _pendingNotice;
+  var _messenger = GlobalKey<ScaffoldMessengerState>();
   String? _messageDraft;
   bool _reviewAgain = false;
   String? _error;
@@ -101,6 +106,15 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     _reviewAgain = false;
   }
 
+  void _forgetOwner() {
+    _owner++;
+    _pendingNotice = null;
+    _forgetDraft();
+  }
+
+  bool _accessLost(Object error) => error is SessionAccessDenied ||
+      (error is SessionRequestException && const {401, 403, 404, 409, 410}.contains(error.statusCode));
+
   void _bind([GitDiffScreen? previous]) {
     _events?.cancel();
     _invalidateDetail();
@@ -111,10 +125,12 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     final repo = base64Url.encode(const DartSha256().hashSync(utf8.encode(identity)).bytes);
     _verifyAccess = previous != null && repo == _repo &&
         previous.session.id == widget.session.id && previous.session.sendTarget == widget.session.sendTarget;
-    if (!_verifyAccess) _forgetDraft();
+    if (!_verifyAccess) _forgetOwner();
+    _messenger = GlobalKey<ScaffoldMessengerState>();
     _repo = repo;
     _events = BridgeEventBus.forDevice(device.id).events.listen((event) {
       if (event.type != 'project_access_changed') return;
+      _messenger = GlobalKey<ScaffoldMessengerState>();
       _verifyAccess = true;
       _refresh();
     });
@@ -143,9 +159,10 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
 
   void _showStatus(GitStatusSnapshot st) {
     if (st.isGitRepo && (st.workdir.isEmpty || _directory(st.workdir) != _directory(widget.session.workdir))) {
-      _forgetDraft();
+      _forgetOwner();
       throw StateError(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
     }
+    if (!st.isGitRepo) _forgetOwner();
     setState(() {
       _generation++;
       _status = st;
@@ -155,9 +172,17 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       _loadingDiffs.clear();
       _expanded.clear();
     });
+    if (_pendingNotice != null) {
+      final generation = _generation;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_current(generation) || !_canWrite || _pendingNotice == null) return;
+        _messenger.currentState?.showSnackBar(SnackBar(content: Text(_pendingNotice!)));
+        _pendingNotice = null;
+      });
+    }
   }
 
-  Future<void> _refresh({GitPartialWrite? acknowledged}) async {
+  Future<void> _refresh({GitReviewRequired? acknowledged}) async {
     final generation = ++_generation;
     _invalidateDetail();
     setState(() {
@@ -174,7 +199,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         final session = await widget.client.getSession(widget.session.id, limit: 1);
         if (!_current(generation)) return;
         if (session.sendTarget != widget.session.sendTarget || !session.canView) {
-          _forgetDraft();
+          _forgetOwner();
           throw StateError(S.t('会话权限已变化，请重新打开会话', 'Session access changed. Reopen the session.'));
         }
         _verifyAccess = false;
@@ -188,9 +213,9 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       }
     } catch (e) {
       if (!_current(generation)) return;
-      if (e is SessionAccessDenied ||
-          (e is SessionRequestException && const {401, 403, 404, 409, 410}.contains(e.statusCode))) {
-        _forgetDraft();
+      if (_accessLost(e)) {
+        _forgetOwner();
+        _verifyAccess = true;
       }
       setState(() {
         _error = '$e';
@@ -199,30 +224,47 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     }
   }
 
-  Future<void> _write(Future<GitStatusSnapshot> Function() send, {String Function()? success}) async {
+  Future<void> _write(Future<GitStatusSnapshot> Function() send, {
+    required String Function() success,
+    bool commit = false,
+  }) async {
     if (!_canWrite) return;
     final repo = _repo;
     final target = widget.session.sendTarget;
+    final owner = _owner;
     _busy.add(repo);
     _changes.add((repo, null));
     final generation = _generation;
     var updated = false;
     try {
       final next = await send();
-      if (!mounted || generation != _generation) return;
+      if (!next.isGitRepo || next.workdir.isEmpty || _directory(next.workdir) != _directory(target.workdir)) {
+        throw GitReviewRequired.unconfirmed();
+      }
+      if (!mounted || owner != _owner) return;
+      if (commit) _forgetDraft();
+      _pendingNotice = success();
+      // A permission event supersedes the snapshot, not the receipt. Present
+      // it only after the latest access check and a read of the same repo.
+      if (!_current(generation)) return;
       _showStatus(next);
       updated = true;
       AppPreferences.instance.hapticMedium();
-      if (success != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(success())));
-      }
-    } on GitPartialWrite catch (e) {
+    } on GitReviewRequired catch (e) {
+      if (mounted && owner == _owner && commit) _forgetDraft();
       _reviews[repo] = (target: target, error: e);
     } catch (e) {
-      if (!mounted || generation != _generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
+      if (!mounted || owner != _owner) return;
+      if (_accessLost(e)) {
+        _forgetOwner();
+        _verifyAccess = true;
+        return;
+      }
+      if (e is GitWriteRejected) _verifyAccess = true;
+      // Keep only the user's text. A retry must select files from the new
+      // snapshot, including after a rejection without any access event.
+      if (commit) _reviewAgain = true;
+      _pendingNotice = e.toString().replaceFirst('Exception: ', '');
     } finally {
       _busy.remove(repo);
       // Refresh other open views and every failed write. Never replay a POST.
@@ -312,11 +354,18 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       expectedTarget: widget.session.sendTarget,
       version: file.version,
       untracked: file.untracked,
-    ));
+    ), success: () => file.untracked
+        ? S.t('已删除未跟踪文件', 'Untracked file deleted')
+        : S.t('已放弃文件修改', 'Changes discarded'));
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ScaffoldMessenger(
+    key: _messenger,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final p = context.palette;
     final st = _status;
     final files = st?.files ?? const <GitFileChange>[];
@@ -627,8 +676,8 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       if (!_reviewAgain) _forgetDraft();
       return;
     }
-    setState(_forgetDraft);
     if (input.delegateToAi) {
+      _forgetDraft();
       Navigator.of(context).pop(aiCommitPrompt);
       return;
     }
@@ -649,7 +698,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       );
       if (res.commitHash.isNotEmpty) hashPart = ' (${res.commitHash})';
       return res.status;
-    }, success: () => S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart'));
+    }, commit: true, success: () => S.t('已提交至本地仓库$hashPart', 'Committed locally$hashPart'));
   }
 
   Widget? _buildActionBar(AppPalette p, List<GitFileChange> files) {
@@ -668,8 +717,8 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
                 child: Text(
                   review.target == widget.session.sendTarget
                       ? review.error.message
-                      : S.t('此目录有部分完成的操作，请在电脑上核对 Git 状态。',
-                          'A Git operation was partially applied here. Check Git on the computer.'),
+                      : S.t('此目录有待核对的操作，请在电脑上核对 Git 状态。',
+                          'A Git operation here needs review. Check Git on the computer.'),
                   style: TextStyle(color: p.danger, fontSize: 13),
                 ),
               ),
