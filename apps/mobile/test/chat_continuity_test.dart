@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -17,6 +18,7 @@ import 'package:meshdesk_mobile/services/device_repository.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 import 'package:meshdesk_mobile/services/link_parser.dart';
 import 'package:meshdesk_mobile/services/native_bridge.dart';
+import 'package:meshdesk_mobile/services/prompt_template_store.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_bubble.dart';
@@ -182,6 +184,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
   }
+
+  testWidgets('shortcut appends to the editable draft without auto-sending, even with a quote', (
+    tester,
+  ) async {
+    final session = row('A', body: 'previous response');
+    await openComposer(tester, session);
+    final text = find.byType(TextField);
+    await tester.enterText(text, 'follow up');
+    await tester.tap(find.byIcon(LucideIcons.quote));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('remove_quote')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey(('insert_prompt', 'tpl_summary'))));
+    await tester.pumpAndSettle();
+    final summary = defaultPromptTemplates().firstWhere((t) => t.id == 'tpl_summary').prompt;
+    expect(tester.widget<TextField>(text).controller!.text, 'follow up\n$summary');
+    expect(client.sent, isEmpty);
+    await tester.tap(find.byKey(const Key('chat-send')));
+    await tester.pump();
+    expect(client.sent, ['> previous response\n\nfollow up\n$summary']);
+    expect(client.targets.single, session.sendTarget);
+    expect(find.byKey(const ValueKey('remove_quote')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('removing a quote keeps the body and restoring the draft retains quoted text', (
+    tester,
+  ) async {
+    final session = row('A', body: 'answer');
+    await openComposer(tester, session);
+    await tester.enterText(find.byType(TextField), 'question');
+    final quote = find.byIcon(LucideIcons.quote);
+    await tester.tap(quote);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('remove_quote')));
+    await tester.pump();
+    expect(find.text('question'), findsOneWidget);
+    await tester.tap(quote);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    await openComposer(tester, session);
+    expect(find.text('> answer\n\nquestion'), findsOneWidget);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final change in ['same', 'project', 'access', 'projectAccess', 'otherId']) {
     for (final delay in [0, 399, 600]) {
@@ -3060,6 +3106,41 @@ void main() {
     await mgr.removeQueued('A', 'srv:legacy', client: client);
     expect(client.removed, ['one']);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('360dp composer shows the full model with keyboard, dark=$dark', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        theme: dark ? AppTheme.dark() : AppTheme.light(),
+        home: ChatScreen(
+          client: client,
+          session: row('A'),
+          availableModels: const [
+            ModelOption(id: 'neon', name: 'Gemini Neon',
+              reasoningLevels: ['low', 'medium'], defaultReasoning: 'medium'),
+          ],
+        ),
+      ));
+      BridgeEventBus.forDevice(client.device.id).disconnect();
+      await tester.pump();
+      client.checks.last.complete(row('A'));
+      await tester.pumpAndSettle();
+      final name = find.descendant(
+        of: find.byKey(const ValueKey('composer-model')),
+        matching: find.textContaining('Gemini Neon'),
+      );
+      expect(tester.renderObject<RenderParagraph>(name).didExceedMaxLines, isFalse);
+      expect(tester.getBottomLeft(name).dy, lessThan(390));
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      expect(find.text('Gemini Neon'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('360dp with enlarged Chinese text keeps queue, keyboard and composer usable', (
     tester,

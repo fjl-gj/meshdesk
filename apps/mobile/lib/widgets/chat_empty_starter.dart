@@ -93,12 +93,14 @@ class ChatEmptyStarter extends StatelessWidget {
                             children: [
                               Icon(icon, size: 13.5, color: p.brandStart),
                               const SizedBox(width: 6),
-                              Text(
-                                label,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
                             ],

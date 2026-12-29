@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../app_theme.dart';
+import 'agent_brand_logo.dart';
+import 'session_row_tile.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
@@ -21,9 +23,12 @@ class ChatBubble extends StatelessWidget {
     this.onQuote,
     this.onRetry,
     this.onOpenLocalPreview,
+    this.provider,
+    this.origin,
   });
 
   final ChatMessage message;
+  final String? provider, origin;
   final bool isStreaming;
   final ValueChanged<String>? onQuote;
   final VoidCallback? onRetry;
@@ -40,7 +45,7 @@ class ChatBubble extends StatelessWidget {
         ? '${message.content} ▍'
         : message.content;
 
-    final userBg = p.surfaceElevated;
+    final userBg = p.lavender;
     final userFg = p.textPrimary;
 
     final Widget bodyContent = isUser || isError
@@ -50,16 +55,21 @@ class ChatBubble extends StatelessWidget {
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: isUser
-            ? BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .84)
-            : null,
+        constraints: isUser ? BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .84) : null,
         margin: const EdgeInsets.only(bottom: 16),
-        padding: isUser || isError ? const EdgeInsets.fromLTRB(14, 12, 14, 2) : null,
+        padding: isUser
+            ? const EdgeInsets.fromLTRB(14, 0, 2, 0)
+            : isError
+            ? const EdgeInsets.fromLTRB(14, 12, 14, 2)
+            : null,
         decoration: !isUser && !isError
             ? null
             : BoxDecoration(
                 color: isUser ? userBg : p.danger.withValues(alpha: .10),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: isUser
+                    ? const BorderRadius.all(Radius.circular(20))
+                          .copyWith(bottomRight: const Radius.circular(5))
+                    : BorderRadius.circular(16),
               ),
         child: bodyContent,
       ),
@@ -78,7 +88,23 @@ class ChatBubble extends StatelessWidget {
       display,
       style: TextStyle(color: isUser ? userFg : p.danger, fontSize: 16, height: 1.55),
     );
-    final chipColor = isUser ? userFg.withValues(alpha: 0.68) : p.danger;
+    if (isUser) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: isStreaming ? textWidget : SelectionArea(child: textWidget),
+            ),
+          ),
+          if (!isStreaming && message.content.trim().isNotEmpty)
+            _CopyActionChip(text: message.content, color: p.textSecondary, doneColor: p.onlineGreen)
+          else
+            const SizedBox(width: 12),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -88,11 +114,7 @@ class ChatBubble extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
-              _CopyActionChip(
-                text: message.content,
-                color: chipColor,
-                doneColor: isUser ? userFg : p.onlineGreen,
-              ),
+              _CopyActionChip(text: message.content, color: p.danger, doneColor: p.onlineGreen),
               if (isError && onRetry != null) ...[
                 _QuickActionChip(
                   icon: LucideIcons.rotateCcw,
@@ -146,24 +168,46 @@ class ChatBubble extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (message.role == 'assistant' && provider != null && provider!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 7),
+            child: Wrap(
+              spacing: 7,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                AgentBrandLogo(providerId: provider, withBadge: false, size: 19),
+                Text(
+                  providerShortLabel(provider!),
+                  style: TextStyle(color: p.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+                if (origin?.isNotEmpty == true)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Text(origin!, style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                  ),
+              ],
+            ),
+          ),
         isStreaming ? content : SelectionArea(child: content),
         if (!isStreaming && message.content.trim().isNotEmpty) ...[
           const SizedBox(height: 2),
           Wrap(
-            spacing: 10,
+            spacing: 0,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _CopyActionChip(
-                text: message.content,
-                color: p.textSecondary,
-                doneColor: p.onlineGreen,
-              ),
+              _CopyActionChip(text: message.content, color: p.textSecondary, doneColor: p.onlineGreen),
               ListenableBuilder(
                 listenable: VoiceService.instance,
                 builder: (_, _) {
                   final speaking = VoiceService.instance.speakingMessageId == message.id;
                   return _QuickActionChip(
+                    compact: true,
                     icon: speaking ? LucideIcons.square : LucideIcons.volume2,
                     label: speaking ? S.t('停止', 'Stop') : S.t('朗读', 'Speak'),
                     color: speaking ? p.brandStart : p.textSecondary,
@@ -173,6 +217,7 @@ class ChatBubble extends StatelessWidget {
               ),
               if (onQuote != null)
                 _QuickActionChip(
+                  compact: true,
                   icon: LucideIcons.quote,
                   label: S.t('引用', 'Quote'),
                   color: p.textSecondary,
@@ -320,33 +365,16 @@ class _CopyActionChipState extends State<_CopyActionChip> {
   @override
   Widget build(BuildContext context) {
     final fg = _copied ? widget.doneColor : widget.color;
-    return InkWell(
-      onTap: _onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.9, end: 1.0).animate(anim),
-              child: child,
-            ),
-          ),
-          child: Row(
-            key: ValueKey(_copied),
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(_copied ? Icons.check_rounded : LucideIcons.copy, size: 16, color: fg),
-              const SizedBox(width: 4),
-              Text(
-                _copied ? S.t('已复制', 'Copied') : S.t('复制', 'Copy'),
-                style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w500),
-              ),
-            ],
-          ),
+    return IconButton(
+      onPressed: _onTap,
+      tooltip: _copied ? S.t('已复制', 'Copied') : S.t('复制', 'Copy'),
+      icon: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        child: Icon(
+          _copied ? Icons.check_rounded : LucideIcons.copy,
+          key: ValueKey(_copied),
+          size: 16,
+          color: fg,
         ),
       ),
     );
@@ -355,12 +383,14 @@ class _CopyActionChipState extends State<_CopyActionChip> {
 
 class _QuickActionChip extends StatelessWidget {
   const _QuickActionChip({
+    this.compact = false,
     required this.icon,
     required this.label,
     required this.color,
     required this.onTap,
   });
 
+  final bool compact;
   final IconData icon;
   final String label;
   final Color color;
@@ -368,6 +398,13 @@ class _QuickActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        icon: Icon(icon, size: 17, color: color),
+      );
+    }
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
@@ -400,14 +437,23 @@ MarkdownStyleSheet buildAppMarkdownStyle(AppPalette p) {
   if (identical(p, AppPalette.light) && _lightMdStyle != null) {
     return _lightMdStyle!;
   }
+  final body = TextStyle(
+    fontFamily: 'Inter',
+    fontFamilyFallback: AppTheme.fontFallback,
+    color: p.textPrimary,
+    fontSize: 16,
+    height: 1.55,
+  );
   final sheet = MarkdownStyleSheet(
-    p: TextStyle(color: p.textPrimary, fontSize: 16, height: 1.55),
-    h1: TextStyle(color: p.textPrimary, fontSize: 21, fontWeight: FontWeight.w800),
-    h2: TextStyle(color: p.textPrimary, fontSize: 19, fontWeight: FontWeight.w700),
-    h3: TextStyle(color: p.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
-    strong: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
-    listBullet: TextStyle(color: p.brandStart, fontSize: 14),
-    blockquote: TextStyle(color: p.textSecondary, fontSize: 15, height: 1.55),
+    p: body,
+    h1: body.copyWith(fontSize: 21, fontWeight: FontWeight.w800),
+    h2: body.copyWith(fontSize: 19, fontWeight: FontWeight.w700),
+    h3: body.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
+    strong: const TextStyle(fontWeight: FontWeight.w700),
+    listBullet: body.copyWith(color: p.brandStart, fontSize: 14),
+    blockquote: body.copyWith(color: p.textSecondary, fontSize: 15),
+    tableBody: body.copyWith(fontSize: 14),
+    tableHead: body.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
     blockquoteDecoration: BoxDecoration(
       color: p.surfaceElevated,
       borderRadius: BorderRadius.circular(8),

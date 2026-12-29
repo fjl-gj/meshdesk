@@ -29,6 +29,7 @@ import '../widgets/create_session_sheet.dart';
 import '../widgets/model_effort_picker.dart';
 import '../widgets/prompt_queue_banner.dart';
 import '../widgets/prompt_template_sheet.dart';
+import '../widgets/prompt_shortcuts.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
 import '../widgets/voice_record_button.dart';
@@ -66,7 +67,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  final _inputCtrl = TextEditingController();
+  final _inputCtrl = PromptController();
   final _searchCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   bool _searching = false;
@@ -656,10 +657,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _composerRevision++;
     _displayRevision++;
     _restoringDraft = true;
-    _inputCtrl.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
+    _inputCtrl.restore(text);
     _restoringDraft = false;
   }
 
@@ -672,14 +670,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!_writable || cached == null || !cached.parked || !_st.acceptsInput(_session)) return;
     setState(() {
       cached.parked = false;
-      cached.text = _inputCtrl.text;
+      cached.text = _inputCtrl.draftText;
       if (_session.sendTarget.projectAccess != 'control') cached.chatOnly = true;
     });
   }
 
   void _syncDraftText() {
     final draft = _draft!;
-    if (_inputCtrl.text != draft.text) {
+    if (_inputCtrl.draftText != draft.text) {
       // A picture chosen for one prompt does not belong to an alias's edits.
       _parkImage();
       _voiceDraftReview = false;
@@ -809,7 +807,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         (source.paired || widget.client.device.legacyDrafts) &&
         key == _draftKey &&
         _pendingImage == null &&
-        _inputCtrl.text.isEmpty;
+        _inputCtrl.draftText.isEmpty;
     if (!eligible()) return;
     final target = [widget.client.device.name, _session.origin, _session.workdir, _session.title]
         .where((s) => s.isNotEmpty)
@@ -869,7 +867,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _current(view) &&
         _writable &&
         slot == _draft &&
-        _inputCtrl.text == draft &&
+        _inputCtrl.draftText == draft &&
         prefs.get(legacyKey) == draft) {
       setState(() => _olderDraft = null);
       await prefs.remove(legacyKey);
@@ -880,8 +878,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final draft = _draft;
     if (_restoringDraft || !_canEditDraft || draft == null || draft.key != _draftKey) return;
     final photo = _composerImage;
-    if (photo != null && !photo.parked) photo.text = _inputCtrl.text;
-    if (!draft.edit(_inputCtrl.text, restrictToChat: _session.sendTarget.projectAccess != 'control')) {
+    if (photo != null && !photo.parked) photo.text = _inputCtrl.draftText;
+    if (!draft.edit(
+      _inputCtrl.draftText,
+      restrictToChat: _session.sendTarget.projectAccess != 'control',
+    )) {
       return;
     }
     _composerRevision++;
@@ -945,14 +946,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final draft = _draft;
     final key = _draftKey;
     if (!_writable || draft == null || draft.key != key) return;
-    final caption = _inputCtrl.text;
+    final caption = _inputCtrl.draftText;
     final previous = _composerImage;
     AgentSession? editor() {
       // A fast picker can finish before the options sheet has animated
       // out. The draft and owner identify the editor even while covered.
-      if (!mounted || _mgr.released || _accessDenied ||
-          _st.replaced(_session) || !_session.canSend || _draft != draft ||
-          _draftKey != key || _inputCtrl.text != caption || _composerImage != previous) {
+      if (!mounted ||
+          _mgr.released ||
+          _accessDenied ||
+          _st.replaced(_session) ||
+          !_session.canSend ||
+          _draft != draft ||
+          _draftKey != key ||
+          _inputCtrl.draftText != caption ||
+          _composerImage != previous) {
         return null;
       }
       return _session;
@@ -1148,7 +1155,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!copiesOnly) return;
     }
     final version = _viewVersion;
-    final rawText = (overrideText ?? _inputCtrl.text).trim();
+    final rawText = (overrideText ?? _inputCtrl.draftText).trim();
     // Voice, templates and Git actions must never consume another draft's attachment.
     final img = overrideText == null ? _pendingImage : null;
     if (rawText.isEmpty && img == null) return;
@@ -1233,7 +1240,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_routeCurrent &&
           revision == _composerRevision &&
           submitted?.changedElsewhere != true &&
-          _inputCtrl.text.isEmpty &&
+          _inputCtrl.draftText.isEmpty &&
           _pendingImage == null) {
         _displayRevision++;
         _inputCtrl.text = rawText;
@@ -1410,6 +1417,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     return Scaffold(
       key: _scaffoldKey,
+      backgroundColor: p.canvas,
       drawer: SessionSwitcherDrawer(
         key: ValueKey((_session.id, _accessDenied, _policyRevision)),
         currentUnavailable: _accessDenied || (_accessPending && _catalogInvalidated),
@@ -1435,14 +1443,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             : _createInCurrentProject,
       ),
       appBar: AppBar(
+        backgroundColor: p.canvas,
+        shape: Border(bottom: BorderSide(color: p.border, width: .7)),
         leading: IconButton(
           tooltip: S.t('返回', 'Back'),
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+          icon: const Icon(Icons.arrow_back_rounded, size: 22),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        toolbarHeight: (MediaQuery.textScalerOf(context).scale(16) * 3.2 + 12)
-            .clamp(64, 128)
-            .toDouble(),
+        toolbarHeight: (MediaQuery.textScalerOf(context).scale(16) * 3.2 + 12).clamp(70, 128).toDouble(),
         titleSpacing: 0,
         title: InkWell(
           borderRadius: BorderRadius.circular(10),
@@ -1509,7 +1517,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             PopupMenuButton<String>(
               padding: EdgeInsets.zero,
               tooltip: S.t('更多操作', 'More'),
-              icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
+              icon: Icon(Icons.more_horiz, size: 22, color: p.textPrimary),
               onSelected: (action) async {
                 if (!_current(view) || _guarded) return;
                 if (action == 'artifacts') {
@@ -1682,7 +1690,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             else if (_writable && _olderDraft != null && _pendingImage == null)
                               ValueListenableBuilder<TextEditingValue>(
                                 valueListenable: _inputCtrl,
-                                builder: (context, value, child) => value.text.isEmpty
+                                builder: (context, value, child) => _inputCtrl.draftText.isEmpty
                                     ? TextButton(
                                         key: const Key('recover_legacy_draft'),
                                         onPressed: _recoverLegacyDraft,
@@ -1809,6 +1817,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                     final stopNotice = _st.isStopNotice(msg);
                                     final bubble = ChatBubble(
                                       message: msg,
+                                      provider: _session.providerId,
+                                      origin: _session.displayOriginLabel,
                                       isStreaming: isLastStreaming,
                                       onOpenLocalPreview: !_session.canControl
                                           ? null
@@ -1831,10 +1841,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                               if (!_current(view) || !_writable) {
                                                 return;
                                               }
-                                              _inputCtrl.text = '$q${_inputCtrl.text}';
-                                              _inputCtrl.selection = TextSelection.collapsed(
-                                                offset: _inputCtrl.text.length,
-                                              );
+                                              _inputCtrl.quoteReply(q);
                                             },
                                       // Never resend by guessing which user bubble preceded an
                                       // error. Only a retained queue snapshot is retryable.
@@ -1910,9 +1917,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                         curve: Curves.easeOutCubic,
                                         child: FloatingActionButton.small(
                                           heroTag: 'scroll_bottom',
-                                          backgroundColor: streaming
-                                              ? p.brandStart
-                                              : p.surfaceElevated,
+                                          backgroundColor: streaming ? p.solid : p.surfaceElevated,
                                           foregroundColor: streaming ? Colors.white : p.textPrimary,
                                           onPressed: () {
                                             AppPreferences.instance.hapticLight();
@@ -1989,6 +1994,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 15, color: p.textPrimary, height: 1.5),
             ),
+            if (localDraft) ReplyPreview(_inputCtrl),
             if (localDraft)
               TextField(
                 controller: _inputCtrl,
@@ -2173,6 +2179,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final next = queue.where((q) => !q.id.startsWith('srv:') || !q.interrupted).firstOrNull;
     final voice = VoiceService.instance;
     bool canAct() => _current(view) && _writable && id == _session.id;
+    final hasModels = _currentModels.isNotEmpty || _selectedModel.isNotEmpty;
+    final width = MediaQuery.sizeOf(context).width;
+    // On narrow toolbars the + menu still provides both attachments and templates.
+    final modelScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final showTemplates = !_voiceInputMode && width >= (hasModels ? 264 + 132 * modelScale : 272);
+    final available = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
     final effort = _activeModelOption?.reasoningLevels.isNotEmpty == true
         ? ' · ${effortShortLabel(_selectedEffort)}'
         : '';
@@ -2296,18 +2308,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
-            const SizedBox(height: 8),
-
-            Container(
-              decoration: BoxDecoration(
-                color: p.surface,
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(16),
+            if (!_voiceInputMode &&
+                available >= 540 &&
+                attached == null &&
+                queue.isEmpty &&
+                !_voiceDraftReview)
+              PromptShortcuts(
+                onInsert: (text) {
+                  if (canAct()) _insertTemplateText(text);
+                },
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            const SizedBox(height: 5),
+            PromptSurface(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  ReplyPreview(_inputCtrl),
                   if (_voiceInputMode)
                     ListenableBuilder(
                       listenable: voice,
@@ -2337,7 +2353,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     TextField(
                       key: ValueKey(('composer', id)),
                       controller: _inputCtrl,
-                      minLines: 1,
+                      minLines: available >= 540 ? 2 : 1,
                       maxLines: 5,
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.newline,
@@ -2362,13 +2378,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         icon: const Icon(LucideIcons.plus, size: 22),
                         onPressed: () => _composerOptions(false),
                       ),
-                      if (_currentModels.isNotEmpty || _selectedModel.isNotEmpty)
+                      if (showTemplates)
+                        TemplateMenuButton(
+                          compact: hasModels,
+                          onPressed: () {
+                            if (!canAct()) return;
+                            showPromptTemplateSheet(
+                              context,
+                              onInsert: (text) {
+                                if (canAct()) _insertTemplateText(text);
+                              },
+                              onSend: (text) {
+                                if (canAct()) _send(text);
+                              },
+                            );
+                          },
+                        ),
+                      if (hasModels)
                         Expanded(
                           child: TextButton(
                             onPressed: _currentModels.isEmpty ? null : () => _composerOptions(true),
+                            key: const ValueKey('composer-model'),
                             style: TextButton.styleFrom(
                               alignment: Alignment.centerLeft,
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 3),
                               minimumSize: const Size(0, 48),
                               foregroundColor: p.textSecondary,
                             ),
@@ -2376,11 +2409,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Flexible(
-                                  child: Text(
-                                    '${_displayModelName()}$effort',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13),
+                                  child: Tooltip(
+                                    message: '${_displayModelName()}$effort',
+                                    child: Text(
+                                      '${_displayModelName()}$effort',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13, height: 1.25),
+                                    ),
                                   ),
                                 ),
                                 const Icon(Icons.expand_more, size: 16),
@@ -2388,7 +2424,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         )
-                      else
+                      else if (!showTemplates)
                         const Spacer(),
                       if (_voiceInputMode)
                         ListenableBuilder(
@@ -2449,7 +2485,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _inputCtrl,
                         builder: (_, val, _) {
-                          final ready = val.text.trim().isNotEmpty || _pendingImage != null;
+                          final ready = _inputCtrl.draftText.trim().isNotEmpty || _pendingImage != null;
                           final revision = _displayRevision;
                           final image = _pendingImage;
                           final label = streaming
@@ -2459,10 +2495,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             key: const Key('chat-send'),
                             tooltip: label,
                             style: IconButton.styleFrom(
-                              backgroundColor: p.brandStart,
+                              backgroundColor: p.solid,
                               foregroundColor: Colors.white,
-                              disabledBackgroundColor: p.surfaceElevated,
-                              disabledForegroundColor: p.textSecondary,
+                              disabledBackgroundColor: p.lavender,
+                              disabledForegroundColor: p.brandStart,
                               minimumSize: const Size.square(48),
                             ),
                             icon: Icon(
@@ -2505,7 +2541,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // An existing draft or attachment was not part of this utterance.
     if (voice.shouldSend(
       edit: forceEdit,
-      hasDraft: _inputCtrl.text.isNotEmpty,
+      hasDraft: _inputCtrl.draftText.isNotEmpty,
       hasAttachment: _pendingImage != null,
     )) {
       if (!_st.streaming && !_remoteRunning) voice.armLoop(_voiceTarget);
