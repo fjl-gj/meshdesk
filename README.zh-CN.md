@@ -81,6 +81,12 @@ sudo bash install-relay-ubuntu.sh 9443
 
 </details>
 
+## 跨端升级与 Telegram 直连（develop 预览）
+
+请在同一时间段更新 Studio 和 MeshDesk Go，并关闭后重新打开网页版。旧版缺少任务编号或控制能力时，请在电脑端停止任务、撤回或推进队列。覆盖安装请保留原配对，在对应会话确认找回旧草稿。[兼容与恢复说明](docs/reliability-plan.zh-CN.md#跨端升级与恢复)。
+
+每台电脑绑定一个专用 Bot，可跟随 Studio 项目权限或手动选择目录，使用独立话题管理并发会话。[查看配置、权限和隐私说明](docs/telegram.md)。
+
 ## 连接与隐私
 
 电脑上的 **Bridge** 负责启动智能体、读取支持的本机会话记录，并把任务进度实时发给已配对的设备。同一局域网内，Android 可以直连 Bridge。跨网使用时，Bridge 主动向中继建立 `yamux` 隧道，电脑无需公网 IP。

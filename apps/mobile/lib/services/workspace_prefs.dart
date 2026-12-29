@@ -124,6 +124,32 @@ class WorkspacePrefs extends ChangeNotifier {
 
   HostWorkspacePrefs forDevice(String? id) => HostWorkspacePrefs(this, id);
 
+  Future<void> _migrateSession(String from, String to) async {
+    if (from == to) return;
+    final lists = {
+      _kPinnedSessions: _pinnedSessions, _kHiddenSessions: _hiddenSessions,
+      _kWatchedSessions: _watchedSessions, _kUnwatched: _unwatched,
+    };
+    final updated = <String>{};
+    for (final e in lists.entries) {
+      if (!e.value.remove(from)) continue;
+      updated.add(e.key);
+      // A later explicit opt-out or hide wins over the legacy watch state.
+      if (e.key == _kUnwatched && _watchedSessions.contains(to)) continue;
+      e.value.add(to);
+    }
+    if (updated.isEmpty) return;
+    if ((_unwatched.contains(to) || _hiddenSessions.contains(to)) && _watchedSessions.remove(to)) {
+      updated.add(_kWatchedSessions);
+    }
+    if (_hiddenSessions.contains(to) && _pinnedSessions.remove(to)) updated.add(_kPinnedSessions);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in updated) {
+      await prefs.setStringList(key, lists[key]!.toList());
+    }
+  }
+
   Future<void> restoreHiddenFor(String prefix) async {
     _hiddenSessions.removeWhere((key) => key.startsWith(prefix));
     notifyListeners();
@@ -153,6 +179,11 @@ class HostWorkspacePrefs {
   Set<String> get pinnedSessions => _local(_prefs.pinnedSessions);
   Set<String> get watchedSessions => _local(_prefs.watchedSessions);
   Set<String> get hiddenSessions => _local(_prefs.hiddenSessions);
+  static final _legacy = RegExp(r'^agy_[a-zA-Z0-9][a-zA-Z0-9._-]*$');
+  Set<String> get legacyAntigravityIds => {
+    ...pinnedSessions, ...watchedSessions, ...hiddenSessions, ..._local(_prefs._unwatched),
+  }..removeWhere((id) => !_legacy.hasMatch(id));
+  Future<void> migrateSession(String from, String to) => _prefs._migrateSession(key(from), key(to));
   bool isSessionWatched(String id) => _prefs.isSessionWatched(key(id));
   bool isSessionHidden(String id) => _prefs.isSessionHidden(key(id));
   bool isSessionPinned(String id) => _prefs.isSessionPinned(key(id));

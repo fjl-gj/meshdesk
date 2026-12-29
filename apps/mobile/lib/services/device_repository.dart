@@ -62,12 +62,18 @@ class DeviceRepository extends ChangeNotifier {
             if (device.id.trim().isEmpty || device.endpoint.trim().isEmpty) {
               throw const FormatException();
             }
-            if (_devices.any((d) => d.id == device.id)) {
+            final duplicate = _devices.indexWhere((d) => d.id == device.id);
+            if (duplicate >= 0) {
               // Earlier releases could restore a stale pairing with the same ID.
               // Keep both records accessible until the user chooses one.
-              _devices.add(RemoteDevice.fromJson({...row, 'id': _uniqueId(device.id)}));
+              _devices[duplicate] = _devices[duplicate].copyWith(legacyDrafts: false);
+              _devices.add(RemoteDevice.fromJson({
+                ...row, 'id': _uniqueId(device.id), 'legacyDrafts': false,
+              }));
             } else {
-              _devices.add(device);
+              _devices.add(device.hasE2ee && !row.containsKey('legacyDrafts')
+                  ? device.copyWith(legacyDrafts: true)
+                  : device);
             }
           } catch (_) {
             skippedDevices++;
@@ -141,9 +147,16 @@ class DeviceRepository extends ChangeNotifier {
         conversationId: parsed.conversationId,
         note: note ?? _devices[existingIdx].note,
       );
+      final previous = _devices[existingIdx];
+      final replaced = updated.clientDeviceId != previous.clientDeviceId ||
+          updated.sharedKey != previous.sharedKey;
       _devices[existingIdx] = updated;
       await _persist();
       notifyListeners();
+      if (replaced) {
+        await SessionSummaryCache.forgetTurns(updated.id, previousClient: previous.clientDeviceId);
+        await SessionSummaryCache.forgetCatalog(updated.id, previousClient: previous.clientDeviceId);
+      }
       return updated;
     }
 
@@ -205,6 +218,7 @@ class DeviceRepository extends ChangeNotifier {
     await _persist();
     notifyListeners();
     await SessionSummaryCache.forgetTurns(id);
+    await SessionSummaryCache.forgetCatalog(id);
   }
 
   List<Map<String, dynamic>> exportVaultHosts() {

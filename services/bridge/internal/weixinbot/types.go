@@ -3,6 +3,8 @@ package weixinbot
 import (
 	"context"
 	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
 const DefaultBaseURL = "https://ilinkai.weixin.qq.com"
@@ -47,28 +49,13 @@ type TextItem struct {
 	Text string `json:"text"`
 }
 
-// SessionRef is a lightweight projection of a Bridge session for WeChat routing.
-type SessionRef struct {
-	Access, Outcome string
-	Queue           int
-	Pending         bool
-	UpdatedAt       time.Time
-	ID              string
-	ProviderID      string
-	ProviderLbl     string
-	ProjectName     string
-	Workdir         string
-	Title           string
-	OriginForm      string
-	CanChat         bool
-	Running         bool
-}
+type SessionRef = messaging.Session
 
 // ApprovalRef is a lightweight projection of a pending Bridge approval.
 type ApprovalRef struct {
 	Project    string
 	ID         string
-	ShortCode  string // e.g. A1, A2
+	ShortCode  string // display only, never accepted as authority from a backend
 	SessionID  string
 	ProviderID string
 	Title      string

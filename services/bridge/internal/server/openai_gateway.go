@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/google/uuid"
 )
@@ -15,6 +17,7 @@ import (
 type gatewaySessionEntry struct {
 	ProviderID      string
 	RemoteSessionID string
+	OriginForm      string
 	Workdir         string
 	UpdatedAt       time.Time
 }
@@ -147,6 +150,117 @@ func buildGatewayPrompt(msgs []openAIChatMsg, reusedSession bool) string {
 	return strings.TrimSpace(sb.String())
 }
 
+// Hold policyMu only for admission. Revocation covers both kinds of wait
+// (the conversation key and the workspace) as well as the running provider.
+func (s *Server) registerGatewayTurn(rawDir, mode string, cancel context.CancelFunc) (*detachedRun, int, error) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	dir, err := s.newProjectDir(rawDir, chat)
+	if err != nil {
+		return nil, http.StatusForbidden, err
+	}
+	run := &detachedRun{dir: dir, required: chat, cancel: cancel}
+	if mode != "readonly" {
+		if _, err := s.explicitDir(dir, control); err == nil {
+			run.required = control
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restoringLocked(dir) {
+		return nil, http.StatusConflict, fmt.Errorf("项目正在恢复快照，请稍后重试")
+	}
+	if s.gwTurns == nil {
+		s.gwTurns = make(map[*detachedRun]struct{})
+	}
+	s.gwTurns[run] = struct{}{}
+	return run, 0, nil
+}
+
+func (s *Server) gatewayOrigin(provID string, entry gatewaySessionEntry, requested string) (string, error) {
+	want := provider.NormalizePreferredRuntime(requested)
+	if strings.TrimSpace(requested) != "" && want == "" {
+		return "", fmt.Errorf("无效的会话来源，请选择桌面端或 CLI")
+	}
+	pinned := entry.OriginForm
+	if provID == "antigravity" && entry.RemoteSessionID != "" && pinned == "" {
+		// A pre-upgrade session key does not identify which data root owns
+		// the native ID. Neither today's preference nor a caller can decide.
+		form, err := discovery.ResolveAntigravityOrigin(s.brainDir, entry.RemoteSessionID)
+		if err != nil || form == "" || strings.HasPrefix(entry.RemoteSessionID, "~cli~") || strings.HasPrefix(entry.RemoteSessionID, "~desktop~") {
+			return "", fmt.Errorf("无法确认旧会话的唯一来源，请核对原会话或使用新的会话键")
+		}
+		pinned = form
+	}
+	if pinned != "" {
+		if want != "" && pinned != want {
+			return "", fmt.Errorf("该会话键已绑定其他来源，请使用新的会话键")
+		}
+		want = pinned
+	}
+	origin, err := s.sessionOrigin(provID, want)
+	if err == nil && provID == "antigravity" && origin == "" {
+		return "", fmt.Errorf("Antigravity 尚未就绪，请确认来源后重试")
+	}
+	return origin, err
+}
+
+// Caller holds s.mu. Gateway streams do not belong in s.runs: clients must
+// neither attach to them nor take ownership of their cancellation.
+func (s *Server) gatewayBusyLocked(alias string) bool {
+	if alias != "" {
+		for run := range s.gwTurns {
+			if run.remoteID == alias {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Claim under the same lock used for Studio, mobile and messaging admission.
+// This runs after the session-key and workspace waits. A known project must
+// still match even if an earlier request already pinned the origin.
+func (s *Server) claimGatewayNative(run *detachedRun, provID, origin, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.ContainsRune(raw, 0) {
+		return fmt.Errorf("无效的会话标识")
+	}
+	if provID == "antigravity" && !s.matchesAntigravityProject(origin, raw, run.dir, true) {
+		return fmt.Errorf("无法确认会话与当前项目匹配，请核对原会话或使用新的会话键")
+	}
+	alias := runAlias(provID, run.dir, raw, origin)
+	mirror := s.mirrorAlias(alias)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run.remoteID == alias {
+		return nil
+	}
+	if run.remoteID != "" || s.runs[alias] != nil || s.gatewayBusyLocked(alias) || s.mirrorBusyLocked(mirror) {
+		return fmt.Errorf("原生会话已变化或正在使用，请稍后重试")
+	}
+	// Do not slip between unregistering the previous turn and starting the
+	// next. The first queued prompt may predate the initial native binding.
+	for id, items := range s.queues {
+		if len(items) == 0 || items[0].provider != provID {
+			continue
+		}
+		item := items[0]
+		if item.nativeID == "" && s.store != nil {
+			if row, ok := s.store.Get(id); ok {
+				item.nativeID = row.RemoteSessionID
+			}
+		}
+		if queued := runAlias(provID, item.dir, item.nativeID, item.origin); queued == alias || mirror.conflicts(queued) {
+			return fmt.Errorf("原生会话已有排队任务，请稍后重试")
+		}
+	}
+	run.remoteID, run.nativeID = alias, raw
+	return nil
+}
+
 // handleOpenAIChatCompletions serves POST /local/v1/chat/completions.
 func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 	writeGatewayCORS(w, r)
@@ -161,6 +275,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 		SessionKey      string          `json:"session_key"`
 		PermissionMode  string          `json:"permission_mode"`
 		Workdir         string          `json:"workdir"`
+		OriginForm      string          `json:"origin_form"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&body); err != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "invalid json"}})
@@ -188,51 +303,106 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 	if rawDir == "" {
 		rawDir = strings.TrimSpace(r.Header.Get("X-MeshDesk-Workdir"))
 	}
-	// Check after acquiring the per-key lock. A delayed request may have
-	// lost access while waiting for the previous turn to finish.
-	unlockKey := s.lockGatewaySession(sessionKey)
-	defer unlockKey()
-	workdir, dirErr := s.newProjectDir(rawDir, chat)
-	if dirErr != nil {
-		writePlainJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": dirErr.Error()}})
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	run, status, err := s.registerGatewayTurn(rawDir, permMode, cancel)
+	if err != nil {
+		writePlainJSON(w, status, map[string]any{"error": map[string]any{"message": err.Error()}})
 		return
 	}
-
-	if _, a := s.policy().resolve(workdir); a < control {
+	unlockKey, acquired := s.lockGatewaySession(ctx, sessionKey)
+	defer func() {
+		s.mu.Lock()
+		delete(s.gwTurns, run)
+		s.mu.Unlock()
+		// Drop the native claim before waking the next same-key request.
+		if acquired {
+			unlockKey()
+		}
+	}()
+	stopped := func() {
+		writePlainJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "请求已取消或项目权限已变化，请核对后重试"}})
+	}
+	if !acquired {
+		stopped()
+		return
+	}
+	workdir := run.dir
+	if run.required < control {
 		permMode = "readonly"
 	}
-	var remoteSID string
-	reused := false
+	var entry gatewaySessionEntry
 	if sessionKey != "" {
 		s.mu.RLock()
-		entry, exists := s.gwSessions[sessionKey]
+		entry = s.gwSessions[sessionKey]
 		s.mu.RUnlock()
-		if exists {
-			if entry.ProviderID != provID || pathKey(canonicalDir(entry.Workdir)) != pathKey(workdir) {
-				writePlainJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": "该会话键已绑定其他项目或智能体，请为当前项目使用独立会话键"}})
-				return
-			}
-			remoteSID = entry.RemoteSessionID
-			reused = remoteSID != ""
+		if entry.RemoteSessionID != "" && (entry.ProviderID != provID || pathKey(entry.Workdir) != pathKey(workdir)) {
+			writePlainJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": "该会话键已绑定其他项目或智能体，请为当前项目使用独立会话键"}})
+			return
 		}
 	}
-	prompt := buildGatewayPrompt(body.Messages, reused)
+	prompt := buildGatewayPrompt(body.Messages, entry.RemoteSessionID != "")
 	if prompt == "" {
 		writePlainJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "messages cannot be empty"}})
+		return
+	}
+	if run.required == control {
+		release, ok := s.acquireWriter(ctx, run)
+		if !ok {
+			stopped()
+			return
+		}
+		defer run.releaseWriter(release)
+	}
+	origin, err := s.gatewayOrigin(provID, entry, body.OriginForm)
+	if err == nil {
+		err = s.claimGatewayNative(run, provID, origin, entry.RemoteSessionID)
+	}
+	if err != nil {
+		writePlainJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"message": err.Error()}})
+		return
+	}
+	run.provider, run.origin = provID, origin
+	// Do not follow a retargeted directory or silently change an already
+	// queued write into a different task.
+	current, err := s.newProjectDir(rawDir, run.required)
+	if ctx.Err() != nil || err != nil || pathKey(current) != pathKey(workdir) {
+		stopped()
 		return
 	}
 	req := provider.TurnRequest{
 		Prompt:          prompt,
 		Workdir:         workdir,
-		RemoteSessionID: remoteSID,
+		RemoteSessionID: entry.RemoteSessionID,
+		OriginForm:      origin,
 		Model:           modelID,
 		ReasoningEffort: body.ReasoningEffort,
 		PermissionMode:  permMode,
 	}
-	s.executeGatewayTurn(w, r, prov, provID, body.Model, sessionKey, workdir, body.Stream, req)
+	// On the first turn the provider announces the native ID during the
+	// stream. Claim it before exposing the binding. A provider cannot
+	// change the identity of an already-running request.
+	bind := func(raw string) {
+		if raw == "" || ctx.Err() != nil {
+			return
+		}
+		if raw != entry.RemoteSessionID {
+			if err := s.claimGatewayNative(run, provID, origin, raw); err != nil {
+				cancel()
+				return
+			}
+		}
+		s.saveGatewaySession(sessionKey, provID, raw, req)
+	}
+	// Persist a verified legacy binding even if a resumed provider does
+	// not echo the existing session ID.
+	if entry.RemoteSessionID != "" && entry.OriginForm == "" && origin != "" {
+		s.saveGatewaySession(sessionKey, provID, entry.RemoteSessionID, req)
+	}
+	s.executeGatewayTurn(w, r.WithContext(ctx), run, prov, provID, body.Model, bind, body.Stream, req)
 }
 
-func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID, workdir string) {
+func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID string, req provider.TurnRequest) {
 	if sessionKey == "" || remoteSID == "" {
 		return
 	}
@@ -243,7 +413,8 @@ func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID, workdir strin
 	s.gwSessions[sessionKey] = gatewaySessionEntry{
 		ProviderID:      provID,
 		RemoteSessionID: remoteSID,
-		Workdir:         workdir,
+		OriginForm:      req.OriginForm,
+		Workdir:         req.Workdir,
 		UpdatedAt:       time.Now(),
 	}
 	s.persistGatewaySessionsLocked()
@@ -253,8 +424,10 @@ func (s *Server) saveGatewaySession(sessionKey, provID, remoteSID, workdir strin
 func (s *Server) executeGatewayTurn(
 	w http.ResponseWriter,
 	r *http.Request,
+	run *detachedRun,
 	prov provider.AgentProvider,
-	provID, modelLabel, sessionKey, workdir string,
+	provID, modelLabel string,
+	bind func(string),
 	stream bool,
 	req provider.TurnRequest,
 ) {
@@ -266,17 +439,22 @@ func (s *Server) executeGatewayTurn(
 
 	if !stream {
 		var thoughtBuf strings.Builder
-		res, err := prov.RunTurn(r.Context(), req, func(evt provider.StreamEvent) {
+		res, err := run.execute(prov, r.Context(), req, func(evt provider.StreamEvent) {
+			if r.Context().Err() != nil {
+				return
+			}
 			if evt.Type == "thought" && evt.Text != "" {
 				if thoughtBuf.Len() < 64*1024 {
 					thoughtBuf.WriteString(evt.Text)
 				}
 			} else if evt.Type == "session" && evt.RemoteSessionID != "" {
-				s.saveGatewaySession(sessionKey, provID, evt.RemoteSessionID, workdir)
+				bind(evt.RemoteSessionID)
 			}
 		})
-		if res.RemoteSessionID != "" {
-			s.saveGatewaySession(sessionKey, provID, res.RemoteSessionID, workdir)
+		bind(res.RemoteSessionID)
+		if r.Context().Err() != nil || !s.runProjectCurrent(run) {
+			writePlainJSON(w, http.StatusForbidden, map[string]any{"error": map[string]any{"message": "请求已取消或项目权限已变化"}})
+			return
 		}
 		if err != nil {
 			writePlainJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": err.Error()}})
@@ -327,11 +505,20 @@ func (s *Server) executeGatewayTurn(
 		}
 	}
 
+	allowed, closeStreamAccess := s.streamAccess(run)
+	defer closeStreamAccess()
 	sendChunk(map[string]any{"role": "assistant"}, nil)
-	res, err := prov.RunTurn(r.Context(), req, func(evt provider.StreamEvent) {
+	res, err := run.execute(prov, r.Context(), req, func(evt provider.StreamEvent) {
+		if r.Context().Err() != nil {
+			return
+		}
+		if !allowed() {
+			run.cancel()
+			return
+		}
 		switch evt.Type {
 		case "session":
-			s.saveGatewaySession(sessionKey, provID, evt.RemoteSessionID, workdir)
+			bind(evt.RemoteSessionID)
 		case "thought":
 			if evt.Text != "" {
 				sendChunk(map[string]any{"reasoning_content": evt.Text}, nil)
@@ -342,8 +529,9 @@ func (s *Server) executeGatewayTurn(
 			}
 		}
 	})
-	if res.RemoteSessionID != "" {
-		s.saveGatewaySession(sessionKey, provID, res.RemoteSessionID, workdir)
+	bind(res.RemoteSessionID)
+	if r.Context().Err() != nil || !allowed() {
+		err = fmt.Errorf("请求已取消或项目权限已变化")
 	}
 	if err != nil {
 		sendChunk(map[string]any{"content": "\n[error] " + err.Error()}, "stop")

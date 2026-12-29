@@ -54,23 +54,16 @@ func (p *AntigravityProvider) RunTurn(
 		return TurnResult{}, fmt.Errorf("未检测到 agy CLI，请在电脑端安装 Antigravity CLI 后重试")
 	}
 
+	if req.RemoteSessionID != "" && NormalizePreferredRuntime(req.OriginForm) == "" {
+		return TurnResult{}, fmt.Errorf("会话来源不明确，请刷新列表并重新选择桌面端或 CLI")
+	}
 	appDataDir := resolveAntigravityAppDataDir(req.OriginForm, GetProviderPref(p.ID()).PreferredRuntime)
 	if strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly") {
 		roClient := getAgyReadonlyACPClient(bin, appDataDir)
 		return roClient.runTurn(ctx, req, emit)
 	}
 
-	primary := getAgyACPClient(bin, appDataDir)
-	res, err := primary.runTurn(ctx, req, emit)
-	// Only fall back across app-data-dir for legacy untagged sessions (OriginForm == "").
-	if err != nil && strings.TrimSpace(req.OriginForm) == "" && strings.TrimSpace(req.RemoteSessionID) != "" && isTrajectoryNotFound(err) {
-		altDir := "antigravity-cli"
-		if appDataDir == "antigravity-cli" {
-			altDir = "antigravity"
-		}
-		return getAgyACPClient(bin, altDir).runTurn(ctx, req, emit)
-	}
-	return res, err
+	return getAgyACPClient(bin, appDataDir).runTurn(ctx, req, emit)
 }
 
 func isTrajectoryNotFound(err error) bool {

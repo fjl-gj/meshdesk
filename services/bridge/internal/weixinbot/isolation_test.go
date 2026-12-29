@@ -49,7 +49,10 @@ func makeRouter(t *testing.T) (*Manager, *liveFixture) {
 func issue(m *Manager, text string) string {
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
-	return m.routeCommand(context.Background(), m.store.Get(), "owner", "ctx", text)
+	var offered approvalDelivery
+	reply := m.routeCommand(context.Background(), m.store.Get(), "owner", "ctx", text, &offered)
+	offered.markDelivered()
+	return reply
 }
 func TestWeixinDeniedSwitchAndNoRelay(t *testing.T) {
 	m, b := makeRouter(t)
@@ -103,17 +106,21 @@ func TestWeixinListPagingAndScopedDecisions(t *testing.T) {
 	issue(m, "切 1")
 	b.approvals = []ApprovalRef{{ID: "target-a", SessionID: "a"}, {ID: "target-b", SessionID: "b"}}
 	status := issue(m, "审批")
-	if !strings.Contains(status, "A1") || strings.Contains(status, "A2") {
+	first := shownCodes(status)
+	if len(first) != 1 {
 		t.Fatal(status)
 	}
 	issue(m, "切 2")
-	issue(m, "y A1")
+	issue(m, "y "+first[0])
 	issue(m, "y")
 	if len(b.decided) != 0 {
 		t.Fatal("wrong or missing code accepted")
 	}
-	issue(m, "审批")
-	issue(m, "y A2")
+	second := shownCodes(issue(m, "审批"))
+	if len(second) != 1 || second[0] == first[0] {
+		t.Fatal("missing or reused code")
+	}
+	issue(m, "y "+second[0])
 	if !b.decided["target-b"] {
 		t.Fatal("expected target-b")
 	}
@@ -238,5 +245,46 @@ func TestWeixinInvalidateProjectState(t *testing.T) {
 	issue(m, "do not send")
 	if b.starts.Load() != 0 {
 		t.Fatal("revoked number reused")
+	}
+}
+
+func TestWeixinCompactSwitchAndAmbiguousRecipient(t *testing.T) {
+	for _, cmd := range []string{"切换2", "切换 2", "切２", "查看2", "查看 #2", "切换＃２", "切换 # 2"} {
+		m, b := makeRouter(t)
+		issue(m, "列表")
+		issue(m, "切 1")
+		issue(m, cmd)
+		if b.starts.Load() != 0 || m.store.Get().ActiveSessionID != "b" {
+			t.Fatalf("failed switch %q", cmd)
+		}
+		issue(m, "next")
+		if b.starts.Load() != 1 || b.lastRunID != "b" {
+			t.Fatal("incorrect recipient")
+		}
+	}
+	for _, cmd := range []string{"切换", "切换二", "切二", "切换##2", "切换 +2", "切换2 或 3", "查看#99", "切2x", "切换项目"} {
+		m, b := makeRouter(t)
+		issue(m, "列表")
+		issue(m, "切 1")
+		issue(m, "发送 切换2")
+		if b.lastRunID != "a" {
+			t.Fatal("literal prompt")
+		}
+		issue(m, cmd)
+		issue(m, "next")
+		if b.starts.Load() != 1 || m.store.Get().ActiveSessionID != "" {
+			t.Fatalf("ambiguous %q", cmd)
+		}
+	}
+}
+func TestWeixinDeepSameNames(t *testing.T) {
+	m, b := makeRouter(t)
+	b.sessions[0].Workdir = "one/src/same"
+	b.sessions[1].Workdir = "two/src/same"
+	b.sessions[1].Title = b.sessions[0].Title
+	list := issue(m, "列表")
+	first, second := sessionProject(b.sessions[0]), sessionProject(b.sessions[1])
+	if first == second || !strings.Contains(list, first) || !strings.Contains(list, second) || !strings.Contains(issue(m, "切换1"), first) || !strings.Contains(issue(m, "切换2"), second) {
+		t.Fatal(list)
 	}
 }

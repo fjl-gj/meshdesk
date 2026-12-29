@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 )
 
@@ -37,7 +38,7 @@ type approvalWaiter struct {
 type approvalBroker struct {
 	mu      sync.Mutex
 	pending map[string]*approvalWaiter
-	modes   map[string]string // sessionId -> supervised | auto_edits | full_access
+	modes   map[string]string // permissionKey -> supervised | auto_edits | full_access
 	seq     atomic.Int64
 }
 
@@ -59,24 +60,55 @@ func NormalizePermissionMode(raw string) string {
 	}
 }
 
+// Bridge UUIDs have a fixed project. Native IDs may be reused across
+// workspace indexes, so their in-memory overrides must include the scope.
+func permissionKey(row discovery.SessionSummary) string {
+	if !nativeLink(row.ID, row.ProviderID) {
+		return row.ID
+	}
+	if row.Workdir == "" {
+		return ""
+	}
+	return row.ID + "\x00" + row.OriginForm + "\x00" + pathKey(row.Workdir)
+}
+
+func (s *Server) permissionKeyForID(id string) string {
+	id = strings.TrimSpace(id)
+	for _, prefix := range nativePrefixes {
+		if strings.HasPrefix(id, prefix) {
+			if d, ok := s.loadAnySession(id); ok {
+				return permissionKey(d.SessionSummary)
+			}
+			return ""
+		}
+	}
+	return id
+}
+
 func (s *Server) SetSessionPermissionMode(sessID, mode string) string {
+	return s.setPermissionMode(s.permissionKeyForID(sessID), mode)
+}
+
+func (s *Server) setPermissionMode(id, mode string) string {
 	norm := NormalizePermissionMode(mode)
-	id := strings.TrimSpace(sessID)
 	if id == "" {
-		return norm
+		return ""
 	}
 	b := s.approvals()
 	b.mu.Lock()
-	b.modes[id] = norm
-	b.mu.Unlock()
-	if s.store != nil {
-		s.store.SetPermissionMode(id, norm)
+	defer b.mu.Unlock()
+	if s.store != nil && s.store.Has(id) && !s.store.SetPermissionMode(id, norm) {
+		return ""
 	}
+	b.modes[id] = norm
 	return norm
 }
 
 func (s *Server) GetSessionPermissionMode(sessID string) string {
-	id := strings.TrimSpace(sessID)
+	return s.permissionMode(s.permissionKeyForID(sessID))
+}
+
+func (s *Server) permissionMode(id string) string {
 	if id == "" {
 		return "supervised"
 	}
@@ -138,6 +170,7 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 	if title == "" {
 		title = "高风险操作审批"
 	}
+	var owner *detachedRun
 	sessID := strings.TrimSpace(req.SessionID)
 	if sessID != "" {
 		active, unambiguous := s.approvalRun(sessID, req.ProviderID)
@@ -145,22 +178,32 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 			return false, fmt.Errorf("无法唯一识别审批会话")
 		}
 		if active != nil && active.id != "" {
+			owner = active
+			if active.required == chat || (active.tg.Own() && (!active.tg.Grant.Control() || active.required != control)) {
+				return false, fmt.Errorf("只读会话不允许授权操作")
+			}
 			sessID = active.id
 		}
 	}
+	modeKey := sessID
 	if s.store != nil && sessID != "" {
 		d, ok := s.loadAnySession(sessID)
-		if !ok || (req.ProviderID != "" && req.ProviderID != d.ProviderID) {
+		if !ok || (req.ProviderID != "" && req.ProviderID != d.ProviderID) || (owner != nil && !owner.matchesRow(d.SessionSummary)) {
 			return false, fmt.Errorf("审批与当前会话不匹配")
 		}
 		dir = d.Workdir
+		modeKey = permissionKey(d.SessionSummary)
 	}
 	if s.store != nil {
-		if _, err := s.projectDir(dir, control); err != nil {
+		checkDir := s.projectDir
+		if sessID == "" {
+			checkDir = s.explicitDir
+		}
+		if _, err := checkDir(dir, control); err != nil {
 			return false, err
 		}
 	}
-	mode := s.GetSessionPermissionMode(sessID)
+	mode := s.permissionMode(modeKey)
 	if mode == "full_access" {
 		return true, nil
 	}
@@ -189,7 +232,14 @@ func (s *Server) requestProjectApproval(ctx context.Context, dir string, req pro
 		Title:     item.Reason,
 	})
 	if item.SessionID != "" {
-		s.notifyWeixinApproval(item)
+		// Approval prompts can contain commands and secrets. Do not copy
+		// Telegram text into another third-party channel.
+		if owner == nil || !owner.tg.Own() {
+			s.notifyWeixinApproval(item)
+		}
+		if owner != nil && owner.tg != nil {
+			go s.tgBot.Notify(owner.tg, owner.runID, owner.source, "approval", "")
+		}
 	}
 
 	defer func() {
@@ -313,11 +363,12 @@ func (s *Server) handleLocalDecideApproval(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) canApprove(item PendingApproval) bool {
 	if item.dir != "" {
+		if item.SessionID == "" {
+			_, err := s.explicitDir(item.dir, control)
+			return item.ProviderID == "terminal" && err == nil
+		}
 		if _, err := s.projectDir(item.dir, control); err != nil {
 			return false
-		}
-		if item.SessionID == "" {
-			return item.ProviderID == "terminal"
 		}
 		d, ok := s.loadAnySession(item.SessionID)
 		return ok && (item.ProviderID == "" || item.ProviderID == d.ProviderID) && pathKey(d.Workdir) == pathKey(item.dir)

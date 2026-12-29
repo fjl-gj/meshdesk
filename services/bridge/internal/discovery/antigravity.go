@@ -60,8 +60,7 @@ func DefaultAntigravityBrainDir() string {
 }
 
 func antigravityOriginFromBrainDir(brainDir string) string {
-	low := strings.ToLower(filepath.ToSlash(brainDir))
-	if strings.Contains(low, "antigravity-cli") {
+	if strings.EqualFold(filepath.Base(filepath.Dir(filepath.Clean(brainDir))), "antigravity-cli") {
 		return "cli"
 	}
 	return "desktop"
@@ -82,14 +81,15 @@ func siblingAntigravityCLIBrainDir(brainDir string) string {
 func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 	out := listAntigravityFromDir(brainDir, limit)
 	if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
-		seen := make(map[string]bool, len(out))
+		seen := make(map[string]string, len(out))
 		for _, item := range out {
-			seen[item.ID] = true
+			seen[item.RemoteSessionID] = item.Workdir
 		}
 		for _, item := range listAntigravityFromDir(cliDir, limit) {
-			if !seen[item.ID] {
-				out = append(out, item)
+			if dir, ok := seen[item.RemoteSessionID]; ok && dir == item.Workdir && sameTranscript(brainDir, cliDir, item.RemoteSessionID) {
+				continue
 			}
+			out = append(out, item)
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 		if limit > 0 && len(out) > limit {
@@ -100,96 +100,60 @@ func ListAntigravitySessions(brainDir string, limit int) []SessionSummary {
 }
 
 func listAntigravityFromDir(brainDir string, limit int) []SessionSummary {
-	origin := antigravityOriginFromBrainDir(brainDir)
-	if rows := queryAntigravitySummaries(brainDir, limit); len(rows) > 0 {
-		out := make([]SessionSummary, 0, len(rows))
-		for _, r := range rows {
-			dir := filepath.Join(brainDir, r.ID)
-			tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-			trInfo, err := os.Stat(tr)
-			if err != nil {
-				continue
-			}
-			cachedTitle, model, artCnt := cachedAntigravityMeta(dir, tr, trInfo.ModTime(), r.Title == "")
-			title := r.Title
-			if title == "" {
-				title = cachedTitle
-			}
-			if title == "" {
-				continue
-			}
-			running := r.Running || time.Since(trInfo.ModTime()) < 12*time.Second
-			updatedAt := r.UpdatedAt
-			if trInfo.ModTime().After(updatedAt) {
-				updatedAt = trInfo.ModTime()
-			}
-			out = append(out, SessionSummary{
-				ID:              "agy_" + r.ID,
-				ProviderID:      "antigravity",
-				ProjectName:     r.ProjectName,
-				Title:           title,
-				Workdir:         r.Workdir,
-				Model:           model,
-				Running:         running,
-				RemoteSessionID: r.ID,
-				OriginForm:      origin,
-				Source:          "local",
-				ArtifactCount:   artCnt,
-				UpdatedAt:       updatedAt,
-			})
-		}
-		return out
-	}
-	return listAntigravityFallback(brainDir, limit)
-}
-
-func listAntigravityFallback(brainDir string, limit int) []SessionSummary {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
 		return nil
 	}
-	type cand struct {
-		id         string
-		dir        string
-		transcript string
-		mtime      time.Time
+	index := antigravityIndex(brainDir)
+	origin := antigravityOriginFromBrainDir(brainDir)
+	// Start from actual transcripts. A summary may be stale or not yet
+	// written. Only this root's own index can supply a workspace.
+	type candidate struct {
+		row   agySummaryRow
+		mtime time.Time
 	}
-	var cands []cand
+	candidates := make([]candidate, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(brainDir, e.Name())
-		tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-		info, err := os.Stat(tr)
-		if err != nil {
+		row, found := index[e.Name()]
+		if row.Excluded {
 			continue
 		}
-		cands = append(cands, cand{id: e.Name(), dir: dir, transcript: tr, mtime: info.ModTime()})
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime.After(cands[j].mtime) })
-	if limit > 0 && len(cands) > limit {
-		cands = cands[:limit]
-	}
-
-	out := make([]SessionSummary, 0, len(cands))
-	for _, c := range cands {
-		title := firstAntigravityTitle(c.transcript)
-		if title == "" {
-			title = "Antigravity " + c.id[:min(8, len(c.id))]
+		st, err := transcriptInfo(brainDir, e.Name())
+		if err != nil || !st.Mode().IsRegular() {
+			continue
 		}
-		arts := ScanArtifacts(c.dir)
+		if !found {
+			row.ID, row.ProjectName = e.Name(), "未分组"
+		}
+		if st.ModTime().After(row.UpdatedAt) {
+			row.UpdatedAt = st.ModTime()
+		}
+		candidates = append(candidates, candidate{row, st.ModTime()})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].row.UpdatedAt.After(candidates[j].row.UpdatedAt) })
+	if limit > 0 && len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	out := make([]SessionSummary, 0, len(candidates))
+	for _, c := range candidates {
+		row := c.row
+		dir := filepath.Join(brainDir, row.ID)
+		tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+		title, model, artCnt := cachedAntigravityMeta(dir, tr, c.mtime, row.Title == "")
+		if row.Title != "" {
+			title = row.Title
+		}
+		if title == "" {
+			title = "Antigravity " + row.ID[:min(8, len(row.ID))]
+		}
 		out = append(out, SessionSummary{
-			ID:              "agy_" + c.id,
-			ProviderID:      "antigravity",
-			Title:           title,
-			Workdir:         c.dir,
-			Running:         time.Since(c.mtime) < 12*time.Second,
-			RemoteSessionID: c.id,
-			OriginForm:      antigravityOriginFromBrainDir(brainDir),
-			Source:          "local",
-			ArtifactCount:   len(arts),
-			UpdatedAt:       c.mtime,
+			ID:         AntigravityID(row.ID, origin),
+			ProviderID: "antigravity", ProjectName: row.ProjectName, Title: title, Workdir: row.Workdir,
+			Model: model, Running: row.Running || time.Since(c.mtime) < 12*time.Second,
+			RemoteSessionID: row.ID, OriginForm: origin, Source: "local", ArtifactCount: artCnt, UpdatedAt: row.UpdatedAt,
 		})
 	}
 	return out
@@ -274,44 +238,145 @@ func parseAntigravityTranscriptCached(trPath string, mtime time.Time, size int64
 	}
 	agyTranscriptCache[trPath] = agyTranscriptCacheEntry{
 		mtime: mtime, size: size, offset: newOffset, nextIdx: newIdx,
-		msgs: append([]store.Message(nil), msgs...),
+		msgs:  append([]store.Message(nil), msgs...),
 		title: title, model: model, savedAt: time.Now(),
 	}
 	agyTranscriptMu.Unlock()
 	return msgs, title, model
 }
 
-func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
-	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
-		return nil, errors.New("invalid session id")
+var ErrAmbiguousAntigravitySession = errors.New("该会话在桌面端和 CLI 中均存在，请刷新列表并重新选择来源")
+
+// Only the public ID includes the data root. The provider and its database
+// always use the original, unmodified conversation ID.
+func AntigravityID(rawID, origin string) string {
+	if origin == "desktop" || origin == "cli" {
+		return "agy_~" + origin + "~" + rawID
 	}
-	dir := filepath.Join(brainDir, rawID)
-	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
-	info, err := os.Stat(tr)
+	return "agy_" + rawID
+}
+
+func transcriptInfo(brain, id string) (os.FileInfo, error) {
+	return os.Stat(filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl"))
+}
+
+func sameTranscript(a, b, id string) bool {
+	left, err := transcriptInfo(a, id)
+	right, err2 := transcriptInfo(b, id)
+	return err == nil && err2 == nil && os.SameFile(left, right)
+}
+
+func validAntigravityID(id string) bool {
+	return id != "" && id != "." && filepath.IsLocal(id) && !strings.Contains(id, "..") && !strings.ContainsAny(id, "/\\\x00")
+}
+
+// AntigravityMirrorOrigin reports a second name for the same physical
+// transcript. A matching ID alone never joins independent histories.
+func AntigravityMirrorOrigin(brainDir, origin, id string) string {
+	if brainDir == "" || !validAntigravityID(id) || (origin != "desktop" && origin != "cli") {
+		return ""
+	}
+	cli := siblingAntigravityCLIBrainDir(brainDir)
+	if cli == "" || !sameTranscript(brainDir, cli, id) {
+		return ""
+	}
+	if origin == "desktop" {
+		return "cli"
+	}
+	return "desktop"
+}
+
+// ResolveAntigravityOrigin upgrades legacy unqualified IDs only when a
+// transcript exists and the two data roots do not disagree.
+func ResolveAntigravityOrigin(brainDir, suffix string) (string, error) {
+	dir, err := AntigravitySessionDir(brainDir, suffix)
 	if err != nil {
-		if cliDir := siblingAntigravityCLIBrainDir(brainDir); cliDir != "" {
-			altDir := filepath.Join(cliDir, rawID)
-			altTr := filepath.Join(altDir, ".system_generated", "logs", "transcript.jsonl")
-			if altInfo, altErr := os.Stat(altTr); altErr == nil {
-				brainDir, dir, tr, info, err = cliDir, altDir, altTr, altInfo, nil
-			}
+		return "", err
+	}
+	if _, err := transcriptInfo(filepath.Dir(dir), filepath.Base(dir)); err != nil {
+		return "", err
+	}
+	return antigravityOriginFromBrainDir(filepath.Dir(dir)), nil
+}
+
+// A legacy bookmark can only select a unique history. Never silently fall
+// back to a sibling root when an explicitly selected transcript disappears.
+func AntigravitySessionDir(brainDir, suffix string) (string, error) {
+	rawID, form := suffix, ""
+	for _, origin := range []string{"desktop", "cli"} {
+		if id, ok := strings.CutPrefix(suffix, "~"+origin+"~"); ok {
+			rawID, form = id, origin
+			break
 		}
 	}
+	if brainDir == "" || !validAntigravityID(rawID) {
+		return "", errors.New("invalid session id")
+	}
+	primary := antigravityOriginFromBrainDir(brainDir)
+	if form == primary || primary == "cli" {
+		if form != "" && form != primary {
+			return "", os.ErrNotExist
+		}
+		return filepath.Join(brainDir, rawID), nil
+	}
+	cli := siblingAntigravityCLIBrainDir(brainDir)
+	if cli == "" {
+		if form == "cli" {
+			return "", os.ErrNotExist
+		}
+		return filepath.Join(brainDir, rawID), nil
+	}
+	left, err := transcriptInfo(brainDir, rawID)
+	right, cliErr := transcriptInfo(cli, rawID)
+	if err == nil && cliErr == nil && os.SameFile(left, right) {
+		a, _ := queryAntigravitySummaryByID(brainDir, rawID)
+		b, _ := queryAntigravitySummaryByID(cli, rawID)
+		if a.Workdir == b.Workdir {
+			return filepath.Join(brainDir, rawID), nil
+		}
+	}
+	if form == "cli" {
+		return filepath.Join(cli, rawID), nil
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if cliErr != nil && !os.IsNotExist(cliErr) {
+		return "", cliErr
+	}
+	if err == nil && cliErr == nil {
+		return "", ErrAmbiguousAntigravitySession
+	}
+	if cliErr == nil {
+		return filepath.Join(cli, rawID), nil
+	}
+	return filepath.Join(brainDir, rawID), nil
+}
+
+func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
+	dir, err := AntigravitySessionDir(brainDir, rawID)
+	if err != nil {
+		return nil, err
+	}
+	brainDir = filepath.Dir(dir)
+	rawID = filepath.Base(dir)
+	tr := filepath.Join(dir, ".system_generated", "logs", "transcript.jsonl")
+	info, err := os.Stat(tr)
 	if err != nil {
 		return nil, err
 	}
 	msgs, title, model := parseAntigravityTranscriptCached(tr, info.ModTime(), info.Size())
 	proj := "未分组"
-	workdir := dir
+	// The transcript lives in the agent's private brain, never a fallback
+	// project grant. Only a known workspace can make this session editable.
+	workdir := ""
 	running := false
 	if r, ok := queryAntigravitySummaryByID(brainDir, rawID); ok {
 		if r.Title != "" {
 			title = r.Title
 		}
 		proj = r.ProjectName
-		if r.Workdir != "" {
-			workdir = r.Workdir
-		}
+		workdir = r.Workdir
 		running = r.Running
 	}
 	running = running || time.Since(info.ModTime()) < 12*time.Second
@@ -321,7 +386,7 @@ func LoadAntigravitySession(brainDir, rawID string) (*SessionDetail, error) {
 	arts := ScanArtifacts(dir)
 	return &SessionDetail{
 		SessionSummary: SessionSummary{
-			ID:              "agy_" + rawID,
+			ID:              AntigravityID(rawID, antigravityOriginFromBrainDir(brainDir)),
 			ProviderID:      "antigravity",
 			ProjectName:     proj,
 			Title:           title,

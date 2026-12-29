@@ -26,12 +26,14 @@ class _DelayedUpload extends DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) => upload.future;
 
   @override
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) {
@@ -40,8 +42,67 @@ class _DelayedUpload extends DirectBridgeClient {
   }
 }
 
+class _DelayedHistory extends _DelayedUpload {
+  final requested = Completer<void>();
+  final response = Completer<AgentSession>();
+
+  @override
+  Stream<BridgeStreamEvent> attachSessionStream(String sessionId) =>
+      Stream.value(const BridgeStreamEvent(type: 'idle'));
+
+  @override
+  Future<AgentSession> getSession(String id, {int? limit, int? before}) {
+    requested.complete();
+    return response.future;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final change in ['revoke', 'release', 'regrant', 'revoked-error']) {
+    test('discard late history and callbacks after $change', () async {
+      final client = _DelayedHistory();
+      final host = client.device.id;
+      final manager = SessionStreamManager.forDevice(host);
+      addTearDown(() => SessionStreamManager.release(host));
+      final session = AgentSession.fromJson({
+        'id': 'old', 'providerId': 'codex', 'workdir': '/a',
+        'projectAccess': 'chat',
+      });
+      var calls = 0;
+      final st = manager.stateOf(session.id);
+      manager.attachLiveStream(client: client, session: session,
+          recoverAttempt: 1, onSettled: () { calls++; });
+      await client.requested.future.timeout(const Duration(seconds: 3));
+      if (change == 'release') {
+        SessionStreamManager.release(host);
+      } else {
+        manager.revokeSession(session.id);
+      }
+      if (change == 'regrant') {
+        manager.syncServerQueue(session.id,
+            [const ServerQueuedTurn(id: 'new', prompt: 'fresh', source: 'mobile')]);
+      }
+      if (change == 'revoked-error') {
+        client.response.completeError(StateError('late'));
+      } else {
+        client.response.complete(AgentSession.fromJson({
+          'id': 'old', 'providerId': 'codex', 'workdir': '/a',
+          'projectAccess': 'chat',
+          'messages': [{'role': 'assistant', 'content': 'stale'}],
+          'queue': [{'id': 'stale', 'prompt': 'old'}],
+        }));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(st.loadedOnce, isFalse);
+      expect(st.messages, isEmpty);
+      expect(st.artifacts, isEmpty);
+      expect(st.serverQueue.map((e) => e.id), change == 'regrant' ? ['new'] : <String>[]);
+      expect(st.statusHint, isNull);
+      expect(calls, 0);
+    });
+  }
 
   test('permission loss while uploading never posts a follow-up prompt', () async {
     final client = _DelayedUpload();
@@ -86,6 +147,16 @@ void main() {
       final restored = AgentSession.fromJson(s.toSummaryJson());
       expect((restored.canView, restored.canSend, restored.canControl), pair.value);
     }
+  });
+
+  test('Telegram queue labels preserve the original prompt and device', () {
+    final a = SessionStreamManager.forDevice('tg-device-a');
+    final b = SessionStreamManager.forDevice('tg-device-b');
+    const task = ServerQueuedTurn(id: 'tg-task', prompt: 'hello', source: 'telegram');
+    a.syncServerQueue('session', [task]);
+    expect(a.stateOf('session').combinedQueue.single.rawText, '[Telegram] hello');
+    expect(b.stateOf('session').combinedQueue, isEmpty);
+    expect(task.prompt, 'hello');
   });
 
   test('revocation clears only the selected session and host', () {

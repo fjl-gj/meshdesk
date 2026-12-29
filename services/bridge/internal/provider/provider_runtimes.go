@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,6 +49,7 @@ func detectProviderRuntimes(id string, info ProviderInfo, pref ProviderPref) (de
 			filepath.Join(localApp, "Programs", "Antigravity", "Antigravity.exe"),
 			"/Applications/Antigravity.app",
 			filepath.Join(home, ".gemini", "antigravity", "conversation_summaries.db"),
+			filepath.Join(home, ".gemini", "antigravity", "brain"),
 		)
 		if deskPath != "" {
 			desktop = RuntimeInfo{Available: true, BinaryPath: deskPath, Version: NormalizeSemver(info.Version)}
@@ -252,6 +254,56 @@ func selectActiveRuntime(id, originForm, preferred string, desktop, cli RuntimeI
 		}
 	}
 	return "", "", ""
+}
+
+// SessionOrigin pins a creation request to a real history source. In
+// particular, the Antigravity CLI is also the transport for desktop data.
+func SessionOrigin(info ProviderInfo, requested string) (string, error) {
+	want := NormalizePreferredRuntime(requested)
+	if strings.TrimSpace(requested) != "" && want == "" {
+		return "", fmt.Errorf("无效的会话来源，请选择桌面端或 CLI")
+	}
+	pref := GetProviderPref(info.ID)
+	if pref.Disabled || info.Disabled {
+		return "", fmt.Errorf("智能体已停用，请重新选择")
+	}
+	desktop, cli := info.DesktopRuntime, info.CLIRuntime
+	if !desktop.Available && !cli.Available {
+		desktop, cli = detectProviderRuntimes(info.ID, info, pref)
+	}
+	deskOK := desktop.Available || info.HasDesktop
+	cliOK := cli.Available || info.HasCLI
+	if !info.Available && !isRunnableRuntime(info.ID, "cli", cli) && !isRunnableRuntime(info.ID, "desktop", desktop) && !fileExists(pref.BinaryPath) {
+		if want == "" {
+			// Studio can save an offline draft. Its first turn still has to
+			// acquire a real runtime and pin the origin before execution.
+			return "", nil
+		}
+		return "", fmt.Errorf("智能体 %s 尚未在本机就绪", info.ID)
+	}
+	if want != "" {
+		if (want == "desktop" && !deskOK) || (want == "cli" && !cliOK) {
+			return "", fmt.Errorf("所选 %s 来源不可用，请刷新后重新选择", want)
+		}
+		return want, nil
+	}
+	preferred := NormalizePreferredRuntime(pref.PreferredRuntime)
+	if (preferred == "desktop" && deskOK) || (preferred == "cli" && cliOK) {
+		return preferred, nil
+	}
+	if info.ID == "antigravity" && deskOK {
+		return "desktop", nil
+	}
+	if _, _, chosen := selectActiveRuntime(info.ID, "", "", desktop, cli); chosen != "" {
+		return chosen, nil
+	}
+	if cliOK {
+		return "cli", nil
+	}
+	if deskOK {
+		return "desktop", nil
+	}
+	return "", nil
 }
 
 // resolveProviderExecBinary chooses the concrete binary to invoke for a provider turn or daemon start.

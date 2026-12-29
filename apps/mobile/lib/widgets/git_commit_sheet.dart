@@ -29,34 +29,91 @@ String suggestCommitMessage(List<GitFileChange> files) {
   return 'chore: update ${files.length} files ($names${files.length > 2 ? ', ...' : ''})';
 }
 
-Future<GitCommitInput?> showGitCommitSheet(
+ModalBottomSheetRoute<GitCommitInput> gitCommitSheetRoute(
   BuildContext context, {
   required String branch,
   required List<GitFileChange> files,
+  required GitReplacements replacements,
+  required String? message,
+  required ValueChanged<String> onEdit,
+  required bool reviewFiles,
 }) {
-  return showModalBottomSheet<GitCommitInput>(
-    context: context,
+  final labels = MaterialLocalizations.of(context);
+  return ModalBottomSheetRoute<GitCommitInput>(
+    capturedThemes: InheritedTheme.capture(from: context, to: Navigator.of(context).context),
+    barrierLabel: labels.scrimLabel,
+    barrierOnTapHint: labels.scrimOnTapHint(labels.bottomSheetLabel),
+    modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _GitCommitSheet(branch: branch, files: files),
+    builder: (_) => _GitCommitSheet(
+      branch: branch,
+      files: files,
+      replacements: replacements,
+      message: message,
+      onEdit: onEdit,
+      reviewFiles: reviewFiles,
+    ),
   );
 }
 
 class _GitCommitSheet extends StatefulWidget {
-  const _GitCommitSheet({required this.branch, required this.files});
+  const _GitCommitSheet({
+    required this.branch,
+    required this.files,
+    required this.replacements,
+    required this.message,
+    required this.onEdit,
+    required this.reviewFiles,
+  });
 
   final String branch;
   final List<GitFileChange> files;
+  final GitReplacements replacements;
+  final String? message;
+  final ValueChanged<String> onEdit;
+  final bool reviewFiles;
 
   @override
   State<_GitCommitSheet> createState() => _GitCommitSheetState();
 }
 
 class _GitCommitSheetState extends State<_GitCommitSheet> {
-  late final Set<String> _selected = widget.files.map((f) => f.path).toSet();
+  // Never carry a selection or a generated suggestion across a refresh.
+  late final Set<String> _selected = widget.reviewFiles ? {} : widget.files.map((f) => f.path).toSet();
+  late bool _edited = widget.message != null;
+  bool _reviewSelection = false;
   late final TextEditingController _msgCtrl = TextEditingController(
-    text: suggestCommitMessage(widget.files),
+    text: widget.message ?? suggestCommitMessage(_selectedFiles),
   );
+
+  List<GitFileChange> get _selectedFiles =>
+      widget.files.where((f) => _selected.contains(f.path)).toList();
+
+  bool _canDelegate(List<GitFileChange> files) =>
+      files.isNotEmpty && files.length == widget.files.length &&
+      !files.any((f) => widget.replacements.contains(f.path));
+
+  void _confirm(List<GitFileChange> displayed, {bool delegateToAi = false}) {
+    // Checkbox callbacks can run after build and before this tap, in the same frame.
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final files = _selectedFiles;
+    final message = _msgCtrl.text.trim();
+    if (files.isEmpty || widget.replacements.hasPartialGroup(_selected)) return;
+    if (delegateToAi ? !_canDelegate(files) : message.isEmpty) return;
+    // A removal can take effect immediately. Never add an unseen path, even
+    // if another checkbox was cleared and the total count stayed the same.
+    if (!displayed.map((f) => f.path).toSet().containsAll(_selected)) {
+      setState(() => _reviewSelection = true);
+      return;
+    }
+    Navigator.of(context).pop(GitCommitInput(
+      message: delegateToAi ? '' : message,
+      paths: delegateToAi ? const [] : files.map((f) => f.path).toList(),
+      stageAll: files.length == widget.files.length,
+      delegateToAi: delegateToAi,
+    ));
+  }
 
   @override
   void dispose() {
@@ -68,10 +125,12 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    final selectedFiles = widget.files.where((f) => _selected.contains(f.path)).toList();
-    final canCommit = selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
+    final selectedFiles = _selectedFiles;
+    final partial = widget.replacements.hasPartialGroup(_selected);
+    final canCommit = !partial && selectedFiles.isNotEmpty && _msgCtrl.text.trim().isNotEmpty;
+    final hasReplacement = selectedFiles.any((f) => widget.replacements.contains(f.path));
 
-    return Container(
+    return Ink(
       padding: EdgeInsets.fromLTRB(16, 14, 16, bottom + MediaQuery.paddingOf(context).bottom + 14),
       decoration: BoxDecoration(
         color: p.surface,
@@ -100,7 +159,10 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
             controller: _msgCtrl,
             maxLines: 3,
             minLines: 2,
-            onChanged: (_) => setState(() {}),
+            onChanged: (text) {
+              widget.onEdit(text);
+              setState(() => _edited = true);
+            },
             style: TextStyle(color: p.textPrimary, fontSize: 14),
             decoration: InputDecoration(
               hintText: S.t('输入提交说明（例如 feat: 优化语音交互）', 'Enter commit message'),
@@ -117,7 +179,7 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          ConstrainedBox(
+          Flexible(child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 160),
             child: ListView(
               shrinkWrap: true,
@@ -129,50 +191,48 @@ class _GitCommitSheetState extends State<_GitCommitSheet> {
                     visualDensity: VisualDensity.compact,
                     controlAffinity: ListTileControlAffinity.leading,
                     value: _selected.contains(f.path),
-                    onChanged: (v) => setState(() {
-                      if (v == true) {
-                        _selected.add(f.path);
-                      } else {
-                        _selected.remove(f.path);
+                    onChanged: (_) => setState(() {
+                      // Multiple taps can arrive before CheckboxListTile rebuilds.
+                      _reviewSelection = false;
+                      if (!_selected.remove(f.path)) _selected.add(f.path);
+                      if (!_edited) {
+                        _msgCtrl.text = suggestCommitMessage(_selectedFiles);
                       }
                     }),
                     title: Text(
-                      f.path,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      f.displayPath,
                       style: TextStyle(color: p.textPrimary, fontSize: 12.5),
                     ),
+                    secondary: widget.replacements.contains(f.path)
+                        ? Icon(LucideIcons.link, size: 15, color: p.textSecondary)
+                        : null,
                   ),
               ],
             ),
-          ),
+          )),
           const SizedBox(height: 6),
           Text(
-            S.t('安全提示：仅执行本地 git commit，不会自动 git push。',
-                'Safe mode: commits locally only and never auto-pushes.'),
-            style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+            _reviewSelection
+                ? S.t('已选文件有变化，请核对后再次提交。', 'Selection changed. Review the files and confirm again.')
+                : widget.reviewFiles && selectedFiles.isEmpty
+                ? S.t('列表已更新，请重新勾选要提交的文件。', 'The list was refreshed. Select files again.')
+                : hasReplacement
+                ? S.t('文件与目录互换，请同时勾选或取消同一路径下的关联项。',
+                    'Select or clear each file/directory replacement as a group.')
+                : S.t('仅提交到本地仓库，不会自动推送。', 'Commits locally without pushing.'),
+            style: TextStyle(color: partial || _reviewSelection ? p.danger : p.textSecondary, fontSize: 11.5),
           ),
           const SizedBox(height: 12),
           Row(
             children: [
               OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(
-                  const GitCommitInput(message: '', paths: [], stageAll: true, delegateToAi: true),
-                ),
+                onPressed: _canDelegate(selectedFiles) ? () => _confirm(selectedFiles, delegateToAi: true) : null,
                 child: Text(S.t('交由 AI 提交', 'Ask AI')),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: canCommit
-                      ? () => Navigator.of(context).pop(
-                            GitCommitInput(
-                              message: _msgCtrl.text.trim(),
-                              paths: selectedFiles.map((f) => f.path).toList(),
-                              stageAll: selectedFiles.length == widget.files.length,
-                            ),
-                          )
-                      : null,
+                  onPressed: canCommit ? () => _confirm(selectedFiles) : null,
                   icon: const Icon(LucideIcons.check, size: 15),
                   label: Text(S.t('提交 (${selectedFiles.length} 文件)', 'Commit (${selectedFiles.length})')),
                 ),

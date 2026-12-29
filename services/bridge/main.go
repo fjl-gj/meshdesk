@@ -23,7 +23,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/updater"
 )
 
-var bridgeVersion = "0.12.37"
+var bridgeVersion = "0.12.38"
 
 func main() {
 	hostname, _ := os.Hostname()
@@ -66,6 +66,8 @@ func main() {
 
 	home, _ := os.UserHomeDir()
 	dataDir := filepath.Join(home, ".meshdesk")
+	_, configErr := os.Stat(dataDir)
+	firstInstall := os.IsNotExist(configErr)
 	setupBridgeLogging(dataDir)
 	log.Printf("[bridge] starting v%s pid=%d", bridgeVersion, os.Getpid())
 	launchCfgPath := filepath.Join(dataDir, "launch.json")
@@ -157,6 +159,13 @@ func main() {
 	srv.SetPortNotice(portNotice)
 	srv.SetCustomACPPath(customACPPath)
 	srv.SetGatewayDataDir(dataDir)
+	if firstInstall {
+		if err := srv.InitializeSessionDefaults(); err != nil {
+			log.Print("MeshDesk: 未能初始化会话范围，请在设置中选择")
+		}
+	}
+	srv.InitTelegramBot(dataDir)
+	defer srv.StopTelegramBot()
 	srv.InitWeixinBot(dataDir)
 	defer srv.StopWeixinBot()
 	srv.SetRelayConfig(activeURL, activeSec)

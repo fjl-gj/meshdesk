@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../l10n/app_strings.dart';
 
 class ModelOption {
@@ -38,6 +40,9 @@ class AgentProviderInfo {
     this.version,
     this.description = '',
     this.models = const [],
+    this.hasCli,
+    this.hasDesktop,
+    this.preferredRuntime = '',
   });
 
   final String id;
@@ -46,6 +51,16 @@ class AgentProviderInfo {
   final String? version;
   final String description;
   final List<ModelOption> models;
+  final bool? hasCli;
+  final bool? hasDesktop;
+  final String preferredRuntime;
+
+  // Older hosts don't advertise individual runtimes. The host still makes
+  // the final availability decision for an explicitly selected origin.
+  bool supports(String? origin) => available && (
+    origin == null || origin.isEmpty || (hasCli == null && hasDesktop == null) ||
+    (origin == 'cli' && hasCli == true) || (origin == 'desktop' && hasDesktop == true)
+  );
 
   factory AgentProviderInfo.fromJson(Map<String, dynamic> j) {
     final rawModels = (j['models'] as List<dynamic>?) ?? const [];
@@ -53,6 +68,9 @@ class AgentProviderInfo {
       id: j['id'] as String? ?? '',
       name: j['name'] as String? ?? '',
       available: (j['available'] as bool?) ?? false,
+      hasCli: j['hasCli'] as bool?,
+      hasDesktop: j['hasDesktop'] as bool?,
+      preferredRuntime: j['preferredRuntime'] as String? ?? '',
       version: j['version'] as String?,
       description: j['description'] as String? ?? '',
       models: rawModels
@@ -66,6 +84,9 @@ class AgentProviderInfo {
         'id': id,
         'name': name,
         'available': available,
+        if (hasCli != null) 'hasCli': hasCli,
+        if (hasDesktop != null) 'hasDesktop': hasDesktop,
+        if (preferredRuntime.isNotEmpty) 'preferredRuntime': preferredRuntime,
         if (version != null) 'version': version,
         if (description.isNotEmpty) 'description': description,
         'models': [for (final m in models) m.toJson()],
@@ -159,6 +180,41 @@ class ChatMessage {
   }
 }
 
+class BridgeProject {
+  const BridgeProject({required this.dir, required this.name, required this.access});
+  final String dir;
+  final String name;
+  final String access;
+  bool get canCreate => dir.trim().isNotEmpty && const {'chat', 'control'}.contains(access);
+
+  factory BridgeProject.fromJson(Map<String, dynamic> j) => BridgeProject(
+    dir: j['dir'] as String? ?? '',
+    name: j['name'] as String? ?? '',
+    access: j['access'] as String? ?? '',
+  );
+}
+
+// An immutable snapshot, independent of message history and subsequent refreshes.
+typedef SessionTarget = ({
+  String providerId,
+  String workdir,
+  String originForm,
+  String canonicalSessionId,
+  String projectAccess,
+});
+
+extension SessionTargetFields on SessionTarget {
+  (String, String, String, String) get scope => (providerId, workdir, originForm, canonicalSessionId);
+
+  Map<String, String> toJson() => {
+    'providerId': providerId,
+    'workdir': workdir,
+    'originForm': originForm,
+    'canonicalSessionId': canonicalSessionId,
+    'projectAccess': projectAccess,
+  };
+}
+
 class AgentSession {
   const AgentSession({
     required this.id,
@@ -172,9 +228,14 @@ class AgentSession {
     this.model = '',
     this.running = false,
     this.runId = '',
+    this.canonicalSessionId = '',
+    this.canCancel,
+    this.taskControlVersion,
     this.outcome = '',
     this.source = 'local',
     this.originForm = '',
+    this.projectOrder,
+    this.threadOrder,
     this.artifactCount = 0,
     this.remoteSessionId,
     this.messages = const [],
@@ -186,6 +247,13 @@ class AgentSession {
   });
 
   final String runId;
+  final String canonicalSessionId;
+  final bool? canCancel;
+  final int? taskControlVersion;
+  // Older Studio versions included run IDs in discovery and terminal events,
+  // but their cancel endpoint still ignored the requested ID.
+  bool get supportsRunControl =>
+      taskControlVersion == null ? canCancel != null : taskControlVersion! >= 2;
   final String outcome;
   final String id;
   final String providerId;
@@ -193,8 +261,16 @@ class AgentSession {
   final String projectKey;
   // Empty is the legacy Bridge contract. Unknown levels fail closed.
   final String projectAccess;
+  SessionTarget get sendTarget => (
+    providerId: providerId,
+    workdir: workdir,
+    originForm: originForm,
+    canonicalSessionId: canonicalSessionId.isEmpty ? id : canonicalSessionId,
+    projectAccess: projectAccess.isEmpty ? 'chat' : projectAccess,
+  );
   bool get canView => const {'', 'control', 'chat', 'view'}.contains(projectAccess);
   bool get canSend => const {'', 'control', 'chat'}.contains(projectAccess);
+  bool get canCreateHere => canSend && workdir.trim().isNotEmpty;
   bool get canControl => projectAccess.isEmpty || projectAccess == 'control';
   String get accessLabel => switch (projectAccess) {
     'view' => S.t('仅查看', 'View only'),
@@ -213,6 +289,13 @@ class AgentSession {
   final DateTime updatedAt;
   final String source;
   final String originForm;
+  final int? projectOrder;
+  final int? threadOrder;
+  String get origin => switch (originForm.trim().toLowerCase()) {
+    'cli' => 'cli',
+    'desktop' => 'desktop',
+    _ => '',
+  };
   final int artifactCount;
   final String? remoteSessionId;
   final List<ChatMessage> messages;
@@ -281,11 +364,16 @@ class AgentSession {
       title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
       workdir: workdir,
       model: j['model'] as String? ?? '',
-      running: (j['running'] as bool?) ?? false,
+      running: (j['hasLiveRun'] as bool?) ?? (j['running'] as bool?) ?? false,
       runId: j['runId'] as String? ?? '',
+      canonicalSessionId: j['canonicalSessionId'] as String? ?? '',
+      canCancel: j['canCancel'] as bool?,
+      taskControlVersion: (j['taskControlVersion'] as num?)?.toInt(),
       outcome: j['outcome'] as String? ?? '',
       source: j['source'] as String? ?? 'local',
       originForm: j['originForm'] as String? ?? '',
+      projectOrder: _order(j['projectOrder']),
+      threadOrder: _order(j['threadOrder']),
       artifactCount: (j['artifactCount'] as num?)?.toInt() ?? arts.length,
       updatedAt: (DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
               DateTime.now())
@@ -303,6 +391,23 @@ class AgentSession {
     );
   }
 
+  static int? _order(Object? value) => value is int && value >= 0 ? value : null;
+
+  // Catalog replies carry no chat contents. Keep the existing ordered rows
+  // when a heartbeat only updates host metadata (e.g. latency).
+  bool sameCatalogEntry(AgentSession other) =>
+      id == other.id && updatedAt == other.updatedAt &&
+      title == other.title && providerId == other.providerId &&
+      workdir == other.workdir && projectAccess == other.projectAccess &&
+      projectKey == other.projectKey && projectName == other.projectName &&
+      model == other.model && running == other.running && runId == other.runId &&
+      outcome == other.outcome && canonicalSessionId == other.canonicalSessionId &&
+      canCancel == other.canCancel && taskControlVersion == other.taskControlVersion &&
+      source == other.source &&
+      originForm == other.originForm && projectOrder == other.projectOrder &&
+      threadOrder == other.threadOrder && remoteSessionId == other.remoteSessionId &&
+      artifactCount == other.artifactCount && totalMessages == other.totalMessages;
+
   Map<String, dynamic> toSummaryJson() => {
         'id': id,
         'providerId': providerId,
@@ -315,6 +420,8 @@ class AgentSession {
         'running': running,
         'source': source,
         if (originForm.isNotEmpty) 'originForm': originForm,
+        if (projectOrder != null) 'projectOrder': projectOrder,
+        if (threadOrder != null) 'threadOrder': threadOrder,
         if (remoteSessionId != null) 'remoteSessionId': remoteSessionId,
         'artifactCount': artifactCount,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
@@ -326,16 +433,25 @@ class ServerQueuedTurn {
     required this.id,
     required this.prompt,
     this.source = '',
+    this.canRemove,
+    this.interrupted = false,
+    this.wasRunning = false,
   });
 
   final String id;
   final String prompt;
   final String source;
+  final bool? canRemove;
+  final bool interrupted;
+  final bool wasRunning;
 
   factory ServerQueuedTurn.fromJson(Map<String, dynamic> j) => ServerQueuedTurn(
         id: j['id'] as String? ?? '',
         prompt: j['prompt'] as String? ?? '',
         source: j['source'] as String? ?? '',
+        canRemove: j['canRemove'] as bool?,
+        interrupted: j['interrupted'] == true,
+        wasRunning: j['wasRunning'] == true,
       );
 }
 
@@ -343,6 +459,7 @@ class BridgeStreamEvent {
   const BridgeStreamEvent({
     required this.type,
     this.text,
+    this.httpStatus,
     this.runId = '',
     this.outcome = '',
     this.toolName,
@@ -353,6 +470,8 @@ class BridgeStreamEvent {
   final String outcome;
   final String type;
   final String? text;
+  // Set by the local HTTP client only, never from the stream payload.
+  final int? httpStatus;
   final String? toolName;
   final String? remoteSessionId;
 
@@ -375,6 +494,8 @@ class GitFileChange {
     required this.added,
     required this.deleted,
     required this.untracked,
+    this.originalPath = '',
+    this.version = '',
   });
 
   final String path;
@@ -382,6 +503,15 @@ class GitFileChange {
   final int added;
   final int deleted;
   final bool untracked;
+  final String originalPath;
+  final String version;
+
+  String get displayPath {
+    String label(String name) => RegExp(r'(^|/)\s|\s(/|$)|[\x00-\x1f"\\]').hasMatch(name)
+        ? jsonEncode(name)
+        : name;
+    return originalPath.isEmpty ? label(path) : '${label(originalPath)} → ${label(path)}';
+  }
 
   factory GitFileChange.fromJson(Map<String, dynamic> j) => GitFileChange(
         path: j['path'] as String? ?? '',
@@ -389,7 +519,38 @@ class GitFileChange {
         added: (j['added'] as num?)?.toInt() ?? 0,
         deleted: (j['deleted'] as num?)?.toInt() ?? 0,
         untracked: j['untracked'] == true,
+        originalPath: j['originalPath'] as String? ?? '',
+        version: j['version'] as String? ?? '',
       );
+}
+
+/// A file and a directory of the same name cannot coexist in a Git tree.
+/// Match by Git path segment, keeping the original row names for requests.
+class GitReplacements {
+  GitReplacements(GitStatusSnapshot snapshot) {
+    final windows = RegExp(r'^[a-zA-Z]:[\\/]|^\\\\').hasMatch(snapshot.workdir);
+    final rows = <String, String>{};
+    for (final file in snapshot.files) {
+      for (final name in [file.path, file.originalPath]) {
+        if (name.isNotEmpty) rows[windows ? name.toLowerCase() : name] = file.path;
+      }
+    }
+    for (final MapEntry(key: name, value: row) in rows.entries) {
+      for (var i = name.indexOf('/'); i > 0; i = name.indexOf('/', i + 1)) {
+        final parent = rows[name.substring(0, i)];
+        if (parent == null) continue;
+        _pairs.add((parent, row));
+        _paths.addAll([parent, row]);
+      }
+    }
+  }
+
+  final _paths = <String>{};
+  final _pairs = <(String, String)>[];
+  bool contains(String path) => _paths.contains(path);
+  bool hasPartialGroup(Set<String> selected) => _pairs.any(
+    (pair) => selected.contains(pair.$1) != selected.contains(pair.$2),
+  );
 }
 
 class GitStatusSnapshot {

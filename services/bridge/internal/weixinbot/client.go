@@ -160,7 +160,16 @@ func (c *Client) SendMessage(ctx context.Context, base, token, toUser, contextTo
 		return err
 	}
 	if code != http.StatusOK {
-		return fmt.Errorf("sendmessage HTTP %d: %s", code, strings.TrimSpace(string(data)))
+		return fmt.Errorf("sendmessage HTTP %d", code)
+	}
+	var ack struct {
+		Ret       *int        `json:"ret"`
+		ErrCode   *int        `json:"errcode"`
+		MessageID json.Number `json:"message_id"`
+	}
+	if json.Unmarshal(data, &ack) != nil || (ack.Ret == nil && ack.ErrCode == nil && (ack.MessageID == "" || ack.MessageID == "0")) ||
+		(ack.Ret != nil && *ack.Ret != 0) || (ack.ErrCode != nil && *ack.ErrCode != 0) {
+		return fmt.Errorf("sendmessage was not acknowledged")
 	}
 	return nil
 }

@@ -39,6 +39,7 @@ type agyLoadedSession struct {
 
 type acpClientSpec struct {
 	Key            string
+	TurnScope      string
 	ProviderID     string
 	DisplayName    string
 	Bin            string
@@ -65,6 +66,9 @@ type agyACPClient struct {
 	pending       map[int64]chan acpRPCMsg
 	pendingClosed bool
 
+	// Ownership spans processes using the same data root. Approval routing
+	// stays client-local so the other process can never approve this turn.
+	sharedTurns *sync.Map
 	nativeTurns sync.Map
 	subMu       sync.RWMutex
 	subs        map[string]func(acpRPCMsg)
@@ -73,16 +77,15 @@ type agyACPClient struct {
 	loaded   map[string]*agyLoadedSession
 	inFlight map[string]chan struct{}
 
-	permMu            sync.RWMutex
-	sessionPerms      map[string]string
 	lastActive        time.Time
 	pinned            bool
 	preferSessionLoad atomic.Bool
 }
 
 var (
-	acpPoolMu sync.Mutex
-	acpPool   = make(map[string]*agyACPClient)
+	acpPoolMu     sync.Mutex
+	acpPool       = make(map[string]*agyACPClient)
+	acpTurnScopes = make(map[string]*sync.Map)
 )
 
 func getACPClient(spec acpClientSpec) *agyACPClient {
@@ -108,8 +111,13 @@ func getACPClient(spec acpClientSpec) *agyACPClient {
 		subs:           make(map[string]func(acpRPCMsg)),
 		loaded:         make(map[string]*agyLoadedSession),
 		inFlight:       make(map[string]chan struct{}),
-		sessionPerms:   make(map[string]string),
 		lastActive:     time.Now(),
+	}
+	if spec.TurnScope != "" {
+		if acpTurnScopes[spec.TurnScope] == nil {
+			acpTurnScopes[spec.TurnScope] = &sync.Map{}
+		}
+		c.sharedTurns = acpTurnScopes[spec.TurnScope]
 	}
 	acpPool[spec.Key] = c
 	return c
@@ -160,6 +168,7 @@ func (c *agyACPClient) isSessionDiskStale(sessionID string, cached *agyLoadedSes
 func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "antigravity|" + bin + "|" + appDataDir,
+		TurnScope:      "antigravity|" + appDataDir,
 		ProviderID:     "antigravity",
 		DisplayName:    "Antigravity",
 		Bin:            bin,
@@ -174,6 +183,7 @@ func getAgyACPClient(bin, appDataDir string) *agyACPClient {
 func getAgyReadonlyACPClient(bin, appDataDir string) *agyACPClient {
 	return getACPClient(acpClientSpec{
 		Key:            "antigravity-ro|" + bin + "|" + appDataDir,
+		TurnScope:      "antigravity|" + appDataDir,
 		ProviderID:     "antigravity",
 		DisplayName:    "Antigravity (Readonly)",
 		Bin:            bin,
@@ -291,23 +301,10 @@ func (c *agyACPClient) touch() {
 	c.mu.Unlock()
 }
 
-func (c *agyACPClient) setSessionPerm(sessionID, mode string) {
-	if sessionID == "" {
-		return
-	}
-	c.permMu.Lock()
-	if mode == "" {
-		delete(c.sessionPerms, sessionID)
-	} else {
-		c.sessionPerms[sessionID] = strings.ToLower(strings.TrimSpace(mode))
-	}
-	c.permMu.Unlock()
-}
-
-func (c *agyACPClient) getSessionPerm(sessionID string) string {
-	c.permMu.RLock()
-	defer c.permMu.RUnlock()
-	return c.sessionPerms[sessionID]
+type acpApprovalTurn struct {
+	ctx      context.Context
+	readOnly bool
+	approve  ApprovalHandler
 }
 
 func (c *agyACPClient) reapIfIdle(maxIdle time.Duration) {
@@ -525,16 +522,22 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 		}
 
 		// Enforce session-level readonly sandbox (e.g. text/review apps): reject all writes & commands.
-		if _, active := c.nativeTurns.Load(p.SessionID); !active || c.getSessionPerm(p.SessionID) == "readonly" {
+		value, _ := c.nativeTurns.Load(p.SessionID)
+		owner, active := value.(*acpApprovalTurn)
+		if !active || owner.readOnly || owner.ctx.Err() != nil {
 			replyOutcome(false)
 			return
 		}
 
 		inspectText := strings.TrimSpace(p.ToolCall.Title + " " + string(p.ToolCall.RawInput))
 		if matched, level, reason := EvaluateHighRisk(inspectText); matched {
-			if handler := getACPApprovalHandler(); handler != nil {
+			handler := owner.approve
+			if handler == nil {
+				handler = getACPApprovalHandler()
+			}
+			if handler != nil {
 				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+					ctx, cancel := context.WithTimeout(owner.ctx, 5*time.Minute)
 					defer cancel()
 					ok, err := handler(ctx, ApprovalPrompt{
 						SessionID:  p.SessionID,
@@ -544,10 +547,15 @@ func (c *agyACPClient) handleServerRequest(msg acpRPCMsg) {
 						Command:    inspectText,
 						RiskLevel:  level,
 					})
-					replyOutcome(err == nil && ok)
+					// A late approval is scoped to this exact turn, including
+					// its data root and binding. It cannot authorize a successor.
+					current, _ := c.nativeTurns.Load(p.SessionID)
+					replyOutcome(err == nil && ok && ctx.Err() == nil && current == owner)
 				}()
 				return
 			}
+			replyOutcome(false)
+			return
 		}
 		replyOutcome(true)
 		return
@@ -704,6 +712,14 @@ func (c *agyACPClient) resumeSingleFlight(ctx context.Context, sessionID, cwd st
 		}
 		var st *agyLoadedSession
 		if err == nil {
+			var resumed struct {
+				SessionID string `json:"sessionId"`
+			}
+			if json.Unmarshal(res, &resumed) == nil && resumed.SessionID != "" && resumed.SessionID != sessionID {
+				err = fmt.Errorf("智能体返回了不同会话编号，请重新选择会话")
+			}
+		}
+		if err == nil {
 			m, eff, mmap := parseACPConfigState(res)
 			st = &agyLoadedSession{cwd: cwd,
 				model:         m,
@@ -766,17 +782,35 @@ func (c *agyACPClient) ensureSession(ctx context.Context, sessionID, cwd string,
 	}
 	c.loaded[created.SessionID] = st
 	c.loadedMu.Unlock()
-	emit(StreamEvent{Type: "session", RemoteSessionID: created.SessionID})
 	return created.SessionID, st, nil
 }
 
 // Provider callbacks carry only a native id. Never replace the owner of
 // a live subscription, even across multiple Bridge entry points.
-func reserveNativeTurn(turns *sync.Map, id string, mode string) (func(), error) {
-	if _, busy := turns.LoadOrStore(id, mode); busy {
+func reserveNativeTurn[T comparable](turns *sync.Map, id string, owner T) (func(), error) {
+	if _, busy := turns.LoadOrStore(id, owner); busy {
 		return nil, fmt.Errorf("该智能体会话已在运行，请等待当前任务结束")
 	}
-	return func() { turns.Delete(id) }, nil
+	return func() { turns.CompareAndDelete(id, owner) }, nil
+}
+
+func (c *agyACPClient) reserveTurn(id string, owner *acpApprovalTurn) (func(), error) {
+	if c.sharedTurns == nil {
+		return reserveNativeTurn(&c.nativeTurns, id, owner)
+	}
+	drop, err := reserveNativeTurn(c.sharedTurns, id, owner)
+	if err != nil {
+		return nil, err
+	}
+	release, err := reserveNativeTurn(&c.nativeTurns, id, owner)
+	if err != nil {
+		drop()
+		return nil, err
+	}
+	return func() {
+		release()
+		drop()
+	}, nil
 }
 
 func (c *agyACPClient) runTurn(
@@ -790,9 +824,12 @@ func (c *agyACPClient) runTurn(
 	}
 
 	c.touch()
+	approvalCtx, endApprovals := context.WithCancel(ctx)
+	defer endApprovals()
+	owner := &acpApprovalTurn{ctx: approvalCtx, readOnly: strings.EqualFold(strings.TrimSpace(req.PermissionMode), "readonly"), approve: req.Approve}
 	requested := strings.TrimSpace(req.RemoteSessionID)
 	if requested != "" {
-		release, err := reserveNativeTurn(&c.nativeTurns, requested, req.PermissionMode)
+		release, err := c.reserveTurn(requested, owner)
 		if err != nil {
 			return TurnResult{}, err
 		}
@@ -802,14 +839,22 @@ func (c *agyACPClient) runTurn(
 	if err != nil {
 		return TurnResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return TurnResult{}, err
+	}
 	if sessionID != requested {
-		release, err := reserveNativeTurn(&c.nativeTurns, sessionID, req.PermissionMode)
+		release, err := c.reserveTurn(sessionID, owner)
 		if err != nil {
 			return TurnResult{}, err
 		}
 		defer release()
+		// Publish a newly allocated native ID only after both ownership
+		// checks succeed. Binding it can cancel the turn on a conflict.
+		emit(StreamEvent{Type: "session", RemoteSessionID: sessionID})
+		if err := ctx.Err(); err != nil {
+			return TurnResult{}, err
+		}
 	}
-	c.setSessionPerm(sessionID, req.PermissionMode)
 	defer func() {
 		c.touch()
 		if mtime := c.probeSessionDiskMtime(sessionID); !mtime.IsZero() {
@@ -916,22 +961,10 @@ func (c *agyACPClient) runTurn(
 			c.mu.Lock()
 			c.resetLocked()
 			c.mu.Unlock()
-			if newSID, _, rerr := c.ensureSession(ctx, strings.TrimSpace(req.RemoteSessionID), cwd, emit); rerr == nil {
+			if newSID, _, rerr := c.ensureSession(ctx, sessionID, cwd, emit); rerr == nil {
 				if newSID != sessionID {
-					release, rerr := reserveNativeTurn(&c.nativeTurns, newSID, req.PermissionMode)
-					if rerr != nil {
-						return TurnResult{}, rerr
-					}
-					defer release()
-					c.subMu.Lock()
-					delete(c.subs, sessionID)
-					sessionID = newSID
-					c.subs[sessionID] = func(msg acpRPCMsg) {
-						handleACPUpdate(msg.Params, &textMu, &fullText, seenTool, &lastTool, emit)
-					}
-					c.subMu.Unlock()
+					return TurnResult{}, fmt.Errorf("会话恢复后编号不一致，已停止发送")
 				}
-				c.setSessionPerm(sessionID, req.PermissionMode)
 				_, err = c.call(ctx, "session/prompt", map[string]any{
 					"sessionId": sessionID,
 					"prompt": []map[string]any{

@@ -1,77 +1,67 @@
 {
-  "version": "0.12.37",
+  "version": "0.12.38",
   "zh": [
     {
-      "tag": "Windows",
-      "title": "安装版和便携版任选",
-      "desc": "使用 MeshDesk-Setup-x64.exe 安装到当前用户，可从开始菜单启动、选择创建桌面快捷方式，并在「已安装的应用」中卸载。便携版仍为 MeshDesk-windows-amd64.exe。两个版本共用配置和配对记录，切换前请先从托盘退出 Studio。"
-    },
-    {
-      "tag": "项目权限",
-      "title": "在电脑上管理各端可访问的项目",
-      "desc": "桌面端、Android 和微信按同一套项目权限筛选会话、历史记录和可执行操作。遇到目录未授权提示时，请在电脑上核对项目访问权限。建议同时更新 Studio 和 Android。"
-    },
-    {
-      "tag": "并发会话",
-      "title": "同时处理多个项目时，回复回到原会话",
-      "desc": "修复并发新建会话时的编号冲突。切换会话或同时运行多个任务时，进度、审批和回复按原任务归属显示。Windows 终端取消命令时也会停止子进程。"
-    },
-    {
-      "tag": "微信直连",
-      "title": "按项目查找会话和查看进度",
-      "desc": "发送「搜索 项目名」筛选会话，用「进度」或「全部进度」查看任务，也可订阅当前项目。修复确认解绑后无反应的问题，操作结果会显示在 Studio 中。"
-    },
-    {
       "tag": "Android",
-      "title": "切换网络后找回待审批任务",
-      "desc": "网络恢复后重新连接已配对电脑，补查断线期间的审批请求。点击项目仓库链接可打开仓库，必要时改用浏览器。"
+      "title": "更容易区分项目和会话",
+      "desc": "按最近、项目或运行中浏览会话。展开同名项目可查看完整路径。底栏为内容留出空间，扫码移至中间。设置中的主题和语言与其他选项左对齐。"
     },
     {
-      "tag": "Android 语音",
-      "title": "支持云端转写和录音续传",
-      "desc": "可在语音设置中选择使用账号额度的云端转写并查看余量。录音上传中断后支持续传，延迟重试成功后的转写结果会留在草稿中，供你确认后发送。"
+      "tag": "草稿与图片",
+      "title": "在原会话找回待发送内容",
+      "desc": "选图时遇到权限复核，确认仍可聊天后可继续编辑。若已改写说明或离开页面，可在原会话点「找回图片和草稿」。撤权、解绑或结束进程后需重新选图。"
     },
     {
-      "tag": "网页版",
-      "title": "改善 iPhone Safari 扫码和输入体验",
-      "desc": "修复取景框与预览画面错位、顶部和底部控件被遮挡的问题。关闭扫码后，迟到的摄像头授权不会重新打开预览。自托管用户请同步更新 apps/web 目录。"
+      "tag": "跨端协作",
+      "title": "重连后核对原任务进度",
+      "desc": "切换主机或恢复网络后，任务状态、停止操作和排队回执跟随原会话。网页端和手机端会重新检查当前项目的操作权限。"
+    },
+    {
+      "tag": "Git",
+      "title": "重建工作树后重新核对文件",
+      "desc": "同一路径的工作树重建后，旧列表不能继续提交或撤销。刷新并确认差异后再操作。Studio 会按直接所属项目核对嵌套工作树，保护未完成的 Git 操作。"
+    },
+    {
+      "tag": "消息渠道",
+      "title": "用 Telegram 话题分别跟进任务",
+      "desc": "可在 Telegram 私聊中用不同话题跟进不同会话。会话暂时不可用时，完成通知会保留并重试。微信切换会话时会解除旧目标，减少误发。"
+    },
+    {
+      "tag": "升级",
+      "title": "先更新电脑端，再覆盖安装手机端",
+      "desc": "建议同时使用 Studio 0.12.38 和 MeshDesk Go 0.12.22，保留原配对，勿卸载或清除应用数据。使用网页版时请先保存未发送内容，再关闭并重新打开页面。"
     }
   ],
   "en": [
     {
-      "tag": "Windows",
-      "title": "Choose an installer or a portable app",
-      "desc": "MeshDesk-Setup-x64.exe installs Studio for your account with a Start menu entry, an optional desktop shortcut and an uninstaller in Installed apps. MeshDesk-windows-amd64.exe stays portable. Both share settings and pairings. Quit Studio from the tray before switching."
+      "tag": "Android",
+      "title": "Find a project or an active session",
+      "desc": "Browse recent sessions, projects or running tasks. Expand a project to check its full path. Navigation now has its own space, with Scan in the middle. Theme and language controls align with other settings."
     },
     {
-      "tag": "Project access",
-      "title": "Manage project access from your computer",
-      "desc": "Studio, Android and Weixin apply the same project permissions to sessions, history and actions. If a directory is unavailable, check its access settings in Studio. Update Studio and Android together."
+      "tag": "Drafts",
+      "title": "Recover a photo in the original chat",
+      "desc": "If access is checked while the picker is open, you can continue editing once chat access is confirmed. Return to the original chat to recover the photo and caption after editing or navigating away. Pick the photo again after access is revoked, the host is unpaired or the app process exits."
     },
     {
       "tag": "Sessions",
-      "title": "Keep concurrent tasks in their own conversations",
-      "desc": "Fixed an ID collision when starting multiple sessions at once. Progress, approvals and replies stay with the originating task when you switch conversations. Cancelling a Windows terminal command also stops its child processes."
+      "title": "Check the original task after reconnecting",
+      "desc": "Progress, stop requests and queue receipts stay with the original session when you switch hosts or reconnect. Web and mobile clients recheck project access before acting."
     },
     {
-      "tag": "Weixin",
-      "title": "Find a project and check progress",
-      "desc": "Send 搜索 followed by a project name to find sessions. Use 进度 for the current task or 全部进度 for an overview. You can also subscribe to a project. Studio now confirms whether disconnecting Weixin succeeded."
+      "tag": "Git",
+      "title": "Review changes again after recreating a worktree",
+      "desc": "A stale file list cannot commit or discard changes in a replacement worktree. Refresh the diff first. Studio checks the immediate parent project when cleaning up nested worktrees and preserves unfinished Git operations."
     },
     {
-      "tag": "Android",
-      "title": "Recover pending approvals after a network change",
-      "desc": "Android reconnects to paired computers and checks for approvals missed while offline. Tap a project repository link to open it, with a browser fallback."
+      "tag": "Messaging",
+      "title": "Follow sessions in separate Telegram topics",
+      "desc": "Use topics in a private Telegram chat to follow different sessions. Completion notices retry if a session is temporarily unavailable. Switching Weixin sessions clears the previous target."
     },
     {
-      "tag": "Android voice",
-      "title": "Resume uploads and edit transcripts",
-      "desc": "Choose cloud transcription in voice settings and check your remaining account allowance. Interrupted audio uploads can resume. Transcripts from delayed retries open as drafts for review before sending."
-    },
-    {
-      "tag": "Web",
-      "title": "Scan and type more easily in iPhone Safari",
-      "desc": "Aligned the scan guide with the camera preview and kept controls clear of the status bar, home indicator and keyboard. Late camera permission no longer reopens a dismissed preview. Self-hosted users should update the apps/web directory."
+      "tag": "Upgrade",
+      "title": "Update Studio and install over the existing Android app",
+      "desc": "Use Studio 0.12.38 with MeshDesk Go 0.12.22. Keep the original pairing and app data. Save unsent text before closing and reopening the web client."
     }
   ]
 }

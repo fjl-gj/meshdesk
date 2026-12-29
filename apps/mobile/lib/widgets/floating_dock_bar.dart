@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../app_theme.dart';
@@ -41,162 +40,63 @@ class FloatingDockBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final pillBg = isDark
-        ? const Color(0xE6181A20)
-        : const Color(0xF0FFFFFF);
-    final pillBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.black.withValues(alpha: 0.08);
-    final shadowColor = Colors.black.withValues(alpha: isDark ? 0.45 : 0.14);
-
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Row(
-          children: [
-            _ScanOrbButton(
-              bg: pillBg,
-              border: pillBorder,
-              shadow: shadowColor,
-              accent: p.brandStart,
-              onTap: onScanTap,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Container(
-                height: 60,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(32),
-                  boxShadow: [
-                    BoxShadow(
-                      color: shadowColor,
-                      blurRadius: 22,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(32),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      decoration: BoxDecoration(
-                        color: pillBg,
-                        borderRadius: BorderRadius.circular(32),
-                        border: Border.all(color: pillBorder),
-                      ),
-                      child: Stack(
-                        children: [
-                          if (items.isNotEmpty)
-                            Positioned.fill(
-                              child: AnimatedAlign(
-                                duration: const Duration(milliseconds: 240),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment(
-                                  items.length <= 1
-                                      ? 0.0
-                                      : -1.0 + (2.0 * currentIndex / (items.length - 1)),
-                                  0.0,
-                                ),
-                                child: FractionallySizedBox(
-                                  widthFactor: 1 / items.length,
-                                  heightFactor: 1.0,
-                                  child: Container(
-                                    margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? Colors.white.withValues(alpha: 0.12)
-                                          : Colors.black.withValues(alpha: 0.08),
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
-                              ),
+    final scanIndex = items.length ~/ 2;
+    final slots = items.length + 1;
+    final selectedSlot = currentIndex < scanIndex ? currentIndex : currentIndex + 1;
+    final scan = DockTabItem(
+      label: S.t('扫码', 'Scan'),
+      icon: LucideIcons.scanLine,
+      activeIcon: LucideIcons.scanLine,
+    );
+    return Material(
+      color: p.surface,
+      child: SafeArea(
+        top: false,
+        child: DecoratedBox(
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Stack(
+              children: [
+                if (items.isNotEmpty)
+                  Positioned.fill(
+                    child: AnimatedAlign(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      alignment: AlignmentDirectional(-1 + 2 * selectedSlot / (slots - 1), -1),
+                      child: FractionallySizedBox(
+                        widthFactor: 1 / slots,
+                        child: Align(
+                          heightFactor: 1,
+                          child: Container(
+                            width: 26,
+                            height: 2,
+                            decoration: BoxDecoration(
+                              color: p.brandStart,
+                              borderRadius: BorderRadius.circular(2),
                             ),
-                          Row(
-                            children: [
-                              for (var i = 0; i < items.length; i++)
-                                Expanded(
-                                  child: _DockTabButton(
-                                    item: items[i],
-                                    selected: i == currentIndex,
-                                    onTap: () => onSelect(i),
-                                  ),
-                                ),
-                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ScanOrbButton extends StatelessWidget {
-  const _ScanOrbButton({
-    required this.bg,
-    required this.border,
-    required this.shadow,
-    required this.accent,
-    required this.onTap,
-  });
-
-  final Color bg;
-  final Color border;
-  final Color shadow;
-  final Color accent;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 58,
-      height: 58,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(color: shadow, blurRadius: 20, offset: const Offset(0, 8)),
-        ],
-      ),
-      child: ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Material(
-            color: bg,
-            child: InkWell(
-              onTap: onTap,
-              customBorder: const CircleBorder(),
-              child: Container(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: border),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                Row(
                   children: [
-                    Icon(LucideIcons.scanLine, size: 20, color: accent),
-                    const SizedBox(height: 1),
-                    Text(
-                      S.t('扫码', 'Scan'),
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: accent,
+                    for (var i = 0; i < slots; i++)
+                      Expanded(
+                        child: i == scanIndex
+                            ? _DockTabButton(item: scan, selected: false, onTap: onScanTap)
+                            : _DockTabButton(
+                                item: items[i < scanIndex ? i : i - 1],
+                                selected: selectedSlot == i,
+                                onTap: () => onSelect(i < scanIndex ? i : i - 1),
+                              ),
                       ),
-                    ),
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -220,13 +120,15 @@ class _DockTabButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final color = selected ? p.textPrimary : p.textSecondary;
+    final color = selected ? p.brandStart : p.textSecondary;
     return InkWell(
       borderRadius: BorderRadius.circular(24),
       onTap: onTap,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+        constraints: const BoxConstraints(minHeight: 60),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Stack(
@@ -280,9 +182,12 @@ class _DockTabButton extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               item.label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 color: color,
               ),
             ),

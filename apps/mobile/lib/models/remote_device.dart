@@ -51,6 +51,7 @@ class RemoteDevice {
     this.conversationId,
     this.note,
     this.pinned = false,
+    this.legacyDrafts = false,
     this.lastConnectedAt,
   });
 
@@ -65,6 +66,8 @@ class RemoteDevice {
   final String? conversationId;
   final String? note;
   final bool pinned;
+  // New scans and vault imports must not inherit an old host's unbound drafts.
+  final bool legacyDrafts;
   final DateTime createdAt;
   final DateTime? lastConnectedAt;
 
@@ -99,6 +102,7 @@ class RemoteDevice {
     String? conversationId,
     String? note,
     bool? pinned,
+    bool? legacyDrafts,
     DateTime? lastConnectedAt,
   }) {
     return RemoteDevice(
@@ -113,6 +117,10 @@ class RemoteDevice {
       conversationId: conversationId ?? this.conversationId,
       note: note ?? this.note,
       pinned: pinned ?? this.pinned,
+      legacyDrafts: (legacyDrafts ?? this.legacyDrafts) &&
+          (clientDeviceId == null || clientDeviceId == this.clientDeviceId) &&
+          (sharedKey == null || sharedKey == this.sharedKey) &&
+          (instanceId == null || this.instanceId == null || instanceId == this.instanceId),
       createdAt: createdAt,
       lastConnectedAt: lastConnectedAt ?? this.lastConnectedAt,
     );
@@ -130,6 +138,7 @@ class RemoteDevice {
         'conversationId': conversationId,
         'note': note,
         'pinned': pinned,
+        'legacyDrafts': legacyDrafts,
         'createdAt': createdAt.toIso8601String(),
         'lastConnectedAt': lastConnectedAt?.toIso8601String(),
       };
@@ -146,6 +155,7 @@ class RemoteDevice {
         conversationId: json['conversationId'] as String?,
         note: json['note'] as String?,
         pinned: (json['pinned'] as bool?) ?? false,
+        legacyDrafts: json['legacyDrafts'] == true,
         createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
             DateTime.now(),
         lastConnectedAt: json['lastConnectedAt'] != null

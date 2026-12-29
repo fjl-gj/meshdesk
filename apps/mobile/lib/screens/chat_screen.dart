@@ -1,22 +1,24 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
 import '../services/approval_center.dart';
 import '../services/bridge_event_bus.dart';
+import '../services/chat_draft.dart';
 import '../services/direct_bridge_client.dart';
 import '../services/dock_alert_center.dart';
 import '../services/local_preview_proxy.dart';
 import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
-import '../services/session_snapshot_cache.dart';
-import '../services/session_stream_manager.dart';
 import '../services/session_watch_service.dart';
+import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
@@ -72,14 +74,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int _searchHitCursor = 0;
 
   late AgentSession _session = widget.session;
-  late List<AgentSession> _allSessions = widget.allSessions.isEmpty
-      ? [widget.session]
-      : List<AgentSession>.from(widget.allSessions);
+  late final _drawer = DrawerSessionCatalog(
+    widget.allSessions.isEmpty ? [widget.session] : widget.allSessions,
+  );
+  final _watch = SessionWatchService.instance;
+  List<AgentSession>? _lastCatalog;
+  BridgeHealthResult? _lastAuthFailure;
+  bool _catalogInvalidated = false;
+  int _policyRevision = 0;
   late String _selectedModel = '';
   String _selectedEffort = '';
   bool _userPickedModel = false;
   bool _userPickedEffort = false;
-  PickedImage? _pendingImage;
+  final _imageOwner = Object();
+  ComposerImage? get _composerImage => _mgr.composerImage(_imageOwner, _draft?.key);
+  PickedImage? get _pendingImage {
+    final photo = _composerImage;
+    return photo == null || photo.parked ? null : photo.image;
+  }
+
   bool _voiceInputMode = false;
   bool _voiceDraftReview = false;
   bool _showArtifacts = false;
@@ -88,14 +101,39 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   int _historyVersion = 0;
   bool _accessPending = false;
   bool _accessDenied = false;
+  String? _accessError;
+  int? _checkingView;
+  ChatDraft? _draft;
+  bool _routeCurrent = false;
+  bool _detached = false;
+  int _composerRevision = 0;
+  // Typing can legitimately precede a tap in the same frame. Replacing the
+  // entire draft from another source, however, invalidates the visible button.
+  int _displayRevision = 0;
+  bool get _blocked => _mgr.released || _accessPending || _accessDenied || _accessError != null;
+  bool get _guarded => _blocked || _detached;
+  bool get _canEditDraft => !_blocked && _session.canSend;
+  bool get _writable => !_guarded && _session.canSend;
+  bool _current(int version) => mounted && !_mgr.released && version == _viewVersion;
+  bool _matches(AgentSession next) =>
+      next.id == _session.id &&
+      next.providerId == _session.providerId &&
+      (_session.workdir.isEmpty || next.workdir == _session.workdir) &&
+      (_session.originForm.isEmpty || _session.originForm == next.originForm) &&
+      (_session.canonicalSessionId.isEmpty ||
+          _session.canonicalSessionId == next.sendTarget.canonicalSessionId) &&
+      (_draft == null || _session.sendTarget.scope == next.sendTarget.scope);
+
   bool _loadingOlder = false;
   bool _stickToBottom = true;
   bool _restoringDraft = false;
+  ({String key, String? alias, bool paired})? _olderDraft;
   int _lastMsgCount = 0;
   Listenable? _sessionListenable;
   Timer? _draftDebounce;
   Timer? _liveFollowTimer;
   StreamSubscription<BridgeHubEvent>? _hubSub;
+  StreamSubscription<String>? _draftSub;
   bool _liveFollowInFlight = false;
   late bool _remoteRunning = widget.session.running;
 
@@ -103,8 +141,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late final _mgr = SessionStreamManager.forDevice(widget.client.device.id);
   ActiveSessionState get _st => _mgr.stateOf(_session.id);
   String _storageId(String sessionId) =>
-      SessionLink(sessionId, widget.client.device.id).encode();
-  String get _draftKey => 'meshdesk_draft_${_storageId(_session.id)}';
+      '${SessionLink(sessionId, widget.client.device.id).encode()}:pair:${Uri.encodeComponent(widget.client.device.clientDeviceId ?? 'legacy')}';
+  String get _draftKey => ChatDraft.keyFor(widget.client.device, _session.sendTarget);
+  String _unpairedDraftKey(String id) =>
+      'meshdesk_draft_${SessionLink(id, widget.client.device.id).encode()}';
 
   List<ModelOption> get _currentModels {
     for (final p in widget.providers) {
@@ -164,32 +204,38 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _accessDenied = !_session.canView;
-    _accessPending = _session.projectAccess.isNotEmpty && !_accessDenied;
+    _accessPending = !_accessDenied;
     _applyModelString(widget.session.model);
     if (widget.initialReasoningEffort.trim().isNotEmpty) {
       _selectedEffort = widget.initialReasoningEffort.trim();
       _userPickedEffort = true;
     }
     WidgetsBinding.instance.addObserver(this);
-    _mgr.activeVisibleSessionId = _session.id;
     DockAlertCenter.instance.markSessionRead(_session.id, deviceId: widget.client.device.id);
     _bindSessionListener(_session.id);
     unawaited(PromptTemplateStore.instance.ensureLoaded());
     _bus.connect(widget.client.device);
     _bus.connectedNotifier.addListener(_syncLiveFollow);
+    _watch.addListener(_catalogChanged);
+    _catalogChanged();
     _hubSub = _bus.events.listen(_onHubEvent);
+    _draftSub = _mgr.draftChanges.listen(_onDraftCopy);
     _scrollCtrl.addListener(_onScroll);
     _inputCtrl.addListener(_scheduleSaveDraft);
-    _restoreDraft();
     _loadHistory();
   }
 
   bool _voiceForeground = true;
-  String get _voiceTarget => _storageId(_session.id);
+  String get _voiceTarget => SessionLink(
+    _session.id,
+    widget.client.device.id,
+    widget.client.device.clientDeviceId,
+  ).encode();
 
   void _syncVoiceFocus() {
     final voice = VoiceService.instance;
-    if (_voiceForeground && ModalRoute.of(context)?.isCurrent == true) {
+    if (_mgr.activeVisibleSessionId == _session.id && !_mgr.isVisible(this)) return;
+    if (!_guarded && _voiceForeground && ModalRoute.of(context)?.isCurrent == true) {
       voice.focus(_voiceTarget);
     } else if (voice.target == _voiceTarget) {
       voice.focus(null);
@@ -199,13 +245,79 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // A push may open this same canonical conversation through another ID.
+    // Save before it reads the draft and resync when this page becomes active.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (_routeCurrent != current) {
+      _routeCurrent = current;
+      _composerRevision++;
+      _flushDraftNow();
+      if (current && !_detached) {
+        _mgr.showSession(this, _session.id);
+        _collectRecoveryDrafts();
+      } else {
+        _mgr.hideSession(this);
+        if (current && !_accessDenied && _accessError == null) unawaited(_loadHistory());
+      }
+    }
     _syncVoiceFocus();
   }
 
+  void _invalidateCatalog() {
+    _drawer.invalidate();
+    _catalogInvalidated = true;
+    _policyRevision++;
+  }
+
+  void _catalogChanged() {
+    if (!mounted || _mgr.released) return;
+    final device = widget.client.device;
+    if (!_watch.matchesBinding(device)) return;
+    final fresh = _watch.sessionsOf(device.id);
+    final health = _watch.healthOf(device.id);
+    if (health?.failure == BridgeFailure.auth) {
+      if (identical(health, _lastAuthFailure)) return;
+      _lastAuthFailure = health;
+      if (_accessPending && _checkingView == null) {
+        // The initial request can still prove that credentials have recovered.
+        setState(_invalidateCatalog);
+      } else {
+        _failAccess(const SessionRequestException(401, BridgeFailure.auth));
+      }
+      return;
+    }
+    _lastAuthFailure = null;
+    if (fresh == null || identical(fresh, _lastCatalog)) return;
+    // Keep same-pair offline summaries, except after an explicit revocation:
+    // only a new, successful host catalog can restore the drawer then.
+    if (_catalogInvalidated && (_watch.catalogStale(device.id) || health?.reachable != true)) {
+      return;
+    }
+    setState(() {
+      _lastCatalog = fresh;
+      _catalogInvalidated = false;
+      _drawer.replace(fresh);
+    });
+  }
+
   void _recheckAccess() {
+    if (_mgr.released) return;
     _viewVersion++;
+    _olderDraft = null;
     _restoringDraft = false;
-    setState(() => _accessPending = true);
+    _liveFollowTimer?.cancel();
+    _liveFollowInFlight = false;
+    _clearSearch();
+    setState(() {
+      _accessPending = true;
+      _accessError = null;
+      _accessDenied = false;
+      _loadingOlder = false;
+      _showArtifacts = false;
+      _voiceInputMode = false;
+    });
+    _syncVoiceFocus();
+    if (!_st.replaced(_session)) _mgr.pauseSession(_session.id);
     unawaited(_loadHistory());
     unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
   }
@@ -213,12 +325,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _onHubEvent(BridgeHubEvent evt) {
     if (!mounted) return;
     if (evt.type == 'project_access_changed') {
+      _invalidateCatalog();
       _recheckAccess();
       return;
     }
     final rid = _session.projectAccess.isEmpty ? _session.remoteSessionId ?? '' : '';
-    final match = evt.sessionId.isNotEmpty &&
-        (evt.sessionId == _session.id || (rid.isNotEmpty && evt.sessionId == rid));
+    final match =
+        evt.sessionId.isNotEmpty &&
+        (evt.sessionId == _session.id ||
+            evt.sessionId == _session.canonicalSessionId ||
+            (rid.isNotEmpty && evt.sessionId == rid));
     if (!match) return;
     if (evt.type == 'session_started') {
       if (!_remoteRunning) setState(() => _remoteRunning = true);
@@ -227,7 +343,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_remoteRunning) setState(() => _remoteRunning = false);
       if (!_st.streaming) unawaited(_pollLiveFollow());
     } else if (evt.type == 'queue_changed') {
-      unawaited(_pollLiveFollow());
+      unawaited(_pollLiveFollow(whileStreaming: true));
     }
   }
 
@@ -240,20 +356,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _syncLiveFollow() {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
+    if (_guarded) return;
     if (!_st.streaming && !_mgr.appInBackground) {
       final interval = _bus.connected
           ? const Duration(seconds: 30)
-          : (_remoteRunning
-              ? const Duration(seconds: 3)
-              : const Duration(seconds: 6));
+          : (_remoteRunning ? const Duration(seconds: 3) : const Duration(seconds: 6));
       _liveFollowTimer = Timer.periodic(interval, (_) {
         unawaited(_pollLiveFollow());
       });
     }
   }
 
-  Future<void> _pollLiveFollow() async {
-    if (!mounted || _liveFollowInFlight || _st.streaming) return;
+  Future<void> _pollLiveFollow({bool whileStreaming = false}) async {
+    if (!mounted ||
+        _guarded ||
+        _liveFollowInFlight ||
+        _checkingView != null ||
+        (_st.streaming && !whileStreaming)) {
+      return;
+    }
     _liveFollowInFlight = true;
     final view = _viewVersion;
     final targetId = _session.id;
@@ -262,10 +383,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
-      if (!mounted || view != _viewVersion || _session.id != targetId) return;
-      if (full.projectAccess != _session.projectAccess || full.id != targetId ||
-          full.providerId != _session.providerId || full.workdir != _session.workdir ||
-          _accessPending || _accessDenied) {
+      if (!_current(view) || _session.id != targetId) return;
+      if (!_matches(full) || !full.canView) throw const SessionAccessDenied();
+      if (full.projectAccess != _session.projectAccess) {
         _recheckAccess();
         return;
       }
@@ -275,7 +395,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         full.artifacts,
         totalMessages: full.totalMessages,
       );
-      _mgr.syncServerQueue(targetId, full.serverQueue);
+      _session = full;
+      _mgr.syncDetails(full);
       if (_remoteRunning != full.running) {
         setState(() => _remoteRunning = full.running);
         _syncLiveFollow();
@@ -285,30 +406,34 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           client: widget.client,
           session: _session,
           onSettled: () {
-            if (mounted) unawaited(_pollLiveFollow());
+            if (_current(view) && _session.id == targetId) {
+              unawaited(_pollLiveFollow());
+            }
           },
         );
       }
-    } on SessionAccessDenied {
-      if (mounted && view == _viewVersion && !_accessDenied) _recheckAccess();
-    } catch (_) {
+    } catch (e) {
+      if (_current(view) && _isAccessFailure(e)) _failAccess(e);
     } finally {
-      _liveFollowInFlight = false;
+      if (_current(view)) _liveFollowInFlight = false;
     }
   }
 
   @override
   void dispose() {
-    if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.focus(null);
+    if (_mgr.isVisible(this) && VoiceService.instance.target == _voiceTarget) {
+      VoiceService.instance.focus(null);
+    }
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
+    _watch.removeListener(_catalogChanged);
     _hubSub?.cancel();
+    _draftSub?.cancel();
     _bus.connectedNotifier.removeListener(_syncLiveFollow);
-    _flushDraftNow(_draftKey, _inputCtrl.text);
+    _mgr.closeImageEditor(_imageOwner);
+    _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
-    if (_mgr.activeVisibleSessionId == _session.id) {
-      _mgr.activeVisibleSessionId = null;
-    }
+    _mgr.hideSession(this);
     _sessionListenable?.removeListener(_onManagerUpdate);
     _scrollCtrl.removeListener(_onScroll);
     _inputCtrl.removeListener(_scheduleSaveDraft);
@@ -324,16 +449,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _syncVoiceFocus();
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
-    if (_mgr.appInBackground) _flushDraftNow(_draftKey, _inputCtrl.text);
-    if (_mgr.appInBackground && _st.messages.isNotEmpty) {
-      unawaited(SessionSnapshotCache.instance.save(
-        _storageId(_session.id),
-        _st.messages,
-        startIndex: _st.startIndex,
-        totalMessages: _st.totalMessages,
-        hasMore: _st.hasMore,
-      ));
-    } else if (!_mgr.appInBackground) {
+    if (_mgr.appInBackground) _flushDraftNow();
+    if (!_mgr.appInBackground && !_mgr.released) {
       _bus.connect(widget.client.device);
       unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
       if (!_st.streaming) {
@@ -341,8 +458,52 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     }
   }
+
   void _onManagerUpdate() {
     if (!mounted) return;
+    if (_mgr.released) {
+      _viewVersion++;
+      _historyVersion++;
+      _draftDebounce?.cancel();
+      _liveFollowTimer?.cancel();
+      _syncVoiceFocus();
+      setState(() {});
+      return;
+    }
+    final failure = _st.accessFailure;
+    if (!_guarded && failure != null) {
+      _failAccess(failure);
+      return;
+    }
+    if (!_guarded && _st.requiresRecheck(_session)) {
+      // Another page verified the same public ID under a new scope. Invalidate
+      // outstanding callbacks immediately, even while this page is covered.
+      _viewVersion++;
+      _historyVersion++;
+      _checkingView = null;
+      _liveFollowTimer?.cancel();
+      _liveFollowInFlight = false;
+      _clearSearch();
+      _parkImage();
+      _mgr.hideSession(this);
+      setState(() {
+        _detached = true;
+        // A changed permission on the same project must hide the local
+        // composer too until the new permission is confirmed.
+        _accessPending = !_st.replaced(_session);
+        _showArtifacts = false;
+        _voiceInputMode = false;
+        _loadingOlder = false;
+      });
+      _flushDraftNow();
+      if (_routeCurrent) {
+        _syncVoiceFocus();
+        unawaited(_loadHistory());
+      }
+      return;
+    }
+    if (_detached) return;
+    _collectRecoveryDrafts();
     final cnt = _st.messages.length;
     setState(() {});
     if (!_loadingOlder && (_st.streaming || cnt > _lastMsgCount)) {
@@ -363,7 +524,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadOlderMessages() async {
-    if (_loadingOlder || !_st.hasMore) return;
+    if (_guarded || _loadingOlder || !_st.hasMore) return;
+    final view = _viewVersion;
     final targetId = _session.id;
     final beforeIdx = _st.startIndex;
     if (beforeIdx <= 0) return;
@@ -371,12 +533,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final prevExtent = _scrollCtrl.hasClients ? _scrollCtrl.position.maxScrollExtent : 0.0;
     final prevPixels = _scrollCtrl.hasClients ? _scrollCtrl.position.pixels : 0.0;
     try {
-      final page = await widget.client.getSession(
-        targetId,
-        limit: 15,
-        before: beforeIdx,
-      );
-      if (!mounted || _session.id != targetId) return;
+      final page = await widget.client.getSession(targetId, limit: 15, before: beforeIdx);
+      if (!_current(view) || _guarded) return;
+      if (!_matches(page) || !page.canView) throw const SessionAccessDenied();
+      if (page.projectAccess != _session.projectAccess) {
+        _recheckAccess();
+        return;
+      }
       _mgr.prependOlderHistory(
         targetId,
         page.messages,
@@ -386,31 +549,41 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       _lastMsgCount = _st.messages.length;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scrollCtrl.hasClients) return;
+        if (!_current(view) || _guarded || !_scrollCtrl.hasClients) return;
         final delta = _scrollCtrl.position.maxScrollExtent - prevExtent;
         if (delta > 0) {
-          _scrollCtrl.jumpTo((prevPixels + delta).clamp(
-            0.0,
-            _scrollCtrl.position.maxScrollExtent,
-          ));
+          _scrollCtrl.jumpTo((prevPixels + delta).clamp(0.0, _scrollCtrl.position.maxScrollExtent));
         }
       });
-    } catch (_) {
+    } catch (e) {
+      if (_current(view) && _isAccessFailure(e)) _failAccess(e);
     } finally {
-      if (mounted && _session.id == targetId) {
+      if (_current(view) && _session.id == targetId) {
         setState(() => _loadingOlder = false);
       }
     }
   }
 
+  void _clearSearch() {
+    _searching = false;
+    _searchCtrl.clear();
+    _searchHits = const [];
+    _searchHitCursor = 0;
+  }
+
   Future<void> _switchSession(AgentSession next) async {
-    if (next.id == _session.id) return;
+    if (_mgr.released || next.id == _session.id) return;
+    _parkImage();
+    _clearSearch();
+    _liveFollowInFlight = false;
+    _checkingView = null;
     final version = ++_viewVersion;
     _historyVersion++;
     _draftDebounce?.cancel();
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
-    _flushDraftNow(_draftKey, _inputCtrl.text);
+    _flushDraftNow(leaving: true);
+    _draft = null;
     AppPreferences.instance.hapticSelection();
     DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
     _bindSessionListener(next.id);
@@ -419,15 +592,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _restoringDraft = false;
     setState(() {
       _session = next;
+      _detached = false;
+      _olderDraft = null;
       _accessDenied = !next.canView;
-      _accessPending = next.projectAccess.isNotEmpty && !_accessDenied;
+      _accessPending = !_accessDenied;
+      _accessError = null;
       _voiceDraftReview = false;
       _voiceInputMode = false;
       _userPickedModel = false;
       _userPickedEffort = false;
       _applyModelString(next.model);
       _remoteRunning = next.running;
-      _pendingImage = null;
       _showArtifacts = false;
       _loadingOlder = false;
       _stickToBottom = true;
@@ -435,164 +610,476 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _lastMsgCount = _mgr.stateOf(next.id).messages.length;
     });
     _syncVoiceFocus();
-    _mgr.activeVisibleSessionId = next.id;
-    await _restoreDraft();
-    if (!mounted || version != _viewVersion) return;
+    if (_routeCurrent) _mgr.showSession(this, next.id);
     await _loadHistory();
     if (!mounted || version != _viewVersion) return;
     _scrollToBottom(force: true);
   }
 
   Future<void> _createInCurrentProject() async {
-    if (widget.providers.isEmpty) return;
+    if (widget.providers.isEmpty || !_session.canCreateHere || _accessPending || _accessDenied) {
+      return;
+    }
+    final view = _viewVersion;
     final input = await showModalBottomSheet<CreateSessionInput>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreateSessionSheet(
         providers: widget.providers,
-        defaultWorkdir: _session.workdir.isNotEmpty ? _session.workdir : widget.defaultWorkdir,
+        defaultWorkdir: _session.workdir,
         lockedProjectName: _session.projectName,
+        lockedOriginForm: _session.origin.isEmpty ? null : _session.origin,
         initialProviderId: _session.providerId,
       ),
     );
-    if (input == null || !mounted) return;
+    if (input == null || !mounted || view != _viewVersion) return;
     try {
       final created = await widget.client.createSession(
         providerId: input.providerId,
+        originForm: input.originForm,
         title: input.title,
         workdir: input.workdir,
         model: input.model,
       );
-      if (!mounted) return;
-      _allSessions = [created, ..._allSessions];
+      if (!mounted || view != _viewVersion) return;
+      _drawer.created(created);
       widget.onSessionCreated?.call(created);
       await _switchSession(created);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !_current(view)) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
-  Future<void> _restoreDraft() async {
+  void _setDraftText(String text) {
+    _composerRevision++;
+    _displayRevision++;
     _restoringDraft = true;
-    final key = _draftKey;
-    final version = _viewVersion;
-    final before = _inputCtrl.text;
-    final legacy = 'meshdesk_draft_${_session.id}';
+    _inputCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _restoringDraft = false;
+  }
+
+  void _parkImage() {
+    _composerImage?.parked = true;
+  }
+
+  void _restoreImage() {
+    final cached = _composerImage;
+    if (!_writable || cached == null || !cached.parked || !_st.acceptsInput(_session)) return;
+    setState(() {
+      cached.parked = false;
+      cached.text = _inputCtrl.text;
+      if (_session.sendTarget.projectAccess != 'control') cached.chatOnly = true;
+    });
+  }
+
+  void _syncDraftText() {
+    final draft = _draft!;
+    if (_inputCtrl.text != draft.text) {
+      // A picture chosen for one prompt does not belong to an alias's edits.
+      _parkImage();
+      _voiceDraftReview = false;
+      _setDraftText(draft.text);
+    }
+    if (_session.sendTarget.projectAccess != 'control') {
+      _composerImage?.chatOnly = true;
+      draft.edit(draft.text, restrictToChat: true);
+    }
+  }
+
+  void _onDraftCopy(String key) {
+    final draft = _draft;
+    if (!mounted || !_routeCurrent || !_writable || draft == null ||
+        key != draft.key || key != _draftKey || !_st.acceptsInput(_session)) {
+      return;
+    }
+    if (draft.onlyCopiesChanged) _flushDraftNow();
+    _collectRecoveryDrafts();
+    // An attachment can become available or be consumed by an alias without
+    // changing the text in preferences.
+    setState(() {});
+  }
+
+  // A delayed refusal or unconfirmed POST belongs only to its verified
+  // composer. Keep a manual, chat-only copy even in an empty editor.
+  void _collectRecoveryDrafts() {
+    final draft = _draft;
+    if (!_writable || draft == null) return;
+    final copies = _mgr.takeRecoveryDrafts(_session, draft.key);
+    if (copies.isEmpty) return;
+    for (final text in copies) {
+      draft.keepCopy(text);
+    }
+    _flushDraftNow();
+  }
+
+  // Only authoritative detail may bind a draft. A drawer summary can lack a
+  // canonical session ID, or its public ID may since have moved projects.
+  void _bindDraft(SharedPreferences prefs) {
+    final target = _session.sendTarget;
+    if (_draft?.key != _draftKey) {
+      _flushDraftNow(leaving: true);
+      _draft = ChatDraft(prefs, widget.client.device, target);
+      _setDraftText(_draft!.text);
+      if (_composerImage?.text == _draft!.text) _restoreImage();
+    }
+    _draft!.reconcile();
+    _syncDraftText();
+    _flushDraftNow();
+    _collectRecoveryDrafts();
+  }
+
+  // A single visible match does not rule out a hidden CLI or desktop twin.
+  // Ask Studio to resolve the old link, both before offering and on acceptance.
+  Future<bool> _matchesDraftAlias(String id) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!prefs.containsKey(key) && prefs.containsKey(legacy) &&
-          SessionWatchService.instance.singleHost == widget.client.device.id) {
-        final text = prefs.getString(legacy);
-        if (text != null && await prefs.setString(key, text)) await prefs.remove(legacy);
+      final detail = await widget.client.resolveSessionAlias(id);
+      return detail.id == id &&
+          detail.providerId == 'antigravity' &&
+          detail.projectAccess.isNotEmpty &&
+          detail.canSend &&
+          detail.remoteSessionId == _session.remoteSessionId &&
+          detail.canonicalSessionId == _session.canonicalSessionId &&
+          detail.origin == _session.origin &&
+          detail.workdir == _session.workdir;
+    } catch (_) {
+      // An unavailable, ambiguous or inaccessible link leaves both keys intact.
+      return false;
+    }
+  }
+
+  Future<void> _findOlderDraft() async {
+    final device = widget.client.device;
+    if (!device.hasE2ee || !_writable || _session.id.contains(':pair:')) return;
+    final view = _viewVersion;
+    final key = _draftKey;
+    bool current() => _current(view) && _writable && key == _draftKey;
+    final prefs = await SharedPreferences.getInstance();
+    bool saved(String k) => prefs.get(k) is String && prefs.getString(k)!.isNotEmpty;
+    if (!current() || saved(key)) return;
+    // +91 paired drafts lack project, source and permission information too.
+    final direct = 'meshdesk_draft_${_storageId(_session.id)}';
+    if (saved(direct)) {
+      setState(() => _olderDraft = (key: direct, alias: null, paired: true));
+      return;
+    }
+    final previous = _unpairedDraftKey(_session.id);
+    if (device.legacyDrafts && saved(previous)) {
+      setState(() => _olderDraft = (key: previous, alias: null, paired: false));
+      return;
+    }
+
+    final raw = _session.remoteSessionId ?? '';
+    final alias = 'agy_$raw';
+    if (_session.providerId != 'antigravity' ||
+        _session.origin.isEmpty ||
+        _session.workdir.isEmpty ||
+        _session.canonicalSessionId.isEmpty ||
+        _session.projectAccess.isEmpty ||
+        _session.id == alias ||
+        !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(raw)) {
+      return;
+    }
+    // Either Studio or Go may have been upgraded first. Never enumerate
+    // drafts from other pairings or infer a target by stripping its prefix.
+    final pairedKey = 'meshdesk_draft_${_storageId(alias)}';
+    final paired = saved(pairedKey);
+    final source = paired ? pairedKey : _unpairedDraftKey(alias);
+    if (!paired && (!device.legacyDrafts || !saved(source))) return;
+    if (await _matchesDraftAlias(alias) && current() && !saved(key) && saved(source)) {
+      setState(() => _olderDraft = (key: source, alias: alias, paired: paired));
+    }
+  }
+
+  Future<void> _recoverLegacyDraft() async {
+    final view = _viewVersion;
+    final key = _draftKey;
+    final source = _olderDraft;
+    if (source == null) return;
+    final legacyKey = source.key;
+    bool eligible() =>
+        _current(view) &&
+        _writable &&
+        _olderDraft == source &&
+        widget.client.device.hasE2ee &&
+        (source.paired || widget.client.device.legacyDrafts) &&
+        key == _draftKey &&
+        _pendingImage == null &&
+        _inputCtrl.text.isEmpty;
+    if (!eligible()) return;
+    final target = [widget.client.device.name, _session.origin, _session.workdir, _session.title]
+        .where((s) => s.isNotEmpty)
+        .join(' · ');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(S.t('找回旧版草稿？', 'Recover an older draft?')),
+        content: Text(
+          source.paired
+              ? S.t(
+                  '旧版草稿未记录项目和权限。请核对目标和内容，恢复后仅以对话权限发送。\n\n$target',
+                  'This draft lacks project and access details. Check the target and text. It will be sent with chat access only.\n\n$target',
+                )
+              : S.t(
+                  '旧版草稿未记录配对身份。请确认是你的草稿，恢复后请核对内容再发送。\n\n$target',
+                  'The older draft has no pairing ID. Only restore your own draft and review it before sending.\n\n$target',
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消', 'Cancel')),
+          ),
+          TextButton(
+            key: const Key('confirm_legacy_draft'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('恢复到输入框', 'Restore to composer')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !eligible()) return;
+    final alias = source.alias;
+    if (alias != null && !await _matchesDraftAlias(alias)) {
+      if (mounted && eligible()) {
+        setState(() => _olderDraft = null);
+        final message = S.t(
+          '无法核对原会话，草稿已保留。请刷新后重试。',
+          'Could not verify the original chat. Draft kept. Refresh and retry.',
+        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
       }
-      final d = prefs.getString(key) ?? '';
-      if (mounted && version == _viewVersion && key == _draftKey && _inputCtrl.text == before) {
-        _inputCtrl.text = d;
-        _inputCtrl.selection = TextSelection.collapsed(offset: d.length);
-      }
-    } finally {
-      if (version == _viewVersion) _restoringDraft = false;
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!eligible() || (prefs.getString(key) ?? '').isNotEmpty) return;
+    final draft = prefs.get(legacyKey);
+    if (draft is! String || draft.isEmpty) return;
+    final slot = _draft;
+    if (slot == null || slot.key != key) return;
+    _draftDebounce?.cancel();
+    slot.edit(draft, restrictToChat: true);
+    _setDraftText(draft);
+    if (await slot.save() &&
+        _current(view) &&
+        _writable &&
+        slot == _draft &&
+        _inputCtrl.text == draft &&
+        prefs.get(legacyKey) == draft) {
+      setState(() => _olderDraft = null);
+      await prefs.remove(legacyKey);
     }
   }
 
   void _scheduleSaveDraft() {
-    if (_restoringDraft) return;
-    final key = _draftKey;
-    final text = _inputCtrl.text;
-    _draftDebounce?.cancel();
-    _draftDebounce = Timer(const Duration(milliseconds: 400), () {
-      _flushDraftNow(key, text);
-    });
-  }
-
-  Future<void> _flushDraftNow(String key, String text) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (text.isEmpty) {
-      await prefs.remove(key);
-    } else {
-      await prefs.setString(key, text);
+    final draft = _draft;
+    if (_restoringDraft || !_canEditDraft || draft == null || draft.key != _draftKey) return;
+    final photo = _composerImage;
+    if (photo != null && !photo.parked) photo.text = _inputCtrl.text;
+    if (!draft.edit(_inputCtrl.text, restrictToChat: _session.sendTarget.projectAccess != 'control')) {
+      return;
     }
+    _composerRevision++;
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(const Duration(milliseconds: 400), _flushDraftNow);
   }
 
-  Future<void> _pickImage() async {
-    try {
-      final view = _viewVersion;
-      final img = await NativeBridge.pickImage();
-      if (img != null && mounted && view == _viewVersion) {
-        AppPreferences.instance.hapticSelection();
-        setState(() => _pendingImage = img);
-      }
-    } catch (e) {
-      if (!mounted) return;
+  void _flushDraftNow({bool leaving = false}) {
+    _draftDebounce?.cancel();
+    final draft = _draft;
+    if (_mgr.released || draft == null) return;
+    if (draft.changedElsewhere) {
+      draft.reconcile();
+      if (!leaving && _canEditDraft && draft.key == _draftKey) setState(_syncDraftText);
+    }
+    if (draft.needsSave) unawaited(_persistDraft(draft));
+  }
+
+  Future<void> _persistDraft(ChatDraft draft) async {
+    final view = _viewVersion;
+    if (await draft.save()) {
+      if (draft.hasAlternate) _mgr.notifyDraftCopy(draft.key);
+      return;
+    }
+    if (!mounted || !_current(view) || !_canEditDraft || draft != _draft) return;
+    if (draft.changedElsewhere) {
+      _flushDraftNow();
+    } else if (draft.needsSave && _routeCurrent) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(S.t('草稿未保存，请先复制内容。', 'Draft not saved. Copy the text first.'))),
       );
     }
   }
 
-  Future<void> _stopStreaming() async {
-    if (_st.cancelling) return;
-    AppPreferences.instance.hapticSelection();
-    final id = _session.id;
-    final ok = await _mgr.stop(id, client: widget.client);
-    if (!ok && mounted && _session.id == id) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(S.t('停止结果未确认，请核对任务状态', 'Stop unconfirmed. Check the task status.')),
-      ));
-      unawaited(_pollLiveFollow());
+  void _switchDraft(DraftCopy? imageCopy) {
+    final draft = _draft;
+    if (!_routeCurrent || !_writable || draft == null || draft.key != _draftKey ||
+        _pendingImage != null || !_st.acceptsInput(_session)) {
+      return;
+    }
+    if (!draft.changedElsewhere) {
+      if (imageCopy == null) {
+        draft.switchAlternate();
+        setState(_syncDraftText);
+      } else {
+        if (_mgr.imageDraft(_session, draft.key, consume: imageCopy) == null) return;
+        final previous = draft.text;
+        draft.edit(imageCopy.text, restrictToChat: true);
+        draft.keepCopy(previous);
+        setState(() {
+          _syncDraftText();
+          _mgr.attachImage(_imageOwner, _session, draft.key, imageCopy.image!,
+              text: imageCopy.text, chatOnly: true);
+        });
+      }
+    }
+    _flushDraftNow();
+  }
+
+  Future<void> _pickImage() async {
+    final draft = _draft;
+    final key = _draftKey;
+    if (!_writable || draft == null || draft.key != key) return;
+    final caption = _inputCtrl.text;
+    final previous = _composerImage;
+    AgentSession? editor() {
+      // A fast picker can finish before the options sheet has animated
+      // out. The draft and owner identify the editor even while covered.
+      if (!mounted || _mgr.released || _accessDenied ||
+          _st.replaced(_session) || !_session.canSend || _draft != draft ||
+          _draftKey != key || _inputCtrl.text != caption || _composerImage != previous) {
+        return null;
+      }
+      return _session;
+    }
+
+    try {
+      final attached = await _mgr.pickComposerImage(_imageOwner, _session, key, caption, editor: editor);
+      if (attached && mounted && _writable) {
+        AppPreferences.instance.hapticSelection();
+        setState(() {});
+      }
+    } catch (e) {
+      if (!mounted || !_writable || editor() == null) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
     }
   }
 
-  String _tailSig(List<ChatMessage> msgs) {
-    if (msgs.isEmpty) return '0';
-    final last = msgs.last;
-    return '${msgs.length}:${last.id}:${last.content.length}:${last.thought.length}';
+  Future<void> _stopStreaming(String expectedRunId) async {
+    if (!_writable || _st.cancelling || !_st.canCancel || _st.liveRunId != expectedRunId) {
+      return;
+    }
+    final view = _viewVersion;
+    AppPreferences.instance.hapticSelection();
+    final id = _session.id;
+    final ok = await _mgr.stop(id, client: widget.client, expectedRunId: expectedRunId);
+    if (!mounted || !_current(view)) return;
+    if (ok) {
+      _syncLiveFollow();
+      unawaited(_pollLiveFollow());
+    }
+    if (!ok && _session.id == id) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.t('停止结果未确认，请核对任务状态', 'Stop unconfirmed. Check the task status.'))),
+      );
+      unawaited(_pollLiveFollow(whileStreaming: true));
+    }
+  }
+
+  bool _isAccessFailure(Object e) => SessionStreamManager.invalidatesAccess(e);
+
+  void _failAccess(Object error) {
+    if (!mounted || _mgr.released) return;
+    ++_viewVersion;
+    _olderDraft = null;
+    ++_historyVersion;
+    _checkingView = null;
+    _liveFollowTimer?.cancel();
+    _liveFollowInFlight = false;
+    final denied = _isAccessFailure(error);
+    if (denied) _mgr.forgetDraftReceipts(_session);
+    _clearSearch();
+    setState(() {
+      _loading = false;
+      _loadingOlder = false;
+      _accessPending = false;
+      _accessDenied = denied;
+      _voiceInputMode = false;
+      _showArtifacts = false;
+      _accessError = error is SessionAccessDenied || error is SessionRequestException
+          ? error.toString()
+          : S.t('电脑暂时没有响应，请检查连接后重试。', 'Computer not responding. Check the connection and retry.');
+      if (denied) {
+        if (error is SessionRequestException && error.statusCode == 401) {
+          _invalidateCatalog();
+        } else {
+          _drawer.hideProject(_session);
+        }
+      }
+    });
+    _syncVoiceFocus();
+    if (_st.replaced(_session)) return;
+    if (denied) {
+      if (_st.accessFailure == null) _mgr.revokeSession(_session.id);
+    } else {
+      _mgr.pauseSession(_session.id);
+    }
   }
 
   Future<void> _loadHistory() async {
+    if (_mgr.released || _checkingView == _viewVersion) return;
+    final view = _checkingView = _viewVersion;
     final version = ++_historyVersion;
     final targetId = _session.id;
-    var snapSig = '';
-    if (!_st.loadedOnce && _session.projectAccess.isEmpty && !_accessPending && !_accessDenied) {
-      final snap = await SessionSnapshotCache.instance.load(_storageId(targetId));
-      if (snap != null && mounted && version == _historyVersion && _session.id == targetId && !_st.loadedOnce) {
-        snapSig = _tailSig(snap.messages);
-        _mgr.seedHistory(
-          targetId,
-          snap.messages,
-          const [],
-          startIndex: snap.startIndex,
-          totalMessages: snap.totalMessages,
-          hasMore: snap.hasMore,
-        );
-        setState(() {
-          _loading = false;
-          _lastMsgCount = _st.messages.length;
-        });
-        _scrollToBottom(force: true, jump: true);
-      }
+    if (_accessError != null) {
+      setState(() {
+        _accessPending = true;
+        _accessError = null;
+        _accessDenied = false;
+      });
     }
     try {
       final full = await widget.client.getSession(
         targetId,
         limit: AppPreferences.instance.initialMessageLimit,
       );
-      if (!mounted || version != _historyVersion || _session.id != targetId) return;
-      if (!full.canView || full.id != targetId || full.providerId != _session.providerId ||
-          (_session.workdir.isNotEmpty && full.workdir != _session.workdir)) {
-        throw SessionAccessDenied();
+      final prefs = full.canSend ? await SharedPreferences.getInstance() : null;
+      if (!_current(view) || version != _historyVersion || _session.id != targetId) {
+        return;
+      }
+      if (!full.canView || !_matches(full)) throw const SessionAccessDenied();
+      if (!_routeCurrent && _st.requiresRecheck(full)) {
+        // A covered page's older lookup cannot supersede the new owner.
+        // Resolve it again when this route returns to the foreground.
+        _detached = true;
+        return;
       }
       if (!full.canSend && _session.canSend) {
-        _mgr.revokeSession(targetId);
-        _pendingImage = null;
+        if (!_st.replaced(_session)) _mgr.revokeSession(targetId);
       }
       _session = full;
+      _mgr.syncDetails(full);
+      _detached = false;
+      if (_routeCurrent) _mgr.showSession(this, targetId);
       _accessPending = false;
       _accessDenied = false;
-      final nextSig = _tailSig(full.messages);
-      final sameMessages = snapSig.isNotEmpty && snapSig == nextSig;
+      _accessError = null;
+      _olderDraft = null;
+      if (prefs != null) {
+        _bindDraft(prefs);
+        unawaited(_findOlderDraft());
+      } else {
+        _flushDraftNow();
+        _draft = null;
+        _setDraftText('');
+      }
+      _syncVoiceFocus();
       _mgr.seedHistory(
         targetId,
         full.messages,
@@ -601,14 +1088,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         totalMessages: full.totalMessages,
         hasMore: full.hasMore,
       );
-      _mgr.syncServerQueue(targetId, full.serverQueue);
-      unawaited(SessionSnapshotCache.instance.save(
-        _storageId(targetId),
-        full.messages,
-        startIndex: full.startIndex,
-        totalMessages: full.totalMessages,
-        hasMore: full.hasMore,
-      ));
       if (!mounted || _session.id != targetId) return;
       setState(() {
         if ((_selectedModel.isEmpty || _selectedModel.startsWith('MODEL_')) &&
@@ -625,23 +1104,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           client: widget.client,
           session: _session,
           onSettled: () {
-            if (mounted) unawaited(_pollLiveFollow());
+            if (_current(view) && _session.id == targetId) {
+              unawaited(_pollLiveFollow());
+            }
           },
         );
       }
-      if (!sameMessages) {
-        _scrollToBottom(force: true, jump: true);
-      }
+      _scrollToBottom(force: true, jump: true);
     } catch (e) {
-      if (!mounted || version != _historyVersion || _session.id != targetId) return;
-      if (e is SessionAccessDenied) {
-        _accessDenied = true;
-        _accessPending = false;
-        _mgr.revokeSession(targetId);
-        _pendingImage = null;
-        if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
+      if (!_current(view) || version != _historyVersion || _session.id != targetId) {
+        return;
       }
-      setState(() => _loading = false);
+      _failAccess(e);
+    } finally {
+      if (_checkingView == view) _checkingView = null;
     }
   }
 
@@ -657,12 +1133,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _send([String? overrideText]) async {
-    if (_accessPending || _accessDenied || !_session.canSend) return;
+    if (!_writable) return;
+    if (!_st.acceptsInput(_session)) {
+      _flushDraftNow();
+      _recheckAccess();
+      return;
+    }
+    if (overrideText == null && _draft?.changedElsewhere == true) {
+      final copiesOnly = _draft!.onlyCopiesChanged;
+      // A permission-only change also invalidates a second tap on the
+      // already rendered button, even when the text stays identical.
+      if (!copiesOnly) _displayRevision++;
+      _flushDraftNow();
+      if (!copiesOnly) return;
+    }
     final version = _viewVersion;
     final rawText = (overrideText ?? _inputCtrl.text).trim();
-    final img = _pendingImage;
+    // Voice, templates and Git actions must never consume another draft's attachment.
+    final img = overrideText == null ? _pendingImage : null;
     if (rawText.isEmpty && img == null) return;
-    if (overrideText == null) _inputCtrl.clear();
+    final chatOnly = overrideText == null &&
+        (_draft?.chatOnly == true || (img != null && _composerImage?.chatOnly == true));
+    final submitted = _draft;
+    if (overrideText == null) {
+      _inputCtrl.clear();
+      _flushDraftNow();
+    }
+    final revision = _composerRevision;
     if (_voiceDraftReview) setState(() => _voiceDraftReview = false);
 
     if (rawText.isNotEmpty && _isPlaceholderTitle(_session.title)) {
@@ -676,8 +1173,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         providerId: _session.providerId,
         projectName: _session.projectName,
         projectAccess: _session.projectAccess,
+        canonicalSessionId: _session.canonicalSessionId,
         projectKey: _session.projectKey,
         originForm: _session.originForm,
+        projectOrder: _session.projectOrder,
+        threadOrder: _session.threadOrder,
         title: nextTitle,
         workdir: _session.workdir,
         model: _selectedModel.isNotEmpty ? _selectedModel : _session.model,
@@ -687,15 +1187,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         artifactCount: _session.artifactCount,
         remoteSessionId: _session.remoteSessionId,
       );
+      _drawer.renamed(_session.title, updated);
       _session = updated;
-      _allSessions = _allSessions
-          .map((s) => s.id == updated.id ? updated : s)
-          .toList();
       widget.onSessionUpdated?.call(updated);
     }
 
     setState(() {
-      _pendingImage = null;
+      if (img != null) _mgr.removeImage(_imageOwner, _draftKey);
       _stickToBottom = true;
     });
     final hasRemote = (_session.remoteSessionId ?? '').trim().isNotEmpty;
@@ -707,18 +1205,52 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         client: widget.client,
         session: _session,
         rawText: rawText,
+        chatOnly: chatOnly,
         image: img,
         model: sendModel,
         reasoningEffort: sendEffort,
       );
       if (queued) AppPreferences.instance.hapticLight();
     } catch (e) {
-      if (!mounted || _session.id != id || version != _viewVersion) return;
-      if (VoiceService.instance.target == _voiceTarget) VoiceService.instance.interrupt();
-      if (_inputCtrl.text.isEmpty) _inputCtrl.text = rawText;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(e.toString().replaceFirst('Exception: ', '')),
-      ));
+      final active = _current(version) && _session.id == id && submitted == _draft;
+      if (!active) {
+        if (!_mgr.released && submitted != null && !_isAccessFailure(e)) {
+          submitted.reconcile();
+          submitted.keepCopy(rawText);
+          if (await submitted.save()) _mgr.notifyDraftCopy(submitted.key);
+        }
+        return;
+      }
+      if (_isAccessFailure(e)) {
+        _failAccess(e);
+        return;
+      }
+      if (_routeCurrent && VoiceService.instance.target == _voiceTarget) {
+        VoiceService.instance.interrupt();
+      }
+      // An empty editor may belong to a newer turn that was cleared or
+      // queued. Never replace it or an alias's draft with a late rejection.
+      if (_routeCurrent &&
+          revision == _composerRevision &&
+          submitted?.changedElsewhere != true &&
+          _inputCtrl.text.isEmpty &&
+          _pendingImage == null) {
+        _displayRevision++;
+        _inputCtrl.text = rawText;
+        if (chatOnly) _draft?.edit(rawText, restrictToChat: true);
+        if (img != null) {
+          setState(() => _mgr.attachImage(_imageOwner, _session, _draftKey, img,
+              text: rawText, chatOnly: chatOnly));
+        }
+      } else if (submitted != null) {
+        _flushDraftNow();
+        setState(() => submitted.keepCopy(rawText));
+        _flushDraftNow();
+      }
+      if (mounted && _routeCurrent) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
     }
   }
 
@@ -734,8 +1266,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _stepSearch(int delta) {
     if (_searchHits.isEmpty) return;
     setState(() {
-      _searchHitCursor =
-          (_searchHitCursor + delta + _searchHits.length) % _searchHits.length;
+      _searchHitCursor = (_searchHitCursor + delta + _searchHits.length) % _searchHits.length;
     });
     _jumpToMessageIndex(_searchHits[_searchHitCursor]);
   }
@@ -743,8 +1274,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _jumpToMessageIndex(int msgIndex) {
     if (!_scrollCtrl.hasClients || _st.messages.length <= 1) return;
     final ratio = (msgIndex / (_st.messages.length - 1)).clamp(0.0, 1.0);
-    final target = (_scrollCtrl.position.maxScrollExtent * ratio)
-        .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    final target = (_scrollCtrl.position.maxScrollExtent * ratio).clamp(
+      0.0,
+      _scrollCtrl.position.maxScrollExtent,
+    );
     _scrollCtrl.animateTo(
       target,
       duration: const Duration(milliseconds: 240),
@@ -771,15 +1304,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _openGitDiff() async {
     AppPreferences.instance.hapticLight();
+    final view = _viewVersion;
     final prompt = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => GitDiffScreen(
-          client: widget.client,
-          session: _session,
-        ),
+        builder: (_) => GitDiffScreen(client: widget.client, session: _session),
       ),
     );
-    if (!mounted || prompt == null || prompt.trim().isEmpty) return;
+    if (!_current(view) || !_writable || prompt == null || prompt.trim().isEmpty) {
+      return;
+    }
     if (prompt.startsWith('DRAFT:')) {
       final draft = prompt.substring('DRAFT:'.length);
       _insertTemplateText(draft);
@@ -823,27 +1356,53 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     });
   }
+
+  void _closeSearch() => setState(() {
+    _searching = false;
+    _searchCtrl.clear();
+    _searchHits = const [];
+    _searchHitCursor = 0;
+  });
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope<void>(
+    canPop: !_searching && !_showArtifacts,
+    onPopInvokedWithResult: (popped, _) {
+      if (popped) {
+        // dispose runs after the exit animation, too late for the page below.
+        _flushDraftNow(leaving: true);
+        return;
+      }
+      if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+        _scaffoldKey.currentState?.closeDrawer();
+      } else if (_searching) {
+        _closeSearch();
+      } else if (_showArtifacts) {
+        setState(() => _showArtifacts = false);
+      }
+    },
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final p = context.palette;
-    if (_accessPending || _accessDenied) {
+    final view = _viewVersion;
+    if (_mgr.released) {
       return Scaffold(
-        appBar: AppBar(title: Text(S.t('会话权限', 'Session access'))),
-        body: Center(child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(_accessDenied ? Icons.lock_outline : Icons.sync, size: 30),
-            const SizedBox(height: 12),
-            Text(_accessDenied ? AgentSession.accessHint : S.t('正在核对项目权限，请确认电脑在线。', 'Checking access. Make sure Studio is online.')),
-            TextButton(onPressed: _loadHistory, child: Text(S.t('重新检查', 'Check again'))),
-          ]),
-        )),
+        appBar: AppBar(),
+        body: Center(
+          child: Text(S.t('设备绑定已变化，请返回设备列表。', 'The pairing changed. Return to the device list.')),
+        ),
       );
     }
     final messages = _st.messages;
     final artifacts = _st.artifacts;
+    final imageCopy = _writable && _pendingImage == null && _draft != null
+        ? _mgr.imageDraft(_session, _draft!.key)
+        : null;
     final streaming = _st.streaming;
-    final statusHint = _st.statusHint ??
+    final statusHint =
+        _st.statusHint ??
         (_remoteRunning && !streaming
             ? S.t('电脑端运行中 · 正在实时同步输出', 'Running on desktop · syncing live')
             : null);
@@ -852,11 +1411,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return Scaffold(
       key: _scaffoldKey,
       drawer: SessionSwitcherDrawer(
+        key: ValueKey((_session.id, _accessDenied, _policyRevision)),
+        currentUnavailable: _accessDenied || (_accessPending && _catalogInvalidated),
         deviceId: widget.client.device.id,
         currentSession: _session,
-        allSessions: _allSessions,
-        onSelect: _switchSession,
-        onCreateInProject: widget.providers.isEmpty ? null : _createInCurrentProject,
+        allSessions: _drawer.rows,
+        onSelect: (next) {
+          if (!_current(view)) return;
+          final target = _drawer.rows
+              .where(
+                (s) =>
+                    s.id == next.id &&
+                    s.canView &&
+                    s.providerId == next.providerId &&
+                    s.workdir == next.workdir &&
+                    s.origin == next.origin,
+              )
+              .firstOrNull;
+          if (target != null) unawaited(_switchSession(target));
+        },
+        onCreateInProject: widget.providers.isEmpty || !_session.canCreateHere || _guarded
+            ? null
+            : _createInCurrentProject,
       ),
       appBar: AppBar(
         leading: IconButton(
@@ -864,6 +1440,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
           onPressed: () => Navigator.of(context).pop(),
         ),
+        toolbarHeight: (MediaQuery.textScalerOf(context).scale(16) * 3.2 + 12)
+            .clamp(64, 128)
+            .toDouble(),
         titleSpacing: 0,
         title: InkWell(
           borderRadius: BorderRadius.circular(10),
@@ -878,10 +1457,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   children: [
                     Flexible(
                       child: Text(
-                        _session.title,
+                        _accessDenied ? S.t('会话不可用', 'Session unavailable') : _session.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 2),
@@ -896,7 +1479,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             child: Container(
                               width: 7,
                               height: 7,
-                              decoration: BoxDecoration(color: p.brandStart, shape: BoxShape.circle),
+                              decoration: BoxDecoration(
+                                color: p.brandStart,
+                                shape: BoxShape.circle,
+                              ),
                             ),
                           ),
                       ],
@@ -905,338 +1491,234 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
                 Text(
                   [
-                    _session.displayProjectName,
-                    if (_session.displayOriginLabel.isNotEmpty) _session.displayOriginLabel,
-                    if (_selectedModel.isNotEmpty) _selectedModel,
+                    widget.client.device.name,
+                    if (!_accessDenied) _session.displayProjectName,
+                    if (!_accessDenied && _session.displayOriginLabel.isNotEmpty)
+                      _session.displayOriginLabel,
                   ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.textSecondary, fontSize: 11),
+                  style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.4),
                 ),
               ],
             ),
           ),
         ),
         actions: [
-          if (artifacts.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => setState(() => _showArtifacts = !_showArtifacts),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _showArtifacts
-                        ? p.brandStart.withValues(alpha: 0.14)
-                        : p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _showArtifacts
-                          ? p.brandStart.withValues(alpha: 0.4)
-                          : p.border,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _showArtifacts
-                            ? Icons.chat_bubble_outline_rounded
-                            : Icons.folder_open_rounded,
-                        size: 14,
-                        color: p.brandStart,
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        '${artifacts.length}',
-                        style: TextStyle(
-                          color: p.brandStart,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (_session.canControl) IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            tooltip: S.t('代码变更', 'Git Diff'),
-            onPressed: _openGitDiff,
-            icon: Icon(LucideIcons.gitBranch, size: 18, color: p.textPrimary),
-          ),
-          if (_session.canControl) IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            tooltip: S.t('项目终端', 'Project Terminal'),
-            onPressed: () {
-              AppPreferences.instance.hapticLight();
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => TerminalSessionScreen.bridge(
-                    client: widget.client,
-                    title: '${_session.displayProjectName} · Shell',
-                    initialCwd: _session.workdir,
-                  ),
-                ),
-              );
-            },
-            icon: Icon(LucideIcons.terminal, size: 18, color: p.textPrimary),
-          ),
-          PopupMenuButton<String>(
-            padding: EdgeInsets.zero,
-            tooltip: S.t('更多操作', 'More'),
-            icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
-            onSelected: (action) async {
-              if (action == 'watch') {
-                await WorkspacePrefs.instance.forDevice(widget.client.device.id).toggleWatchSession(_session.id);
-                unawaited(widget.client.putWorkspaceSync({
-                  'watchedSessions': WorkspacePrefs.instance.forDevice(widget.client.device.id).watchedSessions.toList(),
-                }));
-                AppPreferences.instance.hapticLight();
-                if (!context.mounted) return;
-                final nowOn = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
-                ScaffoldMessenger.of(context)
-                  ..hideCurrentSnackBar()
-                  ..showSnackBar(
-                    SnackBar(
-                      duration: const Duration(seconds: 2),
-                      content: Text(
-                        nowOn
-                            ? S.t('已设为重要会话：结束后将弹窗强提醒', 'Marked important: high-priority alert when done')
-                            : S.t('已取消重要会话提醒', 'Important alert disabled'),
+          if (!_guarded)
+            PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              tooltip: S.t('更多操作', 'More'),
+              icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: p.textPrimary),
+              onSelected: (action) async {
+                if (!_current(view) || _guarded) return;
+                if (action == 'artifacts') {
+                  setState(() => _showArtifacts = !_showArtifacts);
+                } else if (action == 'git' && _session.canControl) {
+                  await _openGitDiff();
+                } else if (action == 'terminal' && _session.canControl) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => TerminalSessionScreen.bridge(
+                        client: widget.client,
+                        title: '${_session.displayProjectName} · Shell',
+                        initialCwd: _session.workdir,
                       ),
                     ),
                   );
-              } else if (action == 'switch') {
-                _scaffoldKey.currentState?.openDrawer();
-              } else if (action == 'search') {
-                setState(() {
-                  _showArtifacts = false;
-                  _searching = !_searching;
-                  if (!_searching) {
-                    _searchCtrl.clear();
-                    _searchHits = const [];
-                    _searchHitCursor = 0;
-                  }
-                });
-              } else if (action == 'export') {
-                unawaited(_copyTranscriptMarkdown());
-              }
-            },
-            itemBuilder: (_) {
-              final watched = WorkspacePrefs.instance.forDevice(widget.client.device.id).isSessionWatched(_session.id);
-              return [
-                PopupMenuItem(
-                  value: 'watch',
-                  child: Row(
-                    children: [
-                      Icon(
-                        watched ? LucideIcons.bellRing : LucideIcons.bell,
-                        size: 16,
-                        color: watched ? const Color(0xFFF59E0B) : null,
+                } else if (action == 'refresh') {
+                  _recheckAccess();
+                } else if (action == 'watch') {
+                  await WorkspacePrefs.instance
+                      .forDevice(widget.client.device.id)
+                      .toggleWatchSession(_session.id);
+                  unawaited(
+                    widget.client.putWorkspaceSync({
+                      'watchedSessions': WorkspacePrefs.instance
+                          .forDevice(widget.client.device.id)
+                          .watchedSessions
+                          .toList(),
+                    }),
+                  );
+                  AppPreferences.instance.hapticLight();
+                  if (!context.mounted) return;
+                  final nowOn = WorkspacePrefs.instance
+                      .forDevice(widget.client.device.id)
+                      .isSessionWatched(_session.id);
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 2),
+                        content: Text(
+                          nowOn
+                              ? S.t(
+                                  '已设为重要会话：结束后将弹窗强提醒',
+                                  'Marked important: high-priority alert when done',
+                                )
+                              : S.t('已取消重要会话提醒', 'Important alert disabled'),
+                        ),
                       ),
-                      const SizedBox(width: 10),
-                      Text(
-                        watched
-                            ? S.t('关闭结束强提醒', 'Disable finish alert')
-                            : S.t('开启结束强提醒', 'Alert when finished'),
-                      ),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'switch',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.forum_outlined, size: 16),
-                      const SizedBox(width: 10),
-                      Text(S.t('切换会话', 'Switch Session')),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'search',
-                  child: Row(
-                    children: [
-                      const Icon(LucideIcons.search, size: 16),
-                      const SizedBox(width: 10),
-                      Text(S.t('搜索消息', 'Search Messages')),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'export',
-                  child: Row(
-                    children: [
-                      const Icon(LucideIcons.fileText, size: 16),
-                      const SizedBox(width: 10),
-                      Text(S.t('复制对话 Markdown', 'Copy Transcript (MD)')),
-                    ],
-                  ),
-                ),
-              ];
-            },
-          ),
-        ],
-      ),
-      body: _showArtifacts
-          ? _buildArtifactList(p, artifacts)
-          : Column(
-              children: [
-                if (_searching)
-                  ChatSearchBar(
-                    controller: _searchCtrl,
-                    matchCount: _searchHits.length,
-                    activeMatchPos: _searchHitCursor,
-                    onChanged: _updateSearch,
-                    onPrev: () => _stepSearch(-1),
-                    onNext: () => _stepSearch(1),
-                    onClose: () => setState(() {
-                      _searching = false;
+                    );
+                } else if (action == 'switch') {
+                  _scaffoldKey.currentState?.openDrawer();
+                } else if (action == 'search') {
+                  setState(() {
+                    _showArtifacts = false;
+                    _searching = !_searching;
+                    if (!_searching) {
                       _searchCtrl.clear();
                       _searchHits = const [];
                       _searchHitCursor = 0;
-                    }),
-                  ),
-                if (_session.canControl) ApprovalBanner(
-                  deviceId: widget.client.device.id,
-                  sessionId: _session.id,
-                  remoteSessionId: _session.projectAccess.isEmpty ? _session.remoteSessionId : null,
-                ),
-                ValueListenableBuilder<bool>(
-                  valueListenable: _bus.disconnectedBannerNotifier,
-                  builder: (_, showDisconnected, _) {
-                    if (!showDisconnected || _loading) return const SizedBox.shrink();
-                    return Material(
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
-                      child: InkWell(
-                        onTap: () {
-                          AppPreferences.instance.hapticLight();
-                          _bus.reconnectNow();
-                          unawaited(_pollLiveFollow());
-                          _mgr.attachLiveStream(client: widget.client, session: _session);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                          child: Row(
-                            children: [
-                              const Icon(LucideIcons.wifiOff, size: 14, color: Color(0xFFD97706)),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  S.t('实时通道已断开，点击立即重连同步', 'Live channel disconnected — tap to reconnect'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xFFD97706),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              const Icon(LucideIcons.refreshCw, size: 13.5, color: Color(0xFFD97706)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                ListenableBuilder(
-                  listenable: VoiceService.instance,
-                  builder: (_, _) {
-                    if (VoiceService.instance.speakingMessageId == null) {
-                      return const SizedBox.shrink();
                     }
-                    return Material(
-                      color: p.brandStart.withValues(alpha: 0.12),
-                      child: InkWell(
-                        onTap: () {
-                          AppPreferences.instance.hapticLight();
-                          unawaited(VoiceService.instance.stopSpeaking());
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          child: Row(
-                            children: [
-                              Icon(LucideIcons.volume2, size: 14, color: p.brandStart),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  S.t('正在语音播报回复摘要 · 点击停止', 'Speaking reply summary — tap to stop'),
-                                  style: TextStyle(
-                                    color: p.brandStart,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              Icon(LucideIcons.square, size: 13, color: p.brandStart),
-                            ],
-                          ),
-                        ),
+                  });
+                } else if (action == 'export') {
+                  unawaited(_copyTranscriptMarkdown());
+                }
+              },
+              itemBuilder: (_) {
+                final watched = WorkspacePrefs.instance
+                    .forDevice(widget.client.device.id)
+                    .isSessionWatched(_session.id);
+                PopupMenuItem<String> action(String id, IconData icon, String title) =>
+                    PopupMenuItem(
+                      value: id,
+                      child: Row(
+                        children: [
+                          Icon(icon, size: 18),
+                          const SizedBox(width: 12),
+                          Flexible(child: Text(title)),
+                        ],
                       ),
                     );
-                  },
-                ),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: statusHint == null
-                      ? const SizedBox.shrink()
-                      : Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                          color: p.brandStart.withValues(alpha: 0.12),
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 160),
-                            transitionBuilder: (child, anim) => FadeTransition(
-                              opacity: anim,
-                              child: SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0, 0.25),
-                                  end: Offset.zero,
-                                ).animate(CurvedAnimation(
-                                  parent: anim,
-                                  curve: Curves.easeOutCubic,
-                                )),
-                                child: child,
+                return [
+                  if (artifacts.isNotEmpty || _showArtifacts)
+                    action(
+                      'artifacts',
+                      LucideIcons.folderOpen,
+                      _showArtifacts
+                          ? S.t('返回对话', 'Back to chat')
+                          : S.t('工件（${artifacts.length}）', 'Artifacts (${artifacts.length})'),
+                    ),
+                  if (_session.canControl)
+                    action('git', LucideIcons.gitBranch, S.t('代码变更', 'Git diff')),
+                  if (_session.canControl)
+                    action('terminal', LucideIcons.terminal, S.t('项目终端', 'Project terminal')),
+                  action('refresh', LucideIcons.refreshCw, S.t('刷新会话', 'Refresh session')),
+                  action(
+                    'watch',
+                    watched ? LucideIcons.bellRing : LucideIcons.bell,
+                    watched
+                        ? S.t('关闭结束强提醒', 'Disable finish alert')
+                        : S.t('开启结束强提醒', 'Alert when finished'),
+                  ),
+                  action('switch', Icons.swap_horiz_rounded, S.t('切换会话', 'Switch Session')),
+                  action('search', LucideIcons.search, S.t('搜索消息', 'Search Messages')),
+                  action(
+                    'export',
+                    LucideIcons.fileText,
+                    S.t('复制对话 Markdown', 'Copy Transcript (MD)'),
+                  ),
+                ];
+              },
+            ),
+        ],
+      ),
+      body: _guarded
+          ? _accessPanel(p)
+          : _showArtifacts
+          ? _buildArtifactList(p, artifacts)
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final height = constraints.maxHeight;
+                return Column(
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: height * .32),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            if (_searching)
+                              ChatSearchBar(
+                                controller: _searchCtrl,
+                                matchCount: _searchHits.length,
+                                activeMatchPos: _searchHitCursor,
+                                onChanged: _updateSearch,
+                                onPrev: () => _stepSearch(-1),
+                                onNext: () => _stepSearch(1),
+                                onClose: _closeSearch,
                               ),
-                            ),
-                            child: Align(
-                              key: ValueKey(statusHint),
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                statusHint,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.brandStart,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
+                            if (_session.canControl)
+                              ApprovalBanner(
+                                deviceId: widget.client.device.id,
+                                sessionId: _session.id,
+                                remoteSessionId: _session.projectAccess.isEmpty
+                                    ? _session.remoteSessionId
+                                    : null,
+                              ),
+                            if (_writable && _composerImage?.parked == true)
+                              TextButton(
+                                key: const Key('restore_draft_image'),
+                                onPressed: () {
+                                  if (_current(view)) _restoreImage();
+                                },
+                                child: Text(
+                                  S.t('草稿已变化，重新附加原图片', 'Draft changed. Reattach image'),
                                 ),
                               ),
-                            ),
-                          ),
+                            if (_writable && _pendingImage == null &&
+                                (imageCopy != null || _draft?.hasAlternate == true))
+                              TextButton(
+                                key: const Key('switch_draft_copy'),
+                                onPressed: () {
+                                  if (_current(view)) _switchDraft(imageCopy);
+                                },
+                                child: Text(
+                                  imageCopy == null
+                                      ? S.t('切换草稿，发送前请核对会话记录', 'Switch drafts. Check history before sending.')
+                                      : S.t('找回图片和草稿，发送前请核对会话记录', 'Recover image and draft. Check history before sending.'),
+                                ),
+                              )
+                            else if (_writable && _olderDraft != null && _pendingImage == null)
+                              ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: _inputCtrl,
+                                builder: (context, value, child) => value.text.isEmpty
+                                    ? TextButton(
+                                        key: const Key('recover_legacy_draft'),
+                                        onPressed: _recoverLegacyDraft,
+                                        child: Text(S.t('找回旧版草稿', 'Recover an older draft')),
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            if (_writable && _st.needsControlUpgrade)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                child: Text(
+                                  S.t(
+                                    '当前版本无法安全控制这些任务。请在电脑上操作，任务结束后更新 Studio 和 Go。',
+                                    'Manage these tasks on your computer. Update Studio and Go when tasks finish to enable safe controls.',
+                                  ),
+                                  key: const Key('task_control_upgrade'),
+                                  style: TextStyle(color: p.textSecondary, fontSize: 13),
+                                ),
+                              ),
+                            _taskStrip(p, statusHint, streaming),
+                          ],
                         ),
-                ),
-                Expanded(
-                  child: _loading && messages.isEmpty
-                      ? const Center(child: CircularProgressIndicator())
-                      : messages.isEmpty
-                          ? ChatEmptyStarter(
-                              providerId: _session.providerId,
-                              projectName: _session.displayProjectName,
-                              modelName: _displayModelName(),
-                              onPickPrompt: (prompt) => unawaited(_send(prompt)),
-                            )
+                      ),
+                    ),
+                    Expanded(
+                      child: _loading && messages.isEmpty
+                          ? const Center(child: CircularProgressIndicator())
+                          : messages.isEmpty
+                          ? !_writable
+                                ? Center(child: Text(S.t('暂无消息', 'No messages yet')))
+                                : ChatEmptyStarter(
+                                    providerId: _session.providerId,
+                                    projectName: _session.displayProjectName,
+                                    modelName: _displayModelName(),
+                                    onPickPrompt: (prompt) => unawaited(_send(prompt)),
+                                  )
                           : Stack(
                               children: [
                                 ListView.builder(
@@ -1263,8 +1745,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                     ),
                                                     const SizedBox(width: 8),
                                                     Text(
-                                                      S.t('加载更早消息...', 'Loading earlier messages...'),
-                                                      style: TextStyle(color: p.textSecondary, fontSize: 12),
+                                                      S.t(
+                                                        '加载更早消息...',
+                                                        'Loading earlier messages...',
+                                                      ),
+                                                      style: TextStyle(
+                                                        color: p.textSecondary,
+                                                        fontSize: 12,
+                                                      ),
                                                     ),
                                                   ],
                                                 )
@@ -1272,13 +1760,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                   borderRadius: BorderRadius.circular(12),
                                                   onTap: _loadOlderMessages,
                                                   child: Padding(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 5,
+                                                    ),
                                                     child: Text(
                                                       S.t(
                                                         '向上滑动或点击加载更早消息（还有 ${_st.startIndex} 条）',
                                                         'Scroll up or tap to load earlier (${_st.startIndex} more)',
                                                       ),
-                                                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                                                      style: TextStyle(
+                                                        color: p.textSecondary,
+                                                        fontSize: 11.5,
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
@@ -1298,11 +1792,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                                 timestamp: msg.createdAt,
                                               ),
                                           ];
-                                    final liveThought = _st.thoughts[msg.id]?.toString().trim() ?? '';
+                                    final liveThought =
+                                        _st.thoughts[msg.id]?.toString().trim() ?? '';
                                     final thought = liveThought.isNotEmpty
                                         ? liveThought
                                         : msg.thought.trim();
-                                    final isLastStreaming = streaming &&
+                                    final isLastStreaming =
+                                        streaming &&
                                         msg.role == 'assistant' &&
                                         i == messages.length - 1;
                                     final hideEmptyAssistantBubble =
@@ -1310,44 +1806,74 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                         msg.content.trim().isEmpty &&
                                         !isLastStreaming &&
                                         (traces.isNotEmpty || thought.isNotEmpty);
+                                    final stopNotice = _st.isStopNotice(msg);
                                     final bubble = ChatBubble(
                                       message: msg,
                                       isStreaming: isLastStreaming,
-                                      onOpenLocalPreview: (url) => unawaited(
-                                        openRemoteLocalhostPreview(context, widget.client.device, url),
-                                      ),
-                                      onQuote: (q) {
-                                        _inputCtrl.text = '$q${_inputCtrl.text}';
-                                        _inputCtrl.selection = TextSelection.collapsed(
-                                          offset: _inputCtrl.text.length,
-                                        );
-                                      },
-                                      onRetry: msg.role == 'error'
+                                      onOpenLocalPreview: !_session.canControl
+                                          ? null
+                                          : (url) {
+                                              if (_current(view) &&
+                                                  !_guarded &&
+                                                  _session.canControl) {
+                                                unawaited(
+                                                  openRemoteLocalhostPreview(
+                                                    context,
+                                                    widget.client.device,
+                                                    url,
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                      onQuote: !_writable
+                                          ? null
+                                          : (q) {
+                                              if (!_current(view) || !_writable) {
+                                                return;
+                                              }
+                                              _inputCtrl.text = '$q${_inputCtrl.text}';
+                                              _inputCtrl.selection = TextSelection.collapsed(
+                                                offset: _inputCtrl.text.length,
+                                              );
+                                            },
+                                      // Never resend by guessing which user bubble preceded an
+                                      // error. Only a retained queue snapshot is retryable.
+                                      onRetry: msg.role == 'error' && _writable && !stopNotice
                                           ? () {
-                                              for (var k = i - 1; k >= 0; k--) {
-                                                if (messages[k].role == 'user' &&
-                                                    messages[k].content.trim().isNotEmpty) {
-                                                  unawaited(_send(messages[k].content));
-                                                  break;
-                                                }
+                                              if (_current(view)) {
+                                                _recheckAccess();
                                               }
                                             }
                                           : null,
                                     );
-                                    final isSearchFocus = _searching &&
+                                    final isSearchFocus =
+                                        _searching &&
                                         _searchHits.isNotEmpty &&
                                         _searchHits[_searchHitCursor] == i;
-                                    final contentCol = (traces.isEmpty && thought.isEmpty)
+                                    final contentCol = (traces.isEmpty && thought.isEmpty && !stopNotice)
                                         ? bubble
                                         : Column(
                                             crossAxisAlignment: CrossAxisAlignment.stretch,
                                             children: [
-                                              ToolTraceCard(
-                                                steps: traces,
-                                                thought: thought,
-                                                running: isLastStreaming,
-                                              ),
+                                              if (traces.isNotEmpty || thought.isNotEmpty)
+                                                ToolTraceCard(
+                                                  steps: traces,
+                                                  thought: thought,
+                                                  running: isLastStreaming,
+                                                ),
                                               if (!hideEmptyAssistantBubble) bubble,
+                                              if (stopNotice)
+                                                Align(
+                                                  alignment: AlignmentDirectional.centerEnd,
+                                                  child: TextButton(
+                                                    onPressed: () {
+                                                      if (_current(view) && !_guarded) {
+                                                        _mgr.dismissStopNotice(_session.id, msg);
+                                                      }
+                                                    },
+                                                    child: Text(S.t('知道了', 'Dismiss')),
+                                                  ),
+                                                ),
                                             ],
                                           );
                                     final wrapped = !isSearchFocus
@@ -1384,7 +1910,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                         curve: Curves.easeOutCubic,
                                         child: FloatingActionButton.small(
                                           heroTag: 'scroll_bottom',
-                                          backgroundColor: streaming ? p.brandStart : p.surfaceElevated,
+                                          backgroundColor: streaming
+                                              ? p.brandStart
+                                              : p.surfaceElevated,
                                           foregroundColor: streaming ? Colors.white : p.textPrimary,
                                           onPressed: () {
                                             AppPreferences.instance.hapticLight();
@@ -1392,7 +1920,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                             _scrollToBottom(force: true);
                                           },
                                           child: Icon(
-                                            streaming ? LucideIcons.chevronsDown : Icons.arrow_downward_rounded,
+                                            streaming
+                                                ? LucideIcons.chevronsDown
+                                                : Icons.arrow_downward_rounded,
                                             size: 18,
                                           ),
                                         ),
@@ -1402,144 +1932,275 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 ),
                               ],
                             ),
-                ),
-                if (_session.canSend)
-                  _buildComposer(p, streaming)
-                else
-                  SafeArea(child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Text(S.t('此项目仅可查看历史和进度', 'View-only project · history and progress')),
-                  )),
-              ],
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: height * .60),
+                      child: SingleChildScrollView(
+                        reverse: true,
+                        child: _session.canSend
+                            ? _buildComposer(p, streaming)
+                            : SafeArea(
+                                top: false,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Text(
+                                    S.t('此项目仅可查看历史和进度', 'View-only project · history and progress'),
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
     );
   }
-  Widget _buildComposer(AppPalette p, bool streaming) {
-    final models = _currentModels;
-    final activeOpt = _activeModelOption;
-    final effortLevels = activeOpt?.reasoningLevels ?? const <String>[];
-    final curEffort = _selectedEffort.isNotEmpty
-        ? _selectedEffort
-        : (activeOpt?.defaultReasoning ?? '');
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-        decoration: BoxDecoration(
-          color: p.surface,
-          border: Border(top: BorderSide(color: p.border)),
-        ),
+
+  Widget _accessPanel(AppPalette p) {
+    final checking = _accessPending && _accessError == null;
+    final localDraft = _detached && _canEditDraft && _draft != null;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              height: 30,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
+            if (localDraft)
+              Icon(Icons.edit_note_rounded, color: p.textSecondary)
+            else if (checking)
+              const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
+            else
+              Icon(
+                _accessDenied ? Icons.lock_outline : LucideIcons.wifiOff,
+                size: 28,
+                color: p.textSecondary,
+              ),
+            const SizedBox(height: 12),
+            Text(
+              localDraft
+                  ? S.t(
+                      '此会话已变更。可以继续编辑本地草稿，重新确认原项目后才能发送。',
+                      'Session changed. Edit the local draft here. Verify the original project to send.',
+                    )
+                  : checking
+                  ? S.t('正在核对项目权限…', 'Checking project access…')
+                  : _accessError ?? AgentSession.accessHint,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, color: p.textPrimary, height: 1.5),
+            ),
+            if (localDraft)
+              TextField(
+                controller: _inputCtrl,
+                minLines: 2,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  labelText: S.t('本地草稿', 'Local draft'),
+                  suffixIcon: IconButton(
+                    key: const Key('chat-send'),
+                    tooltip: S.t('请先确认原项目', 'Verify the original project first'),
+                    onPressed: null,
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  ),
+                ),
+              ),
+            if (!checking)
+              TextButton(
+                key: const Key('chat-retry'),
+                onPressed: _loadHistory,
+                child: Text(S.t('重新检查', 'Check again')),
+              ),
+            TextButton(
+              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              child: Text(S.t('切换会话', 'Switch session')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _taskStrip(AppPalette p, String? hint, bool streaming) {
+    final expected = _st.liveRunId;
+    final view = _viewVersion;
+    final voice = VoiceService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([voice, _bus.disconnectedBannerNotifier]),
+      builder: (context, _) {
+        final disconnected = !_loading && _bus.disconnectedBannerNotifier.value;
+        final speaking = voice.speakingMessageId != null && voice.target == _voiceTarget;
+        final canStop = streaming && _writable && _st.canCancel && expected.isNotEmpty;
+        if (!disconnected && !speaking && !streaming && (hint == null || hint.isEmpty)) {
+          return const SizedBox.shrink();
+        }
+        final text = disconnected
+            ? S.t('实时连接已断开', 'Live connection lost')
+            : speaking
+            ? S.t('正在播报回复', 'Speaking reply')
+            : hint?.isNotEmpty == true
+            ? hint!
+            : S.t('任务运行中', 'Running');
+        return ColoredBox(
+          color: p.surfaceElevated,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16, right: 4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
                 children: [
-                  if (_voiceInputMode) ...[
-                    ListenableBuilder(
-                      listenable: VoiceService.instance,
-                      builder: (_, _) {
-                        final on = VoiceService.instance.loopEnabled;
-                        return _composerChip(
-                          p,
-                          icon: LucideIcons.repeat,
-                          iconColor: on ? p.brandStart : p.textSecondary,
-                          label: on
-                              ? S.t('连说已开', 'Loop On')
-                              : S.t('连说模式', 'Voice Loop'),
-                          accent: on,
-                          subtle: !on,
-                          onTap: () {
-                            AppPreferences.instance.hapticSelection();
-                            final voice = VoiceService.instance;
-                            if (!on && (!voice.autoSend || !voice.ttsEnabled)) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-                                S.t('请先开启松手自动发送和回复播报', 'Enable auto-send and spoken replies first'),
-                              )));
-                              return;
-                            }
-                            voice.saveConfig(continuousLoop: !on);
-                          },
-                        );
+                  Icon(
+                    disconnected
+                        ? LucideIcons.wifiOff
+                        : speaking
+                        ? LucideIcons.volume2
+                        : LucideIcons.activity,
+                    size: 16,
+                    color: disconnected ? p.danger : p.brandStart,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, height: 1.4, color: p.textPrimary),
+                    ),
+                  ),
+                  if (disconnected)
+                    IconButton(
+                      tooltip: S.t('重新连接', 'Reconnect'),
+                      icon: const Icon(LucideIcons.refreshCw, size: 18),
+                      onPressed: () {
+                        if (!_current(view)) return;
+                        _bus.reconnectNow();
+                        unawaited(_pollLiveFollow(whileStreaming: true));
                       },
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (models.isNotEmpty || _selectedModel.isNotEmpty) ...[
-                    _composerChip(
-                      p,
-                      icon: LucideIcons.sparkles,
-                      iconColor: p.brandStart,
-                      label: _displayModelName(),
-                      trailing: models.isNotEmpty ? Icons.keyboard_arrow_down_rounded : null,
-                      onTap: models.isEmpty ? null : _pickModel,
+                  if (speaking)
+                    IconButton(
+                      tooltip: S.t('停止播报', 'Stop playback'),
+                      icon: const Icon(LucideIcons.volumeX, size: 18),
+                      onPressed: voice.stopSpeaking,
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (effortLevels.isNotEmpty) ...[
-                    _composerChip(
-                      p,
-                      icon: LucideIcons.brain,
-                      iconColor: p.textSecondary,
-                      label: S.t('推理 ${effortShortLabel(curEffort)}', 'Effort ${curEffort.toUpperCase()}'),
-                      trailing: Icons.keyboard_arrow_down_rounded,
-                      onTap: _pickEffort,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  ListenableBuilder(
-                    listenable: PromptTemplateStore.instance,
-                    builder: (_, _) {
-                      final templates = PromptTemplateStore.instance.templates;
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final tpl in templates) ...[
-                            _composerChip(
-                              p,
-                              label: tpl.title,
-                              subtle: true,
-                              onTap: () {
-                                AppPreferences.instance.hapticLight();
-                                if (tpl.autoSend) {
-                                  _send(tpl.prompt);
-                                } else {
-                                  _insertTemplateText(tpl.prompt);
-                                }
-                              },
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          _composerChip(
-                            p,
-                            icon: LucideIcons.sparkles,
-                            iconColor: p.brandStart,
-                            label: S.t('模板', 'Templates'),
-                            accent: true,
-                            onTap: () {
-                              AppPreferences.instance.hapticLight();
-                              showPromptTemplateSheet(
-                                context,
-                                onSend: _send,
-                                onInsert: _insertTemplateText,
-                              );
+                  if (canStop)
+                    TextButton.icon(
+                      onPressed: _st.cancelling
+                          ? null
+                          : () {
+                              if (_current(view)) _stopStreaming(expected);
                             },
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                      icon: const Icon(Icons.stop_rounded, size: 18),
+                      label: Text(S.t('停止', 'Stop')),
+                      style: TextButton.styleFrom(foregroundColor: p.danger),
+                    ),
                 ],
               ),
             ),
-            if (_session.canControl) PromptQueueBanner(
-              queue: _st.combinedQueue,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _composerOptions(bool model) async {
+    final view = _viewVersion;
+    bool current() => _current(view) && _writable;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) {
+        Widget option(String key, IconData icon, String title, [String? subtitle]) => ListTile(
+          leading: Icon(icon),
+          title: Text(title),
+          subtitle: subtitle == null ? null : Text(subtitle),
+          onTap: () => Navigator.pop(sheet, key),
+        );
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (model) ...[
+                  option('model', LucideIcons.box, S.t('选择模型', 'Model'), _displayModelName()),
+                  if (_activeModelOption?.reasoningLevels.isNotEmpty == true)
+                    option(
+                      'effort',
+                      LucideIcons.brain,
+                      S.t('推理强度', 'Reasoning effort'),
+                      effortShortLabel(_selectedEffort),
+                    ),
+                ] else ...[
+                  option('image', LucideIcons.image, S.t('添加图片', 'Attach image')),
+                  option('templates', LucideIcons.sparkles, S.t('提示词模板', 'Prompt templates')),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (choice == null || !current()) return;
+    switch (choice) {
+      case 'model':
+        await _pickModel();
+      case 'effort':
+        await _pickEffort();
+      case 'image':
+        await _pickImage();
+      case 'templates':
+        if (!mounted) return;
+        await showPromptTemplateSheet(
+          context,
+          onSend: (text) {
+            if (current()) _send(text);
+          },
+          onInsert: (text) {
+            if (!current()) return;
+            _insertTemplateText(text);
+            setState(() => _voiceInputMode = false);
+          },
+        );
+    }
+  }
+
+  Widget _buildComposer(AppPalette p, bool streaming) {
+    final view = _viewVersion;
+    final attached = _pendingImage;
+    final id = _session.id;
+    final queue = _st.combinedQueue;
+    final next = queue.where((q) => !q.id.startsWith('srv:') || !q.interrupted).firstOrNull;
+    final voice = VoiceService.instance;
+    bool canAct() => _current(view) && _writable && id == _session.id;
+    final effort = _activeModelOption?.reasoningLevels.isNotEmpty == true
+        ? ' · ${effortShortLabel(_selectedEffort)}'
+        : '';
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PromptQueueBanner(
+              key: ValueKey((id, view)),
+              queue: queue,
               streaming: streaming,
-              onRemove: (qid) => _mgr.removeQueued(_session.id, qid, client: widget.client),
-              onClear: () => _mgr.clearQueue(_session.id, client: widget.client),
-              onResumeSend: () => _mgr.flushNextQueued(_session.id, client: widget.client),
+              canControl: _session.canControl,
+              onRemove: (qid) {
+                if (canAct()) _mgr.removeQueued(id, qid, client: widget.client);
+              },
+              onClear: () {
+                if (canAct()) {
+                  _mgr.clearQueue(id, client: widget.client, visible: queue);
+                }
+              },
+              onResumeSend: () {
+                if (canAct() && next != null) {
+                  _mgr.flushNextQueued(id, client: widget.client, expectedId: next.id);
+                }
+              },
             ),
             if (_voiceDraftReview && !_voiceInputMode) ...[
               const SizedBox(height: 6),
@@ -1593,7 +2254,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
-            if (_pendingImage != null) ...[
+            if (attached != null) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1606,12 +2267,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(6),
-                      child: Image.memory(_pendingImage!.bytes, width: 36, height: 36, fit: BoxFit.cover),
+                      child: Image.memory(
+                        attached.bytes,
+                        width: 36,
+                        height: 36,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        _pendingImage!.name,
+                        attached.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: p.textPrimary, fontSize: 12),
@@ -1620,174 +2286,205 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       icon: Icon(Icons.close_rounded, size: 18, color: p.textSecondary),
-                      onPressed: () => setState(() => _pendingImage = null),
+                      onPressed: () {
+                        if (canAct() && identical(attached, _pendingImage)) {
+                          setState(() => _mgr.removeImage(_imageOwner, _draftKey));
+                        }
+                      },
                     ),
                   ],
                 ),
               ),
             ],
             const SizedBox(height: 8),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _inputCtrl,
-              builder: (context, val, _) {
-                final hasDraft = val.text.trim().isNotEmpty || _pendingImage != null;
-                return Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: p.border.withValues(alpha: 0.9)),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+
+            Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_voiceInputMode)
+                    ListenableBuilder(
+                      listenable: voice,
+                      builder: (_, _) => VoiceHoldToTalkBar(
+                        key: ValueKey(('voice_bar', _voiceTarget, view)),
+                        height: 48,
+                        destination: _voiceTarget,
+                        disabled: false,
+                        autoListen: voice.loopEnabled,
+                        onTranscribed: (text) {
+                          if (canAct()) _onVoiceTranscribed(text);
+                        },
+                        onTranscribedForEdit: (text) {
+                          if (canAct()) {
+                            _onVoiceTranscribed(text, forceEdit: true);
+                          }
+                        },
+                        onError: (msg) {
+                          if (canAct()) {
+                            ScaffoldMessenger.of(context)
+                                .showSnackBar(SnackBar(content: Text(msg)));
+                          }
+                        },
+                      ),
+                    )
+                  else
+                    TextField(
+                      key: ValueKey(('composer', id)),
+                      controller: _inputCtrl,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      style: TextStyle(color: p.textPrimary, fontSize: 16, height: 1.5),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        hintText: streaming
+                            ? S.t('输入下一条指令…', 'Queue next prompt…')
+                            : S.t('输入任务指令…', 'Enter prompt…'),
+                        hintStyle: TextStyle(fontSize: 16, color: p.textSecondary),
+                      ),
+                    ),
+                  Row(
                     children: [
-                      _composerCircleBtn(
-                        p,
+                      IconButton(
+                        tooltip: S.t('图片与模板', 'Attachments and templates'),
+                        icon: const Icon(LucideIcons.plus, size: 22),
+                        onPressed: () => _composerOptions(false),
+                      ),
+                      if (_currentModels.isNotEmpty || _selectedModel.isNotEmpty)
+                        Expanded(
+                          child: TextButton(
+                            onPressed: _currentModels.isEmpty ? null : () => _composerOptions(true),
+                            style: TextButton.styleFrom(
+                              alignment: Alignment.centerLeft,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              minimumSize: const Size(0, 48),
+                              foregroundColor: p.textSecondary,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '${_displayModelName()}$effort',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                const Icon(Icons.expand_more, size: 16),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      if (_voiceInputMode)
+                        ListenableBuilder(
+                          listenable: voice,
+                          builder: (_, _) => IconButton(
+                            tooltip: voice.loopEnabled
+                                ? S.t('连说已开', 'Loop on')
+                                : S.t('连说模式', 'Voice loop'),
+                            icon: Icon(
+                              LucideIcons.repeat,
+                              size: 20,
+                              color: voice.loopEnabled ? p.brandStart : p.textSecondary,
+                            ),
+                            onPressed: () {
+                              if (!voice.loopEnabled && (!voice.autoSend || !voice.ttsEnabled)) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      S.t(
+                                        '请先开启松手自动发送和回复播报',
+                                        'Enable auto-send and spoken replies first',
+                                      ),
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              voice.saveConfig(continuousLoop: !voice.loopEnabled);
+                            },
+                          ),
+                        ),
+                      IconButton(
                         tooltip: _voiceInputMode
                             ? S.t('切换键盘输入', 'Switch to keyboard')
                             : S.t('切换语音输入', 'Switch to voice'),
-                        icon: _voiceInputMode ? LucideIcons.keyboard : LucideIcons.mic,
-                        active: _voiceInputMode,
-                        onTap: () async {
+                        icon: Icon(
+                          _voiceInputMode ? LucideIcons.keyboard : LucideIcons.mic,
+                          size: 21,
+                        ),
+                        onPressed: () async {
                           if (!_voiceInputMode) {
                             final target = _voiceTarget;
                             final ok = await prepareVoice(context);
-                            if (!ok || !context.mounted || _voiceTarget != target ||
+                            if (!ok ||
+                                !context.mounted ||
+                                _voiceTarget != target ||
                                 VoiceService.instance.target != target) {
                               return;
                             }
                           }
+                          if (!mounted || !canAct()) return;
                           if (!_voiceInputMode) {
                             FocusScope.of(context).unfocus();
                           }
-                          if (!mounted) return;
                           setState(() => _voiceInputMode = !_voiceInputMode);
                         },
                       ),
-                      const SizedBox(width: 2),
-                      _composerCircleBtn(
-                        p,
-                        tooltip: S.t('发送图片', 'Attach image'),
-                        icon: LucideIcons.imagePlus,
-                        onTap: _pickImage,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          child: _voiceInputMode
-                              ? KeyedSubtree(
-                                  key: ValueKey(('voice_bar', _voiceTarget)),
-                                  child: ListenableBuilder(
-                                    listenable: VoiceService.instance,
-                                    builder: (_, _) => VoiceHoldToTalkBar(
-                                      height: 44,
-                                      destination: _voiceTarget,
-                                      autoListen: VoiceService.instance.loopEnabled,
-                                      disabled: false,
-                                      onTranscribed: _onVoiceTranscribed,
-                                      onTranscribedForEdit: (text) => _onVoiceTranscribed(text, forceEdit: true),
-                                      onError: (msg) {
-                                        if (!mounted) return;
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text(msg)),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                )
-                              : KeyedSubtree(
-                                  key: const ValueKey('text_bar'),
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(minHeight: 44),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: TextField(
-                                        controller: _inputCtrl,
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 15.5,
-                                          height: 1.4,
-                                        ),
-                                        textInputAction: TextInputAction.send,
-                                        onSubmitted: (_) => _send(),
-                                        decoration: InputDecoration(
-                                          isDense: true,
-                                          filled: false,
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          contentPadding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 11,
-                                          ),
-                                          hintText: streaming
-                                              ? S.t('输入下一条指令加入队列...', 'Queue next prompt...')
-                                              : S.t('输入任务指令...', 'Enter prompt...'),
-                                          hintStyle: TextStyle(
-                                            color: p.textSecondary.withValues(alpha: 0.78),
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        transitionBuilder: (child, anim) => ScaleTransition(
-                          scale: Tween<double>(begin: 0.84, end: 1.0).animate(
-                            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-                          ),
-                          child: FadeTransition(opacity: anim, child: child),
-                        ),
-                        child: streaming
-                            ? Row(
-                                key: ValueKey('stop_$hasDraft'),
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (_session.canControl) _composerActionBtn(
-                                    tooltip: S.t('停止生成', 'Stop'),
-                                    bg: p.danger,
-                                    fg: Colors.white,
-                                    icon: Icons.stop_rounded,
-                                    onTap: _stopStreaming,
-                                  ),
-                                  if (hasDraft) ...[
-                                    const SizedBox(width: 5),
-                                    _composerActionBtn(
-                                      tooltip: S.t('加入发送队列', 'Add to queue'),
-                                      bg: p.brandStart,
-                                      fg: Colors.white,
-                                      icon: Icons.schedule_send_rounded,
-                                      iconSize: 17,
-                                      onTap: () => _send(),
-                                    ),
-                                  ],
-                                ],
-                              )
-                            : KeyedSubtree(
-                                key: ValueKey('send_$hasDraft'),
-                                child: _composerActionBtn(
-                                  tooltip: S.t('发送', 'Send'),
-                                  bg: hasDraft ? p.brandStart : p.border.withValues(alpha: 0.8),
-                                  fg: hasDraft ? Colors.white : p.textSecondary,
-                                  icon: Icons.arrow_upward_rounded,
-                                  onTap: hasDraft ? () => _send() : null,
-                                ),
-                              ),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _inputCtrl,
+                        builder: (_, val, _) {
+                          final ready = val.text.trim().isNotEmpty || _pendingImage != null;
+                          final revision = _displayRevision;
+                          final image = _pendingImage;
+                          final label = streaming
+                              ? S.t('加入发送队列', 'Add to queue')
+                              : S.t('发送', 'Send');
+                          return IconButton.filled(
+                            key: const Key('chat-send'),
+                            tooltip: label,
+                            style: IconButton.styleFrom(
+                              backgroundColor: p.brandStart,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor: p.surfaceElevated,
+                              disabledForegroundColor: p.textSecondary,
+                              minimumSize: const Size.square(48),
+                            ),
+                            icon: Icon(
+                              streaming ? Icons.schedule_send_rounded : Icons.arrow_upward_rounded,
+                              size: 22,
+                            ),
+                            onPressed: ready
+                                ? () {
+                                    if (canAct() &&
+                                        revision == _displayRevision &&
+                                        image == _pendingImage) {
+                                      _send();
+                                    }
+                                  }
+                                : null,
+                          );
+                        },
                       ),
                     ],
                   ),
-                );
-              },
+                ],
+              ),
             ),
           ],
         ),
@@ -1795,127 +2492,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _composerChip(
-    AppPalette p, {
-    IconData? icon,
-    Color? iconColor,
-    required String label,
-    IconData? trailing,
-    bool subtle = false,
-    bool accent = false,
-    VoidCallback? onTap,
-  }) {
-    final bg = accent
-        ? p.brandStart.withValues(alpha: 0.10)
-        : (subtle ? p.bg : p.surfaceElevated);
-    final border = accent ? p.brandStart.withValues(alpha: 0.30) : p.border;
-    final fg = accent
-        ? p.brandStart
-        : (subtle ? p.textSecondary : p.textPrimary);
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          height: 30,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 12.5, color: iconColor ?? fg),
-                const SizedBox(width: 4.5),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 11.5,
-                  height: 1.0,
-                  fontWeight: subtle ? FontWeight.w500 : FontWeight.w600,
-                ),
-              ),
-              if (trailing != null) ...[
-                const SizedBox(width: 2),
-                Icon(trailing, size: 14, color: p.textSecondary),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _composerCircleBtn(
-    AppPalette p, {
-    required String tooltip,
-    required IconData icon,
-    bool active = false,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: active ? p.brandStart.withValues(alpha: 0.14) : Colors.transparent,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Icon(
-              icon,
-              size: 21.5,
-              color: active ? p.brandStart : p.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _composerActionBtn({
-    required String tooltip,
-    required Color bg,
-    required Color fg,
-    required IconData icon,
-    double iconSize = 21.5,
-    VoidCallback? onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: bg,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Icon(icon, size: iconSize, color: fg),
-          ),
-        ),
-      ),
-    );
-  }
-  void _onVoiceTranscribed(
-    String text, {
-    bool forceEdit = false,
-  }) {
+  void _onVoiceTranscribed(String text, {bool forceEdit = false}) {
     final clean = text.trim();
     if (clean.isEmpty) return;
     final voice = VoiceService.instance;
-    if (!_voiceForeground || voice.target != _voiceTarget || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!_writable ||
+        !_voiceForeground ||
+        voice.target != _voiceTarget ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     // An existing draft or attachment was not part of this utterance.
     if (voice.shouldSend(
       edit: forceEdit,
@@ -1927,7 +2513,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     final existing = _inputCtrl.text;
-    final combined = existing.isEmpty || existing.endsWith('\n') ? '$existing$clean' : '$existing $clean';
+    final combined = existing.isEmpty || existing.endsWith('\n')
+        ? '$existing$clean'
+        : '$existing $clean';
     _inputCtrl.text = combined;
     _inputCtrl.selection = TextSelection.collapsed(offset: combined.length);
     setState(() {
@@ -1937,7 +2525,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   String _displayModelName() {
-    if (_selectedModel.isEmpty) return '默认模型';
+    if (_selectedModel.isEmpty) return S.t('默认模型', 'Default model');
     for (final m in _currentModels) {
       if (m.id == _selectedModel) return m.name;
     }
@@ -1947,13 +2535,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _pickModel() async {
     final models = _currentModels;
     if (models.isEmpty) return;
+    final view = _viewVersion;
     final picked = await showModelPickerSheet(
       context,
       providerId: _session.providerId,
       models: models,
       selectedModel: _selectedModel,
     );
-    if (picked != null && mounted) {
+    if (picked != null && _current(view) && _writable) {
       setState(() {
         _selectedModel = picked;
         _userPickedModel = true;
@@ -1973,6 +2562,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _pickEffort() async {
     final levels = _activeModelOption?.reasoningLevels ?? const <String>[];
     if (levels.isEmpty) return;
+    final view = _viewVersion;
     final picked = await showEffortPickerSheet(
       context,
       levels: levels,
@@ -1980,7 +2570,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ? _selectedEffort
           : (_activeModelOption?.defaultReasoning ?? levels.first),
     );
-    if (picked != null && mounted) {
+    if (picked != null && _current(view) && _writable) {
       AppPreferences.instance.hapticSelection();
       setState(() {
         _selectedEffort = picked;
@@ -2017,11 +2607,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => ArtifactViewerScreen(
-                  client: widget.client,
-                  sessionId: _session.id,
-                  item: item,
-                ),
+                builder: (_) =>
+                    ArtifactViewerScreen(client: widget.client, sessionId: _session.id, item: item),
               ),
             ),
           ),

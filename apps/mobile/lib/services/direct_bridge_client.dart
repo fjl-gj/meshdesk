@@ -13,6 +13,7 @@ import 'endpoint_router.dart';
 
 typedef SessionSnapshot = ({
   List<AgentSession> sessions,
+  List<BridgeProject>? projects,
   List<BridgeHubEvent> completed,
   int? cursor,
 });
@@ -33,7 +34,7 @@ enum BridgeFailure {
     connectivity => S.t('网络异常，正在重连', 'Network unavailable · Retrying'),
     transport => S.t('连接中断，正在重连', 'Reconnecting'),
     relay => S.t('中继暂不可用', 'Relay unavailable'),
-    auth => S.t('配对失效，请重新配对', 'Re-pair required'),
+    auth => S.t('验证失败，请核对设备时间和配对状态', 'Check device clocks and pairing status'),
     offline => S.t('离线', 'Offline'),
     catalog => S.t('会话同步重试中', 'Retrying session sync'),
   };
@@ -123,9 +124,53 @@ class BridgeHealthResult {
   final String activeEndpoint;
 }
 
-class SessionAccessDenied implements Exception {
+/// Never retry an indeterminate or partially applied Git write as a rejection.
+class GitReviewRequired implements Exception {
+  const GitReviewRequired(this.message);
+  GitReviewRequired.unconfirmed() : message = S.t(
+    '无法确认操作结果，请先在电脑上核对 Git 状态和提交记录。',
+    'Result unknown. Check Git status and commit history on the computer first.',
+  );
+  final String message;
+
   @override
-  String toString() => AgentSession.accessHint;
+  String toString() => message;
+}
+
+class GitPartialWrite extends GitReviewRequired {
+  const GitPartialWrite(super.message);
+}
+
+/// A conflict can also mean that the session target has changed.
+class GitWriteRejected implements Exception {
+  const GitWriteRejected(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class SessionAccessDenied implements Exception {
+  const SessionAccessDenied([this.reason]);
+  final String? reason;
+  @override
+  String toString() => reason ?? AgentSession.accessHint;
+}
+
+class SessionRequestException implements Exception {
+  const SessionRequestException(this.statusCode, this.failure);
+  final int? statusCode;
+  final BridgeFailure failure;
+
+  @override
+  String toString() => switch (statusCode) {
+    401 => S.t('身份验证失败，请核对两端时间和配对状态。', 'Check both device clocks and pairing status.'),
+    404 || 409 || 410 => S.t('此会话已不可用，请返回列表重新选择。', 'Session unavailable. Choose it again in the list.'),
+    429 => S.t('请求过于频繁，请稍后重试。', 'Too many requests. Try again shortly.'),
+    _ => failure == BridgeFailure.transport
+        ? S.t('电脑暂时没有响应，请检查连接后重试。', 'Computer not responding. Check the connection and retry.')
+        : failure.label,
+  };
 }
 
 class DirectBridgeClient {
@@ -413,6 +458,9 @@ class DirectBridgeClient {
       retries: watcher ? 0 : 1,
       timeout: Duration(seconds: watcher ? 6 : 10),
     );
+    if (res.resp.statusCode == 401 || res.resp.statusCode == 403) {
+      throw SessionRequestException(res.resp.statusCode, BridgeFailure.auth);
+    }
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
@@ -424,6 +472,8 @@ class DirectBridgeClient {
     final turns = data['completedTurns'];
     return (
       sessions: raw.whereType<Map<String, dynamic>>().map(AgentSession.fromJson).toList(),
+      projects: (data['projects'] as List<dynamic>?)
+          ?.whereType<Map<String, dynamic>>().map(BridgeProject.fromJson).toList(),
       completed: turns is List
           ? turns.whereType<Map<String, dynamic>>().map(BridgeHubEvent.fromJson).toList()
           : <BridgeHubEvent>[],
@@ -434,6 +484,7 @@ class DirectBridgeClient {
   Future<AgentSession> createSession({
     required String providerId,
     required String title,
+    String? originForm,
     String workdir = '',
     String model = '',
   }) async {
@@ -445,6 +496,7 @@ class DirectBridgeClient {
         'providerId': providerId,
         'title': title,
         'workdir': workdir,
+        if (originForm?.isNotEmpty == true) 'originForm': originForm,
         if (model.isNotEmpty) 'model': model,
       },
       aad: ctx.aad,
@@ -463,33 +515,72 @@ class DirectBridgeClient {
     return AgentSession.fromJson(data['session'] as Map<String, dynamic>);
   }
 
-  Future<AgentSession> getSession(String id, {int? limit, int? before}) async {
+  Future<AgentSession> getSession(String id, {int? limit, int? before}) =>
+      _readSession(id, limit: limit, before: before);
+
+  /// Resolve a saved bookmark without warming up a native runtime.
+  Future<AgentSession> resolveSessionAlias(String id) =>
+      _readSession(id, limit: 1, resolveOnly: true);
+
+  Future<AgentSession> _readSession(String id, {int? limit, int? before, bool resolveOnly = false}) async {
     final path = '/api/v1/sessions/$id';
     final qp = <String, String>{};
+    if (resolveOnly) qp['resolveOnly'] = '1';
     if (limit != null && limit > 0) qp['limit'] = '$limit';
     if (before != null && before >= 0) qp['before'] = '$before';
-    final res = await _signedGetWithCtxRetry(path, queryParameters: qp);
-    if (res.resp.statusCode == 403) throw SessionAccessDenied();
-    if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
+    final ({http.Response resp, SignedContext ctx}) res;
+    try {
+      res = await _signedGetWithCtxRetry(path, queryParameters: qp);
+    } on TimeoutException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    } on IOException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    } on http.ClientException {
+      throw const SessionRequestException(null, BridgeFailure.transport);
+    }
+    final status = res.resp.statusCode;
+    if (status == 403) {
+      String? reason;
+      try {
+        if (_encryptedResponse(res.resp)) {
+          final body = await E2eeHttp.decodeResponse(
+            resp: res.resp, sharedKey: device.sharedKey!, aad: res.ctx.aad,
+          );
+          final message = body['error'];
+          if (message is String && message.trim().isNotEmpty) reason = message.trim();
+        }
+      } catch (_) {
+        // Only the authenticated Bridge may supply the reason for a denial.
+      }
+      throw SessionAccessDenied(reason);
+    }
+    if (status != 200) {
+      throw SessionRequestException(status, BridgeFailure.response(res.resp,
+          relay: !EndpointRouter.isLanEndpoint(_base)));
+    }
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
       sharedKey: device.sharedKey!,
       aad: res.ctx.aad,
     );
-    return AgentSession.fromJson(
-      data['session'] as Map<String, dynamic>,
-      rawQueue: data['queue'] as List<dynamic>?,
-    );
+    return AgentSession.fromJson({
+      ...data['session'] as Map<String, dynamic>,
+      for (final key in ['hasLiveRun', 'canCancel', 'runId', 'canonicalSessionId', 'taskControlVersion'])
+        if (data.containsKey(key)) key: data[key],
+    }, rawQueue: data['queue'] as List<dynamic>?);
   }
 
   Future<List<ServerQueuedTurn>> deleteServerQueue(
     String sessionId, {
     String? qid,
   }) async {
+    if (qid == null || qid.trim().isEmpty) {
+      throw ArgumentError('A specific queued message is required');
+    }
     final path = '/api/v1/sessions/$sessionId/queue';
     final ctx = await _sign('DELETE', path);
     final uri = Uri.parse('$_base$path').replace(
-      queryParameters: (qid != null && qid.isNotEmpty) ? {'qid': qid} : null,
+      queryParameters: {'qid': qid},
     );
     final resp = await _http
         .delete(uri, headers: ctx.headers)
@@ -507,10 +598,15 @@ class DirectBridgeClient {
         .toList();
   }
 
-  Future<bool> _confirmedPost(String path, String flag) async {
+  Future<bool> _confirmedPost(String path, String flag, {String runId = '', String? qid}) async {
+    if (runId.trim().isEmpty && qid?.trim().isNotEmpty != true) return false;
     try {
       final ctx = await _sign('POST', path);
-      final resp = await _http.post(Uri.parse('$_base$path'), headers: ctx.headers)
+      final uri = Uri.parse('$_base$path').replace(
+        queryParameters: runId.isNotEmpty ? {'runId': runId}
+            : qid == null ? null : {'qid': qid},
+      );
+      final resp = await _http.post(uri, headers: ctx.headers)
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return false;
       final data = await E2eeHttp.decodeResponse(
@@ -522,8 +618,8 @@ class DirectBridgeClient {
     }
   }
 
-  Future<bool> flushServerQueue(String sessionId) =>
-      _confirmedPost('/api/v1/sessions/$sessionId/queue/flush', 'ok');
+  Future<bool> flushServerQueue(String sessionId, {String? qid}) =>
+      _confirmedPost('/api/v1/sessions/$sessionId/queue/flush', 'ok', qid: qid);
 
   Future<void> deleteSession(String id) async {
     final path = '/api/v1/sessions/$id';
@@ -533,8 +629,8 @@ class DirectBridgeClient {
         .timeout(const Duration(seconds: 8));
   }
 
-  Future<bool> cancelSession(String id) =>
-      _confirmedPost('/api/v1/sessions/$id/cancel', 'cancelled');
+  Future<bool> cancelSession(String id, {String runId = ''}) =>
+      _confirmedPost('/api/v1/sessions/$id/cancel', 'cancelled', runId: runId);
 
   Future<void> reportDeviceMeta() async {
     try {
@@ -557,6 +653,7 @@ class DirectBridgeClient {
     required String fileName,
     required List<int> bytes,
     required String workdir,
+    SessionTarget? expectedTarget,
   }) async {
     final path = '/api/v1/sessions/$sessionId/upload';
     final ctx = await _sign('POST', path, body: true);
@@ -566,6 +663,7 @@ class DirectBridgeClient {
         'fileName': fileName,
         'dataB64': base64Encode(bytes),
         'workdir': workdir,
+        if (expectedTarget != null) 'expectedTarget': expectedTarget.toJson(),
       },
       aad: ctx.aad,
     );
@@ -689,9 +787,42 @@ class DirectBridgeClient {
     throw lastErr ?? Exception('Stream connection failed');
   }
 
+  // Both POST and reattach GET must reconcile missing or unreadable frames.
+  // Older Bridges omit sequence numbers. Never silently downgrade mid-stream.
+  Stream<BridgeStreamEvent> _sessionEvents(http.StreamedResponse response, String aad) async* {
+    var next = 1;
+    await for (final line in response.stream
+        .timeout(const Duration(seconds: 45))
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final payload = line.substring(5).trim();
+      if (payload.isEmpty) continue;
+      final plain = await E2eeService.decryptJson(
+        sharedKeyB64: device.sharedKey!,
+        envelope: jsonDecode(payload) as Map<String, dynamic>,
+        aad: aad,
+      );
+      final seq = plain['seq'];
+      if (seq != null || next > 1 || plain.containsKey('through')) {
+        final through = plain['through'] ?? seq;
+        if (seq is! int || seq != next || through is! int || through < seq) {
+          yield const BridgeStreamEvent(type: 'transport_lost');
+          return;
+        }
+        next = through + 1;
+      }
+      final event = BridgeStreamEvent.fromJson(plain);
+      yield event;
+      if (const {'done', 'error', 'idle', 'queued'}.contains(event.type)) return;
+    }
+    yield const BridgeStreamEvent(type: 'transport_lost');
+  }
+
   Stream<BridgeStreamEvent> streamPrompt(
     String sessionId,
     String prompt, {
+    SessionTarget? expectedTarget,
     String? model,
     String? reasoningEffort,
   }) async* {
@@ -705,6 +836,7 @@ class DirectBridgeClient {
         maxAttempts: 1,
         payload: {
           'prompt': prompt,
+          if (expectedTarget != null) 'expectedTarget': expectedTarget.toJson(),
           if (model != null && model.isNotEmpty) 'model': model,
           if (reasoningEffort != null && reasoningEffort.isNotEmpty)
             'reasoningEffort': reasoningEffort,
@@ -728,37 +860,13 @@ class DirectBridgeClient {
             detail = dec['error'] as String;
           }
         } catch (_) {}
-        yield BridgeStreamEvent(type: 'error', text: detail);
+        yield BridgeStreamEvent(type: 'error', text: detail, httpStatus: streamed.statusCode);
         return;
       }
 
-      var terminal = false;
-      await for (final line in streamed.stream
-          .timeout(const Duration(seconds: 45))
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())) {
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty) continue;
-        try {
-          final outer = jsonDecode(payload) as Map<String, dynamic>;
-          final plain = await E2eeService.decryptJson(
-            sharedKeyB64: device.sharedKey!,
-            envelope: outer,
-            aad: ctx.aad,
-          );
-          final event = BridgeStreamEvent.fromJson(plain);
-          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
-          yield event;
-          if (terminal) return;
-        } catch (e) {
-          yield BridgeStreamEvent(
-            type: 'error',
-            text: S.t('流事件解密失败：$e', 'Stream decryption failed: $e'),
-          );
-        }
+      await for (final event in _sessionEvents(streamed, ctx.aad)) {
+        yield event;
       }
-      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
@@ -784,28 +892,9 @@ class DirectBridgeClient {
         yield BridgeStreamEvent(type: 'transport_lost', text: 'HTTP ${streamed.statusCode}');
         return;
       }
-      var terminal = false;
-      await for (final line in streamed.stream
-          .timeout(const Duration(seconds: 45))
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())) {
-        if (!line.startsWith('data:')) continue;
-        final payload = line.substring(5).trim();
-        if (payload.isEmpty) continue;
-        try {
-          final outer = jsonDecode(payload) as Map<String, dynamic>;
-          final plain = await E2eeService.decryptJson(
-            sharedKeyB64: device.sharedKey!,
-            envelope: outer,
-            aad: ctx.aad,
-          );
-          final event = BridgeStreamEvent.fromJson(plain);
-          terminal = const {'done', 'error', 'idle', 'queued'}.contains(event.type);
-          yield event;
-          if (terminal) return;
-        } catch (_) {}
+      await for (final event in _sessionEvents(streamed, ctx.aad)) {
+        yield event;
       }
-      if (!terminal) yield const BridgeStreamEvent(type: 'transport_lost');
     } catch (e) {
       yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
     } finally {
@@ -819,6 +908,7 @@ class DirectBridgeClient {
     final resp = await _http
         .get(Uri.parse('$_base$path'), headers: ctx.headers)
         .timeout(const Duration(seconds: 12));
+    _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
@@ -833,13 +923,14 @@ class DirectBridgeClient {
   Future<({String diff, bool truncated})> getSessionGitDiff(
     String sessionId,
     String relPath, {
+    String version = '',
     bool untracked = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/diff';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'path': relPath, 'untracked': untracked},
+      payload: {'path': relPath, 'untracked': untracked, if (version.isNotEmpty) 'version': version},
       aad: ctx.aad,
     );
     final resp = await _http
@@ -859,36 +950,77 @@ class DirectBridgeClient {
     );
   }
 
+  void _checkGitAccess(http.Response resp) {
+    if (const {401, 403, 404, 410}.contains(resp.statusCode)) {
+      throw SessionRequestException(resp.statusCode, BridgeFailure.response(resp,
+          relay: !EndpointRouter.isLanEndpoint(_base)));
+    }
+  }
+
+  Future<T> _postGitWrite<T>(
+    String path, SignedContext ctx, Map<String, dynamic> env, {
+    required Duration timeout,
+    required String fallback,
+    required T Function(Map<String, dynamic>) read,
+  }) async {
+    final http.Response resp;
+    final Map<String, dynamic> data;
+    try {
+      resp = await _http
+          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .timeout(timeout);
+      _checkGitAccess(resp);
+      data = await E2eeHttp.decodeResponse(resp: resp, sharedKey: device.sharedKey!, aad: ctx.aad);
+      if (resp.statusCode == 200 && data['error'] == null) return read(data);
+    } on SessionRequestException {
+      rethrow;
+    } on TypeError {
+      // A malformed success response cannot establish that nothing changed.
+      throw GitReviewRequired.unconfirmed();
+    } on Exception {
+      throw GitReviewRequired.unconfirmed();
+    }
+    final code = resp.statusCode;
+    if (code == 409 && data['status'] == 'partial') {
+      final reason = data['error'];
+      throw GitPartialWrite(reason is String && reason.trim().isNotEmpty
+          ? reason
+          : S.t('操作已部分完成，请在电脑上核对 Git 状态，避免重复操作。',
+              'Operation partially applied. Check Git on the computer before continuing.'));
+    }
+    if (code == 400 || code == 409 || code == 429) {
+      throw GitWriteRejected(data['error']?.toString() ?? '$fallback (HTTP $code)');
+    }
+    throw GitReviewRequired.unconfirmed();
+  }
+
   Future<GitStatusSnapshot> discardSessionGitFile(
     String sessionId,
     String relPath, {
+    required SessionTarget expectedTarget,
+    required String version,
     bool untracked = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/discard';
     final ctx = await _sign('POST', path, body: true);
     final env = await E2eeService.encryptJson(
       sharedKeyB64: device.sharedKey!,
-      payload: {'path': relPath, 'untracked': untracked},
+      payload: {'path': relPath, 'untracked': untracked, 'version': version, 'expectedTarget': expectedTarget.toJson()},
       aad: ctx.aad,
     );
-    final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 15));
-    final data = await E2eeHttp.decodeResponse(
-      resp: resp,
-      sharedKey: device.sharedKey!,
-      aad: ctx.aad,
+    return _postGitWrite(path, ctx, env,
+      timeout: const Duration(seconds: 15),
+      fallback: '回退文件失败',
+      read: GitStatusSnapshot.fromJson,
     );
-    if (resp.statusCode != 200) {
-      throw Exception(data['error'] ?? '回退文件失败 (HTTP ${resp.statusCode})');
-    }
-    return GitStatusSnapshot.fromJson(data);
   }
 
   Future<({String commitHash, GitStatusSnapshot status})> commitSessionGitChanges(
     String sessionId, {
+    required SessionTarget expectedTarget,
     required String message,
     required List<String> paths,
+    required Map<String, String> versions,
     bool stageAll = false,
   }) async {
     final path = '/api/v1/sessions/$sessionId/git/commit';
@@ -898,25 +1030,19 @@ class DirectBridgeClient {
       payload: {
         'message': message,
         'paths': paths,
+        'versions': versions,
         'stageAll': stageAll,
+        'expectedTarget': expectedTarget.toJson(),
       },
       aad: ctx.aad,
     );
-    final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 20));
-    final data = await E2eeHttp.decodeResponse(
-      resp: resp,
-      sharedKey: device.sharedKey!,
-      aad: ctx.aad,
-    );
-    if (resp.statusCode != 200) {
-      throw Exception(data['error'] ?? '提交失败 (HTTP ${resp.statusCode})');
-    }
-    final rawStatus = data['status'] as Map<String, dynamic>? ?? const {};
-    return (
-      commitHash: data['commitHash'] as String? ?? '',
-      status: GitStatusSnapshot.fromJson(rawStatus),
+    return _postGitWrite(path, ctx, env,
+      timeout: const Duration(seconds: 20),
+      fallback: '提交失败',
+      read: (data) => (
+        commitHash: data['commitHash'] as String? ?? '',
+        status: GitStatusSnapshot.fromJson(data['status'] as Map<String, dynamic>? ?? const {}),
+      ),
     );
   }
 

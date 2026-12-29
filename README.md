@@ -81,6 +81,12 @@ These examples use demo data from an earlier release. The QR code is illustrativ
 
 </details>
 
+## Client upgrades and Telegram (develop preview)
+
+Update Studio and MeshDesk Go together and reopen the web app. With mixed versions, use Studio to stop a task or change the queue if the client cannot identify the exact task. Keep the existing pairing during an in-place upgrade and confirm recovery of older drafts in their original chats.
+
+Pair a dedicated bot per computer, follow Studio or select individual workspaces, and keep concurrent sessions in separate topics. [Setup, permissions and privacy](docs/telegram.md#english).
+
 ## How it works
 
 The **Bridge** runs on your computer. It starts agents, reads supported session histories and streams events to paired devices. On the same network, Android talks directly to the Bridge. For remote access, the Bridge opens an outbound `yamux` tunnel to a relay. Your computer needs no public IP.

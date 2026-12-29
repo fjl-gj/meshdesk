@@ -23,6 +23,7 @@ func (s *Server) initSyncAndCaches(dataDir string) {
 	}
 	s.mu.Lock()
 	s.loadAccessLocked(filepath.Join(dataDir, "project_access.json"))
+	s.loadQueueLocked(filepath.Join(dataDir, "session_queue.json"))
 	s.syncStore = store.NewSyncStore(filepath.Join(dataDir, "workspace_sync.json"))
 	s.sessionsCachePath = filepath.Join(dataDir, "sessions_cache.json")
 	cachePath := s.sessionsCachePath

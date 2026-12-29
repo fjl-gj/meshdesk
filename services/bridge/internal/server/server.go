@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/screenqr"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/security"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/telegrambot"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/weixinbot"
 )
 
@@ -33,11 +35,14 @@ const (
 )
 
 type Server struct {
+	sessionGate       sync.Mutex // serialize deletion with admission of bridge-owned sessions
 	termDirs          map[string]string
 	policyMu          sync.Mutex
 	accessPath        string
 	accessRules       map[string]string
 	accessFailed      bool
+	sessionAccess     sessionAccessConfig
+	sessionDirs       map[string]string
 	policyEpoch       uint64
 	configMu          sync.Mutex
 	mu                sync.RWMutex
@@ -58,11 +63,18 @@ type Server struct {
 	gwKey             string
 	gwSessPath        string
 	gwSessions        map[string]gatewaySessionEntry
-	gwLocks           map[string]*sync.Mutex
+	gwLocks           map[string]*gatewayLock
+	gwTurns           map[*detachedRun]struct{} // gateway requests waiting or running, protected by mu
 	activeRuns        map[string]int
 	runs              map[string]*detachedRun
+	writers           map[*detachedRun]chan struct{} // overlapping workspaces, including queued writers
 	recentRuns        []turnResult
+	legacyTargets     map[legacyTargetKey]promptTarget // native details shown to clients without target-aware sends
 	queues            map[string][]QueuedTurn
+	interrupted       map[string][]QueuedTurn // display only, never eligible for execution
+	queuePath         string
+	queueBroken       bool
+	restoring         map[string]string // session -> canonical project during Git restore, protected by mu
 	events            *eventBus
 	approvalHub       *approvalBroker
 	termRuns          map[string]context.CancelFunc
@@ -85,12 +97,14 @@ type Server struct {
 	adbCachedAt       time.Time
 	adbRefreshing     bool
 	sessionsFetchMu   sync.Mutex
+	sidebars          nativeOrderCache // protected by sessionsFetchMu
 	sessionsCache     []discovery.SessionSummary
 	sessionsAt        time.Time
 	sessionsCachePath string
 	sessionsFlushedAt time.Time
 	syncStore         *store.SyncStore
 	wxBot             *weixinbot.Manager
+	tgBot             *telegrambot.Manager
 	screenQRScanner   func() (*screenqr.ScanResult, error)
 	localToken        string
 	mux               *http.ServeMux
@@ -119,7 +133,6 @@ func New(
 		dshIdx:       discovery.NewDshIndex(""),
 		workbuddyIdx: discovery.NewWorkBuddyIndex(""),
 		gwSessions:   make(map[string]gatewaySessionEntry),
-		gwLocks:      make(map[string]*sync.Mutex),
 		activeRuns:   make(map[string]int),
 		runs:         make(map[string]*detachedRun),
 		queues:       make(map[string][]QueuedTurn),
@@ -429,6 +442,7 @@ func (s *Server) detectLANEndpoints() []string {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	dirs := s.visibleDirs(chat)
+	extras := s.autoSessionDirs()
 	defDir := ""
 	if len(dirs) > 0 {
 		defDir = dirs[0]
@@ -438,7 +452,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"e2ee":           true,
 		"deviceName":     s.deviceName,
 		"defaultWorkdir": defDir,
-		"allowedDirs":    dirs,
+		"allowedDirs":    append(dirs, extras...),
 		"version":        s.version,
 		"providers":      s.registry.ListEnabledInfo(),
 	}
@@ -577,6 +591,18 @@ func (s *Server) removeAllowedDir(dir string) bool {
 		s.mu.Unlock()
 		return false
 	}
+	// Removing an explicit workspace must not re-open it through discovery.
+	cfg := s.sessionAccess
+	s.mu.Unlock()
+	cfg.Excluded = maps.Clone(cfg.Excluded)
+	if cfg.Excluded == nil {
+		cfg.Excluded = make(map[string]bool)
+	}
+	cfg.Excluded[pathKey(canonicalDir(dir))] = true
+	if err := s.saveSessionAccess(cfg); err != nil {
+		return false
+	}
+	s.mu.Lock()
 	s.allowedDirs = out
 	s.mu.Unlock()
 	s.persistLaunchConfig()

@@ -116,13 +116,15 @@ class ApprovalCenter extends ChangeNotifier {
     }
     final changed =
         _device?.id != device.id ||
+        _device?.clientDeviceId != device.clientDeviceId ||
         _device?.endpoint != device.endpoint ||
         _device?.sharedKey != device.sharedKey;
     _device = device;
     if (changed) {
       _cancelTimers();
       _needsReconciliation = true;
-      if (previous != null && previous.id != device.id) {
+      if (previous != null && (previous.id != device.id ||
+          previous.clientDeviceId != device.clientDeviceId || previous.sharedKey != device.sharedKey)) {
         unawaited(NativeBridge.syncApprovalNotifications(previous.id, const []));
       }
       _generation++;
@@ -135,8 +137,32 @@ class ApprovalCenter extends ChangeNotifier {
     }
   }
 
+  // Access changes invalidate even an otherwise successful in-flight read.
+  // Transport outages alone do not discard outstanding approvals.
+  void invalidateAccess() {
+    _decisionRevision++;
+    _requestEpoch++;
+    _resetReads();
+    _cancelTimers();
+    _needsReconciliation = true;
+    _notifiedIds.clear();
+    final host = _device;
+    if (host != null) {
+      unawaited(NativeBridge.syncApprovalNotifications(host.id, const []));
+    }
+    if (_items.isNotEmpty) {
+      _items = const [];
+      notifyListeners();
+    }
+  }
+
   void _onHubEvent(BridgeHubEvent evt) {
     if (_device == null) return;
+    if (evt.type == 'project_access_changed') {
+      invalidateAccess();
+      unawaited(refresh());
+      return;
+    }
     if (evt.type == 'approval_resolved') _decisionRevision++;
     if (evt.type == 'approval_requested' || evt.type == 'approval_resolved') {
       unawaited(refresh());
@@ -186,6 +212,7 @@ class ApprovalCenter extends ChangeNotifier {
             important: true,
             sessionId: it.sessionId,
             deviceId: target.id,
+            clientDeviceId: target.clientDeviceId,
             approvalId: it.id,
             expiresAt: it.expiresAt,
           );

@@ -40,13 +40,6 @@ func (s *Server) markRunEnd(id, remoteID string) {
 	s.mu.Unlock()
 }
 
-func (s *Server) isSessionActive(id, remoteID string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return (id != "" && s.activeRuns[id] > 0) ||
-		(remoteID != "" && s.activeRuns[remoteID] > 0)
-}
-
 func (s *Server) invalidateSessionsCache() {
 	s.mu.Lock()
 	s.sessionsAt = time.Time{}
@@ -83,17 +76,17 @@ func (s *Server) sessionSnapshot(after int64) ([]discovery.SessionSummary, []tur
 		row := &rows[i]
 		run := s.runs[row.ID]
 		if run == nil && row.RemoteSessionID != "" {
-			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
+			run = s.runs[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
-		if run != nil {
+		if run.matchesRow(*row) {
 			row.Running, row.RunID, row.Outcome = true, run.runID, ""
 			continue
 		}
 		result, ok := last[row.ID]
 		if !ok && row.RemoteSessionID != "" {
-			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID)]
+			result, ok = last[runAlias(row.ProviderID, row.Workdir, row.RemoteSessionID, row.OriginForm)]
 		}
-		if ok && !row.Running {
+		if ok && !row.Running && result.matchesRow(*row) {
 			row.RunID, row.Outcome = result.RunID, result.Outcome
 		}
 	}
@@ -108,9 +101,9 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
-			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+			cached[i].PermissionMode = s.permissionMode(permissionKey(cached[i]))
 		}
-		return cached
+		return s.filterAntigravityRows(cached)
 	}
 	s.mu.RUnlock()
 
@@ -125,9 +118,9 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		pendingSet := s.PendingApprovalSessionSet()
 		for i := range cached {
 			cached[i].HasPendingApproval = pendingSet[cached[i].ID]
-			cached[i].PermissionMode = s.GetSessionPermissionMode(cached[i].ID)
+			cached[i].PermissionMode = s.permissionMode(permissionKey(cached[i]))
 		}
-		return cached
+		return s.filterAntigravityRows(cached)
 	}
 	s.mu.RUnlock()
 
@@ -139,18 +132,19 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		wbList  []discovery.SessionSummary
 		wg      sync.WaitGroup
 	)
+	// Grouping, search and automatic project access all use the full catalog.
+	// Apply any display limits only after filtering in the client.
 	if s.brainDir != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			agyList = discovery.ListAntigravitySessions(s.brainDir, 60)
+			agyList = discovery.ListAntigravitySessions(s.brainDir, 0)
 		}()
 	}
 	if s.codexIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// Clients group and search the full Codex catalog by project.
 			cdxList = s.codexIdx.List(0)
 		}()
 	}
@@ -158,21 +152,21 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cldList = s.claudeIdx.List(60)
+			cldList = s.claudeIdx.List(0)
 		}()
 	}
 	if s.dshIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dshList = s.dshIdx.List(60)
+			dshList = s.dshIdx.List(0)
 		}()
 	}
 	if s.workbuddyIdx != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			wbList = s.workbuddyIdx.List(60)
+			wbList = s.workbuddyIdx.List(0)
 		}()
 	}
 	wg.Wait()
@@ -187,8 +181,8 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	canonicalRows(local)
 	localByRemote := make(map[string]int, len(local))
 	for i := range local {
-		if local[i].RemoteSessionID != "" {
-			localByRemote[runAlias(local[i].ProviderID, local[i].Workdir, local[i].RemoteSessionID)] = i
+		if local[i].RemoteSessionID != "" && local[i].Workdir != "" {
+			localByRemote[runAlias(local[i].ProviderID, local[i].Workdir, local[i].RemoteSessionID, local[i].OriginForm)] = i
 		}
 	}
 
@@ -197,7 +191,14 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 	for _, b := range s.store.List() {
 		b.Workdir = canonicalDir(b.Workdir)
 		if b.RemoteSessionID != "" {
-			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID)]; ok {
+			if b.ProviderID == "antigravity" && b.OriginForm == "" {
+				b.OriginForm, _ = discovery.ResolveAntigravityOrigin(s.brainDir, b.RemoteSessionID)
+			}
+			if idx, ok := localByRemote[runAlias(b.ProviderID, b.Workdir, b.RemoteSessionID, b.OriginForm)]; ok {
+				s.applyBridgeIdentity(&all[idx], b.ID)
+				if b.OriginForm != "" {
+					all[idx].OriginForm = b.OriginForm
+				}
 				if b.UpdatedAt.After(all[idx].UpdatedAt) {
 					all[idx].UpdatedAt = b.UpdatedAt
 				}
@@ -223,17 +224,26 @@ func (s *Server) listSessionCatalog() []discovery.SessionSummary {
 			UpdatedAt:       b.UpdatedAt,
 		})
 	}
+	all = s.filterAntigravityRows(all)
 	pendingSet := s.PendingApprovalSessionSet()
 	projects := make(map[string]string)
 	for i := range all {
 		all[i].ProjectKey = projectKey(all[i].Workdir, projects)
 		all[i].HasPendingApproval = pendingSet[all[i].ID]
 		if all[i].PermissionMode == "" {
-			all[i].PermissionMode = s.GetSessionPermissionMode(all[i].ID)
+			all[i].PermissionMode = s.permissionMode(permissionKey(all[i]))
 		}
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
+	s.applyNativeOrder(all)
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].UpdatedAt.Equal(all[j].UpdatedAt) {
+			return all[i].ID < all[j].ID
+		}
+		return all[i].UpdatedAt.After(all[j].UpdatedAt)
+	})
+	dirs := catalogDirs(all)
 	s.mu.Lock()
+	s.sessionDirs = dirs
 	s.sessionsCache = append([]discovery.SessionSummary(nil), all...)
 	s.sessionsAt = time.Now()
 	s.mu.Unlock()
@@ -248,7 +258,16 @@ func (s *Server) loadAnySession(id string) (*discovery.SessionDetail, bool) {
 	}
 	copy := *d
 	copy.Workdir = canonicalDir(d.Workdir)
-	if s.isSessionActive(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID)) {
+	s.resolveLogicalSession(&copy)
+	if copy.ProviderID == "antigravity" && !s.matchesTurnTarget(&copy) {
+		// Keep the identity for stale links, but never pass a conflicting
+		// project, title, body or artifact to a read, warm-up or dispatch.
+		return &discovery.SessionDetail{SessionSummary: discovery.SessionSummary{
+			ID: copy.ID, ProviderID: copy.ProviderID, Source: copy.Source,
+			RemoteSessionID: copy.RemoteSessionID, OriginForm: copy.OriginForm,
+		}}, true
+	}
+	if run := s.getRun(copy.ID, runAlias(copy.ProviderID, copy.Workdir, copy.RemoteSessionID, copy.OriginForm)); run.matchesRow(copy.SessionSummary) {
 		copy.Running = true
 	}
 	return &copy, true
@@ -293,6 +312,13 @@ func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 	if !ok {
 		return nil, false
 	}
+	if sess.ProviderID == "antigravity" && sess.RemoteSessionID != "" && sess.OriginForm == "" {
+		form, err := discovery.ResolveAntigravityOrigin(s.brainDir, sess.RemoteSessionID)
+		if err == discovery.ErrAmbiguousAntigravitySession {
+			return nil, false
+		}
+		sess.OriginForm = form
+	}
 	proj := filepath.Base(strings.TrimRight(sess.Workdir, `/\`))
 	if proj == "" || proj == "." {
 		proj = "未分组"
@@ -317,12 +343,25 @@ func (s *Server) readSession(id string) (*discovery.SessionDetail, bool) {
 
 func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !strings.HasPrefix(id, "agy_") {
+	sess, ok := s.loadAnySession(id)
+	if !ok || sess.ProviderID != "antigravity" || sess.OriginForm == "" || sess.RemoteSessionID == "" {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "artifacts only available for Antigravity sessions"})
 		return
 	}
-	rawID := strings.TrimPrefix(id, "agy_")
-	if strings.Contains(rawID, "..") || strings.ContainsAny(rawID, `/\`) {
+	key := nativeID(sess.ProviderID, sess.RemoteSessionID, sess.OriginForm)
+	// An artifact always requires a positive match to the same project and
+	// data root. Never search a sibling history if a file disappears.
+	local, found := s.readSession(key)
+	if key == "" || !found || !sameThread(sess.SessionSummary, local.SessionSummary) {
+		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "会话已变化，请重新选择"})
+		return
+	}
+	if _, err := s.projectDir(local.Workdir, view); err != nil {
+		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	sessDir, err := discovery.AntigravitySessionDir(s.brainDir, strings.TrimPrefix(key, "agy_"))
+	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 		return
 	}
@@ -338,13 +377,11 @@ func (s *Server) handleReadArtifact(w http.ResponseWriter, r *http.Request) {
 	if body.Limit <= 0 || body.Limit > 1024*1024 {
 		body.Limit = 512 * 1024
 	}
-	sessDir := filepath.Join(s.brainDir, rawID)
-	full, err := discovery.ResolveSafeArtifactPath(sessDir, body.Path)
-	if err != nil {
+	if _, err := discovery.ResolveSafeArtifactPath(sessDir, body.Path); err != nil {
 		writeEncryptedJSON(w, r, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
-	f, err := os.Open(full)
+	f, err := os.OpenInRoot(sessDir, filepath.FromSlash(body.Path))
 	if err != nil {
 		writeEncryptedJSON(w, r, http.StatusNotFound, map[string]string{"error": "artifact not found"})
 		return

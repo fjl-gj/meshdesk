@@ -1,6 +1,7 @@
 package weixinbot
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strconv"
@@ -14,23 +15,36 @@ func (m *Manager) deviceTag() string {
 	return "MeshDesk Studio"
 }
 func (m *Manager) formatHelp() string {
-	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] / 审批 / y 编号 / n 编号\n新建 codex [已授权目录]\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
+	return fmt.Sprintf("🖥 %s · 微信直连\n列表 / 运行中 / 搜索 项目名\n下一页 / 上一页 · 切 3 / 查看 3\n#3 任务内容（单次指定）\n进度 / 全部进度 / 最近回复 / 历史 5\n全文 / 代码 1 / 继续（翻阅回复）\n订阅 / 取消订阅（当前项目）\n停止 [编号] · 清空队列（仅本人）\n审批 / y 编号 / n 编号\n新建（沿用当前项目、智能体和来源）\n新建 codex cli 或新建 codex desktop 项目完整路径\n发「发送 内容」可将指令词作为普通消息。", m.deviceTag())
 }
-func (r SessionRef) archiveKey() string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
+func archiveKey(r SessionRef) string { return r.ProviderID + "\x00" + r.Workdir + "\x00" + r.ID }
 
-func (r SessionRef) project() string {
+func sessionProject(r SessionRef) string {
 	if r.ProjectName != "" {
+		if r.Workdir != "" {
+			// Same short reference in lists, receipts and completion notices,
+			// even when page order changes or a filter hides the other project.
+			sum := sha256.Sum256([]byte(archiveKey(r)))
+			return fmt.Sprintf("%s · %x", truncateRunes(r.ProjectName, 22), sum[:4])
+		}
 		return r.ProjectName
 	}
 	return "未分组"
 }
-func (r SessionRef) label() string {
+func sessionLabel(r SessionRef) string {
+	label := r.ProviderID
 	if r.ProviderLbl != "" {
-		return strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
+		label = strings.TrimPrefix(r.ProviderLbl, "ChatGPT / ")
 	}
-	return r.ProviderID
+	switch r.OriginForm {
+	case "cli":
+		return label + " · CLI"
+	case "desktop":
+		return label + " · 桌面端"
+	}
+	return label
 }
-func (r SessionRef) bucket() int {
+func sessionBucket(r SessionRef) int {
 	switch {
 	case r.Access == "locked":
 		return 3
@@ -42,7 +56,7 @@ func (r SessionRef) bucket() int {
 		return 1
 	}
 }
-func (r SessionRef) stateLabel() string {
+func stateLabel(r SessionRef) string {
 	if r.Access == "locked" {
 		return "需授权"
 	}
@@ -78,12 +92,12 @@ func (m *Manager) handleListSessions(filter string) string {
 			if !s.Running {
 				continue
 			}
-		} else if filter != "" && !strings.Contains(strings.ToLower(s.ProviderID+" "+s.ProviderLbl+" "+s.ProjectName+" "+s.Title), filter) {
+		} else if filter != "" && !strings.Contains(strings.ToLower(s.ProviderID+" "+sessionLabel(s)+" "+s.OriginForm+" "+s.ProjectName+" "+s.Title), filter) {
 			continue
 		}
 		rows = append(rows, s)
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].bucket() < rows[j].bucket() })
+	sort.SliceStable(rows, func(i, j int) bool { return sessionBucket(rows[i]) < sessionBucket(rows[j]) })
 	m.allRefs = rows
 	m.page = 0
 	m.listMode = true
@@ -94,6 +108,10 @@ func (m *Manager) handleListSessions(filter string) string {
 const pageSize = 6
 
 func (m *Manager) renderList() string {
+	m.version++
+	if m.numbers == nil {
+		m.numbers = make(map[string]int)
+	}
 	if len(m.allRefs) == 0 {
 		return "没有匹配的会话。发送「列表」查看全部。"
 	}
@@ -106,7 +124,7 @@ func (m *Manager) renderList() string {
 		if r.Workdir == "" {
 			continue
 		}
-		name := r.project()
+		name := r.ProjectName
 		if prev, ok := names[name]; ok && prev != r.Workdir {
 			names[name] = ""
 		} else {
@@ -116,22 +134,28 @@ func (m *Manager) renderList() string {
 	prev := -1
 	for i := m.page * pageSize; i < min(len(m.allRefs), (m.page+1)*pageSize); i++ {
 		s := m.allRefs[i]
-		if s.bucket() != prev {
-			prev = s.bucket()
+		if sessionBucket(s) != prev {
+			prev = sessionBucket(s)
 			sb.WriteString("\n" + []string{"🟢 运行中", "💬 可继续", "📖 仅查看", "🔒 需授权"}[prev] + "\n")
 		}
 		mark := ""
 		if active == s.ID {
 			mark = "▶ "
 		}
-		name := s.project()
-		if s.Workdir != "" && names[name] == "" {
+		name := sessionProject(s)
+		if s.Workdir != "" && names[s.ProjectName] == "" {
 			parts := strings.Split(strings.ReplaceAll(strings.TrimRight(s.Workdir, "/\\"), "\\", "/"), "/")
 			if len(parts) > 1 {
-				name = parts[len(parts)-2] + "/" + name
+				name = truncateRunes(parts[len(parts)-2], 10) + "/" + name
 			}
 		}
-		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, i+1, truncateRunes(name, 34), s.label())
+		// Numbers are stable within a binding. A subsequent search must not
+		// transfer a visible number to another project, even on success.
+		key := archiveKey(s)
+		if m.numbers[key] == 0 {
+			m.numbers[key] = len(m.numbers) + 1
+		}
+		fmt.Fprintf(&sb, "%s[%d] %s · %s", mark, m.numbers[key], name, sessionLabel(s))
 		if s.Pending {
 			sb.WriteString(" · 待审批")
 		}
@@ -165,12 +189,16 @@ func (m *Manager) listPage(step int) string {
 		}
 		for i, old := range m.allRefs {
 			r, ok := refreshed[old.ID]
-			if !ok || r.Access != old.Access || r.Workdir != old.Workdir || r.ProviderID != old.ProviderID {
+			if !ok || r.Access != old.Access || r.Workdir != old.Workdir || r.ProviderID != old.ProviderID || r.OriginForm != old.OriginForm {
 				m.shortMap = nil
 				m.allRefs = nil
 				return "会话或权限已变化，请重新发送「列表」。"
 			}
-			m.allRefs[i] = r
+			// A number authorizes stopping only the last run actually shown
+			// for that number. Never refresh an off-screen page's RunID.
+			if i/pageSize == target {
+				m.allRefs[i] = r
+			}
 		}
 	}
 	m.page = target
@@ -179,7 +207,7 @@ func (m *Manager) listPage(step int) string {
 func (m *Manager) fresh(ref SessionRef) (SessionRef, bool) {
 	if live, ok := m.backend.(LiveBackend); ok {
 		cur, found := live.ResolveSession(ref.ID)
-		if !found || cur.Access == "hidden" || cur.ProviderID != ref.ProviderID || (ref.Workdir != "" && cur.Workdir != ref.Workdir && cur.Access != "locked") {
+		if !found || cur.Access == "hidden" || cur.ProviderID != ref.ProviderID || (ref.OriginForm != "" && ref.OriginForm != cur.OriginForm) || (ref.Workdir != "" && cur.Workdir != ref.Workdir && cur.Access != "locked") {
 			return SessionRef{}, false
 		}
 		return cur, true
@@ -194,40 +222,83 @@ func (m *Manager) fresh(ref SessionRef) (SessionRef, bool) {
 	return SessionRef{}, false
 }
 func (m *Manager) resolveShortIndex(idx int) (SessionRef, bool) {
-	if idx < 1 || idx > len(m.shortMap) || idx > (m.page+1)*pageSize {
+	for _, seen := range m.shortMap[:min(len(m.shortMap), (m.page+1)*pageSize)] {
+		if idx > 0 && m.numbers[archiveKey(seen)] == idx {
+			ref, ok := m.fresh(seen)
+			return ref, ok && ref.Workdir == seen.Workdir && ref.Access == seen.Access && ref.ProviderID == seen.ProviderID
+		}
+	}
+	return SessionRef{}, false
+}
+func (m *Manager) resolveStopIndex(idx int) (SessionRef, bool) {
+	ref, ok := m.resolveShortIndex(idx)
+	if ok {
+		for _, seen := range m.shortMap {
+			if m.numbers[archiveKey(seen)] == idx {
+				return ref, seen.RunID == ref.RunID
+			}
+		}
+	}
+	return SessionRef{}, false
+}
+func (m *Manager) resolveSelection(st PersistedState) (SessionRef, bool) {
+	if st.ActiveSessionID == "" {
 		return SessionRef{}, false
 	}
-	return m.fresh(m.shortMap[idx-1])
+	ref, ok := m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir, OriginForm: st.ActiveOrigin})
+	if !ok || ref.Access == "locked" {
+		return ref, ok
+	}
+	if ref.Workdir != st.ActiveWorkdir || ref.ProviderID != st.ActiveProvider {
+		return SessionRef{}, false
+	}
+	return ref, true
 }
 func (m *Manager) active() (SessionRef, bool) {
-	st := m.store.Get()
-	if st.ActiveSessionID == "" || m.suspended {
+	if m.suspended {
 		return SessionRef{}, false
 	}
-	return m.fresh(SessionRef{ID: st.ActiveSessionID, ProviderID: st.ActiveProvider, Workdir: st.ActiveWorkdir})
+	st := m.store.Get()
+	ref, ok := m.resolveSelection(st)
+	if !ok || ref.Access == "locked" {
+		return ref, ok
+	}
+	if ref.ID != st.ActiveSessionID || ref.OriginForm != st.ActiveOrigin {
+		// The backend has matched the native history to a canonical Bridge ID.
+		// Keep reply archives, approvals and the Studio status on that ID too.
+		if err := m.store.Update(func(s *PersistedState) { s.ActiveSessionID, s.ActiveOrigin = ref.ID, ref.OriginForm }); err != nil {
+			return SessionRef{}, false
+		}
+	}
+	return ref, true
 }
-func (m *Manager) clearTarget() {
+func (m *Manager) suspendTarget() {
+	clear(m.aprCodes)
 	m.suspended = true
 	m.listMode = false
 	m.mu.Lock()
 	m.lastReply = nil
 	m.replyID = ""
 	m.mu.Unlock()
-	_ = m.store.Update(func(s *PersistedState) {
-		s.ActiveSessionID = ""
-		s.ActiveProvider = ""
-		s.ActiveTitle = ""
-		s.ActiveWorkdir = ""
-	})
+}
+func (m *Manager) clearTarget() error {
+	m.suspendTarget()
+	return m.store.recordInbound(0, "", true)
 }
 func (m *Manager) selectTarget(ref SessionRef) string {
+	clear(m.aprCodes)
 	if ref.Access == "locked" {
 		m.clearTarget()
-		return "🔒 " + ref.project() + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
+		return "🔒 " + sessionProject(ref) + " 尚未授权，已暂停转发。\n请在电脑端「设置 → 服务与目录 → 授权项目目录」添加该项目，再发「列表」重新选择。"
+	}
+	if m.selection != nil {
+		*m.selection = ref
+		return m.targetMessage(ref)
 	}
 	if err := m.store.Update(func(s *PersistedState) {
 		s.ActiveSessionID = ref.ID
 		s.ActiveProvider = ref.ProviderID
+		s.ActiveOrigin = ref.OriginForm
 		s.ActiveTitle = ref.Title
 		s.ActiveWorkdir = ref.Workdir
 	}); err != nil {
@@ -237,20 +308,23 @@ func (m *Manager) selectTarget(ref SessionRef) string {
 	m.suspended = false
 	m.listMode = false
 	m.mu.Lock()
-	m.lastReply = m.replies[ref.archiveKey()]
+	m.lastReply = m.replies[archiveKey(ref)]
 	m.replyID = ref.ID
 	m.mu.Unlock()
+	return m.targetMessage(ref)
+}
+func (m *Manager) targetMessage(ref SessionRef) string {
 	label := "可直接发文字继续对话"
 	if !ref.CanChat {
 		label = "仅查看，可发送「历史 5」或「最近回复」"
 	} else if ref.Running {
 		label = "任务运行中，新消息将按顺序排队"
 	}
-	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), ref.label(), ref.project(), ref.Title, label)
+	return fmt.Sprintf("📍 已锁定 [%s · %s · %s]\n%s\n%s", m.deviceTag(), sessionLabel(ref), sessionProject(ref), ref.Title, label)
 }
 func (m *Manager) handleUseSession(arg string) string {
-	idx, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(arg), "#"))
-	if err == nil {
+	idx, err := strconv.Atoi(arg)
+	if err == nil && strings.Trim(arg, "0123456789") == "" {
 		if ref, ok := m.resolveShortIndex(idx); ok {
 			return m.selectTarget(ref)
 		}

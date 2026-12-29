@@ -45,13 +45,17 @@ Set<String> backgroundTasksFor(
 /// report the same turn. A late finish must never end a newer queued turn.
 class TaskRuns {
   final _active = <String, String>{};
+  int _revision = 0;
+  int get revision => _revision;
   final _finished = <String>{};
   Set<String> get running => _active.keys.toSet();
+  bool isRunning(String id) => _active.containsKey(id);
 
   bool start(String id, String runId) {
     if (runId.isNotEmpty && _finished.contains(runId)) return false;
     if (_active[id] == runId) return false;
     _active[id] = runId;
+    _revision++;
     return true;
   }
 
@@ -59,7 +63,7 @@ class TaskRuns {
     final active = _active[id];
     if (active == null) return false;
     if (active.isNotEmpty && active != runId) return false;
-    _active.remove(id);
+    remove(id);
     remember(runId);
     return true;
   }
@@ -83,12 +87,20 @@ class TaskRuns {
 
   // Losing the PC is not a terminal event. A fresh snapshot will establish
   // liveness again, or supply an identified outcome for reconciliation.
-  void suspend() => _active.clear();
+  void suspend() {
+    if (_active.isNotEmpty) _revision++;
+    _active.clear();
+  }
 
-  void remove(String id) => _active.remove(id);
+  void remove(String id) {
+    if (_active.remove(id) != null) _revision++;
+  }
 
   void retain(Iterable<String> ids) {
+    if (_active.isEmpty) return;
     final visible = ids.toSet();
+    final size = _active.length;
     _active.removeWhere((id, _) => !visible.contains(id));
+    if (size != _active.length) _revision++;
   }
 }

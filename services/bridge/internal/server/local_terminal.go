@@ -75,7 +75,7 @@ func (s *Server) handleLocalTerminalExec(w http.ResponseWriter, r *http.Request)
 	defer s.unregisterTermRun(runID)
 
 	send(terminalEvent{Type: "cwd", Cwd: dir})
-	if _, err := s.projectDir(dir, control); err != nil {
+	if _, err := s.explicitDir(dir, control); err != nil {
 		send(terminalEvent{Type: "error", Text: err.Error()})
 		return
 	}

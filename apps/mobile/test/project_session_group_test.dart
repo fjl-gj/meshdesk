@@ -21,6 +21,39 @@ AgentSession _mkSession(String id, String provider, String title) => AgentSessio
     );
 
 void main() {
+  testWidgets('project creation needs one writable, unambiguous directory', (tester) async {
+    Future<void> render(List<AgentSession> rows) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light().copyWith(extensions: const [AppPalette.light]),
+        home: Scaffold(
+          body: ProjectSessionGroup(
+            projectName: 'DemoProj',
+            sessions: rows,
+            onCreateInProject: () {},
+            onOpenSession: (_) {},
+          ),
+        ),
+      ),
+    );
+    AgentSession row(String dir, String access) => AgentSession.fromJson({
+      'id': dir,
+      'workdir': dir,
+      'projectName': 'DemoProj',
+      'projectAccess': access,
+    });
+    final add = find.byWidgetPredicate((w) =>
+        w is IconButton && (w.tooltip?.contains('新建') == true ||
+            w.tooltip?.contains('New session') == true));
+    await render([row('', 'locked')]);
+    expect(add, findsNothing);
+    await render([row('/a', 'view')]);
+    expect(add, findsNothing);
+    await render([row('/a', 'chat'), row('/A', 'chat')]);
+    expect(add, findsNothing);
+    await render([row('/a', 'chat')]);
+    expect(add, findsOneWidget);
+  });
+
   testWidgets('ProjectSessionGroup shows flat two-level list with provider badges in All view',
       (tester) async {
     await tester.pumpWidget(

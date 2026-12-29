@@ -85,6 +85,28 @@ func listGitWorktrees(ctx context.Context, repoDir string) ([]GitWorktreeInfo, e
 	return list, nil
 }
 
+func (s *Server) reserveWorktree(ctx context.Context, repoDir string) (string, func(), error) {
+	top, err := runGitCmd(ctx, repoDir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil, fmt.Errorf("当前目录不是 Git 仓库")
+	}
+	root, err := s.explicitDir(strings.TrimSpace(top), control)
+	if err != nil {
+		return "", nil, err
+	}
+	release, err := s.reserveWorkspaceChange("", root, false)
+	return root, release, err
+}
+
+func (s *Server) createWorkspaceTree(ctx context.Context, dir, branch string) (GitWorktreeInfo, error) {
+	root, release, err := s.reserveWorktree(ctx, dir)
+	if err != nil {
+		return GitWorktreeInfo{}, err
+	}
+	defer release()
+	return createGitWorktree(ctx, root, branch)
+}
+
 func createGitWorktree(ctx context.Context, repoDir, branchRaw string) (GitWorktreeInfo, error) {
 	topOut, err := runGitCmd(ctx, repoDir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -116,23 +138,6 @@ func createGitWorktree(ctx context.Context, repoDir, branchRaw string) (GitWorkt
 	}
 	head, _ := runGitCmd(ctx, wtPath, "rev-parse", "--short", "HEAD")
 	return GitWorktreeInfo{Path: wtPath, Branch: branch, Head: strings.TrimSpace(head)}, nil
-}
-
-func removeGitWorktree(ctx context.Context, repoDir, wtPath string, force bool) error {
-	clean := filepath.Clean(strings.TrimSpace(wtPath))
-	if !strings.Contains(filepath.ToSlash(clean), "/.meshdesk-worktrees/") {
-		return fmt.Errorf("出于安全保护，仅允许移除 .meshdesk-worktrees 下的隔离工作区")
-	}
-	args := []string{"worktree", "remove"}
-	if force {
-		args = append(args, "--force")
-	}
-	args = append(args, clean)
-	_, err := runGitCmd(ctx, repoDir, args...)
-	if err == nil {
-		_, _ = runGitCmd(ctx, repoDir, "worktree", "prune")
-	}
-	return err
 }
 
 func listWorkspaceFiles(dir, query string, limit int) []string {
@@ -196,7 +201,7 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
 		}
-		wt, err := createGitWorktree(r.Context(), safeDir, body.Branch)
+		wt, err := s.createWorkspaceTree(r.Context(), safeDir, body.Branch)
 		if err != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -204,24 +209,63 @@ func (s *Server) handleLocalWorktrees(w http.ResponseWriter, r *http.Request) {
 		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wt})
 	case http.MethodDelete:
 		var body struct {
-			Workdir      string `json:"workdir"`
-			WorktreePath string `json:"worktreePath"`
-			Force        bool   `json:"force"`
+			Workdir        string        `json:"workdir"`
+			WorktreePath   string        `json:"worktreePath"`
+			WorktreeReview string        `json:"worktreeReview"`
+			SessionID      string        `json:"sessionId"`
+			ExpectedTarget *promptTarget `json:"expectedTarget"`
+			Force          bool          `json:"force"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "参数无效"})
 			return
 		}
-		safeDir, err := s.newProjectDir(body.Workdir, control)
+		// The session and path alone cannot identify a reviewed checkout.
+		if body.Force || body.SessionID == "" || body.ExpectedTarget == nil || body.WorktreeReview == "" {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": "请刷新 Studio 并在原会话重新核对工作树，禁止强制清理"})
+			return
+		}
+		root, err := s.explicitDir(body.Workdir, control)
 		if err != nil {
 			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := removeGitWorktree(r.Context(), safeDir, body.WorktreePath, body.Force); err != nil {
-			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		target, err := s.explicitDir(body.WorktreePath, control)
+		if err != nil || pathKey(filepath.Dir(target)) != pathKey(filepath.Join(root, ".meshdesk-worktrees")) {
+			writePlainJSON(w, http.StatusForbidden, map[string]string{"error": "工作区不属于当前项目"})
 			return
 		}
-		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true})
+		current := func() bool {
+			base, err := s.explicitDir(body.Workdir, control)
+			if err != nil || pathKey(base) != pathKey(root) {
+				return false
+			}
+			dir, err := s.explicitDir(body.WorktreePath, control)
+			return err == nil && pathKey(dir) == pathKey(target) &&
+				s.gitTargetCurrent(r, true, body.SessionID, target, body.ExpectedTarget)
+		}
+		if !current() {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
+			return
+		}
+		// Removal, like restore, excludes readers, queued turns and writers
+		// in this tree, and pins the session during the filesystem operation.
+		release, err := s.reserveRestore(body.SessionID, target)
+		if err != nil {
+			writePlainJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		recovery, err := removeGitWorktree(r.Context(), root, target, body.SessionID, body.WorktreeReview, current)
+		release()
+		if err != nil {
+			result := map[string]string{"error": err.Error()}
+			if recovery != "" {
+				result["status"], result["recoveryPath"] = "partial", recovery
+			}
+			writePlainJSON(w, http.StatusConflict, result)
+			return
+		}
+		writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "recoveryPath": recovery})
 	default:
 		http.NotFound(w, r)
 	}

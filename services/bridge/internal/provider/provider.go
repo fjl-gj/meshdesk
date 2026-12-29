@@ -51,6 +51,8 @@ type ProviderInfo struct {
 
 // StreamEvent is emitted over SSE while an agent executes a turn.
 type StreamEvent struct {
+	Seq             uint64 `json:"seq,omitempty"`
+	Through         uint64 `json:"through,omitempty"` // inclusive end when adjacent chunks are combined
 	RunID           string `json:"runId,omitempty"`
 	Outcome         string `json:"outcome,omitempty"`
 	Type            string `json:"type"` // status | thought | delta | tool | session | done | error
@@ -67,13 +69,17 @@ type TurnRequest struct {
 	OriginForm      string // "" | "desktop" | "cli"
 	Model           string
 	ReasoningEffort string
-	PermissionMode  string // "" | "coding" | "readonly"
+	PermissionMode  string          // readonly | supervised | auto_edits | full_access
+	Approve         ApprovalHandler // belongs to this turn, never another thread or host
 }
 
 // TurnResult summarizes the completed turn.
 type TurnResult struct {
 	AssistantText   string
 	RemoteSessionID string
+	// Only set for an unconfirmed stop. The provider closes this signal once
+	// the exact turn has terminated or its original process has exited.
+	StopDone <-chan struct{} `json:"-"`
 }
 
 // ApprovalPrompt describes a high-risk tool/command awaiting human decision.

@@ -198,6 +198,10 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		serveEmbedded(w, r, "ui_assets/account_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/workbench_ui.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/workbench_ui.js", "application/javascript; charset=utf-8", "no-store")
+	case p == "/local/ui/telegram_ui.js" && r.Method == http.MethodGet:
+		serveEmbedded(w, r, "ui_assets/telegram_ui.js", "application/javascript; charset=utf-8", "no-store")
+	case strings.HasPrefix(p, "/local/telegram/"):
+		s.handleLocalTelegram(w, r)
 	case p == "/local/ui/weixin_ui.js" && r.Method == http.MethodGet:
 		serveEmbedded(w, r, "ui_assets/weixin_ui.js", "application/javascript; charset=utf-8", "no-store")
 	case p == "/local/ui/favicon.png" && r.Method == http.MethodGet:
@@ -342,8 +346,11 @@ func (s *Server) handleLocalRequest(w http.ResponseWriter, r *http.Request) bool
 		}
 		if json.NewDecoder(r.Body).Decode(&body) == nil && body.DeviceID != "" {
 			s.auth.Revoke(body.DeviceID)
+			s.revokeDeviceTasks(body.DeviceID)
 		}
 		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	case p == "/local/session-access" && r.Method == http.MethodPost:
+		s.handleSessionAccess(w, r)
 	case p == "/local/project-access" && r.Method == http.MethodPost:
 		s.handleProjectAccess(w, r)
 	case p == "/local/allow-dirs" && r.Method == http.MethodPost:
@@ -518,6 +525,8 @@ func (s *Server) handleLocalState(w http.ResponseWriter) {
 		"providers":         s.registry.ListInfo(),
 		"allowedDirs":       s.getAllowedDirs(),
 		"projectAccess":     s.accessByDir(),
+		"sessionAccess":     s.sessionAccessMode(),
+		"autoSessionDirs":   s.autoSessionDirs(),
 		"devices":           devs,
 		"adbDevices":        adbList,
 		"pairUri":           uri,

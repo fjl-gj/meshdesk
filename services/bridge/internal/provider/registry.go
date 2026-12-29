@@ -242,6 +242,9 @@ func (r *Registry) WarmSession(providerID, remoteSessionID, workdir, originForm 
 	defer cancel()
 	switch providerID {
 	case "antigravity":
+		if NormalizePreferredRuntime(originForm) == "" {
+			return
+		}
 		appDataDir := resolveAntigravityAppDataDir(originForm, GetProviderPref(providerID).PreferredRuntime)
 		getAgyACPClient(bin, appDataDir).warmSession(ctx, remoteSessionID, workdir)
 	case "dsh":

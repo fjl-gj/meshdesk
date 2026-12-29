@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
@@ -15,6 +16,7 @@ class DeviceCard extends StatelessWidget {
     required this.onDelete,
     this.onQrRelay,
     this.onRetry,
+    this.onUnbind,
     this.online,
     this.connectionIssue,
     this.latencyMs,
@@ -28,6 +30,7 @@ class DeviceCard extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback? onQrRelay;
   final VoidCallback? onRetry;
+  final VoidCallback? onUnbind;
   final bool? online;
   final String? connectionIssue;
   final int? latencyMs;
@@ -40,20 +43,23 @@ class DeviceCard extends StatelessWidget {
     final dotColor = isOfficial
         ? p.brandStart
         : (online == null
-            ? p.textSecondary
-            : (online! ? p.onlineGreen : p.danger));
+              ? p.textSecondary
+              : (online! ? p.onlineGreen : p.danger));
     final statusLabel = isOfficial
         ? provider.label
         : (online == null
-            ? S.t('检测中', 'Checking')
-            : (online!
-                ? S.t('在线 · ${latencyMs ?? 0}ms', 'Online · ${latencyMs ?? 0}ms')
-                : connectionIssue ?? S.t('离线', 'Offline')));
+              ? S.t('检测中', 'Checking')
+              : (online!
+                    ? S.t(
+                        '在线 · ${latencyMs ?? 0}ms',
+                        'Online · ${latencyMs ?? 0}ms',
+                      )
+                    : connectionIssue ?? S.t('离线', 'Offline')));
     final leadingIcon = !isOfficial
         ? LucideIcons.monitor
         : (provider == OfficialProvider.codex
-            ? LucideIcons.qrCode
-            : LucideIcons.globe);
+              ? LucideIcons.qrCode
+              : LucideIcons.globe);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -61,7 +67,7 @@ class DeviceCard extends StatelessWidget {
         onTap: onConnect,
         child: ShadCard(
           padding: const EdgeInsets.fromLTRB(14, 14, 10, 12),
-          radius: BorderRadius.circular(14),
+          radius: BorderRadius.circular(AppLayout.panelRadius),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -75,11 +81,7 @@ class DeviceCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(9),
                       border: Border.all(color: p.border),
                     ),
-                    child: Icon(
-                      leadingIcon,
-                      color: p.textPrimary,
-                      size: 18,
-                    ),
+                    child: Icon(leadingIcon, color: p.textPrimary, size: 18),
                   ),
                   const SizedBox(width: 11),
                   Expanded(
@@ -102,7 +104,11 @@ class DeviceCard extends StatelessWidget {
                             ),
                             if (device.pinned) ...[
                               const SizedBox(width: 5),
-                              Icon(LucideIcons.pin, size: 12.5, color: p.textSecondary),
+                              Icon(
+                                LucideIcons.pin,
+                                size: 12.5,
+                                color: p.textSecondary,
+                              ),
                             ],
                           ],
                         ),
@@ -112,52 +118,65 @@ class DeviceCard extends StatelessWidget {
                             Container(
                               width: 6,
                               height: 6,
-                              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                              decoration: BoxDecoration(
+                                color: dotColor,
+                                shape: BoxShape.circle,
+                              ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              statusLabel,
-                              style: TextStyle(
-                                color: online == false ? p.danger : p.textSecondary,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                            if (device.note != null && device.note!.isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '· ${device.note!}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                            Expanded(
+                              child: Text(
+                                statusLabel,
+                                style: AppLayout.detail.copyWith(
+                                  color: online == false
+                                      ? p.danger
+                                      : p.textSecondary,
                                 ),
                               ),
-                            ],
+                            ),
                           ],
                         ),
+                        if (device.note?.isNotEmpty == true)
+                          Text(
+                            device.note!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppLayout.detail.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   PopupMenuButton<String>(
-                    icon: Icon(LucideIcons.ellipsis, size: 18, color: p.textSecondary),
+                    icon: Icon(
+                      LucideIcons.ellipsis,
+                      size: 18,
+                      color: p.textSecondary,
+                    ),
                     onSelected: (v) {
                       if (v == 'qr_relay') onQrRelay?.call();
                       if (v == 'pin') onTogglePin();
                       if (v == 'edit') onEdit();
                       if (v == 'copy') onCopyLink();
                       if (v == 'delete') onDelete();
+                      if (v == 'unbind') onUnbind?.call();
                     },
                     itemBuilder: (_) => [
                       if (!isOfficial && onQrRelay != null)
                         PopupMenuItem(
                           value: 'qr_relay',
-                          child: Text(S.t('远程扫码接力 / 微信直连', 'QR Auth Relay / WeChat')),
+                          child: Text(
+                            S.t('远程扫码接力 / 微信直连', 'QR Auth Relay / WeChat'),
+                          ),
                         ),
                       PopupMenuItem(
                         value: 'pin',
-                        child: Text(device.pinned
-                            ? S.t('取消置顶', 'Unpin')
-                            : S.t('置顶主机', 'Pin Host')),
+                        child: Text(
+                          device.pinned
+                              ? S.t('取消置顶', 'Unpin')
+                              : S.t('置顶主机', 'Pin Host'),
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'edit',
@@ -169,76 +188,53 @@ class DeviceCard extends StatelessWidget {
                       ),
                       PopupMenuItem(
                         value: 'delete',
-                        child: Text(S.t('删除主机', 'Delete Host')),
+                        child: Text(S.t('移除本机记录', 'Remove from this phone')),
                       ),
+                      if (onUnbind != null)
+                        PopupMenuItem(
+                          value: 'unbind',
+                          child: Text(S.t('从账号解绑', 'Unbind from account')),
+                        ),
                     ],
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: p.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Text(
-                        _shortEndpoint(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 11.5,
-                          fontFamily: AppTheme.monoFamily,
-                          fontFamilyFallback: AppTheme.fontFallback,
-                        ),
+                    child: Text(
+                      _shortEndpoint(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppLayout.detail.copyWith(
+                        color: p.textSecondary,
+                        fontFamily: AppTheme.monoFamily,
+                        fontFamilyFallback: AppTheme.fontFallback,
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (!isOfficial && online == false)
-                    ShadButton.outline(
-                      size: ShadButtonSize.sm,
-                      onPressed: onRetry ?? onConnect,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(LucideIcons.refreshCw, size: 13.5, color: p.textPrimary),
-                          const SizedBox(width: 5),
-                          Text(
-                            S.t('重连', 'Retry'),
-                            style: TextStyle(fontSize: 12.5, color: p.textPrimary),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    ShadButton(
-                      size: ShadButtonSize.sm,
-                      onPressed: onConnect,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            isOfficial
-                                ? S.t('打开', 'Open')
-                                : S.t('进入', 'Enter'),
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            isOfficial
-                                ? LucideIcons.externalLink
-                                : LucideIcons.arrowRight,
-                            size: 14,
-                          ),
-                        ],
-                      ),
+                  Flexible(
+                    flex: 1,
+                    fit: FlexFit.loose,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: !isOfficial && online == false
+                          ? OutlinedButton(
+                              onPressed: onRetry ?? onConnect,
+                              child: Text(S.t('重连', 'Retry')),
+                            )
+                          : FilledButton(
+                              onPressed: onConnect,
+                              child: Text(
+                                isOfficial
+                                    ? S.t('打开', 'Open')
+                                    : S.t('进入', 'Enter'),
+                              ),
+                            ),
                     ),
+                  ),
                 ],
               ),
             ],
@@ -249,18 +245,8 @@ class DeviceCard extends StatelessWidget {
   }
 
   String _shortEndpoint() {
-    if (device.mode == ConnectionMode.officialTunnel) {
-      if (device.officialProvider == OfficialProvider.antigravity &&
-          device.instanceId != null &&
-          device.instanceId!.isNotEmpty) {
-        return 'antigravity.google.com/r/${device.instanceId}';
-      }
-      final uri = Uri.tryParse(device.endpoint);
-      if (uri != null && uri.host.isNotEmpty) {
-        final path = uri.path.isEmpty ? '' : uri.path;
-        return '${uri.host}$path';
-      }
-    }
-    return device.endpoint.replaceFirst(RegExp(r'^https?://'), '');
+    final uri = Uri.tryParse(device.endpoint);
+    if (uri == null || uri.host.isEmpty) return device.mode.label;
+    return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
   }
 }

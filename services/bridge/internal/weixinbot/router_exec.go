@@ -2,52 +2,119 @@ package weixinbot
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base32"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/messaging"
 )
 
-func (m *Manager) handleNewSession(args []string) string {
+func (m *Manager) handleNewSession(previous PersistedState, args []string) string {
 	if m.backend == nil {
 		return "服务未就绪"
 	}
-	prov := "codex"
-	workdir := ""
+	prov, origin, workdir := "", "", ""
 	if len(args) >= 1 && strings.TrimSpace(args[0]) != "" {
 		prov = strings.ToLower(strings.TrimSpace(args[0]))
+		args = args[1:]
 	}
-	if len(args) >= 2 {
-		workdir = strings.TrimSpace(strings.Join(args[1:], " "))
+	if len(args) > 0 {
+		switch strings.ToLower(args[0]) {
+		case "desktop", "桌面端", "桌面":
+			origin, args = "desktop", args[1:]
+		case "cli":
+			origin, args = "cli", args[1:]
+		}
+		workdir = strings.TrimSpace(strings.Join(args, " "))
 	}
-	ref, err := m.backend.CreateSession(prov, workdir, "微信新建 · "+prov)
+	if workdir == "" {
+		// Only this explicit creation may inherit the selection that the
+		// inbound transaction just disarmed. Recheck its live project scope.
+		current, ok := m.resolveSelection(previous)
+		if !ok || current.Workdir == "" || !current.CanChat {
+			m.clearTarget()
+			return "请先从「列表」选择可对话的项目，或发送「新建 codex 项目完整路径」。"
+		}
+		workdir = current.Workdir
+		if prov == "" {
+			prov = current.ProviderID
+		}
+		if prov == current.ProviderID && origin == "" {
+			origin = current.OriginForm
+		}
+	}
+	ref, err := messaging.NewSession(m.backend, prov, workdir, "微信新建 · "+prov, origin)
 	if err != nil {
 		m.clearTarget()
 		return fmt.Sprintf("新建会话失败，已暂停转发。%v", err)
 	}
+	if ref.ProviderID != prov || (origin != "" && ref.OriginForm != origin) {
+		m.clearTarget()
+		return "新会话来源已变化，请重新选择。"
+	}
 	return m.selectTarget(ref)
 }
-func (m *Manager) stop(r SessionRef) string {
-	if r.Access != "" && r.Access != "control" {
-		return "停止任务需要该项目的完全控制权限。"
+func (m *Manager) stop(ctx context.Context, r SessionRef, queue bool) string {
+	if r.Access != "" && r.Access != "control" && r.Access != "chat" {
+		return "当前会话仅可查看，未执行操作。"
 	}
-	if m.backend.StopSession(r.ID) {
-		return "已请求停止 " + r.project() + " · " + r.Title
+	var stopped bool
+	if b, ok := m.backend.(interface {
+		StopWeixin(context.Context, SessionRef, bool) bool
+	}); ok {
+		stopped = b.StopWeixin(ctx, r, queue)
+	} else if !queue && r.Access != "chat" {
+		stopped = m.backend.StopSession(r.ID)
 	}
-	return "该会话没有可停止的任务。"
+	if !stopped {
+		return "未找到可操作的任务，或任务已变化。请发送「进度」核对。"
+	}
+	if queue {
+		return "已撤回本人排队的消息 · " + sessionProject(r)
+	}
+	return "已请求停止当前任务，排队消息将继续执行 · " + sessionProject(r) + " · " + r.Title
 }
 
-func (m *Manager) assignApprovalCode(realID string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if c, ok := m.aprCodes[realID]; ok {
-		return c
-	}
-	m.approvalSeq++
-	c := fmt.Sprintf("A%d", m.approvalSeq)
-	m.aprCodes[realID] = c
-	return c
+// Codes live only for the current binding. A late delivery may update its
+// original ticket but can never reinsert it after revocation or replacement.
+type approvalCode struct {
+	code, session, provider string
+	expires                 time.Time
+	delivered               bool
 }
 
-func (m *Manager) tryHandleApproval(lower string, fields []string) (string, bool) {
+type approvalDelivery []*approvalCode
+
+func (d approvalDelivery) markDelivered() {
+	for _, ticket := range d {
+		ticket.delivered = true
+	}
+}
+
+func (m *Manager) offerApproval(a ApprovalRef, offered *approvalDelivery) string {
+	now := time.Now()
+	for id, ticket := range m.aprCodes {
+		if !now.Before(ticket.expires) {
+			delete(m.aprCodes, id)
+		}
+	}
+	ticket := m.aprCodes[a.ID]
+	if ticket == nil || ticket.session != a.SessionID || ticket.provider != a.ProviderID {
+		var raw [5]byte
+		rand.Read(raw[:])
+		ticket = &approvalCode{
+			code:    "A" + base32.StdEncoding.EncodeToString(raw[:]),
+			session: a.SessionID, provider: a.ProviderID, expires: now.Add(5 * time.Minute),
+		}
+		m.aprCodes[a.ID] = ticket
+	}
+	*offered = append(*offered, ticket)
+	return ticket.code
+}
+
+func (m *Manager) tryHandleApproval(fields []string) (string, bool) {
 	if m.backend == nil || len(fields) == 0 {
 		return "", false
 	}
@@ -65,35 +132,26 @@ func (m *Manager) tryHandleApproval(lower string, fields []string) (string, bool
 	if len(aprs) == 0 {
 		return "当前没有待处理的高危审批。", true
 	}
-	var target ApprovalRef
-	if len(fields) >= 2 {
-		want := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(fields[1]), "#"))
-		found := false
-		for _, a := range aprs {
-			code := m.assignApprovalCode(a.ID)
-			if strings.EqualFold(code, want) || strings.EqualFold(a.ID, want) {
-				target = a
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Sprintf("未找到审批编号 #%s，请发「状态」核对。", want), true
-		}
-	} else {
-		if len(aprs) > 1 || aprs[0].SessionID != "" {
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "⚠️ 当前有 %d 条待审批，为防误批请带编号回复：\n", len(aprs))
-			for _, a := range aprs {
-				code := m.assignApprovalCode(a.ID)
-				fmt.Fprintf(&sb, "• #%s [%s] %s\n", code, a.ProviderID, truncateRunes(a.Command, 60))
-			}
-			sb.WriteString("示例：y A1 或 n A1")
-			return sb.String(), true
-		}
-		target = aprs[0]
+	if len(fields) != 2 {
+		return "为防误批请带编号回复。发送「审批」查看当前编号。", true
 	}
-	code := m.assignApprovalCode(target.ID)
+	code := strings.ToUpper(strings.TrimPrefix(fields[1], "#"))
+	var target ApprovalRef
+	for _, a := range aprs {
+		ticket := m.aprCodes[a.ID]
+		if ticket == nil || !ticket.delivered || ticket.code != code || !time.Now().Before(ticket.expires) ||
+			ticket.session != a.SessionID || ticket.provider != a.ProviderID {
+			continue
+		}
+		if target.ID != "" {
+			return "编号有冲突，请在电脑端核对审批。", true
+		}
+		target = a
+	}
+	if target.ID == "" {
+		return "编号已失效或不属于当前会话，请发「审批」核对。", true
+	}
+	delete(m.aprCodes, target.ID)
 	if _, ok := m.backend.DecideApproval(target.ID, approve); !ok {
 		return fmt.Sprintf("审批 #%s 已过期或已处理。", code), true
 	}
@@ -107,6 +165,17 @@ func (m *Manager) handleSingleTargetPrompt(ctx context.Context, st PersistedStat
 	ref, ok := m.resolveShortIndex(idx)
 	if !ok {
 		return "未找到该编号，请先发送「列表」查看可用序号。"
+	}
+	if kind, arg := messaging.Control(prompt); kind != "" {
+		if arg == "" && (kind == "stop" || kind == "queue") {
+			if kind == "stop" {
+				if ref, ok = m.resolveStopIndex(idx); !ok {
+					return "任务已变化，请刷新「列表」后再停止。"
+				}
+			}
+			return m.stop(ctx, ref, kind == "queue")
+		}
+		return "这条指令未转发，请切到目标会话后操作。"
 	}
 	return m.executePrompt(ctx, st, from, ctxTok, ref, prompt)
 }
@@ -127,7 +196,7 @@ func (m *Manager) executePrompt(ctx context.Context, st PersistedState, from, ct
 	if !ref.CanChat {
 		return "该会话仅可查看，消息未转发。"
 	}
-	header := fmt.Sprintf("📍 [%s · %s · %s] · %s\n", m.deviceTag(), ref.ProviderID, truncateRunes(ref.Title, 24), ref.project())
+	header := fmt.Sprintf("📍 [%s · %s · %s] · %s\n", m.deviceTag(), ref.ProviderID, truncateRunes(ref.Title, 24), sessionProject(ref))
 	if live, ok := m.backend.(LiveBackend); ok {
 		queued, err := live.StartTurn(ctx, ref, prompt)
 		if err != nil {

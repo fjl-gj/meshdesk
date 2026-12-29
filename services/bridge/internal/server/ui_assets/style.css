@@ -621,7 +621,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 23
 .dmsg code{background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;font-size:12px;font-family:var(--font-mono)}
 .dmsg pre code{background:none;padding:0}
 .dmsg h1,.dmsg h2,.dmsg h3{font-size:13.5px;font-weight:700;margin:6px 0 4px}
-.sess-queue{margin:0 12px 6px;padding:7px 10px;border-radius:10px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);font-size:12px}
+.sess-queue{margin:0 12px 6px;padding:7px 10px;border-radius:10px;background:rgba(37,99,235,.06);border:1px solid rgba(37,99,235,.25);font-size:12px;max-height:160px;overflow:auto}
 .sess-q-hd{display:flex;align-items:center;justify-content:space-between;color:#2563eb;font-weight:600;margin-bottom:4px}
 .sess-q-item{display:flex;align-items:center;gap:6px;padding:2px 0}
 .sess-q-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1199,7 +1199,29 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 }
 .sess-fold-btn:hover { background: var(--hover); color: var(--fg); border-color: var(--line-hi); }
 
-/* ===== 3-Level APK-aligned Tree: App -> Project -> Session ===== */
+/* Provider / source / project / session. Keep the title column usable on narrow windows. */
+.sess-origin-hd,.sess-proj-pin,.sess-proj-add,.sess-order {
+  border:0; color:var(--muted); background:transparent; cursor:pointer;
+  border-radius:7px; display:flex; align-items:center; justify-content:center;
+}
+.sess-origin-hd { gap:7px; width:100%; min-height:30px; padding:0 9px 0 13px; font:600 12px var(--font-sans); }
+.sess-origin-hd .sess-prov-cnt { margin-left:auto; }
+.sess-origin-hd.collapsed .sess-proj-chev {transform:rotate(-90deg);}
+.sess-proj-line { display:flex; align-items:center; }
+.sess-proj-line .sess-proj-hd { flex:1; min-width:0; padding-left:19px; }
+.sess-proj-pin,.sess-proj-add,.sess-order { width:27px; height:30px; flex-shrink:0; padding:0; }
+.sess-proj-add { font:500 17px/1 var(--font-sans); }
+.sess-proj-pin svg,.sess-order svg { width:15px; height:15px; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.7; fill:none; }
+.sess-proj-pin[aria-pressed="true"] { color:var(--accent); }
+.sess-proj-pin[aria-pressed="true"] svg { fill:currentColor; }
+@media (hover:hover) {
+  .sess-proj-pin[aria-pressed="false"]:not(:focus-visible) { opacity:0; }
+  .sess-proj-line:hover .sess-proj-pin[aria-pressed="false"] { opacity:1; }
+}
+.sess-origin-hd:hover,.sess-proj-pin:hover,.sess-proj-add:hover,.sess-order:hover { background:var(--hover); color:var(--fg); }
+.sess-order { position:relative; }
+.sess-order select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.sess-order:focus-within { outline:2px solid var(--accent); }
 .sess-prov-group { margin-bottom: 6px; }
 .sess-prov-group:last-child { margin-bottom: 0; }
 .sess-prov-hd {
@@ -1368,6 +1390,8 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 .wb-dtab{border:none;background:transparent;color:var(--muted);padding:4px 10px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer}
 .wb-dtab.active{background:var(--hover);color:var(--fg)}
 .wb-drawer-meta{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;padding:0 2px}
+#wbGitRecovery,#wbGitRetained{padding:8px 10px;border:1px solid var(--line);border-radius:9px;line-height:1.5;overflow-wrap:anywhere;max-height:10em;overflow:auto}
+#wbGitRetained .mono{user-select:text;white-space:pre-wrap}
 .wb-drawer-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}
 .wb-file-list{max-height:175px;overflow:auto;border:1px solid var(--line);border-radius:9px}
 .wb-file-row{display:flex;align-items:center;gap:6px;padding:6px 8px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--line)}
@@ -1499,3 +1523,37 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
  #panel-conn .dev-row {flex-wrap:wrap}
 }
 .sess-apr-context { font-size: 12px; color: var(--muted); margin-bottom: 5px; overflow-wrap: anywhere; }
+
+/* Telegram uses the same integration header and spacing as WeChat. */
+#tgCard .tg-icon { color:#229ed9; }
+#tgCard, #tgPanel, #tgCard .wx-body { min-width:0; }
+#tgCard .box-hd, #tgActions, .tg-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#tgCard .tg-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; overflow-wrap:anywhere; }
+#tgMeta .tg-identity + .tg-identity { margin-top:6px; font-size:12px; }
+#tgPanel .tg-warning { font-size:12px; border-left:3px solid #d99729; padding-left:9px; line-height:1.6; }
+#tgPanel:empty { display:none; }
+#tgPanel { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:12px 0 4px; border-top:1px solid var(--line); }
+#tgPanel .tg-field { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; min-width:0; }
+#tgPanel input:not([type=checkbox]), #tgPanel select { width:100%; min-width:0; box-sizing:border-box; }
+.tg-dirs { max-height:172px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:6px 10px; }
+.tg-dirs label, #tgPanel .tg-check { display:flex; align-items:center; gap:7px; padding:5px 0; font-size:12px; cursor:pointer; }
+#tgPanel input[type=checkbox] { width:15px; height:15px; flex:0 0 auto; padding:0; margin:0; accent-color:#168acd; }
+#tgPanel .tg-check span { min-width:0; overflow-wrap:anywhere; }
+#tgPanel .tg-row { column-gap:16px; }
+@media (max-width: 480px) {
+  #tgCard .wx-title-wrap { min-width:0; flex-wrap:wrap; }
+  #tgActions { min-width:0; margin:0; }
+  #tgPanel .tg-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; }
+  #tgPanel .tg-check { min-height:36px; }
+  #tgPanel .wx-qr-wrap { justify-content:center; }
+}
+#tgError { color:var(--danger,#ba482d); font-size:12px; overflow-wrap:anywhere; }
+#tgPanel .tg-guide, #tgPanel .wx-qr-info { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+#tgPanel .tg-guide a { color:inherit; text-decoration:underline; }
+#tgPanel button { justify-self:start; }
+
+.wb-restore { width:min(600px,88vw); max-height:80vh; padding:22px; overflow:auto; color:inherit; background:var(--bg,#fff); border:1px solid var(--border); border-radius:16px; font-size:13px; }
+.wb-restore::backdrop { background:rgba(0,0,0,.3); }
+.wb-restore strong { display:block; margin:16px 0 6px; }
+.wb-restore label { display:flex; gap:8px; overflow-wrap:anywhere; white-space:pre-wrap; padding:4px 0; }
+.wb-restore .row { margin-top:20px; flex-wrap:wrap; gap:8px; }

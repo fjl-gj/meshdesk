@@ -1,5 +1,5 @@
-import { createAccountController } from './account_ui.js?v=14';
-import { BridgeApi, pairHost } from './api.js?v=11';
+import { createAccountController } from './account_ui.js?v=16';
+import { BridgeApi, pairHost } from './api.js?v=16';
 import { randomHex } from './crypto.js?v=7';
 import { escHtml } from './markdown.js';
 import {
@@ -8,8 +8,9 @@ import {
 } from './store.js?v=8';
 import {
   renderApprovals, renderChatMessages, renderDiffLines, renderGitStatus,
-  renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
-} from './views.js?v=11';
+  projectDirKey, renderHosts, renderProviderPicker, renderSessions, renderTerminalHub,
+  canView, canSend, canControl,
+} from './views.js?v=14';
 
 const $ = (id) => document.getElementById(id);
 const TAB_INDEX = { sessions: 0, hosts: 1, terminal: 2, settings: 3 };
@@ -23,6 +24,7 @@ const state = {
   providerMap: {},
   provFilter: 'all',
   sessions: [],
+  projects: [],
   viewMode: 'projects',
   expandedProjs: new Set(),
   collapsedProvs: new Set(),
@@ -80,6 +82,7 @@ function showQrHint(msg) {
 }
 function closeModal(id) {
   $(id).style.display = 'none';
+  if (id === 'newSessModal') newSessionTarget = null;
   if (id === 'pairModal') stopQrCamera();
 }
 
@@ -114,23 +117,24 @@ function updateHeaderAndBadges() {
 }
 
 function switchActiveHost(nextId) {
+  leaveChat();
+  closeModal('newSessModal');
+  $('nsDir').value = $('nsTitle').value = '';
+  $('sessionsRoot').replaceChildren();
   state.hostEpoch += 1;
   if (state.refreshAbort) state.refreshAbort.abort();
   if (state.eventsAbort) state.eventsAbort.abort();
-  if (state.chatAbort) state.chatAbort.abort();
   state.refreshAbort = null;
   state.eventsAbort = null;
-  state.chatAbort = null;
   state.sessions = [];
+  state.projects = [];
   state.providers = [];
   state.providerMap = {};
   state.provFilter = 'all';
   state.expandedProjs.clear();
   state.collapsedProvs.clear();
   state.seededHostKey = '';
-  state.activeSession = null;
-  state.streaming = null;
-  $('chatView').classList.remove('open');
+
   renderApprovals($('approvalBanner'), []);
   state.activeHostId = nextId || '';
   setActiveHostId(state.activeHostId);
@@ -174,11 +178,21 @@ function startEventsLoop() {
     while (!ac.signal.aborted && epoch === state.hostEpoch) {
       try {
         await BridgeApi.eventsStream(h, (evt) => {
-          if (epoch !== state.hostEpoch || !evt || !evt.type) return;
-          if (evt.type.startsWith('approval_')) refreshApprovals();
-          if (['session_created', 'session_deleted', 'session_updated', 'session_started', 'session_finished'].includes(evt.type)) {
+          if (ac.signal.aborted || epoch !== state.hostEpoch || !evt || !evt.type) return;
+          if (evt.type === 'project_access_changed') {
+            // A host-wide change does not identify the affected project.
+            // Lock immediately, even if a previous check is still in flight.
+            if (requestedChatId) openChat(requestedChatId, true);
+            closeModal('newSessModal');
             refreshSessions(true);
-            if (state.activeSession && evt.sessionId === state.activeSession.id && !state.streaming) {
+            refreshApprovals();
+          }
+          if (evt.type.startsWith('approval_')) refreshApprovals();
+          if (['session_created', 'session_deleted', 'session_updated', 'session_started', 'session_finished', 'queue_changed'].includes(evt.type)) {
+            refreshSessions(true);
+            if (state.activeSession && evt.sessionId &&
+                [state.activeSession.id, state.activeSession.canonicalSessionId].includes(evt.sessionId) &&
+                (!state.streaming || evt.type === 'queue_changed')) {
               reloadActiveSession();
             }
           }
@@ -195,9 +209,12 @@ function syncProviderSelects() {
   renderProviderPicker($('provFilterBtn'), $('provPickerList'), state.providers, state.sessions, state.provFilter);
 
   const nsProv = $('nsProv');
+  const prev = nsProv.value, model = $('nsModel').value;
   const list = avail.length ? avail : state.providers;
   nsProv.innerHTML = list.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.name)}</option>`).join('');
+  if ([...nsProv.options].some(o => o.value === prev)) nsProv.value = prev;
   syncNewSessionModels();
+  if (nsProv.value === prev && [...$('nsModel').options].some(o => o.value === model)) $('nsModel').value = model;
 }
 
 function seedDefaultExpandedProjects() {
@@ -207,8 +224,7 @@ function seedDefaultExpandedProjects() {
   const seenProv = new Set();
   for (const s of sorted) {
     const pid = s.providerId || 'other';
-    const raw = String(s.workdir || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const pName = raw ? (raw.split('/').filter(Boolean).pop() || raw) : '未分组';
+    const pName = projectDirKey(s);
     if (!seenProv.has(pid)) { seenProv.add(pid); state.expandedProjs.add(`${pid}::${pName}`); }
   }
 }
@@ -228,7 +244,9 @@ function renderSessionsList() {
   );
 }
 
+let sessionRequest = 0;
 async function refreshSessions(silent = false, signal = undefined) {
+  const request = ++sessionRequest;
   const h = activeHost();
   const epoch = state.hostEpoch;
   if (!h) {
@@ -240,10 +258,11 @@ async function refreshSessions(silent = false, signal = undefined) {
       BridgeApi.providers(h, signal).catch(() => ({ providers: state.providers })),
       BridgeApi.sessions(h, signal),
     ]);
-    if (epoch !== state.hostEpoch) return;
+    if (epoch !== state.hostEpoch || request !== sessionRequest) return;
     state.providers = pRes.providers || [];
     state.providerMap = Object.fromEntries(state.providers.map((p) => [p.id, p]));
     state.sessions = sRes.sessions || [];
+    state.projects = sRes.projects || [];
     seedDefaultExpandedProjects();
     syncProviderSelects();
     updateHeaderAndBadges();
@@ -297,10 +316,23 @@ function updateChatEffortOptions() {
 }
 
 function setChatStreamingUI(active, label = '') {
-  $('btnChatSend').style.display = active ? 'none' : 'flex';
-  $('btnChatStop').style.display = active ? 'flex' : 'none';
+  const s = state.activeSession;
+  const writable = canSend(s);
+  const stop = stopRequests.get(composerKey);
+  $('ackStopWarning').hidden = !writable || !stop?.unconfirmed;
+  $('chatInput').disabled = !writable;
+  $('chatInput').placeholder = !s ? '正在加载…' : writable ? '输入指令发送给电脑端智能体...' : '此项目仅可查看';
+  $('btnChatGit').style.display = canControl(s) ? '' : 'none';
+  $('chatModel').disabled = $('chatEffort').disabled = !writable;
+  $('btnChatSend').style.display = !active && writable ? 'flex' : 'none';
+  const stream = state.streaming;
+  const awaitingStop = stream?.runId && stream.runId === stop?.runId;
+  $('btnChatStop').style.display = active && writable && stream?.runId && stream.canCancel && !awaitingStop ? 'flex' : 'none';
+  $('taskCompatibility').hidden = !writable || !(
+    (active && !s.targetedStop) || s.queue?.some(q => !q.id || typeof q.canRemove !== 'boolean'));
+  $('btnChatStop').disabled = !!state.streaming?.stopping;
   $('chatStatus').style.display = active ? 'inline' : 'none';
-  $('chatStatus').textContent = label || '生成中...';
+  $('chatStatus').textContent = awaitingStop ? '正在确认停止结果…' : label || '生成中...';
 }
 
 function scrollChatBottom() {
@@ -308,14 +340,182 @@ function scrollChatBottom() {
   el.scrollTop = el.scrollHeight;
 }
 
-async function openChat(sessionId) {
-  const h = activeHost();
-  const epoch = state.hostEpoch;
-  if (!h) return;
+// Bind the composer and all asynchronous callbacks to one view.
+let chatVersion = 0, detailRequest, composerKey, requestedChatId;
+const drafts = new Map();
+// A denied detail request has no session body. Remember the last verified
+// target for that host and route only for invalidation, never for restoring.
+const verifiedTargets = new Map();
+const chatRoute = (host, id) => JSON.stringify([host.id, id]);
+// Keep each POST with its original composer until an acknowledgement arrives.
+// Cancelling a reader on navigation does not prove the POST was rejected.
+const retainedDrafts = new Map();
+function retainDraft(key, draft) {
+  if (!retainedDrafts.has(key)) retainedDrafts.set(key, new Set());
+  retainedDrafts.get(key).add(draft);
+}
+function discardDraft(key, draft) {
+  const items = retainedDrafts.get(key);
+  if (!items?.delete(draft)) return;
+  if (!items.size) retainedDrafts.delete(key);
+  if (composerKey === key) showRecovery();
+}
+function recoverableDraft() {
+  for (const draft of retainedDrafts.get(composerKey) || []) {
+    if (!draft.signal || draft.signal.aborted) return draft;
+  }
+}
+function clearComposer(key) {
+  if (!key) return;
+  drafts.delete(key);
+  retainedDrafts.delete(key);
+  stopRequests.delete(key);
+  for (const [route, target] of verifiedTargets) {
+    if (target === key) verifiedTargets.delete(route);
+  }
+}
+// A refresh, recovery or return to a project cannot silently grant a
+// chat-only draft control access. Clearing the field starts a new draft.
+let chatOnlyDraft = false;
+function captureDraft() {
+  return {text: $('chatInput').value, chatOnly: chatOnlyDraft || state.activeSession?.projectAccess !== 'control'};
+}
+function restoreDraft(draft) {
+  chatOnlyDraft = !!draft?.chatOnly;
+  const input = $('chatInput');
+  input.value = draft?.text || '';
+  input.dispatchEvent(new Event('input'));
+}
+// The stream can be replaced while its stop request is still outstanding.
+// Scope the intent to the paired host, project, native origin and run.
+const stopRequests = new Map();
+function reconcileStop(session) {
+  const stop = stopRequests.get(composerKey);
+  if (!stop || stop.unconfirmed || (session.running && session.runId === stop.runId)) return;
+  // Idle confirms that the run left the queue, not how it ended. Do not
+  // let a late callback render output over another task.
+  stop.unconfirmed = true;
+  if (canSend(session)) toast('停止结果未确认，请在电脑端核对，避免重复执行');
+}
+const chatKey = (host, s) => JSON.stringify([host.id, s.providerId, s.workdir || '', s.canonicalSessionId || s.id, s.originForm || '']);
+function clearHostDrafts(id) {
+  for (const map of [drafts, retainedDrafts, stopRequests, verifiedTargets]) {
+    for (const key of map.keys()) if (JSON.parse(key)[0] === id) map.delete(key);
+  }
+}
+
+function sessionDetail(res) {
+  const s = res.session;
+  if (!s) return null;
+  // Some older bridges sent run IDs for display only. Require an explicit
+  // capability, or the per-task flag used before versioning was introduced.
+  const targetedStop = res.taskControlVersion == null
+    ? typeof res.canCancel === 'boolean' : res.taskControlVersion >= 2;
+  return { ...s, running: res.hasLiveRun ?? s.running,
+    canonicalSessionId: res.canonicalSessionId || s.canonicalSessionId || s.id,
+    targetedStop, runId: res.runId || '',
+    canCancel: targetedStop && !!res.runId && res.canCancel === true,
+    queue: res.queue || [] };
+}
+
+function showRecovery() {
+  $('recoverPrompt').hidden = !canSend(state.activeSession) || !recoverableDraft();
+}
+
+function renderQueue() {
+  const s = state.activeSession;
+  const queue = canSend(s) ? s.queue || [] : [];
+  const el = $('chatQueue');
+  el.hidden = !queue.length;
+  const removable = q => q.id && q.canRemove === true;
+  el.innerHTML = queue.length ? `<div class="bar-title-row">排队消息 (${queue.length})
+    ${queue.some(removable) ? `<button type="button" class="link-btn" data-clear>${canControl(s) ? '清空' : '清除我的'}</button>` : ''}
+    </div>` + queue.map(q => `<div class="bar-title-row">
+      <span class="truncate">${q.interrupted ? (q.wasRunning ? '已中断，请先核对' : '未启动，请手动重发') + ' · ' : ''}${escHtml(q.prompt || '')}</span>
+      ${q.id && removable(q) ? `<button type="button" class="link-btn" data-qid="${escHtml(q.id)}">移除</button>` : ''}
+    </div>`).join('') : '';
+}
+
+async function removeQueued(e) {
+  const btn = e.target.closest('[data-qid],[data-clear]');
+  const h = activeHost(), s = state.activeSession;
+  if (!btn || !btn.isConnected || !h || !canSend(s) || composerKey !== chatKey(h, s)) return;
+  const version = chatVersion;
+  const ids = (s.queue || []).filter(q => q.id && q.canRemove === true &&
+    (btn.hasAttribute('data-clear') || q.id === btn.dataset.qid)).map(q => q.id);
+  btn.disabled = true;
   try {
-    const res = await BridgeApi.sessionDetail(h, sessionId, 80);
-    if (epoch !== state.hostEpoch) return;
-    state.activeSession = res.session;
+    for (const qid of ids) {
+      if (version !== chatVersion || composerKey !== chatKey(h, s)) return;
+      const result = await BridgeApi.removeQueued(h, s.id, qid);
+      if (!Object.hasOwn(result, 'queue')) throw new Error('队列更改未确认，请刷新核对');
+    }
+    if (version === chatVersion) await reloadActiveSession();
+  } catch (err) {
+    if (version === chatVersion) toast(err.message || '队列更改未确认，请刷新核对');
+  } finally { btn.disabled = false; }
+}
+
+function leaveChat(keepDraft = true) {
+  ++chatVersion;
+  if (keepDraft && composerKey && canSend(state.activeSession)) {
+    const draft = captureDraft();
+    if (draft.text) drafts.set(composerKey, draft);
+    else drafts.delete(composerKey);
+  }
+  chatOnlyDraft = false;
+  if (!keepDraft) clearComposer(composerKey);
+  detailRequest?.abort();
+  state.chatAbort?.abort();
+  state.chatAbort = state.streaming = state.activeSession = null;
+  const input = $('chatInput');
+  composerKey = requestedChatId = null;
+  input.value = '';
+  input.disabled = true;
+  input.style.height = 'auto';
+  clearGitModal();
+  $('diffBody').replaceChildren();
+  $('chatMessages').replaceChildren();
+  $('chatView').classList.remove('open');
+  renderQueue();
+  showRecovery();
+  setChatStreamingUI(false);
+}
+
+async function openChat(sessionId, recheck = false) {
+  const h = activeHost();
+  if (!h || !sessionId) return;
+  leaveChat();
+  requestedChatId = sessionId;
+  const route = chatRoute(h, sessionId);
+  const previousKey = verifiedTargets.get(route);
+  const version = chatVersion;
+  const ac = detailRequest = new AbortController();
+  $('chatTitle').textContent = '正在加载…';
+  $('chatSub').textContent = '';
+  $('chatView').classList.add('open');
+  try {
+    const res = await BridgeApi.sessionDetail(h, sessionId, 80, ac.signal);
+    if (version !== chatVersion || ac.signal.aborted) return;
+    const next = sessionDetail(res);
+    if (next?.id !== sessionId) throw new Error('会话已变化，请重新选择');
+    const key = chatKey(h, next);
+    if (recheck && previousKey && previousKey !== key) {
+      throw new Error('会话项目或来源已变化，请重新选择原会话');
+    }
+    verifiedTargets.set(route, key);
+    verifiedTargets.set(chatRoute(h, next.canonicalSessionId), key);
+    if (!canSend(next)) clearComposer(key);
+    if (!canView(next)) {
+      throw new Error('会话已变化，请重新选择');
+    }
+    state.activeSession = next;
+    composerKey = key;
+    reconcileStop(state.activeSession);
+    setChatStreamingUI(false);
+    renderQueue();
+    showRecovery();
+    if (canSend(state.activeSession)) restoreDraft(drafts.get(composerKey));
     $('chatTitle').textContent = res.session.title || '会话';
     const provName = state.providerMap[res.session.providerId]?.name || res.session.providerId;
     const originTag = res.session.originForm === 'desktop' ? 'Desktop' : (res.session.originForm === 'cli' ? 'CLI' : '');
@@ -324,28 +524,121 @@ async function openChat(sessionId) {
     $('chatView').classList.add('open');
     renderChatMessages($('chatMessages'), res.session.messages || [], null);
     scrollChatBottom();
-    if (res.session.running) attachActiveStream(sessionId);
+    if (state.activeSession.running) attachActiveStream(sessionId);
   } catch (err) {
-    if (epoch === state.hostEpoch) toast(err.message || '无法加载会话');
+    if (version === chatVersion && !ac.signal.aborted) {
+      if ([401,403,404].includes(err.status)) clearComposer(previousKey);
+      leaveChat();
+      toast(err.message || '无法加载会话');
+    }
   }
 }
 
-async function reloadActiveSession() {
+async function reloadActiveSession(finished = null) {
   const h = activeHost();
-  const epoch = state.hostEpoch;
   const sid = state.activeSession?.id;
   if (!h || !sid) return;
+  // A detail request started before a POST acknowledgement cannot disprove
+  // the run ID that arrived while that request was in flight.
+  const pending = state.streaming?.own && !state.streaming.runId ? state.streaming : null;
+  detailRequest?.abort();
+  const ac = detailRequest = new AbortController();
   try {
-    const res = await BridgeApi.sessionDetail(h, sid, 80);
-    if (epoch !== state.hostEpoch || state.activeSession?.id !== sid) return;
-    state.activeSession = res.session;
+    const res = await BridgeApi.sessionDetail(h, sid, 80, ac.signal);
+    if (ac.signal.aborted) return;
+    const next = sessionDetail(res);
+    if (next?.id !== sid || chatKey(h, next) !== composerKey) {
+      leaveChat();
+      toast('会话项目或来源已变化，请重新选择原会话');
+      return;
+    }
+    if (!canView(next)) {
+      leaveChat(false);
+      return;
+    }
+    if (!canSend(next)) {
+      clearComposer(composerKey);
+      restoreDraft(null);
+    } else {
+      verifiedTargets.set(chatRoute(h, sid), composerKey);
+      verifiedTargets.set(chatRoute(h, next.canonicalSessionId), composerKey);
+      if ($('chatInput').value && next.projectAccess !== 'control') chatOnlyDraft = true;
+    }
+    const previous = state.streaming;
+    const awaitingSend = pending && previous === pending && !previous.terminal &&
+      (!previous.runId || previous.runId !== next.runId);
+    if (awaitingSend && previous.runId) {
+      next.running = true;
+      next.runId = previous.runId;
+      next.canCancel = canSend(next) && next.targetedStop && previous.canCancel;
+    }
+    state.activeSession = next;
+    if (!canControl(next)) clearGitModal();
+    reconcileStop(next);
+    // A fresh snapshot may already describe the next queued task even if
+    // the previous stream ended normally. Never replay a POST to attach.
+    const idle = res.hasLiveRun === false ||
+      (res.hasLiveRun == null && res.session.running === false);
+    const replaced = previous?.runId && next.running && next.runId && previous.runId !== next.runId;
+    if (previous && !awaitingSend && (idle || replaced || previous.terminal)) {
+      const old = state.chatAbort;
+      state.streaming = state.chatAbort = null;
+      old?.abort();
+    }
+    if (state.streaming) {
+      // Keep the latest server permission separate from the pending request.
+      // A failed stop must not require another refresh to restore the button.
+      state.streaming.canCancel = state.streaming.runId === next.runId && next.canCancel;
+    }
+    setChatStreamingUI(!!state.streaming, $('chatStatus').textContent);
+    renderQueue();
+    showRecovery();
     renderChatMessages($('chatMessages'), res.session.messages || [], state.streaming);
     scrollChatBottom();
-  } catch {}
+    if (next.running && !state.streaming) {
+      const changed = next.runId && next.runId !== finished?.runId;
+      // Retry the same interrupted subscription at most once. A normal
+      // completion followed by a stale snapshot must not spin.
+      if (changed || finished?.retry) attachActiveStream(sid, !!changed);
+    }
+    return next;
+  } catch (err) {
+    if (!ac.signal.aborted && [401,403,404].includes(err.status)) {
+      leaveChat(false);
+      toast(err.message);
+    }
+  }
+}
+
+function streamHandler(ac) {
+  return evt => {
+    if (state.chatAbort === ac && !ac.signal.aborted) applyStreamEvent(evt);
+  };
 }
 
 function applyStreamEvent(evt) {
   if (!state.streaming || !evt) return;
+  if (evt.runId && state.streaming.runId !== evt.runId) {
+    if (state.streaming.runId) {
+      // The subscription raced a task rollover. Reload before displaying or controlling it.
+      state.streaming.canCancel = false;
+      state.streaming.rolledOver = true;
+      state.chatAbort?.abort();
+      return;
+    }
+    state.streaming.runId = evt.runId;
+    state.streaming.canCancel = state.streaming.own && state.activeSession.targetedStop;
+    setChatStreamingUI(true);
+  }
+  if (['done', 'error', 'queued', 'idle'].includes(evt.type)) {
+    state.streaming.terminal = true;
+    state.streaming.canCancel = false;
+    if ((evt.type === 'done' || evt.type === 'error') && evt.runId &&
+        stopRequests.get(composerKey)?.runId === evt.runId) {
+      stopRequests.delete(composerKey);
+    }
+    setChatStreamingUI(true);
+  }
   if (evt.type === 'thought') { state.streaming.thought += evt.text || ''; setChatStreamingUI(true, '思考中...'); }
   else if (evt.type === 'delta') { state.streaming.text += evt.text || ''; setChatStreamingUI(true, '输出中...'); }
   else if (evt.type === 'tool') {
@@ -358,63 +651,149 @@ function applyStreamEvent(evt) {
   scrollChatBottom();
 }
 
-async function attachActiveStream(sessionId) {
+async function attachActiveStream(sessionId, retry = true) {
   const h = activeHost();
   if (!h) return;
   if (state.chatAbort) state.chatAbort.abort();
   const ac = new AbortController();
   state.chatAbort = ac;
-  state.streaming = { thought: '', text: '', toolSteps: [], status: '正在同步实时输出...' };
+  const stopRequested = stopRequests.get(composerKey)?.runId === state.activeSession.runId;
+  state.streaming = { thought: '', text: '', toolSteps: [], status: '正在同步实时输出...',
+    runId: state.activeSession.runId, stopRequested, canCancel: state.activeSession.canCancel };
   setChatStreamingUI(true, '实时同步中...');
-  try { await BridgeApi.attachStream(h, sessionId, applyStreamEvent, ac.signal); } catch {}
+  let interrupted = false;
+  try { await BridgeApi.attachStream(h, sessionId, streamHandler(ac), ac.signal); }
+  catch { interrupted = !ac.signal.aborted; }
+  if (state.chatAbort !== ac) return;
+  const finished = { runId: state.streaming?.runId, retry: retry && (interrupted || state.streaming?.rolledOver) };
+  state.chatAbort = null;
   state.streaming = null;
   setChatStreamingUI(false);
-  await reloadActiveSession();
+  await reloadActiveSession(finished);
+}
+
+async function stopActiveRun() {
+  const h = activeHost(), s = state.activeSession, stream = state.streaming, ac = state.chatAbort;
+  if (!h || !canSend(s) || !stream?.runId || !stream.canCancel || stream.stopping || !ac || composerKey !== chatKey(h, s)) return;
+  const runId = stream.runId;
+  const key = composerKey;
+  if (stopRequests.get(key)?.runId === runId) return;
+  const stop = {runId};
+  stopRequests.set(key, stop);
+  stream.stopping = true;
+  setChatStreamingUI(true, '正在请求停止…');
+  try {
+    const result = await BridgeApi.cancelSession(h, s.id, runId);
+    if (stopRequests.get(key) !== stop) return;
+    if (result?.cancelled !== true) throw new Error('停止未确认，请核对电脑端任务状态');
+    if (state.streaming !== stream || stream.runId !== runId) return;
+    // The host accepted a targeted stop. Keep listening for the actual
+    // outcome, including an interruption that could not be confirmed.
+    stream.stopRequested = true;
+    stream.canCancel = false;
+    setChatStreamingUI(true, '已请求停止，等待任务结果…');
+  } catch (err) {
+    if (stopRequests.get(key) !== stop || stop.unconfirmed) return;
+    stopRequests.delete(key);
+    if (composerKey === key && state.streaming?.runId === runId) {
+      state.streaming.stopRequested = false;
+      toast(err.message || '停止未确认，请核对电脑端任务状态');
+      setChatStreamingUI(true, '停止未确认，继续同步');
+    }
+  } finally {
+    stream.stopping = false;
+    if (state.streaming === stream) $('btnChatStop').disabled = false;
+  }
 }
 
 async function sendChatPrompt(e) {
   e.preventDefault();
   const h = activeHost();
   const sess = state.activeSession;
-  const prompt = $('chatInput').value.trim();
-  if (!h || !sess || !prompt || state.streaming) return;
+  const draft = captureDraft();
+  const prompt = draft.text.trim();
+  if (!h || !canSend(sess) || !prompt || state.streaming || $('chatInput').disabled || composerKey !== chatKey(h, sess)) return;
+  drafts.delete(composerKey);
+  detailRequest?.abort();
   $('chatInput').value = '';
+  chatOnlyDraft = false;
   $('chatInput').style.height = 'auto';
   sess.messages = [...(sess.messages || []), { role: 'user', content: prompt }];
-  state.streaming = { thought: '', text: '', toolSteps: [], status: '已加密发送，等待智能体响应...' };
+  state.streaming = { thought: '', text: '', toolSteps: [], status: '已加密发送，等待智能体响应...',
+    own: true, runId: '', canCancel: false };
   renderChatMessages($('chatMessages'), sess.messages, state.streaming);
   scrollChatBottom();
   if (state.chatAbort) state.chatAbort.abort();
   const ac = new AbortController();
   state.chatAbort = ac;
   setChatStreamingUI(true, '思考中...');
+  const key = composerKey;
+  draft.signal = ac.signal;
+  retainDraft(key, draft);
+  const onEvent = streamHandler(ac);
   try {
     await BridgeApi.sendMessageStream(h, sess.id, {
       prompt,
+      expectedTarget: {
+        providerId: sess.providerId, workdir: sess.workdir || '', originForm: sess.originForm || '',
+        canonicalSessionId: sess.canonicalSessionId || sess.id, projectAccess: draft.chatOnly ? 'chat' : 'control',
+      },
       model: $('chatModel').value || '',
       reasoningEffort: $('chatEffort').style.display !== 'none' ? $('chatEffort').value : '',
-    }, applyStreamEvent, ac.signal);
+    }, evt => {
+      if (evt.type !== 'error' || evt.runId) discardDraft(key, draft);
+      onEvent(evt);
+    }, ac.signal);
   } catch (err) {
-    if (!ac.signal.aborted) toast(err.message || '发送失败');
+    if (!ac.signal.aborted && state.chatAbort === ac) toast(err.message || '发送失败');
   } finally {
+    // A late completion can only settle its own copy, never re-create one
+    // cleared on revocation or write into a newer composer.
+    if (retainedDrafts.get(key)?.has(draft)) {
+      draft.signal = null;
+      if (state.chatAbort === ac && canSend(state.activeSession) && !$('chatInput').value) {
+        discardDraft(key, draft);
+        restoreDraft(draft);
+      }
+      if (key === composerKey && canSend(state.activeSession)) {
+        showRecovery();
+        toast('发送未确认，草稿已保留。重发前请先核对会话');
+      }
+    }
+    if (state.chatAbort !== ac) return;
+    const finished = { runId: state.streaming?.runId, retry: !ac.signal.aborted };
+    state.chatAbort = null;
     state.streaming = null;
     setChatStreamingUI(false);
-    await reloadActiveSession();
+    await reloadActiveSession(finished);
     refreshSessions(true);
   }
+}
+
+let gitRequest = 0;
+function clearGitModal() {
+  ++gitRequest;
+  closeModal('diffModal');
+  $('diffBody').replaceChildren();
 }
 
 async function openGitModal() {
   const h = activeHost();
   const sess = state.activeSession;
-  if (!h || !sess) return;
+  if (!h || !canControl(sess)) return;
+  const request = ++gitRequest;
   $('diffTitle').textContent = 'Git 变更';
   $('diffBody').innerHTML = '<div class="muted">正在读取工作区变更...</div>';
   openModal('diffModal');
   try {
     const res = await BridgeApi.gitStatus(h, sess.id);
+    if (request !== gitRequest) return;
+    if (res.isGitRepo && (!res.workdir || projectDirKey(res) !== projectDirKey(sess))) {
+      throw Error('项目已变化，请重新打开会话');
+    }
     renderGitStatus($('diffBody'), res);
   } catch (err) {
+    if (request !== gitRequest) return;
     $('diffBody').innerHTML = `<div class="callout">${escHtml(err.message || '读取失败')}</div>`;
   }
 }
@@ -651,7 +1030,9 @@ function bindEvents() {
   $('btnScanOrb').addEventListener('click', openScanFlow);
   $('btnRefresh').addEventListener('click', () => refreshAll());
   $('btnAddHost').addEventListener('click', () => openModal('pairModal'));
-  $('btnNewSess').addEventListener('click', () => openModal('newSessModal'));
+  $('btnNewSess').addEventListener('click', () => openNewSession());
+  $('nsProject').addEventListener('change', () => { $('nsDir').value = $('nsProject').value; });
+  $('nsDir').addEventListener('input', () => { $('nsProject').value = $('nsDir').value; });
   $('nsProv').addEventListener('change', syncNewSessionModels);
   $('sessSearch').addEventListener('input', (e) => {
     $('btnClearSearch').style.display = e.target.value ? 'inline-flex' : 'none';
@@ -690,19 +1071,32 @@ function bindEvents() {
   $('btnDoPair').addEventListener('click', onDoPair);
   $('btnDoNewSess').addEventListener('click', onDoNewSess);
   $('btnChatBack').addEventListener('click', () => {
-    if (state.chatAbort) state.chatAbort.abort();
-    state.streaming = null; state.activeSession = null;
-    $('chatView').classList.remove('open');
+    leaveChat();
   });
-  $('btnChatRefresh').addEventListener('click', reloadActiveSession);
+  $('btnChatRefresh').addEventListener('click', () => reloadActiveSession());
+  $('ackStopWarning').addEventListener('click', () => {
+    if (stopRequests.get(composerKey)?.unconfirmed) stopRequests.delete(composerKey);
+    $('ackStopWarning').hidden = true;
+  });
   $('btnChatGit').addEventListener('click', openGitModal);
   $('chatModel').addEventListener('change', updateChatEffortOptions);
   $('chatForm').addEventListener('submit', sendChatPrompt);
-  $('chatInput').addEventListener('input', (e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; });
-  $('btnChatStop').addEventListener('click', async () => {
-    const h = activeHost();
-    if (state.chatAbort) state.chatAbort.abort();
-    if (h && state.activeSession) await BridgeApi.cancelSession(h, state.activeSession.id).catch(() => {});
+  $('chatInput').addEventListener('input', (e) => {
+    chatOnlyDraft = !!e.target.value && (chatOnlyDraft || state.activeSession?.projectAccess !== 'control');
+    e.target.style.height = 'auto';
+    e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px';
+  });
+  $('btnChatStop').addEventListener('click', stopActiveRun);
+  $('chatQueue').addEventListener('click', removeQueued);
+  $('recoverPrompt').addEventListener('click', () => {
+    const draft = recoverableDraft();
+    if (!draft || !canSend(state.activeSession)) return;
+    const input = $('chatInput');
+    if (input.value) retainDraft(composerKey, captureDraft());
+    discardDraft(composerKey, draft);
+    restoreDraft(draft);
+    input.focus();
+    showRecovery();
   });
   $('btnTermBack').addEventListener('click', () => $('termView').classList.remove('open'));
   $('btnTermClear').addEventListener('click', () => {
@@ -744,22 +1138,56 @@ async function onDoPair() {
   }
 }
 
-async function onDoNewSess() {
+let newSessionTarget = null;
+
+function openNewSession(dir = '', provider = '') {
   const h = activeHost();
   if (!h) return;
+  const dirs = new Set(state.sessions.filter(canSend).map(s => s.workdir).filter(d => d?.trim()));
+  for (const p of state.projects) {
+    if (!p.dir?.trim()) continue;
+    if (['chat', 'control'].includes(p.access)) dirs.add(p.dir);
+    else dirs.delete(p.dir);
+  }
+  if (dir && !dirs.has(dir)) return toast('项目权限已变化，请刷新后重试');
+  newSessionTarget = { hostId: h.id, dir };
+  const chosen = dir || (dirs.size === 1 ? [...dirs][0] : '');
+  $('nsProject').replaceChildren(new Option('选择项目或输入完整路径', ''),
+    ...[...dirs].map(d => new Option(d, d)));
+  $('nsProject').value = chosen;
+  $('nsProjectField').hidden = !!dir || !dirs.size;
+  $('nsDir').value = chosen;
+  $('nsDir').readOnly = !!dir;
+  $('nsTitle').value = '';
+  if (provider && [...$('nsProv').options].some(o => o.value === provider)) {
+    $('nsProv').value = provider;
+    syncNewSessionModels();
+  }
+  openModal('newSessModal');
+}
+
+async function onDoNewSess() {
+  const h = activeHost();
+  const target = newSessionTarget;
+  if (!h || !target || target.hostId !== h.id) return;
+  const workdir = target.dir || $('nsDir').value.trim();
+  if (!workdir) return toast('请选择项目或填写完整目录');
+  if (!$('nsProv').value) return toast('当前没有可用的智能体，请刷新后重试');
+  const version = chatVersion;
   const btn = $('btnDoNewSess');
   btn.disabled = true;
   try {
     const res = await BridgeApi.createSession(h, {
       providerId: $('nsProv').value, model: $('nsModel').value || '',
-      workdir: $('nsDir').value.trim(), title: $('nsTitle').value.trim(),
+      workdir, title: $('nsTitle').value.trim(),
     });
+    if (version !== chatVersion || target !== newSessionTarget) return;
     closeModal('newSessModal');
     $('nsTitle').value = '';
     await refreshSessions(true);
-    if (res.session?.id) openChat(res.session.id);
+    if (version === chatVersion && res.session?.id) openChat(res.session.id);
   } catch (err) {
-    toast(err.message || '创建会话失败');
+    if (target === newSessionTarget) toast(err.message || '创建会话失败');
   } finally {
     btn.disabled = false;
   }
@@ -782,13 +1210,11 @@ async function onDelegatedClick(e) {
   else if (act === 'account-logout') await acct.logout();
   else if (act === 'redeem-code') await acct.redeem();
   else if (act === 'open-vault') acct.openVault(el.dataset.mode || 'unlock');
-  else if (act === 'open-new-sess') openModal('newSessModal');
+  else if (act === 'open-new-sess') openNewSession();
+  else if (act === 'locked-sess') toast('请在电脑端调整此项目的权限后刷新');
   else if (act === 'new-in-proj') {
     e.stopPropagation();
-    const prov = el.dataset.prov || '';
-    if (prov && [...$('nsProv').options].some((o) => o.value === prov)) { $('nsProv').value = prov; syncNewSessionModels(); }
-    $('nsDir').value = el.dataset.dir || '';
-    openModal('newSessModal');
+    if (el.dataset.dir?.trim()) openNewSession(el.dataset.dir, el.dataset.prov);
   } else if (act === 'pick-prov') {
     state.provFilter = id || 'all';
     closeModal('provPickerModal');
@@ -825,6 +1251,8 @@ async function onDelegatedClick(e) {
       $('termView').classList.remove('open');
     }
     const wasActive = state.activeHostId === id;
+    if (wasActive) leaveChat(false);
+    clearHostDrafts(id);
     state.hosts = removeHost(id);
     const nextId = getActiveHostId();
     if (wasActive || nextId !== state.activeHostId) {
@@ -850,12 +1278,14 @@ async function onDelegatedClick(e) {
       buttons.forEach((b) => { b.disabled = false; });
       if (epoch === state.hostEpoch) await refreshApprovals();
     }
-  } else if (act === 'open-diff-file' && h && state.activeSession) {
+  } else if (act === 'open-diff-file' && h && canControl(state.activeSession) && $('diffBody').contains(el)) {
+    const request = ++gitRequest;
     const area = $('diffCodeArea'); area.innerHTML = '<div class="muted">加载差异中...</div>';
     try {
-      const res = await BridgeApi.gitDiff(h, state.activeSession.id, el.dataset.path, el.dataset.untracked === '1');
+      const res = await BridgeApi.gitDiff(h, state.activeSession.id, el.dataset.path, el.dataset.untracked === '1', el.dataset.version);
+      if (request !== gitRequest) return;
       area.innerHTML = `<pre class="diff-pre">${renderDiffLines(res.diff || '(无差异内容)')}</pre>`;
-    } catch (err) { area.innerHTML = `<div class="callout">${escHtml(err.message || '读取 Diff 失败')}</div>`; }
+    } catch (err) { if (request === gitRequest) area.innerHTML = `<div class="callout">${escHtml(err.message || '读取 Diff 失败')}</div>`; }
   }
 }
 

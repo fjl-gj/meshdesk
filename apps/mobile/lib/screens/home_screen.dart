@@ -83,6 +83,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _removeLocal(RemoteDevice device) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.t('移除「${device.name}」？', 'Remove ${device.name}?')),
+        content: Text(S.t('从这台手机移除连接和缓存。账号中的主机记录不变。',
+          'Remove the connection and cached history from this phone. The account entry stays available.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('取消', 'Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('移除', 'Remove'))),
+        ],
+      ),
+    );
+    if (ok == true && mounted && widget.repo.devices.any((d) =>
+        d.id == device.id && d.clientDeviceId == device.clientDeviceId && d.sharedKey == device.sharedKey)) {
+      await widget.repo.remove(device.id);
+    }
+  }
+
   Future<void> _connect(RemoteDevice device) async {
     await widget.repo.markConnected(device.id);
     if (!mounted) return;
@@ -241,6 +260,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildDeviceBody(List<RemoteDevice> all) {
     final paired = {for (final d in all) if (d.hasE2ee) d.instanceId};
+    final cloudHosts = {for (final host in _cloud.hosts) host.id: host};
+    final pending = cloudHosts.values.where((host) => !paired.contains(host.id)).toList();
     final names = <String, int>{};
     for (final host in _cloud.hosts) {
       names.update(host.name, (n) => n + 1, ifAbsent: () => 1);
@@ -259,24 +280,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onRefresh: _probeAllDevices,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 108),
+              padding: EdgeInsets.fromLTRB(16, 8, 16, widget.embedded ? context.dockInset : 108),
               children: [
-                if (_cloud.hosts.isNotEmpty) ...[
+                if (pending.isNotEmpty) ...[
                   ExpansionTile(
-                    initiallyExpanded: _cloud.hosts.any((h) => !paired.contains(h.id)),
+                    initiallyExpanded: true,
                     tilePadding: EdgeInsets.zero,
-                    title: Text(S.t('账号主机 (${_cloud.hosts.length})','Account PCs (${_cloud.hosts.length})')),
+                    title: Text(S.t('待配对的账号主机 (${pending.length})', 'Unpaired PCs (${pending.length})'), style: AppLayout.item),
                     children: [
-                      for (final host in _cloud.hosts)
+                      for (final host in pending)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.computer_outlined),
                           title: Text(hostLabel(host.name, host.id)),
-                          subtitle: Text(paired.contains(host.id)
-                            ? S.t('已配对','Paired') : S.t('扫码授权','Scan to authorize')),
-                          onTap: paired.contains(host.id)
-                              ? () => _connect(all.firstWhere((d) => d.hasE2ee && d.instanceId == host.id))
-                              : () => _openScanner(expectedHostId:host.id),
+                          subtitle: Text(S.t('扫码配对', 'Scan to pair')),
+                          onTap: () => _openScanner(expectedHostId: host.id),
                           trailing: IconButton(
                             tooltip: S.t('从账号解绑','Unbind from account'),
                             icon: const Icon(Icons.link_off),
@@ -300,7 +318,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     onQrRelay: device.mode == ConnectionMode.directBridge
                         ? () => showRemoteQrRelaySheet(context, device)
                         : null,
-                    onDelete: () => widget.repo.remove(device.id),
+                    onDelete: () => _removeLocal(device),
+                    onUnbind: device.hasE2ee && cloudHosts.containsKey(device.instanceId)
+                        ? () => _unbind(device.instanceId!, device.name)
+                        : null,
                   ),
               ],
             ),

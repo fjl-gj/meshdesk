@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fjl-gj/meshdesk/services/bridge/internal/discovery"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/provider"
 	"github.com/fjl-gj/meshdesk/services/bridge/internal/store"
 )
@@ -55,10 +56,10 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 	if len(parts) == 2 {
 		switch {
 		case parts[1] == "messages" && r.Method == http.MethodPost:
-			s.handleLocalSendMessage(w, r, id)
+			s.handleLocalPrompt(w, r, id, false)
 			return
 		case parts[1] == "steer" && r.Method == http.MethodPost:
-			s.handleLocalSteerSession(w, r, id)
+			s.handleLocalPrompt(w, r, id, true)
 			return
 		case parts[1] == "permission" && r.Method == http.MethodPost:
 			s.handleLocalSetPermission(w, r, id)
@@ -67,17 +68,15 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 			s.handleLocalStreamSession(w, r, id)
 			return
 		case parts[1] == "cancel" && r.Method == http.MethodPost:
-			s.handleLocalCancelSession(w, id)
+			s.taskAction(w, r, id, true, false)
 			return
 		case parts[1] == "queue" && r.Method == http.MethodDelete:
-			rem := s.removeQueuedTurn(id, strings.TrimSpace(r.URL.Query().Get("qid")))
-			writePlainJSON(w, http.StatusOK, map[string]any{"queue": rem})
+			s.taskAction(w, r, id, true, true)
 			return
 		}
 	}
 	if len(parts) == 3 && parts[1] == "queue" && parts[2] == "flush" && r.Method == http.MethodPost {
-		go s.tryAdvanceQueue(id)
-		writePlainJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		s.flushQueueRequest(w, r, id, true)
 		return
 	}
 	writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -86,6 +85,7 @@ func (s *Server) handleLocalSessionsRoute(w http.ResponseWriter, r *http.Request
 func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProviderID     string `json:"providerId"`
+		OriginForm     string `json:"originForm"`
 		Title          string `json:"title"`
 		Workdir        string `json:"workdir"`
 		Model          string `json:"model"`
@@ -101,18 +101,27 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown providerId"})
 		return
 	}
+	origin, err := s.sessionOrigin(pid, body.OriginForm)
+	if err != nil {
+		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	level := chat
 	if body.WorktreeBranch != "" || NormalizePermissionMode(body.PermissionMode) != "supervised" {
 		level = control
 	}
-	safeDir, err := s.newProjectDir(body.Workdir, level)
+	resolve := s.newSessionDir
+	if body.WorktreeBranch != "" {
+		resolve = s.newProjectDir
+	}
+	safeDir, err := resolve(body.Workdir, level)
 	if err != nil {
 		writePlainJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
 	wtBranch := strings.TrimSpace(body.WorktreeBranch)
 	if wtBranch != "" {
-		wt, werr := createGitWorktree(r.Context(), safeDir, wtBranch)
+		wt, werr := s.createWorkspaceTree(r.Context(), safeDir, wtBranch)
 		if werr != nil {
 			writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "创建隔离 Worktree 失败: " + werr.Error()})
 			return
@@ -124,13 +133,20 @@ func (s *Server) handleLocalCreateSession(w http.ResponseWriter, r *http.Request
 		}
 		wtBranch = wt.Branch
 	}
-	sess := s.store.Create(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model))
-	if wtBranch != "" {
-		s.store.SetWorktreeBranch(sess.ID, wtBranch)
-		sess.WorktreeBranch = wtBranch
-	}
+	var opts store.SessionOptions
+	opts.OriginForm = origin
+	opts.WorktreeBranch = wtBranch
 	if strings.TrimSpace(body.PermissionMode) != "" {
-		sess.PermissionMode = s.SetSessionPermissionMode(sess.ID, body.PermissionMode)
+		opts.PermissionMode = NormalizePermissionMode(body.PermissionMode)
+	}
+	sess, err := s.store.CreateSession(pid, strings.TrimSpace(body.Title), safeDir, strings.TrimSpace(body.Model), opts)
+	if err != nil {
+		msg := "会话未保存，请检查存储空间和文件权限"
+		if wtBranch != "" {
+			msg += "。已创建的工作树仍然保留"
+		}
+		writePlainJSON(w, 500, map[string]string{"error": msg})
+		return
 	}
 	s.invalidateSessionsCache()
 	s.emitHubEvent(HubEvent{
@@ -164,16 +180,15 @@ func (s *Server) handleLocalGetSession(w http.ResponseWriter, r *http.Request, i
 	sliced.TotalMessages = total
 	sliced.StartIndex = start
 	sliced.HasMore = start > 0
-	sliced.PermissionMode = s.GetSessionPermissionMode(id)
-	hasLiveRun := s.getRun(id, runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)) != nil
-	writePlainJSON(w, http.StatusOK, map[string]any{
-		"session":    sliced,
-		"hasLiveRun": hasLiveRun,
-		"queue":      s.listQueue(id),
-	})
+	sliced.PermissionMode = s.permissionMode(permissionKey(sess.SessionSummary))
+	sliced.ID = id
+	s.rememberNativeTarget(taskActor{local: true}, id, sess, access)
+	state := s.taskState(taskActor{local: true}, access, sess)
+	state["session"] = sliced
+	writePlainJSON(w, http.StatusOK, state)
 }
 
-func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) handleLocalPrompt(w http.ResponseWriter, r *http.Request, id string, steer bool) {
 	sess, ok := s.loadAnySession(id)
 	if !ok {
 		writePlainJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
@@ -189,13 +204,26 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 		writePlainJSON(w, 403, map[string]string{"error": err.Error()})
 		return
 	}
-	var body struct {
-		Prompt          string `json:"prompt"`
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
+	var body promptBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Prompt) == "" {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "prompt is required"})
+		return
+	}
+	need := chat
+	if steer {
+		need = control
+		// A legacy steer already carries a specific run ID. Verify its
+		// captured scope before stopping it, even without a detail read.
+		if body.ExpectedTarget == nil {
+			body.ExpectedTarget = &promptTarget{sess.ProviderID, sess.Workdir, sess.OriginForm, sess.ID, control.String()}
+		}
+	}
+	if !s.pinPrompt(taskActor{local: true}, id, sess, body.ExpectedTarget, need) {
+		writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
+		return
+	}
+	if steer && !s.stopForSteer(r, id, sess, *body.ExpectedTarget) {
+		writePlainJSON(w, http.StatusConflict, map[string]string{"error": "未发送追问，请刷新并核对原任务与项目"})
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
@@ -203,64 +231,83 @@ func (s *Server) handleLocalSendMessage(w http.ResponseWriter, r *http.Request, 
 	if model == "" {
 		model = sess.Model
 	}
-	run, queued, q := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
-	if queued {
-		writePlainJSON(w, http.StatusAccepted, map[string]any{"queued": true, "queue": q})
+	run, queued, _ := s.dispatchOrEnqueueTurn(id, sess, prov, workdir, prompt, model, strings.TrimSpace(body.ReasoningEffort), "desktop")
+	if run == nil && !queued {
+		writePlainJSON(w, 409, map[string]string{"error": "会话已变化、正在被网关使用或工作区正在恢复快照，请刷新后重试"})
 		return
 	}
+	if queued {
+		_, level := s.policy().resolve(workdir)
+		if level < view {
+			writePlainJSON(w, 403, map[string]string{"error": "项目权限已变化"})
+			return
+		}
+		state := s.taskState(taskActor{local: true}, level, sess)
+		state["queued"] = true
+		writePlainJSON(w, http.StatusAccepted, state)
+		return
+	}
+	w.Header().Set("X-MeshDesk-Run-ID", run.runID)
+	w.Header().Set("X-MeshDesk-Can-Cancel", "true")
 	s.pipeRunToPlainSSE(w, r, run)
 }
 
 func (s *Server) handleLocalStreamSession(w http.ResponseWriter, r *http.Request, id string) {
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
-	}
-	s.pipeRunToPlainSSE(w, r, s.getRun(id, remoteID))
+	s.pipeRunToPlainSSE(w, r, s.sessionStream(id))
 }
 
 func (s *Server) handleLocalSetPermission(w http.ResponseWriter, r *http.Request, id string) {
 	var body struct {
-		Mode string `json:"mode"`
+		Mode           string        `json:"mode"`
+		ExpectedTarget *promptTarget `json:"expectedTarget"`
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil {
 		writePlainJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
 	}
-	mode := s.SetSessionPermissionMode(id, body.Mode)
+	sess, ok := s.loadAnySession(id)
+	if !ok || !s.pinPrompt(taskActor{local: true}, id, sess, body.ExpectedTarget, control) || !s.matchesTurnTarget(sess) {
+		writePlainJSON(w, http.StatusConflict, map[string]string{"error": changedTarget})
+		return
+	}
+	mode := s.setPermissionMode(permissionKey(sess.SessionSummary), body.Mode)
+	if mode == "" {
+		writePlainJSON(w, 500, map[string]string{"error": "会话权限未保存"})
+		return
+	}
 	s.emitHubEvent(HubEvent{Type: "permission_changed", SessionID: id, Title: mode})
 	writePlainJSON(w, http.StatusOK, map[string]any{"ok": true, "permissionMode": mode})
 }
 
-func (s *Server) handleLocalSteerSession(w http.ResponseWriter, r *http.Request, id string) {
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
+func (s *Server) stopForSteer(r *http.Request, id string, sess *discovery.SessionDetail, target promptTarget) bool {
+	alias := runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID, sess.OriginForm)
+	run := s.getRun(sess.ID, alias)
+	expected := r.URL.Query().Get("runId")
+	policy := s.policy()
+	_, level := policy.resolve(sess.Workdir)
+	if expected == "" || run == nil || expected != run.runID || level != control ||
+		!s.canStop(taskActor{local: true}, level, sess, run) || !s.matchesTurnTarget(sess) {
+		return false
 	}
-	if run := s.getRun(id, remoteID); run != nil {
-		run.cancel()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if s.getRun(id, remoteID) == nil {
-				break
-			}
-			time.Sleep(40 * time.Millisecond)
+	s.mu.Lock()
+	if s.runs[run.id] != run || run.stopRequested || run.revoked || s.policyEpoch != policy.epoch {
+		s.mu.Unlock()
+		return false
+	}
+	run.stopRequested = true
+	s.mu.Unlock()
+	run.cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && r.Context().Err() == nil {
+		if current := s.getRun(sess.ID, alias); current != run {
+			// Never resolve the follow-up to a different session or project
+			// just because it now occupies the old public ID.
+			fresh, ok := s.loadAnySession(id)
+			return current == nil && ok && target.matches(fresh) && s.policy().epoch == policy.epoch
 		}
+		time.Sleep(40 * time.Millisecond)
 	}
-	s.handleLocalSendMessage(w, r, id)
-}
-
-func (s *Server) handleLocalCancelSession(w http.ResponseWriter, id string) {
-	remoteID := ""
-	if sess, ok := s.loadAnySession(id); ok {
-		remoteID = runAlias(sess.ProviderID, sess.Workdir, sess.RemoteSessionID)
-	}
-	if run := s.getRun(id, remoteID); run != nil {
-		run.cancel()
-		writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
-		return
-	}
-	writePlainJSON(w, http.StatusOK, map[string]bool{"cancelled": false})
+	return false
 }
 
 func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *detachedRun) {
@@ -286,7 +333,8 @@ func (s *Server) pipeRunToPlainSSE(w http.ResponseWriter, r *http.Request, run *
 		writeEvt(provider.StreamEvent{Type: "idle"})
 		return
 	}
-	allowed := s.streamAccess(run)
+	allowed, closeStreamAccess := s.streamAccess(run)
+	defer closeStreamAccess()
 	replay, ch, done := run.subscribe()
 	defer run.unsubscribe(ch)
 	for _, evt := range replay {

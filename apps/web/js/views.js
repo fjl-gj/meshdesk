@@ -117,14 +117,22 @@ export function renderTerminalHub(root, hosts, statuses) {
   </div>`;
 }
 
+export const canControl = s => !!s && ['', 'control'].includes(s.projectAccess ?? '');
+export const canSend = s => canControl(s) || s?.projectAccess === 'chat';
+export const canView = s => canSend(s) || s?.projectAccess === 'view';
+
 function renderSessionTile(s, showProject) {
   const title = s.title || s.firstPrompt || '未命名会话';
   const rel = formatRelTime(s.updatedAt || s.createdAt);
   const subParts = [];
+  if (!canView(s)) subParts.push('需在电脑端调整项目权限');
+  else if (!canSend(s)) subParts.push('仅查看');
+  else if (!canControl(s)) subParts.push('可对话');
+  if (!s.workdir && s.projectName) subParts.push(s.projectName);
   if (showProject && s.workdir) subParts.push(projectNameOf(s.workdir));
   if (!showProject && s.model) subParts.push(s.model);
   subParts.push(providerLabel(s.providerId));
-  return `<div class="sess-row" data-action="open-sess" data-id="${escHtml(s.id)}">
+  return `<div class="sess-row" data-action="${canView(s) ? 'open-sess' : 'locked-sess'}" data-id="${escHtml(s.id)}">
     ${agentLogoHtml(s.providerId, 28)}
     <div class="sess-info">
       <div class="sess-title">${escHtml(title)}</div>
@@ -138,7 +146,7 @@ function renderSessionTile(s, showProject) {
 function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, provId) {
   return itemsByProj.map(([pName, items], idx) => {
     const ungrouped = isUngrouped(pName);
-    const rowKey = `${keyPrefix}::${pName}`;
+    const rowKey = `${keyPrefix}::${projectDirKey(items[0])}`;
     const isOpen = q ? true : expandedSet.has(rowKey);
     const hasRun = items.some((s) => s.running);
     const rel = formatRelTime(items[0].updatedAt || items[0].createdAt);
@@ -159,7 +167,7 @@ function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, pr
     const icSvg = isOpen ? FOLDER_OPEN_SVG : FOLDER_SVG;
     const workdir = items[0].workdir || '';
     const tray = isOpen ? `<div class="proj-tray">${items.map((s) => renderSessionTile(s, false)).join('<div class="sess-divider"></div>')}</div>` : '';
-    const addBtn = workdir
+    const addBtn = workdir.trim() && items.every(s => canSend(s) && s.workdir === workdir)
       ? `<button type="button" class="proj-add-btn" data-action="new-in-proj" data-dir="${escHtml(workdir)}" data-prov="${escHtml(provId || items[0].providerId || '')}" title="在此项目新建会话">${PLUS_SVG}</button>` : '';
     const nextIsUngrouped = idx + 1 < itemsByProj.length && isUngrouped(itemsByProj[idx + 1][0]);
     const div = (idx < itemsByProj.length - 1 && !nextIsUngrouped) ? '<div class="proj-divider"></div>' : '';
@@ -178,14 +186,33 @@ function renderProjectRows(itemsByProj, showBadge, expandedSet, keyPrefix, q, pr
   }).join('');
 }
 
+export function projectDirKey(s) {
+  const raw = String(s.workdir || '');
+  const path = raw.startsWith('/') ? raw : raw.replace(/\\/g, '/');
+  return path.replace(/\/+$/, '') || raw;
+}
+
 function groupByProject(list) {
   const map = new Map();
   for (const s of list) {
-    const pName = projectNameOf(s.workdir);
-    if (!map.has(pName)) map.set(pName, []);
-    map.get(pName).push(s);
+    const dir = projectDirKey(s);
+    if (!map.has(dir)) map.set(dir, []);
+    map.get(dir).push(s);
   }
-  return [...map.entries()].sort(([a], [b]) => (isUngrouped(a) === isUngrouped(b) ? 0 : (isUngrouped(a) ? 1 : -1)));
+  const suffixCount = new Map();
+  const parts = [...map.keys()].map(dir => dir.split('/'));
+  for (const path of parts) {
+    for (let i = 1; i <= path.length; ++i) {
+      const suffix = path.slice(-i).join('/');
+      suffixCount.set(suffix, (suffixCount.get(suffix) || 0) + 1);
+    }
+  }
+  return [...map.entries()].map(([dir, items], index) => {
+    const path = parts[index];
+    let n = 1;
+    while (n < path.length && suffixCount.get(path.slice(-n).join('/')) > 1) ++n;
+    return [path.slice(-n).join('/') || projectNameOf(dir), items];
+  }).sort(([a], [b]) => Number(isUngrouped(a)) - Number(isUngrouped(b)));
 }
 
 export function renderProviderPicker(btnEl, listEl, providers, sessions, selectedId) {
@@ -248,7 +275,7 @@ export function renderSessions(root, sessions, query, provFilter, hasHost, viewM
   if (provFilter && provFilter !== 'all') projCount = groupByProject(filtered).length;
   else {
     const byP = new Set();
-    for (const s of filtered) byP.add(`${s.providerId}::${projectNameOf(s.workdir)}`);
+    for (const s of filtered) byP.add(`${s.providerId}::${projectDirKey(s)}`);
     projCount = byP.size;
   }
   if (projLbl) projLbl.textContent = `项目 (${projCount})`;
@@ -387,10 +414,18 @@ export function renderGitStatus(root, res) {
     return;
   }
   root.innerHTML = `<div class="muted mono" style="font-size:12px">分支：${escHtml(res.branch || 'HEAD')} · ${files.length} 个变更文件</div>` +
-    files.map((f) => `<div class="diff-file" data-action="open-diff-file" data-path="${escHtml(f.path)}" data-untracked="${f.untracked ? '1' : '0'}">
-      <span class="mono truncate">${escHtml(f.status || 'M')} ${escHtml(f.path)}</span>
+    files.map((f) => `<div class="diff-file" data-action="open-diff-file" data-untracked="${f.untracked ? '1' : '0'}">
+      <span class="mono truncate" style="white-space:pre"></span>
       <span class="mono muted">+${f.added || 0} -${f.deleted || 0}</span>
     </div>`).join('') + `<div id="diffCodeArea"></div>`;
+  const label = p => /(^|\/)\s|\s(\/|$)|[\x00-\x1f"\\]/.test(p) ? JSON.stringify(p) : p;
+  root.querySelectorAll('.diff-file').forEach((row, i) => {
+    const file = files[i];
+    row.dataset.path = file.path;
+    row.dataset.version = file.version || '';
+    const from = file.originalPath ? label(file.originalPath) + ' → ' : '';
+    row.firstElementChild.textContent = (file.status || 'M') + ' ' + from + label(file.path);
+  });
 }
 
 export function renderAccountCard(root, acct, hostCount) {

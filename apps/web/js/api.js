@@ -30,7 +30,7 @@ export async function pairHost(rawUri, customName = '') {
       clientPub: mat.clientPubB64,
       pairCode: parsed.code,
       proof: mat.proofB64,
-      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: '0.12.37' },
+      meta: { model: detectClientLabel(), androidVer: 'Web/PWA', appVersion: '0.12.38' },
     }),
   });
   const data = await resp.json().catch(() => ({}));
@@ -101,7 +101,7 @@ export async function signedJson(host, method, pathWithQuery, payload = null, si
     ? await decryptJson(host.sharedKey, raw, ctx.aad)
     : raw;
   if (!resp.ok) {
-    throw new Error(formatHttpError(resp.status, decoded));
+    throw Object.assign(new Error(formatHttpError(resp.status, decoded)), { status: resp.status });
   }
   return decoded;
 }
@@ -134,15 +134,20 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
       const parsed = JSON.parse(errText);
       dec = parsed?.v === 1 ? await decryptJson(host.sharedKey, parsed, ctx.aad) : parsed;
     } catch {}
-    throw new Error(formatHttpError(resp.status, dec));
+    throw Object.assign(new Error(formatHttpError(resp.status, dec)), { status: resp.status });
   }
   if (!resp.body) throw new Error('浏览器不支持流式读取');
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
+  const sessionStream = pathWithQuery.startsWith('/api/v1/sessions/');
+  let next = 1;
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      if (sessionStream) throw new Error('输出中断，请核对会话状态');
+      break;
+    }
     buf += dec.decode(value, { stream: true });
     const frames = buf.split('\n\n');
     buf = frames.pop() || '';
@@ -157,8 +162,26 @@ export async function openEncryptedSSE(host, method, pathWithQuery, payload, onE
           const evt = (obj && obj.v === 1 && obj.n && obj.c)
             ? await decryptJson(host.sharedKey, obj, ctx.aad)
             : obj;
+          if (sessionStream) {
+            if (evt.seq !== undefined || evt.through !== undefined || next > 1) {
+              const through = evt.through ?? evt.seq;
+              if (evt.seq !== next || !Number.isSafeInteger(through) || through < next) throw new Error();
+              next = through + 1;
+            }
+          }
           onEvent(evt);
-        } catch {}
+          // Bridge sends a single queued receipt without a run ID. Like the
+          // other session terminal frames it is conclusive even if EOF stalls.
+          if (sessionStream && ['done', 'error', 'idle', 'queued'].includes(evt.type)) {
+            reader.cancel().catch(() => {});
+            return;
+          }
+        } catch {
+          if (sessionStream) {
+            await reader.cancel().catch(() => {});
+            throw new Error('输出不完整，正在重新核对会话');
+          }
+        }
       }
     }
   }
@@ -175,7 +198,10 @@ export const BridgeApi = {
   sessionDetail: (host, id, limit = 60, signal) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}?limit=${limit}`, null, signal),
   createSession: (host, body) => signedJson(host, 'POST', '/api/v1/sessions', body),
   deleteSession: (host, id) => signedJson(host, 'DELETE', `/api/v1/sessions/${encodeURIComponent(id)}`),
-  cancelSession: (host, id) => signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/cancel`, {}),
+  cancelSession: (host, id, runId) => signedJson(host, 'POST',
+    `/api/v1/sessions/${encodeURIComponent(id)}/cancel` + (runId ? '?runId=' + encodeURIComponent(runId) : ''), {}),
+  removeQueued: (host, id, qid) => signedJson(host, 'DELETE',
+    `/api/v1/sessions/${encodeURIComponent(id)}/queue` + (qid ? '?qid=' + encodeURIComponent(qid) : '')),
   sendMessageStream: (host, id, body, onEvent, signal) =>
     openEncryptedSSE(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/messages`, body, onEvent, signal),
   attachStream: (host, id, onEvent, signal) =>
@@ -186,8 +212,8 @@ export const BridgeApi = {
   decideApproval: (host, id, approved) =>
     signedJson(host, 'POST', `/api/v1/approvals/${encodeURIComponent(id)}/decide`, { decision: approved ? 'approve' : 'reject' }),
   gitStatus: (host, id) => signedJson(host, 'GET', `/api/v1/sessions/${encodeURIComponent(id)}/git/status`),
-  gitDiff: (host, id, path = '', untracked = false) =>
-    signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked }),
+  gitDiff: (host, id, path = '', untracked = false, version = '') =>
+    signedJson(host, 'POST', `/api/v1/sessions/${encodeURIComponent(id)}/git/diff`, { path, untracked, version }),
   terminalExec: (host, cwd, command, runId, onEvent, signal) =>
     openEncryptedSSE(host, 'POST', '/api/v1/terminal/exec', { cwd, command, runId }, onEvent, signal),
   terminalCancel: (host, runId) =>

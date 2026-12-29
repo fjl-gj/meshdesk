@@ -1,6 +1,8 @@
 (function () {
   const LANG_KEY = 'meshdesk_lang';
   const DICT = {
+    '第三方直连': 'Direct integrations',
+    '本机直连 Telegram，消息经 Telegram 云端传输。敏感内容请使用 MeshDesk Go。': 'Connects directly to Telegram. Messages travel through the Telegram cloud. Use MeshDesk Go for sensitive content.',
     // Main & Settings Sidebar
     '会话': 'Sessions',
     '智能体': 'Agents',
@@ -14,6 +16,15 @@
     '服务与目录': 'Service & Workspaces',
     '管理授权代码目录、本地监听端口、下载加速代理与本地 API 网关': 'Manage whitelisted workspaces, bridge port, download mirror, and local API.',
     '授权项目目录': 'Authorized Workspaces',
+    '会话缺少项目目录，请在原项目中打开会话': 'No project directory. Open this session in the original project.',
+    '根目录或网络目录不能自动授权': 'Automatic access excludes root and network directories.',
+    '主目录不能自动授权，请使用具体项目目录': 'Automatic access excludes the home folder. Use a project directory.',
+    '项目目录不可用，请检查目录是否已移动': 'Project directory unavailable. Check whether it moved.',
+    '已发现的会话项目': 'Discovered session projects',
+    '仅手动授权的目录': 'Manual workspaces only',
+    '自动允许续聊（只读执行）': 'Allow chat (read-only execution)',
+    '自动允许操作（可修改代码）': 'Allow control (can edit code)',
+    '已配对手机、网页、微信和跟随 Studio 的 Telegram 使用相同项目范围。可对话时能停止本人任务、撤回本人排队消息。仅信任的项目开启控制。手动限制优先，终端和外部 API 仍需单独授权。': 'Paired phones, web, WeChat and Telegram following Studio share the same project scope. Chat access lets you stop your own tasks and withdraw your queued messages. Enable control only for trusted projects. Manual restrictions take priority. Terminals and external APIs still need explicit access.',
     '项目目录': 'Workspaces',
     '网络与端口': 'Network & Port',
     '本地 API': 'Local API',
@@ -248,6 +259,7 @@
   const origText = new WeakMap();
   let observer = null;
   let rafId = null;
+  let lastLanguage;
 
   function getLangPref() { return localStorage.getItem(LANG_KEY) || 'system'; }
   function isEn() {
@@ -274,6 +286,11 @@
     const en = isEn();
     const pref = getLangPref();
     document.documentElement.lang = en ? 'en' : 'zh-CN';
+    const language = en ? 'en' : 'zh';
+    if (lastLanguage !== language) {
+      lastLanguage = language;
+      window.dispatchEvent(new CustomEvent('meshdesk-language', {detail:language}));
+    }
     ['system', 'zh', 'en'].forEach((k) => {
       document.getElementById('lang-' + k)?.classList.toggle('active', pref === k);
     });
@@ -320,6 +337,9 @@
     localStorage.setItem(LANG_KEY, lang);
     applyI18n();
   };
+
+  window.addEventListener('languagechange', applyI18n);
+  window.addEventListener('storage', e => { if (e.key === LANG_KEY) applyI18n(); });
 
   function bootI18n() {
     observer = new MutationObserver(scheduleI18n);
