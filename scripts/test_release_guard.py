@@ -9,6 +9,20 @@ from verify_android_release import LAST_TEST_BUILD, RELEASE_CERT, android_versio
 
 
 class AndroidRelease(unittest.TestCase):
+    def test_build_tools_37_requires_one_pinned_v2_signer(self):
+        info = "package: name='com.meshdesk.app' versionCode='102' versionName='0.12.22'\nnative-code: 'arm64-v8a'"
+        signer = f"V2 Signer: certificate SHA-256 digest: {RELEASE_CERT}"
+        output = f"V2 Signer: certificate DN: CN=Example\r\n{signer}\r\n"
+        verify_release(output, info, "0.12.22", 102)
+
+        legacy = signer.replace("V2 Signer:", "Signer #1")
+        wrong = signer.replace(RELEASE_CERT, "0" * 64)
+        for certs in (wrong, signer[:-1], signer.replace("V2 Signer:", "Unknown:"),
+                      output + signer, output + legacy, legacy + "\n" + wrong,
+                      output + wrong.replace("V2 Signer:", "Other signer:")):
+            with self.subTest(certs=certs), self.assertRaises(ValueError):
+                verify_release(certs, info, "0.12.22", 102)
+
     def test_rejects_wrong_build_even_with_matching_identity_and_version(self):
         signer = f"Signer #1 certificate SHA-256 digest: {RELEASE_CERT}"
         planned = LAST_TEST_BUILD + 1
