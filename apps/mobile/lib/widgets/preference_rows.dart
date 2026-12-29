@@ -1,6 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
+import 'mesh_visuals.dart';
+
+import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
+
+Widget _preferenceMark(AppPalette p, IconData icon) {
+  final accent = icon == LucideIcons.mic || icon == LucideIcons.download
+      ? p.onlineGreen
+      : icon == LucideIcons.sparkles
+      ? p.amber
+      : icon == LucideIcons.cloud || icon == LucideIcons.languages
+      ? p.blue
+      : p.brandStart;
+  return TintIcon(icon, accent: accent, size: 28);
+}
 
 Widget preferenceRow(
   AppPalette p, {
@@ -22,7 +36,7 @@ Widget preferenceRow(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: p.textSecondary),
+            _preferenceMark(p, icon),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -74,7 +88,7 @@ Widget preferenceChoice<T>(
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 18, color: p.textSecondary),
+            _preferenceMark(p, icon),
             const SizedBox(width: 10),
             Flexible(child: Text(title, style: AppLayout.item)),
           ],
@@ -94,7 +108,7 @@ Widget preferenceChoice<T>(
                   style: TextButton.styleFrom(
                     minimumSize: const Size(AppLayout.target, 36),
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    backgroundColor: value == opt.$1 ? p.surface : null,
+                    backgroundColor: value == opt.$1 ? p.lavender : null,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(9),
                       side: BorderSide(color: value == opt.$1 ? p.border : Colors.transparent),

@@ -496,7 +496,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       case 'D':
         return p.danger;
       case 'R':
-        return const Color(0xFF8B5CF6);
+        return p.blue;
       default:
         return p.brandStart;
     }

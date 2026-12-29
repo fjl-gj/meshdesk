@@ -28,39 +28,52 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color onlineGreen;
   final Color danger;
 
+  bool get isDark => bg.computeLuminance() < .4;
+  Color get canvas => isDark ? bg : surface;
+  Color get blue => isDark ? const Color(0xff99baff) : const Color(0xff356bd4);
+  Color get amber => isDark ? const Color(0xffffbb7c) : const Color(0xffac580f);
+  Color get lavender => isDark ? const Color(0xff30284b) : const Color(0xffefeaff);
+  Color get mint => isDark ? const Color(0xff173d36) : const Color(0xffd7f8ee);
+  Color get solid => isDark ? brandEnd : brandStart;
+  LinearGradient get panelWash => LinearGradient(
+    colors: [surface, lavender],
+    begin: Alignment.centerLeft,
+    end: Alignment.bottomRight,
+  );
+
   static const dark = AppPalette(
-    bg: Color(0xFF09090B),
-    surface: Color(0xFF121215),
-    surfaceElevated: Color(0xFF18181B),
-    border: Color(0xFF27272A),
-    textPrimary: Color(0xFFFAFAFA),
-    textSecondary: Color(0xFFA1A1AA),
-    brandStart: Color(0xFF3B82F6),
-    brandEnd: Color(0xFF2563EB),
-    directAccent: Color(0xFF10B981),
-    onlineGreen: Color(0xFF22C55E),
-    danger: Color(0xFFEF4444),
+    bg: Color(0xff111115),
+    surface: Color(0xff1c1c24),
+    surfaceElevated: Color(0xff25252f),
+    border: Color(0xff30303b),
+    textPrimary: Color(0xfff6f5fa),
+    textSecondary: Color(0xffa9a9ba),
+    brandStart: Color(0xffbbabff),
+    brandEnd: Color(0xff6746de),
+    directAccent: Color(0xff60d5bb),
+    onlineGreen: Color(0xff6be3ba),
+    danger: Color(0xffff808e),
   );
 
   static const light = AppPalette(
-    bg: Color(0xFFF8F8FA),
-    surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF4F4F5),
-    border: Color(0xFFE4E4E7),
-    textPrimary: Color(0xFF09090B),
-    textSecondary: Color(0xFF60636D),
-    brandStart: Color(0xFF2563EB),
-    brandEnd: Color(0xFF1D4ED8),
-    directAccent: Color(0xFF059669),
-    onlineGreen: Color(0xFF087650),
-    danger: Color(0xFFDC2626),
+    bg: Color(0xfff6f7fb),
+    surface: Color(0xffffffff),
+    surfaceElevated: Color(0xfff1f2f6),
+    border: Color(0xffe5e5ef),
+    textPrimary: Color(0xff181821),
+    textSecondary: Color(0xff656574),
+    brandStart: Color(0xff6545d9),
+    brandEnd: Color(0xff5033c5),
+    directAccent: Color(0xff087868),
+    onlineGreen: Color(0xff09765a),
+    danger: Color(0xffc53346),
   );
 
   LinearGradient get brandGradient => LinearGradient(
-        colors: [brandStart, brandEnd],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      );
+    colors: [isDark ? const Color(0xff7957ee) : brandStart, brandEnd],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
 
   @override
   AppPalette copyWith() => this;
@@ -85,8 +98,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
 }
 
 extension AppPaletteX on BuildContext {
-  AppPalette get palette =>
-      Theme.of(this).extension<AppPalette>() ?? AppPalette.dark;
+  AppPalette get palette => Theme.of(this).extension<AppPalette>() ?? AppPalette.dark;
 
   // The shell lays out its navigation bar separately. Only reserve list breathing room.
   double get dockInset => MediaQuery.paddingOf(this).bottom + 12;
@@ -94,7 +106,7 @@ extension AppPaletteX on BuildContext {
 
 abstract final class AppLayout {
   static const double page = 16, group = 16, inline = 8, tileGap = 12;
-  static const double panelRadius = 16, inputRadius = 12, sheetRadius = 24;
+  static const double panelRadius = 20, inputRadius = 14, sheetRadius = 26;
   static const double target = 48;
   static const title = TextStyle(fontSize: 20, height: 1.4, fontWeight: FontWeight.w600);
   static const item = TextStyle(fontSize: 15, height: 1.45, fontWeight: FontWeight.w500);
@@ -110,35 +122,54 @@ class AppTheme {
   static ThemeData light() => _build(AppPalette.light, Brightness.light);
 
   static ShadTextTheme _shadTextTheme() => ShadTextTheme(
-        family: 'Inter',
-        p: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-        small: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-        muted: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-        large: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-        h4: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-      );
+    family: 'Inter',
+    p: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+    small: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+    muted: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+    large: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+    h4: const TextStyle(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+  );
 
-  static ShadThemeData shadDark() => ShadThemeData(
-        brightness: Brightness.dark,
-        colorScheme: const ShadZincColorScheme.dark(),
-        textTheme: _shadTextTheme(),
-      );
+  static ShadThemeData shadDark() => _shad(AppPalette.dark);
+  static ShadThemeData shadLight() => _shad(AppPalette.light);
 
-  static ShadThemeData shadLight() => ShadThemeData(
-        brightness: Brightness.light,
-        colorScheme: const ShadZincColorScheme.light(),
-        textTheme: _shadTextTheme(),
-      );
+  static ShadThemeData _shad(AppPalette p) {
+    final base = p.isDark ? const ShadZincColorScheme.dark() : const ShadZincColorScheme.light();
+    return ShadThemeData(
+      brightness: p.isDark ? Brightness.dark : Brightness.light,
+      radius: BorderRadius.circular(AppLayout.inputRadius),
+      colorScheme: base.copyWith(
+        background: p.bg,
+        foreground: p.textPrimary,
+        card: p.surface,
+        cardForeground: p.textPrimary,
+        popover: p.surface,
+        popoverForeground: p.textPrimary,
+        primary: p.solid,
+        primaryForeground: Colors.white,
+        secondary: p.surfaceElevated,
+        secondaryForeground: p.textPrimary,
+        muted: p.surfaceElevated,
+        mutedForeground: p.textSecondary,
+        accent: p.lavender,
+        accentForeground: p.textPrimary,
+        border: p.border,
+        input: p.border,
+        ring: p.brandStart,
+      ),
+      textTheme: _shadTextTheme(),
+    );
+  }
 
   static ThemeData _build(AppPalette p, Brightness brightness) {
     final scheme = ColorScheme(
       brightness: brightness,
       primary: p.brandStart,
-      onPrimary: Colors.white,
+      onPrimary: p.isDark ? p.bg : Colors.white,
       secondary: p.directAccent,
-      onSecondary: Colors.white,
+      onSecondary: p.isDark ? p.bg : Colors.white,
       error: p.danger,
-      onError: Colors.white,
+      onError: p.isDark ? p.bg : Colors.white,
       surface: p.surface,
       onSurface: p.textPrimary,
       onSurfaceVariant: p.textSecondary,
@@ -154,6 +185,38 @@ class AppTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: p.bg,
       extensions: [p],
+      dividerColor: p.border,
+      dividerTheme: DividerThemeData(color: p.border, thickness: .8),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppLayout.sheetRadius)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppLayout.panelRadius)),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: p.border),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: p.textSecondary,
+        textColor: p.textPrimary,
+        selectedColor: p.brandStart,
+        selectedTileColor: p.lavender,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: p.brandStart,
+        selectionColor: p.brandStart.withValues(alpha: .22),
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: p.bg,
         surfaceTintColor: Colors.transparent,
@@ -163,18 +226,20 @@ class AppTheme {
           color: p.textPrimary,
           fontFamily: 'Inter',
           fontFamilyFallback: fontFallback,
-          fontSize: 20,
-          fontWeight: FontWeight.w600,
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
       ),
-      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
-        backgroundColor: brightness == Brightness.dark ? p.brandEnd : p.brandStart,
-        foregroundColor: Colors.white,
-        minimumSize: const Size(AppLayout.target, AppLayout.target),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppLayout.inputRadius)),
-        textStyle: AppLayout.item.copyWith(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
-      )),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: brightness == Brightness.dark ? p.brandEnd : p.brandStart,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(AppLayout.target, AppLayout.target),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppLayout.inputRadius)),
+          textStyle: AppLayout.item.copyWith(fontFamily: 'Inter', fontFamilyFallback: fontFallback),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: p.surfaceElevated,

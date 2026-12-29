@@ -296,16 +296,16 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
     );
   }
 
-  Color _lineColor(_TermLineKind k) {
+  Color _lineColor(_TermLineKind k, AppPalette p) {
     switch (k) {
       case _TermLineKind.prompt:
-        return const Color(0xFF38BDF8);
+        return p.brandStart;
       case _TermLineKind.stdout:
-        return const Color(0xFFE4E4E7);
+        return p.textPrimary;
       case _TermLineKind.stderr:
-        return const Color(0xFFFCA5A5);
+        return p.danger;
       case _TermLineKind.status:
-        return const Color(0xFF86EFAC);
+        return p.onlineGreen;
     }
   }
 
@@ -317,10 +317,10 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
         : (widget.sshHost?.addressLabel ?? 'SSH');
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0D11),
+      backgroundColor: p.canvas,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF12141A),
-        foregroundColor: Colors.white,
+        backgroundColor: p.canvas,
+        foregroundColor: p.textPrimary,
         titleSpacing: 0,
         toolbarHeight: 16 + MediaQuery.textScalerOf(context).scale(40),
         title: Column(
@@ -336,7 +336,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 13, fontFamily: 'JetBrainsMono'),
+              style: TextStyle(color: p.textSecondary, fontSize: 13, fontFamily: 'JetBrainsMono'),
             ),
           ],
         ),
@@ -348,7 +348,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
               icon: Icon(
                 LucideIcons.refreshCw,
                 size: 18,
-                color: _sshConnected ? const Color(0xFF22C55E) : const Color(0xFFF59E0B),
+                color: _sshConnected ? p.onlineGreen : p.amber,
               ),
             ),
           IconButton(
@@ -377,7 +377,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
                         fontFamily: 'JetBrainsMono',
                         fontSize: 13,
                         height: 1.4,
-                        color: _lineColor(ln.kind),
+                        color: _lineColor(ln.kind, p),
                         fontWeight: ln.kind == _TermLineKind.prompt ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
@@ -398,9 +398,9 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-        decoration: const BoxDecoration(
-          color: Color(0xFF12141A),
-          border: Border(top: BorderSide(color: Color(0xFF27272A))),
+        decoration: BoxDecoration(
+          color: p.surface,
+          border: Border(top: BorderSide(color: p.border)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -428,7 +428,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
                 if (compact)
                   PopupMenuButton<VoidCallback>(
                     tooltip: S.t('快捷键', 'Shortcuts'),
-                    icon: const Icon(Icons.keyboard_alt_outlined, color: Colors.white),
+                    icon: Icon(Icons.keyboard_alt_outlined, color: p.textPrimary),
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
                       PopupMenuItem(value: _interrupt, child: const Text('Ctrl+C')),
@@ -441,27 +441,23 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
                 Expanded(
                   child: TextField(
                     controller: _inputCtrl,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontFamily: 'JetBrainsMono',
-                      fontSize: 13,
-                    ),
+                    style: TextStyle(color: p.textPrimary, fontFamily: 'JetBrainsMono', fontSize: 13),
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _runCommand(),
                     decoration: InputDecoration(
                       isDense: true,
                       filled: true,
-                      fillColor: const Color(0xFF1A1D26),
+                      fillColor: p.surfaceElevated,
                       hintText: S.t('输入命令...', 'Enter command...'),
-                      hintStyle: const TextStyle(color: Color(0xFF71717A), fontSize: 13),
+                      hintStyle: TextStyle(color: p.textSecondary, fontSize: 13),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: Color(0xFF27272A)),
+                        borderSide: BorderSide(color: p.border),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: Color(0xFF27272A)),
+                        borderSide: BorderSide(color: p.border),
                       ),
                     ),
                   ),
@@ -470,8 +466,8 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
                 IconButton.filled(
                   tooltip: _busy ? S.t('中断', 'Interrupt') : S.t('执行', 'Run'),
                   style: IconButton.styleFrom(
-                    backgroundColor: _busy ? p.danger : p.brandStart,
-                    foregroundColor: Colors.white,
+                    backgroundColor: _busy ? p.danger : p.solid,
+                    foregroundColor: _busy && p.isDark ? p.bg : Colors.white,
                   ),
                   onPressed: _busy ? _interrupt : () => _runCommand(),
                   icon: Icon(_busy ? LucideIcons.square : LucideIcons.cornerDownLeft, size: 17),
@@ -485,6 +481,7 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
   }
 
   Widget _keyChip(String label, VoidCallback onTap, {bool danger = false}) {
+    final p = context.palette;
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: InkWell(
@@ -495,16 +492,16 @@ class _TerminalSessionScreenState extends State<TerminalSessionScreen> {
           constraints: const BoxConstraints(minWidth: AppLayout.target),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: danger ? const Color(0x33EF4444) : const Color(0xFF1C1F2A),
+            color: danger ? p.danger.withValues(alpha: .13) : p.surfaceElevated,
             borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: danger ? const Color(0xFFEF4444) : const Color(0xFF2E3240)),
+            border: Border.all(color: danger ? p.danger : p.border),
           ),
           child: Text(
             label,
             style: TextStyle(
               fontFamily: 'JetBrainsMono',
               fontSize: 13,
-              color: danger ? const Color(0xFFFCA5A5) : const Color(0xFFD4D4D8),
+              color: danger ? p.danger : p.textPrimary,
               fontWeight: FontWeight.w600,
             ),
           ),

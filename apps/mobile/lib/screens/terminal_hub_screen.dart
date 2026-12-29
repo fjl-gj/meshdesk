@@ -83,12 +83,8 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
                 icon: Container(
                   width: 36,
                   height: 36,
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Icon(Icons.add_rounded, size: 20, color: p.textPrimary),
+                  decoration: BoxDecoration(color: p.textPrimary, shape: BoxShape.circle),
+                  child: Icon(Icons.add_rounded, size: 21, color: p.canvas),
                 ),
               ),
               const SizedBox(width: 8),
@@ -108,7 +104,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
               else
                 ShadCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  radius: BorderRadius.circular(16),
+                  radius: BorderRadius.circular(AppLayout.panelRadius),
                   child: Column(
                     children: [
                       for (var i = 0; i < bridges.length; i++) ...[
@@ -149,7 +145,7 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
               else
                 ShadCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  radius: BorderRadius.circular(16),
+                  radius: BorderRadius.circular(AppLayout.panelRadius),
                   child: Column(
                     children: [
                       for (var i = 0; i < sshHosts.length; i++) ...[
@@ -192,23 +188,31 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
   }
 
   Widget _sectionLabel(AppPalette p, String text) => Padding(
-        padding: const EdgeInsets.only(left: 4),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: p.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.4,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.only(left: 4),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: p.textSecondary,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
+      ),
+    ),
+  );
 
   Widget _emptyCard(AppPalette p, String text) => ShadCard(
-        padding: const EdgeInsets.all(14),
-        radius: BorderRadius.circular(AppLayout.panelRadius),
-        child: Text(text, style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.4)),
-      );
+    padding: const EdgeInsets.all(14),
+    radius: BorderRadius.circular(AppLayout.panelRadius),
+    child: Row(
+      children: [
+        Icon(Icons.dns_outlined, color: p.brandStart, size: 24),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(text, style: TextStyle(color: p.textSecondary, fontSize: 13, height: 1.55)),
+        ),
+      ],
+    ),
+  );
 
   Widget _hostRow(
     AppPalette p, {
@@ -218,54 +222,49 @@ class _TerminalHubScreenState extends State<TerminalHubScreen> {
     required String subtitle,
     required VoidCallback onTap,
     Widget? trailing,
-  }) =>
-      InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, size: 17, color: accent),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.textSecondary, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-              if (trailing != null)
-                trailing
-              else
-                Icon(Icons.chevron_right_rounded, size: 18, color: p.textSecondary),
-            ],
+  }) => InkWell(
+    borderRadius: BorderRadius.circular(10),
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, size: 21, color: accent),
           ),
-        ),
-      );
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textSecondary, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null)
+            trailing
+          else
+            Icon(Icons.chevron_right_rounded, size: 18, color: p.textSecondary),
+        ],
+      ),
+    ),
+  );
 }

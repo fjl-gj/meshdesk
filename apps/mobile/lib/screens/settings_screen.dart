@@ -164,8 +164,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final relayCount = widget.relayRepo?.relays.length ?? 0;
         final updTag = alerts.availableUpdateTag;
         final isShortScreen = MediaQuery.sizeOf(context).height < 720;
-        final sectionGap = isShortScreen ? 8.0 : 12.0;
-        final bottomPad = widget.embedded ? context.dockInset : MediaQuery.paddingOf(context).bottom + 24;
+        final sectionGap = isShortScreen ? 6.0 : 9.0;
+        final bottomPad = widget.embedded
+            ? context.dockInset
+            : MediaQuery.paddingOf(context).bottom + 16;
         return Scaffold(
           appBar: AppBar(automaticallyImplyLeading: !widget.embedded, title: Text(S.t('设置', 'Settings'))),
           body: Padding(
@@ -178,41 +180,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildBrandCard(context, p, updTag),
-                    SizedBox(height: sectionGap),
-                    _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
-                    const SizedBox(height: 4),
-                    ShadCard(
-                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
-                      radius: BorderRadius.circular(AppLayout.panelRadius),
-                      child: Column(
-                        children: [
-                          preferenceRow(
-                            p,
-                            icon: LucideIcons.mic,
-                            title: S.t('语音助手', 'Voice Assistant'),
-                            subtitle: S.t('云语音、额度与播报设置', 'Cloud voice, usage & playback'),
-                            badge: voice.custom
-                                ? S.t('自定义', 'Custom')
-                                : voice.loggedIn
-                                ? S.t('云语音', 'Cloud')
-                                : S.t('请登录', 'Sign in'),
-                            badgeColor: voice.isConfigured ? p.onlineGreen : p.brandStart,
-                            onTap: () =>
-                                Navigator.of(context)
-                                    .push(MaterialPageRoute(builder: (_) => const VoiceSettingsScreen())),
-                          ),
-                          Divider(height: 1, color: p.border),
-                          preferenceRow(
-                            p,
-                            icon: LucideIcons.sparkles,
-                            title: S.t('快捷指令模板', 'Prompt Templates'),
-                            subtitle: S.t('自定义对话快捷栏指令与排序', 'Customize quick chat prompts & order'),
-                            trailingText: S.t('${tpl.templates.length} 条', '${tpl.templates.length}'),
-                            onTap: () => showPromptTemplateSheet(context),
-                          ),
-                        ],
-                      ),
-                    ),
                     SizedBox(height: sectionGap),
                     _sectionLabel(p, S.t('外观与语言', 'APPEARANCE')),
                     const SizedBox(height: 4),
@@ -245,6 +212,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               (AppLanguage.en, 'EN'),
                             ],
                             onSelect: AppStrings.instance.setLanguage,
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: sectionGap),
+                    _sectionLabel(p, S.t('AI 与工作流', 'AI & WORKFLOW')),
+                    const SizedBox(height: 4),
+                    ShadCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+                      radius: BorderRadius.circular(AppLayout.panelRadius),
+                      child: Column(
+                        children: [
+                          preferenceRow(
+                            p,
+                            icon: LucideIcons.mic,
+                            title: S.t('语音助手', 'Voice Assistant'),
+                            subtitle: S.t('云语音、额度与播报设置', 'Cloud voice, usage & playback'),
+                            badge: voice.custom
+                                ? S.t('自定义', 'Custom')
+                                : voice.loggedIn
+                                ? S.t('云语音', 'Cloud')
+                                : S.t('请登录', 'Sign in'),
+                            badgeColor: voice.isConfigured ? p.onlineGreen : p.brandStart,
+                            onTap: () => Navigator.of(context)
+                                .push(MaterialPageRoute(builder: (_) => const VoiceSettingsScreen())),
+                          ),
+                          Divider(height: 1, color: p.border),
+                          preferenceRow(
+                            p,
+                            icon: LucideIcons.sparkles,
+                            title: S.t('快捷指令模板', 'Prompt Templates'),
+                            subtitle: S.t('自定义对话快捷栏指令与排序', 'Customize quick chat prompts & order'),
+                            trailingText: S.t('${tpl.templates.length} 条', '${tpl.templates.length}'),
+                            onTap: () => showPromptTemplateSheet(context),
                           ),
                         ],
                       ),
@@ -333,15 +334,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmedBackup = loggedIn && !cloud.retryPending && !cloud.restoring &&
         cloud.vaultVersion > 0 && hosts.isNotEmpty && synced == true;
     final email = (cloud.user?['email'] as String?) ?? '';
-    return ShadCard(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      radius: BorderRadius.circular(AppLayout.panelRadius),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: p.panelWash,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(AppLayout.panelRadius),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => _openAccountSheet(context),
         child: Row(
           children: [
-            const BrandLogoMark(size: 36),
+            const BrandLogoMark(size: 40),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -390,7 +395,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: confirmedBackup
+                color: !loggedIn
+                    ? p.solid
+                    : confirmedBackup
                     ? p.onlineGreen.withValues(alpha: 0.14)
                     : p.textPrimary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(999),
@@ -412,7 +419,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? S.t('待同步', 'Pending')
                     : S.t('已登录', 'Signed in'),
                 style: TextStyle(
-                  color: confirmedBackup ? p.onlineGreen : p.textSecondary,
+                  color: !loggedIn
+                      ? Colors.white
+                      : confirmedBackup
+                      ? p.onlineGreen
+                      : p.textSecondary,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),

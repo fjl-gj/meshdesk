@@ -205,12 +205,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: Container(
                     width: 36,
                     height: 36,
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Icon(Icons.add_rounded, size: 20, color: p.textPrimary),
+                    decoration: BoxDecoration(color: p.textPrimary, shape: BoxShape.circle),
+                    child: Icon(Icons.add_rounded, size: 21, color: p.canvas),
                   ),
                 )
               else
