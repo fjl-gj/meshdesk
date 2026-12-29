@@ -36,9 +36,13 @@ def release_build(pubspec, version, previous_code):
 
 
 def verify_release(certificates, badging, version, expected_code):
-    signers = re.findall(r"^Signer #(\d+) certificate SHA-256 digest: (\S+)\s*$",
-                         certificates, re.M | re.I)
-    if len(signers) != 1 or signers[0][0] != "1" or signers[0][1].lower() != RELEASE_CERT:
+    # Build Tools 37 labels our APK's signer by scheme. Count every digest
+    # before matching the label so an extra, unfamiliar signer cannot be ignored.
+    digests = [line.strip() for line in certificates.splitlines()
+               if "certificate sha-256 digest" in line.lower()]
+    if len(digests) != 1 or not re.fullmatch(
+            rf"(?:Signer #1|V2 Signer:) certificate SHA-256 digest: {RELEASE_CERT}",
+            digests[0], re.I):
         raise ValueError("Unexpected Android signing certificate")
     package = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
     if not package or package[1] != "com.meshdesk.app" or package[3] != version:
