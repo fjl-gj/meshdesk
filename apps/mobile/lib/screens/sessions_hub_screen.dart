@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
+import '../widgets/mesh_visuals.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
 import '../services/device_repository.dart';
@@ -40,7 +41,7 @@ class SessionsHubScreen extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.forum_outlined, size: 44, color: p.textSecondary),
+                    const SizedBox.square(dimension: 132, child: OrbitArt()),
                     const SizedBox(height: 12),
                     Text(
                       S.t('暂未连接主机', 'No Host Connected'),

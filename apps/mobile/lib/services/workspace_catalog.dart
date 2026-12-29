@@ -195,6 +195,10 @@ class WorkspaceCatalog {
   final ProjectSort sort;
   late final List<CatalogRow> recent;
   final sections = <CatalogSection>[];
+
+  // Sections are ordered by provider, then by origin within each provider.
+  bool get multipleProviders =>
+      sections.isNotEmpty && sections.first.scope.provider != sections.last.scope.provider;
 }
 
 class ProjectHeader {
@@ -211,6 +215,7 @@ extension CatalogProjection on WorkspaceCatalog {
     required String query,
     required Map<Object, bool> expanded,
     Map<Object, bool> searchExpansion = const {},
+    bool initiallyExpandFirst = true,
   }) {
     final q = query.trim().toLowerCase();
     bool match(CatalogRow row) => q.isEmpty || row.searchText.contains(q);
@@ -235,7 +240,7 @@ extension CatalogProjection on WorkspaceCatalog {
           if ((q.isEmpty ? expanded : searchExpansion)[section.scope] == false) break;
         }
         final open = q.isEmpty
-            ? expanded.putIfAbsent(project.id, () => first)
+            ? expanded.putIfAbsent(project.id, () => initiallyExpandFirst && first)
             : searchExpansion[project.id] ?? true;
         result.add(ProjectHeader(project, matches.length, open));
         if (open) result.addAll(matches);

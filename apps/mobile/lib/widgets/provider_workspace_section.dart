@@ -112,10 +112,7 @@ class ProviderHeading extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(minHeight: AppLayout.target),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: p.surface,
-            border: Border(bottom: BorderSide(color: p.border)),
-          ),
+          decoration: BoxDecoration(color: p.canvas),
           child: Row(
             children: [
               AgentBrandLogo(providerId: provider, size: 22),
@@ -135,10 +132,16 @@ class ProviderHeading extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: p.surfaceElevated,
+                          color: origin == 'CLI' ? p.lavender : p.mint,
                           borderRadius: BorderRadius.circular(6),
                         ),
-                        child: Text(origin!, style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                        child: Text(
+                          origin!,
+                          style: TextStyle(
+                            color: origin == 'CLI' ? p.brandStart : p.onlineGreen,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
                   ],
                 ),

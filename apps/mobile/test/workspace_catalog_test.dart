@@ -9,6 +9,8 @@ import 'package:meshdesk_mobile/screens/direct_workspace_screen.dart';
 import 'package:meshdesk_mobile/services/workspace_catalog.dart';
 import 'package:meshdesk_mobile/services/session_summary_cache.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
+import 'package:meshdesk_mobile/widgets/mesh_visuals.dart';
+import 'package:meshdesk_mobile/widgets/workspace_cards.dart';
 import 'package:meshdesk_mobile/widgets/session_row_tile.dart';
 import 'package:meshdesk_mobile/widgets/project_session_group.dart';
 
@@ -47,6 +49,43 @@ CatalogRow row(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('recent sessions and project headings use the same folder regardless of directory name', (tester) async {
+    const names = ['app', 'server', 'Gemini-mcp', '天道监察', '设计', 'photo', 'todo'];
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(children: [
+              for (final (i, name) in names.indexed)
+                SessionRowTile(
+                  workspace: true,
+                  session: row(i, dir: '/repo/$name').session,
+                  onTap: () {},
+                ),
+              for (final expanded in [false, true])
+                ProjectHeading(
+                  name: 'server',
+                  source: 'CLI',
+                  count: 3,
+                  expanded: expanded,
+                  pinned: false,
+                  running: false,
+                  onToggle: () {},
+                ),
+            ]),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(SessionRowTile), matching: find.byType(ProjectFolderIcon)),
+          findsNWidgets(names.length));
+      expect(find.descendant(of: find.byType(ProjectHeading), matching: find.byType(ProjectFolderIcon)),
+          findsNWidgets(2));
+      expect(find.byType(TintIcon), findsNothing);
+    }
+  });
 
   test('desktop order, pinned threads, same-name directories and origin isolation', () {
     final catalog = WorkspaceCatalog([
@@ -120,6 +159,97 @@ void main() {
     ]);
     expect(catalog.recent.map((r) => r.host.id), ['other', 'fixture', 'other', 'fixture']);
   });
+
+  testWidgets('running deck keeps selection across refresh and uses the displayed host and session', (
+    tester,
+  ) async {
+    final a = row(1), b = row(2);
+    HostedSession? opened, actions;
+    Future<void> draw(List<CatalogRow> rows) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: RunningDeck(
+              rows: rows,
+              multiHost: true,
+              onOpen: (s) => opened = s,
+              onActions: (s) => actions = s,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await draw([a, b]);
+    await tester.tap(find.byKey(const ValueKey('next_running')));
+    await tester.pump();
+    await draw([b, a]);
+    await tester.longPress(find.text('Task 2'));
+    expect(actions, same(b.item));
+    await tester.timedDrag(find.text('Task 2'), const Offset(-88, 0), const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Task 1'));
+    expect(opened, same(a.item));
+    await draw([b]);
+    expect(find.byKey(const ValueKey('next_running')), findsNothing);
+    expect(find.text('Task 2'), findsOneWidget);
+  });
+
+  for (final dark in [true, false]) {
+    testWidgets('source folder toggles scope and live cards fit narrow phones, dark=$dark', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = WorkspaceCatalog([
+        row(0, form: 'cli', title: 'a very long task title ' * 6),
+        row(1),
+      ]);
+      expect(catalog.multipleProviders, isFalse);
+      WorkspaceScope? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(size: Size(320, 740), textScaler: TextScaler.linear(1.6)),
+              child: StatefulBuilder(
+                builder: (context, rebuild) => ListView(
+                  children: [
+                    SourceStrip(
+                      sections: catalog.sections,
+                      selected: selected,
+                      onSelect: (s) => rebuild(() => selected = s),
+                    ),
+                    RunningDeck(
+                      rows: catalog.recent,
+                      multiHost: true,
+                      onOpen: (_) {},
+                      onActions: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final first = catalog.sections.first.scope;
+      final folder = find.byKey(ValueKey(('filter_folder', first)));
+      await tester.tap(folder);
+      await tester.pumpAndSettle();
+      expect(selected, first);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.tap(folder);
+      await tester.pumpAndSettle();
+      expect(selected, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final size in [400, 1000]) {
     testWidgets('search builds just the viewport and restores the project anchor ($size)', (

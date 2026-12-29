@@ -21,6 +21,8 @@ import '../widgets/motion_widgets.dart';
 import '../widgets/project_session_group.dart';
 import '../widgets/provider_workspace_section.dart';
 import '../widgets/session_row_tile.dart';
+import '../widgets/workspace_cards.dart';
+import '../widgets/mesh_visuals.dart';
 import 'bridge_diagnostics_screen.dart';
 import 'chat_screen.dart';
 
@@ -459,45 +461,56 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
     final running = catalog.recent
         .where((r) => r.running && (_scope == null || _scope == r.scope))
         .length;
-    Widget tab(WorkspaceView view, String label) => Semantics(
-      selected: _view == view,
-      button: true,
-      child: InkWell(
-        onTap: () => setState(() => _view = view),
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+    Widget tab(WorkspaceView view, String label) {
+      final selected = _view == view;
+      return Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          onTap: () => setState(() => _view = view),
+          borderRadius: BorderRadius.circular(12),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 36, minWidth: 48),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: BoxDecoration(
-              color: _view == view ? p.surface : null,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _view == view ? p.border : Colors.transparent),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                color: _view == view ? p.textPrimary : p.textSecondary,
-                fontSize: 13,
-                fontWeight: _view == view ? FontWeight.w600 : FontWeight.w400,
-              ),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 50),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: selected ? 22 : 16,
+                    letterSpacing: -.4,
+                    color: selected ? p.textPrimary : p.textSecondary,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+                if (view == WorkspaceView.running && running > 0) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: p.mint, borderRadius: BorderRadius.circular(7)),
+                    child: Text(
+                      '$running',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.onlineGreen),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+
     final tabs = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         tab(WorkspaceView.recent, S.t('最近', 'Recent')),
         tab(WorkspaceView.projects, S.t('项目', 'Projects')),
-        tab(WorkspaceView.running, S.t('运行中', 'Running') + (running > 0 ? ' $running' : '')),
+        tab(WorkspaceView.running, S.t('运行中', 'Running')),
       ],
     );
-    final label = _scope == null ? S.t('全部来源', 'All sources') : scopeLabel(_scope!);
+    final label = _scope == null ? S.t('筛选', 'Filter') : scopeLabel(_scope!);
     final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
@@ -522,7 +535,8 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                   Flexible(
                     child: Text(label, maxLines: large ? 2 : 1, overflow: TextOverflow.ellipsis),
                   ),
-                  const Icon(Icons.expand_more, size: 18),
+                  const SizedBox(width: 5),
+                  const Icon(Icons.tune_rounded, size: 17),
                 ],
               ),
             ),
@@ -548,9 +562,10 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
       (h) => WorkspacePrefs.instance.forDevice(h.id).hiddenSessions.isNotEmpty,
     );
     return AppBar(
+      backgroundColor: p.canvas,
       automaticallyImplyLeading: !widget.embedded && !_searching,
       titleSpacing: widget.embedded ? 16 : 0,
-      toolbarHeight: MediaQuery.textScalerOf(context).scale(48).clamp(60, 96).toDouble(),
+      toolbarHeight: MediaQuery.textScalerOf(context).scale(48).clamp(70, 100).toDouble(),
       leading: _searching
           ? IconButton(
               tooltip: S.t('退出搜索', 'Close search'),
@@ -581,35 +596,67 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
             )
           : InkWell(
               onTap: widget.onChooseHost,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          title,
+                  if (MediaQuery.sizeOf(context).width >= 350 && widget.embedded) ...[
+                    Stack(
+                      children: [
+                        TintIcon(
+                          _multi ? Icons.devices_rounded : Icons.desktop_windows_outlined,
+                          accent: p.textPrimary,
+                          size: 39,
+                        ),
+                        if (widget.devices.any(_ready))
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: p.onlineGreen,
+                                border: Border.all(color: p.canvas, width: 2),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  height: 1.35,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (widget.onChooseHost != null) const Icon(Icons.expand_more, size: 18),
+                          ],
+                        ),
+                        Text(
+                          _subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            height: 1.35,
-                            fontWeight: FontWeight.w700,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.45,
+                            fontWeight: FontWeight.w400,
+                            color: p.textSecondary,
                           ),
                         ),
-                      ),
-                      if (widget.onChooseHost != null) const Icon(Icons.expand_more, size: 18),
-                    ],
-                  ),
-                  Text(
-                    _subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.45,
-                      fontWeight: FontWeight.w400,
-                      color: p.textSecondary,
+                      ],
                     ),
                   ),
                 ],
@@ -624,12 +671,8 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                 icon: const Icon(Icons.search),
                 onPressed: _toggleSearch,
               ),
-              IconButton(
-                tooltip: S.t('新建会话', 'New session'),
-                icon: const Icon(Icons.edit_square),
-                onPressed: widget.devices.any(_ready) ? () => _create() : null,
-              ),
               PopupMenuButton<String>(
+                icon: const Icon(Icons.more_horiz),
                 tooltip: S.t('更多', 'More'),
                 onSelected: (id) async {
                   if (id == 'refresh') await _refresh();
@@ -658,6 +701,20 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                     PopupMenuItem(value: 'show', child: Text(S.t('恢复隐藏会话', 'Restore hidden sessions'))),
                 ],
               ),
+              IconButton(
+                tooltip: S.t('新建会话', 'New session'),
+                icon: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: widget.devices.any(_ready) ? p.textPrimary : p.surfaceElevated,
+                  child: Icon(
+                    Icons.edit_square,
+                    size: 18,
+                    color: widget.devices.any(_ready) ? p.canvas : p.textSecondary,
+                  ),
+                ),
+                onPressed: widget.devices.any(_ready) ? () => _create() : null,
+              ),
+              const SizedBox(width: 6),
             ],
     );
   }
@@ -684,6 +741,7 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
       return ProjectHeading(
         key: ValueKey(project.id),
         name: project.name,
+        source: originName(project.scope.origin),
         detail: detail.isEmpty ? null : detail.join(' · '),
         count: row.matches,
         expanded: row.expanded,
@@ -691,23 +749,37 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
         running: project.rows.any((r) => r.running),
         onToggle: () => setState(() => expansion[project.id] = !row.expanded),
         onLongPress: project.ungrouped ? null : () => _pin(project),
-        onCreate: project.canCreate && _ready(project.host) ? () => _create(project) : null,
+        onCreate: row.expanded && project.canCreate && _ready(project.host)
+            ? () => _create(project)
+            : null,
       );
     }
     final r = row as CatalogRow;
+    if (_view == WorkspaceView.running && _search.text.trim().isEmpty) {
+      return RunningDeck(
+        key: ValueKey(r.id),
+        rows: [r],
+        multiHost: _multi,
+        mint: r.scope.origin == 'desktop',
+        failure: (id) => _watch.healthOf(id)?.failure?.label,
+        onOpen: _open,
+        onActions: _actions,
+      );
+    }
     final projectView = _view == WorkspaceView.projects;
     final host = r.host;
     final failure = _watch.healthOf(host.id)?.failure;
     return SessionRowTile(
       key: ValueKey(r.id),
       session: r.session,
+      workspace: true,
       projectLabel: r.projectLabel,
       hostLabel: _multi && !projectView ? host.name : failure?.label,
       deviceId: host.id,
       runningOverride: r.running,
       isPinned: r.pinned,
       isWatched: r.watched,
-      showProvider: !projectView && _scope == null,
+      showProvider: !projectView && _scope == null && _catalog!.multipleProviders,
       showOrigin: !projectView && _scope == null,
       showProject: !projectView,
       onTap: () => _open(r.item),
@@ -736,12 +808,20 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
       query: q,
       expanded: _expanded,
       searchExpansion: _searchExpanded,
+      initiallyExpandFirst: catalog.sections.length == 1,
     );
+    final home = _view == WorkspaceView.recent && q.isEmpty;
+    final live = home
+        ? items.whereType<CatalogRow>().where((row) => row.running).toList()
+        : <CatalogRow>[];
+    if (live.isNotEmpty) items.removeWhere((row) => row is CatalogRow && row.running);
+    final folders = _view == WorkspaceView.projects && q.isEmpty && catalog.sections.length > 1;
     final expansion = q.isEmpty ? _expanded : _searchExpanded;
     final loading = widget.devices.any((d) => d.hasE2ee && _watch.syncing(d.id));
     final bottom = widget.embedded ? context.dockInset : 20.0;
     final key = (_scopeKey, _view, _scope, q.isNotEmpty);
     return Scaffold(
+      backgroundColor: context.palette.canvas,
       appBar: _header(),
       body: Column(
         children: [
@@ -764,7 +844,30 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                           showHost: _multi,
                         ),
                       ),
-                    if (items.isEmpty)
+                    if (folders)
+                      SliverToBoxAdapter(
+                        child: SourceStrip(
+                          sections: catalog.sections,
+                          selected: _scope,
+                          onSelect: (s) => setState(() => _scope = s),
+                        ),
+                      ),
+                    if (live.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: RunningDeck(
+                          key: ValueKey((_scopeKey, _scope)),
+                          rows: live,
+                          multiHost: _multi,
+                          failure: (id) => _watch.healthOf(id)?.failure?.label,
+                          onOpen: _open,
+                          onActions: _actions,
+                        ),
+                      ),
+                    if (home && items.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: CatalogLabel(label: S.t('历史会话', 'History'), count: items.length),
+                      ),
+                    if (items.isEmpty && live.isEmpty)
                       SliverToBoxAdapter(
                         child: loading
                             ? const WorkspaceSkeletonList(itemCount: 4)
@@ -790,18 +893,25 @@ class _WorkspaceBrowserState extends State<WorkspaceBrowser> {
                         itemBuilder: (_, i) {
                           final child = _item(items[i], expansion);
                           if (_view != WorkspaceView.projects) return child;
-                          final first = i == 0 || items[i] is CatalogSection;
-                          final last = i == items.length - 1 || items[i + 1] is CatalogSection;
-                          const radius = Radius.circular(AppLayout.panelRadius);
+                          if (items[i] is CatalogSection) return child;
+                          final inside = items[i] is CatalogRow;
+                          final first =
+                              items[i] is ProjectHeader && (items[i] as ProjectHeader).expanded;
+                          final last = i + 1 == items.length || items[i + 1] is! CatalogRow;
+                          const edge = Radius.circular(18);
                           return Padding(
-                            padding: EdgeInsets.fromLTRB(12, first && i > 0 ? 12 : 0, 12, 0),
+                            padding: const EdgeInsets.symmetric(horizontal: 15),
                             child: Material(
-                              color: ctx.palette.surface,
                               clipBehavior: Clip.antiAlias,
                               borderRadius: BorderRadius.vertical(
-                                top: first ? radius : Radius.zero,
-                                bottom: last ? radius : Radius.zero,
+                                top: first ? edge : Radius.zero,
+                                bottom: inside && last ? edge : Radius.zero,
                               ),
+                              color: first || inside
+                                  ? ctx.palette.isDark
+                                        ? ctx.palette.surface
+                                        : ctx.palette.bg
+                                  : ctx.palette.canvas,
                               child: child,
                             ),
                           );

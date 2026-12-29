@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
+import 'mesh_visuals.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'session_row_tile.dart';
@@ -101,6 +102,7 @@ class ProjectHeading extends StatelessWidget {
     this.onLongPress,
     this.onCreate,
     this.detail,
+    this.source,
   });
 
   final String name;
@@ -109,6 +111,7 @@ class ProjectHeading extends StatelessWidget {
   final bool pinned;
   final bool running;
   final String? detail;
+  final String? source;
   final VoidCallback onToggle;
   final VoidCallback? onLongPress;
   final VoidCallback? onCreate;
@@ -116,7 +119,8 @@ class ProjectHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final large = MediaQuery.textScalerOf(context).scale(13) > 16;
+    final large =
+        MediaQuery.textScalerOf(context).scale(13) > 16 || MediaQuery.sizeOf(context).width < 350;
     final activity = Text(S.t('运行中', 'Running'), style: TextStyle(color: p.onlineGreen, fontSize: 12));
     final total = Text('$count', style: TextStyle(color: p.textSecondary, fontSize: 13));
     return Row(
@@ -129,20 +133,20 @@ class ProjectHeading extends StatelessWidget {
               onTap: onToggle,
               onLongPress: onLongPress,
               child: Container(
-                constraints: const BoxConstraints(minHeight: AppLayout.target),
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                constraints: const BoxConstraints(minHeight: 58),
+                decoration: source == null || expanded
+                    ? null
+                    : BoxDecoration(
+                        border: Border(bottom: BorderSide(color: p.border, width: .6)),
+                      ),
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
                 child: Row(
                   children: [
-                    Icon(
-                      pinned
-                          ? Icons.push_pin_outlined
-                          : expanded
-                          ? Icons.folder_open_rounded
-                          : Icons.folder_outlined,
-                      size: 18,
-                      color: pinned ? p.brandStart : p.textSecondary,
-                    ),
-                    const SizedBox(width: 8),
+                    if (pinned)
+                      Icon(Icons.push_pin_outlined, size: 24, color: p.brandStart)
+                    else
+                      const ProjectFolderIcon(),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -166,12 +170,42 @@ class ProjectHeading extends StatelessWidget {
                               style: TextStyle(fontSize: 12, height: 1.45, color: p.textSecondary),
                             ),
                           if (large)
-                            Wrap(spacing: 8, children: [if (!expanded && running) activity, total]),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                if (!expanded && running) activity,
+                                if (source != null)
+                                  Text(
+                                    source!,
+                                    style: AppLayout.detail.copyWith(color: p.textSecondary),
+                                  ),
+                                total,
+                              ],
+                            ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 6),
-                    if (!large && !expanded && running) ...[activity, const SizedBox(width: 6)],
+                    if (!large && !expanded && running) ...[
+                      if (source == null)
+                        activity
+                      else
+                        ActivityBars(p.onlineGreen, label: S.t('运行中', 'Running')),
+                      const SizedBox(width: 8),
+                    ],
+                    if (!large && source != null) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: source == 'CLI' ? p.brandStart : p.onlineGreen,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(source!, style: TextStyle(fontSize: 11, color: p.textSecondary)),
+                      const SizedBox(width: 9),
+                    ],
                     if (!large) total,
                     Icon(
                       expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,

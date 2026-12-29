@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
+import 'mesh_visuals.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/dock_alert_center.dart';
@@ -78,6 +79,54 @@ Color providerAccentColor(String id, AppPalette p) {
   }
 }
 
+/// Reserve the trailing source and access label together. Only the variable
+/// project/host path should give up space when names are long.
+class _WorkspaceSubtitle extends StatelessWidget {
+  const _WorkspaceSubtitle({
+    required this.project,
+    required this.host,
+    required this.source,
+    required this.access,
+    required this.style,
+  });
+
+  final String project, source, access;
+  final String? host;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final location = [project, ?host].where((s) => s.isNotEmpty).join(' · ');
+    final detail = [source, access].where((s) => s.isNotEmpty).join(' · ');
+    final label = Text(location, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    if (detail.isEmpty) return label;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final stacked = box.maxWidth < MediaQuery.textScalerOf(context).scale(12) * 21;
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              label,
+              Text(detail, style: style),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: label),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: box.maxWidth * .52),
+              child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class SessionRowTile extends StatelessWidget {
   const SessionRowTile({
     super.key,
@@ -93,6 +142,7 @@ class SessionRowTile extends StatelessWidget {
     this.showProject = true,
     this.showProvider = true,
     this.compact = false,
+    this.workspace = false,
     this.showOrigin = true,
     this.runningOverride,
     this.projectLabel,
@@ -110,6 +160,7 @@ class SessionRowTile extends StatelessWidget {
   final bool showProject;
   final bool showProvider;
   final bool compact;
+  final bool workspace;
   final bool showOrigin;
   final bool? runningOverride;
   final String? projectLabel;
@@ -171,6 +222,120 @@ class SessionRowTile extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: secondary.copyWith(color: providerAccentColor(session.providerId, p)),
     );
+    if (workspace) {
+      final roomy = !large && MediaQuery.sizeOf(context).width >= 350;
+      final simple = roomy && !isPinned && !isWatched && session.artifactCount == 0;
+      final title = Text(
+        session.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: showProject ? 15.3 : 14,
+          height: 1.43,
+          color: p.textPrimary,
+          fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
+        ),
+      );
+      return InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Container(
+          constraints: BoxConstraints(minHeight: showProject ? 66 : 48),
+          padding: EdgeInsets.fromLTRB(showProject ? 18 : 10, 9, showProject ? 18 : 10, 9),
+          child: Row(
+            children: [
+              if (roomy && showProject) ...[const ProjectFolderIcon(), const SizedBox(width: 12)],
+              if (!showProject && roomy) ...[
+                Container(
+                  height: 32,
+                  width: 14,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    border: Border(left: BorderSide(color: p.border)),
+                  ),
+                  child: Divider(color: p.border),
+                ),
+                Icon(Icons.chat_bubble_outline_rounded, color: p.textSecondary, size: 15),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Container(
+                  decoration: showProject
+                      ? BoxDecoration(
+                          border: Border(bottom: BorderSide(color: p.border, width: .6)),
+                        )
+                      : null,
+                  padding: EdgeInsets.only(bottom: showProject ? 8 : 0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (simple)
+                        Row(
+                          children: [
+                            Expanded(child: title),
+                            const SizedBox(width: 6),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: MediaQuery.sizeOf(context).width * .32,
+                              ),
+                              child: Text(
+                                state,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: running
+                                      ? p.onlineGreen
+                                      : unread
+                                      ? p.brandStart
+                                      : p.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        title,
+                      if (showProject)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: _WorkspaceSubtitle(
+                            project: projectLabel ?? session.displayProjectName,
+                            host: hostLabel,
+                            source: [
+                              if (showProvider) providerCompactTag(session.providerId),
+                              if (showOrigin && session.displayOriginLabel.isNotEmpty)
+                                session.displayOriginLabel,
+                            ].join(' '),
+                            access: session.accessLabel,
+                            style: secondary.copyWith(fontSize: 12),
+                          ),
+                        )
+                      else if (meta.isNotEmpty || showProvider)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                            [
+                              ...meta,
+                              if (showProvider) providerCompactTag(session.providerId),
+                            ].join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: secondary.copyWith(fontSize: 12),
+                          ),
+                        ),
+                      if (!simple)
+                        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: badges),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Material(
       color: selected ? p.brandStart.withValues(alpha: .08) : Colors.transparent,
       child: InkWell(
