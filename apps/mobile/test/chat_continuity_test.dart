@@ -1396,6 +1396,51 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('review reconnect distinguishes an offline phone from a lost event subscription', (tester) async {
+      final transport = NativeBridge.networkTransportNotifier;
+      final previous = transport.value;
+      addTearDown(() => transport.value = previous);
+      await openComposer(tester, row('A'));
+      BridgeEventBus.forDevice(client.device.id).disconnectedBannerNotifier.value = true;
+      transport.value = 'none';
+      await tester.pump();
+      expect(find.text(S.t('手机离线，恢复连接后可发送', 'Phone offline. Send when reconnected.')), findsOneWidget);
+      expect(find.text(S.t('正在恢复状态同步', 'Reconnecting to status updates')), findsNothing);
+      expect(find.byTooltip(S.t('重新连接状态同步', 'Reconnect to status updates')), findsNothing);
+      expect(client.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('review reconnect keeps reply progress and result checks above event status', (tester) async {
+      await openComposer(tester, row('A'));
+      final banner = BridgeEventBus.forDevice(client.device.id).disconnectedBannerNotifier;
+      banner.value = true;
+      await tester.pump();
+      expect(find.text(S.t('正在恢复状态同步', 'Reconnecting to status updates')), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'original');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      for (final delay in [1, 2, 4, 0]) {
+        final stream = client.streams.last;
+        stream.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial'));
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        final st = mgr.stateOf('A');
+        expect(banner.value, isTrue);
+        expect(find.text(st.statusHint!), findsOneWidget);
+        if (delay > 0) await tester.pump(Duration(seconds: delay));
+      }
+      expect(mgr.stateOf('A').needsResultCheck, isTrue);
+      expect(find.byKey(const Key('chat-check-result')), findsOneWidget);
+      banner.value = false;
+      await tester.pump();
+      expect(find.text(mgr.stateOf('A').statusHint!), findsOneWidget);
+      expect(client.sent, ['original']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('manual outcome check reads once and never sends the prompt again', (tester) async {
       await openComposer(tester, row('A'));
       await tester.enterText(find.byType(TextField), 'original');

@@ -2238,15 +2238,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: Listenable.merge([voice, _bus.disconnectedBannerNotifier]),
       builder: (context, _) {
-        final disconnected = !_loading && _bus.disconnectedBannerNotifier.value;
+        // Status events and the reply have separate connections. Losing events
+        // must not hide a delivery warning, a live reply or its recovery state.
+        final disconnected = !_loading && !_phoneOffline && _bus.disconnectedBannerNotifier.value;
         final checkResult = !_phoneOffline && _st.needsResultCheck;
         final speaking = voice.speakingMessageId != null && voice.target == _voiceTarget;
         final canStop = streaming && _writable && _st.canCancel && expected.isNotEmpty;
         if (!disconnected && !speaking && !streaming && (hint == null || hint.isEmpty)) {
           return const SizedBox.shrink();
         }
-        final text = disconnected
-            ? S.t('实时连接已断开', 'Live connection lost')
+        final showHint = hint?.isNotEmpty == true &&
+            (_phoneOffline || checkResult || _st.recovering || (disconnected && _st.statusHint != null));
+        final text = showHint
+            ? hint!
+            : disconnected
+            ? S.t('正在恢复状态同步', 'Reconnecting to status updates')
             : speaking
             ? S.t('正在播报回复', 'Speaking reply')
             : hint?.isNotEmpty == true
@@ -2261,13 +2267,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Icon(
-                    disconnected
+                    _phoneOffline
                         ? LucideIcons.wifiOff
                         : speaking
                         ? LucideIcons.volume2
                         : LucideIcons.activity,
                     size: 16,
-                    color: disconnected ? p.danger : p.brandStart,
+                    color: _phoneOffline ? p.danger : p.brandStart,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -2281,7 +2287,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   if (disconnected || checkResult)
                     IconButton(
                       key: checkResult ? const Key('chat-check-result') : null,
-                      tooltip: checkResult ? S.t('核对会话结果', 'Check session result') : S.t('重新连接', 'Reconnect'),
+                      tooltip: checkResult
+                          ? S.t('核对会话结果', 'Check session result')
+                          : S.t('重新连接状态同步', 'Reconnect to status updates'),
                       icon: const Icon(LucideIcons.refreshCw, size: 18),
                       onPressed: () {
                         if (!_current(view)) return;
