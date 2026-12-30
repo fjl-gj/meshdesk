@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import 'agent_brand_logo.dart';
+import 'agent_portrait.dart';
 import 'gradient_button.dart';
 import 'session_row_tile.dart';
 
@@ -26,10 +28,7 @@ class CreateSessionInput {
 }
 
 class CreateProjectOption {
-  const CreateProjectOption({
-    required this.name,
-    required this.workdir,
-  });
+  const CreateProjectOption({required this.name, required this.workdir});
 
   final String name;
   final String workdir;
@@ -62,26 +61,29 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   String _selectedModel = '';
   String _selectedEffort = '';
   final _titleCtrl = TextEditingController();
+  final _titleFocus = FocusNode();
   late final TextEditingController _workdirCtrl;
   bool _showUnavailable = false;
   bool _showTitleInput = false;
+  bool _editFolder = false;
   String? _originChoice;
-  String? get _lockedOrigin => widget.lockedOriginForm?.trim().isNotEmpty == true
-      ? widget.lockedOriginForm!.trim() : null;
+  String? get _lockedOrigin =>
+      widget.lockedOriginForm?.trim().isNotEmpty == true ? widget.lockedOriginForm!.trim() : null;
   bool get _fixedProvider =>
-      widget.initialProviderId != null && (_lockedOrigin != null || widget.lockedProjectName != null);
+      widget.initialProviderId != null &&
+      (_lockedOrigin != null || widget.lockedProjectName != null);
 
   @override
   void initState() {
     super.initState();
     final preferred = widget.initialProviderId;
-    final hasPreferred = preferred != null &&
-        widget.providers.any((p) => p.id == preferred && p.available);
+    final hasPreferred =
+        preferred != null && widget.providers.any((p) => p.id == preferred && p.available);
     final firstAvailable = widget.providers.where((p) => p.available).firstOrNull;
     _selectedId = _fixedProvider || hasPreferred
         ? preferred!
         : (firstAvailable?.id ??
-            (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex'));
+              (widget.providers.isNotEmpty ? widget.providers.first.id : 'codex'));
     _syncDefaultModelFor(_selectedId);
     _workdirCtrl = TextEditingController(text: widget.defaultWorkdir);
   }
@@ -115,8 +117,8 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       _selectedEffort = '';
       return;
     }
-    _selectedEffort = opt.defaultReasoning.isNotEmpty &&
-            opt.reasoningLevels.contains(opt.defaultReasoning)
+    _selectedEffort =
+        opt.defaultReasoning.isNotEmpty && opt.reasoningLevels.contains(opt.defaultReasoning)
         ? opt.defaultReasoning
         : opt.reasoningLevels.first;
   }
@@ -131,6 +133,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
 
   @override
   void dispose() {
+    _titleFocus.dispose();
     _titleCtrl.dispose();
     _workdirCtrl.dispose();
     super.dispose();
@@ -160,95 +163,212 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       if (selected?.hasDesktop == true) 'desktop',
     ];
     final effectiveOrigin = origin ?? (origins.length == 1 ? origins.single : null);
+    final canStart = ready && _workdirCtrl.text.trim().isNotEmpty;
+    final guide = canStart && !_showTitleInput && viewInsets == 0;
     String originLabel(String? id) => switch (id) {
       'cli' => 'CLI',
       'desktop' => S.t('桌面端', 'Desktop'),
       _ => S.t('跟随电脑设置', 'Computer default'),
     };
 
-    return Container(
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SingleChildScrollView(
-        physics: const ClampingScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(
-          18,
-          10,
-          18,
-          (viewInsets > 0 ? viewInsets : safeBottom) + 18,
+    final keyboard = viewInsets > 0;
+    final writingTitle = keyboard && _showTitleInput && _titleFocus.hasFocus;
+    final folderText = _workdirCtrl.text.trim().replaceAll('\\', '/');
+    final tail = folderText.split('/').where((part) => part.isNotEmpty).toList();
+    final summary = [
+      _selectedShortName,
+      if (effectiveOrigin != null) originLabel(effectiveOrigin),
+      if (_activeModelOption != null) _activeModelOption!.name,
+    ].where((part) => part.isNotEmpty).join(' · ');
+    final shortFolder = tail.length > 2 ? '…/${tail[tail.length - 2]}/${tail.last}' : folderText;
+    final titleContext = Row(
+      children: [
+        AgentBrandLogo(providerId: _selectedId, size: 25),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.textPrimary),
+              ),
+              if (shortFolder.isNotEmpty)
+                Text(
+                  shortFolder,
+                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 14),
-                decoration: BoxDecoration(
-                  color: p.border,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            _buildHeader(p, locked),
-            const SizedBox(height: 16),
-            if (_fixedProvider)
-              Text('$_selectedShortName · ${originLabel(effectiveOrigin)}',
-                  style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600))
-            else ...[
-              _sectionHeader(p, S.t('选择智能体', 'Agent'),
-                  trailing: S.t('${avail.length} 个可用', '${avail.length} ready')),
-              const SizedBox(height: 8),
-              _buildProviderGrid(p, avail),
-              if (unavail.isNotEmpty) _buildUnavailableToggle(p, unavail),
-            ],
-            if (_lockedOrigin == null && origins.length > 1)
-              Wrap(spacing: 8, children: [
-                for (final id in <String?>[null, ...origins])
-                  ChoiceChip(
-                    label: Text(originLabel(id)),
-                    selected: _originChoice == id,
-                    onSelected: (_) => setState(() => _originChoice = id),
+        TextButton(onPressed: () => _titleFocus.unfocus(), child: Text(S.t('更改', 'Change'))),
+      ],
+    );
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final width = MediaQuery.sizeOf(context).width;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final compact = width < 370 || screenHeight < 710;
+    final smallPhone = screenHeight < 600 && width < 350;
+    final gutter = width < 350 ? 12.0 : 16.0;
+    final roomForArt = guide && scale <= 1.2 && width >= 310;
+    final persona = AgentPersona.forAgent(_selectedId, model: _selectedModel);
+    final art = smallPhone ? 52.0 : compact ? 62.0 : 78.0;
+
+    final titleRow = !guide
+        ? Padding(padding: const EdgeInsets.only(bottom: 8), child: _buildTitleSection(p))
+        : ConstrainedBox(
+            constraints: BoxConstraints(minHeight: roomForArt ? art : 48),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: smallPhone ? 4 : 7),
+                    child: _buildTitleSection(p),
                   ),
-              ]),
-            if (!ready)
-              Text(S.t('所选智能体或来源当前不可用，请在电脑端检查。', 'Check the selected agent or runtime on the computer.'),
-                style: TextStyle(color: p.danger)),
-            if (_activeModels.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              _buildModelDropdown(p),
-              if ((_activeModelOption?.reasoningLevels.isNotEmpty ?? false)) ...[
-                const SizedBox(height: 10),
-                _buildEffortRow(p, _activeModelOption!.reasoningLevels),
+                ),
+                if (roomForArt && persona != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: AgentPortrait(persona: persona, size: art),
+                  ),
               ],
-            ],
-            if (!locked) ...[
-              const SizedBox(height: 14),
-              _buildWorkdirSection(p),
-            ],
-            const SizedBox(height: 12),
-            _buildTitleSection(p),
-            const SizedBox(height: 18),
-            GradientActionButton(
-              label: S.t('使用 $_selectedShortName 开始对话', 'Start with $_selectedShortName'),
-              icon: LucideIcons.sparkles,
-              height: 48,
-              onTap: !ready || _workdirCtrl.text.trim().isEmpty ? null : () => Navigator.of(context).pop(
-                CreateSessionInput(
-                  providerId: _selectedId,
-                  originForm: effectiveOrigin,
-                  title: _titleCtrl.text.trim(),
-                  workdir: _workdirCtrl.text.trim(),
-                  model: _selectedModel,
-                  reasoningEffort: _selectedEffort,
+            ),
+          );
+
+    final form = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_fixedProvider)
+          Row(
+            children: [
+              AgentBrandLogo(providerId: _selectedId, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$_selectedShortName · ${originLabel(effectiveOrigin)}',
+                  style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600),
                 ),
               ),
-            ),
+            ],
+          )
+        else ...[
+          _sectionHeader(
+            p,
+            S.t('选择智能体', 'Agent'),
+            trailing: S.t('${avail.length} 个可用', '${avail.length} ready'),
+          ),
+          const SizedBox(height: 6),
+          _buildProviderGrid(p, avail),
+          if (unavail.isNotEmpty) _buildUnavailableToggle(p, unavail),
+        ],
+        if (_lockedOrigin == null && origins.length > 1)
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final id in <String?>[null, ...origins])
+                ChoiceChip(
+                  label: Text(originLabel(id)),
+                  selected: _originChoice == id,
+                  onSelected: (_) => setState(() => _originChoice = id),
+                ),
+            ],
+          ),
+        if (!ready)
+          Text(
+            S.t('所选智能体或来源当前不可用，请在电脑端检查。', 'Check the selected agent or runtime on the computer.'),
+            style: TextStyle(color: p.danger),
+          ),
+        if (_activeModels.isNotEmpty) ...[
+          SizedBox(height: compact ? 8 : 12),
+          _buildModelDropdown(p),
+          if ((_activeModelOption?.reasoningLevels.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 10),
+            _buildEffortRow(p, _activeModelOption!.reasoningLevels),
           ],
+        ],
+        if (!locked) ...[SizedBox(height: compact ? 8 : 12), _buildWorkdirSection(p)],
+      ],
+    );
+    final startButton = GradientActionButton(
+      label: S.t('使用 $_selectedShortName 开始对话', 'Start with $_selectedShortName'),
+      icon: scale > 1.5 ? null : LucideIcons.sparkles,
+      height: 48,
+      onTap: !canStart
+          ? null
+          : () => Navigator.of(context).pop(
+              CreateSessionInput(
+                providerId: _selectedId,
+                originForm: effectiveOrigin,
+                title: _titleCtrl.text.trim(),
+                workdir: _workdirCtrl.text.trim(),
+                model: _selectedModel,
+                reasoningEffort: _selectedEffort,
+              ),
+            ),
+    );
+    // Reserve keyboard space for the whole sheet. Keep the action above
+    // the IME; scrolling the provider list never moves it off screen.
+    return Padding(
+      padding: EdgeInsets.only(bottom: viewInsets),
+      child: Material(
+        color: p.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        clipBehavior: Clip.antiAlias,
+        child: LayoutBuilder(
+          builder: (ctx, constraints) {
+            final height = constraints.maxHeight;
+            final short = height < 290 || keyboard;
+            final buttonOnly = height < 155 + (scale - 1).clamp(0, 1) * 80;
+            final showEditor = !keyboard || writingTitle;
+            final padding = EdgeInsets.symmetric(horizontal: gutter);
+            final header = Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 6),
+              child: _buildHeader(p, locked),
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!short) Padding(padding: padding, child: header),
+                Flexible(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+                    physics: const ClampingScrollPhysics(),
+                    padding: padding,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (short) header,
+                        if (writingTitle) titleContext else form,
+                        if (buttonOnly && showEditor) titleRow,
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    6,
+                    gutter,
+                    (keyboard ? 0 : safeBottom) + (short ? 6 : smallPhone ? 8 : 12),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [if (showEditor && !buttonOnly) titleRow, startButton],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -282,11 +402,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                     : S.t('新建会话', 'New Session'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(color: p.textPrimary, fontSize: 16.5, fontWeight: FontWeight.w700),
               ),
               if (locked && widget.defaultWorkdir.isNotEmpty)
                 Text(
@@ -326,19 +442,12 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       children: [
         Text(
           label,
-          style: TextStyle(
-            color: p.textSecondary,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
+          style: TextStyle(color: p.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
         ),
         if (trailing != null)
           Text(
             trailing,
-            style: TextStyle(
-              color: p.textSecondary.withValues(alpha: 0.78),
-              fontSize: 11.5,
-            ),
+            style: TextStyle(color: p.textSecondary.withValues(alpha: 0.78), fontSize: 11.5),
           ),
       ],
     );
@@ -347,7 +456,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   Widget _buildProviderGrid(AppPalette p, List<AgentProviderInfo> avail) {
     final list = avail.isNotEmpty ? avail : widget.providers;
     // <= 3 agents: crisp single even row (no orphan card); > 3: balanced 2-col grid.
-    if (list.length <= 3) {
+    if (list.length <= 3 && MediaQuery.textScalerOf(context).scale(14) <= 17) {
       return Row(
         children: [
           for (var i = 0; i < list.length; i++) ...[
@@ -357,21 +466,29 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         ],
       );
     }
+    // Keep two columns while the brand labels still fit. Respect the user's
+    // text scaling and switch to a single list on very narrow screens.
+    final width = MediaQuery.sizeOf(context).width;
+    final label = MediaQuery.textScalerOf(context).scale(13.5);
+    if (width < 300 || label * 5.9 + 44 > (width - 40) / 2) {
+      return Column(
+        children: [
+          for (final item in list)
+            Padding(padding: const EdgeInsets.only(bottom: 5), child: _providerCard(p, item)),
+        ],
+      );
+    }
     final rows = <Widget>[];
     for (var i = 0; i < list.length; i += 2) {
       final first = list[i];
       final second = i + 1 < list.length ? list[i + 1] : null;
-      if (i > 0) rows.add(const SizedBox(height: 8));
+      if (i > 0) rows.add(const SizedBox(height: 5));
       rows.add(
         Row(
           children: [
             Expanded(child: _providerCard(p, first)),
             const SizedBox(width: 8),
-            Expanded(
-              child: second != null
-                  ? _providerCard(p, second)
-                  : const SizedBox.shrink(),
-            ),
+            Expanded(child: second != null ? _providerCard(p, second) : const SizedBox.shrink()),
           ],
         ),
       );
@@ -385,9 +502,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     final shortName = providerShortLabel(prov.id);
 
     return Material(
-      color: active
-          ? accent.withValues(alpha: 0.11)
-          : p.surfaceElevated.withValues(alpha: 0.65),
+      color: active ? accent.withValues(alpha: 0.11) : p.surfaceElevated.withValues(alpha: 0.65),
       borderRadius: BorderRadius.circular(13),
       child: InkWell(
         borderRadius: BorderRadius.circular(13),
@@ -423,7 +538,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: active ? accent : p.textPrimary,
+                          color: p.textPrimary,
                           fontSize: 12.5,
                           fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                           height: 1.15,
@@ -446,9 +561,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     final shortName = providerShortLabel(prov.id);
 
     return Material(
-      color: active
-          ? accent.withValues(alpha: 0.11)
-          : p.surfaceElevated.withValues(alpha: 0.65),
+      color: active ? accent.withValues(alpha: 0.11) : p.surfaceElevated.withValues(alpha: 0.65),
       borderRadius: BorderRadius.circular(13),
       child: InkWell(
         borderRadius: BorderRadius.circular(13),
@@ -456,8 +569,8 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         child: Opacity(
           opacity: prov.available ? 1 : 0.45,
           child: Container(
-            height: 50,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(13),
               border: Border.all(
@@ -467,21 +580,24 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             ),
             child: Row(
               children: [
-                AgentBrandLogo(providerId: prov.id, size: 28),
-                const SizedBox(width: 9),
+                AgentBrandLogo(providerId: prov.id, size: 23),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     shortName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: active ? accent : p.textPrimary,
+                      color: p.textPrimary,
                       fontSize: 13.5,
                       fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     ),
                   ),
                 ),
-                if (active)
+                if (active &&
+                    MediaQuery.sizeOf(context).width >= 360 &&
+                    shortName.length < 10 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 17)
                   Icon(LucideIcons.circleCheck, size: 15, color: accent),
               ],
             ),
@@ -493,20 +609,19 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
 
   Widget _buildModelDropdown(AppPalette p) {
     final models = _activeModels;
-    final cur = models.firstWhere(
-      (m) => m.id == _selectedModel,
-      orElse: () => models.first,
-    );
+    final cur = models.firstWhere((m) => m.id == _selectedModel, orElse: () => models.first);
     final accent = providerAccentColor(_selectedId, p);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHeader(
-          p,
-          S.t('选择模型', 'Model'),
-          trailing: S.t('${models.length} 个可选', '${models.length} available'),
-        ),
-        const SizedBox(height: 8),
+        if (models.length > 1) ...[
+          _sectionHeader(
+            p,
+            S.t('选择模型', 'Model'),
+            trailing: S.t('${models.length} 个可选', '${models.length} available'),
+          ),
+          const SizedBox(height: 8),
+        ],
         Material(
           color: p.surfaceElevated.withValues(alpha: 0.65),
           borderRadius: BorderRadius.circular(12),
@@ -555,11 +670,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     );
   }
 
-  Future<void> _openModelPicker(
-    AppPalette p,
-    List<ModelOption> models,
-    Color accent,
-  ) async {
+  Future<void> _openModelPicker(AppPalette p, List<ModelOption> models, Color accent) async {
     final picked = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: p.surface,
@@ -569,9 +680,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       ),
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
-          ),
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.65),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             child: Column(
@@ -628,9 +737,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: active
-                                    ? accent.withValues(alpha: 0.45)
-                                    : Colors.transparent,
+                                color: active ? accent.withValues(alpha: 0.45) : Colors.transparent,
                               ),
                             ),
                             child: Row(
@@ -641,7 +748,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: active ? accent : p.textPrimary,
+                                      color: p.textPrimary,
                                       fontSize: 13.5,
                                       fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                                     ),
@@ -690,13 +797,13 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
   }
 
   String _effortLabel(String level) => switch (level.toLowerCase()) {
-        'low' => S.t('快速', 'Low'),
-        'medium' => S.t('均衡', 'Med'),
-        'high' => S.t('深度', 'High'),
-        'xhigh' => S.t('极致', 'XHigh'),
-        'max' => S.t('最大', 'Max'),
-        _ => level,
-      };
+    'low' => S.t('快速', 'Low'),
+    'medium' => S.t('均衡', 'Med'),
+    'high' => S.t('深度', 'High'),
+    'xhigh' => S.t('极致', 'XHigh'),
+    'max' => S.t('最大', 'Max'),
+    _ => level,
+  };
 
   Widget _buildEffortRow(AppPalette p, List<String> levels) {
     final accent = providerAccentColor(_selectedId, p);
@@ -704,11 +811,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
       children: [
         Text(
           S.t('推理深度', 'Effort'),
-          style: TextStyle(
-            color: p.textSecondary,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
+          style: TextStyle(color: p.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -741,9 +844,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: _selectedEffort == levels[i]
-                                ? accent
-                                : p.textSecondary,
+                            color: _selectedEffort == levels[i] ? accent : p.textSecondary,
                             fontSize: 12,
                             fontWeight: _selectedEffort == levels[i]
                                 ? FontWeight.w700
@@ -783,7 +884,10 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    S.t('另有 ${unavail.length} 个未安装（$names）', '${unavail.length} not installed ($names)'),
+                    S.t(
+                      '另有 ${unavail.length} 个未安装（$names）',
+                      '${unavail.length} not installed ($names)',
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: p.textSecondary, fontSize: 11.5),
@@ -821,15 +925,63 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
 
   Widget _buildWorkdirSection(AppPalette p) {
     final cur = _workdirCtrl.text.trim();
+    if (!_editFolder &&
+        cur.isNotEmpty &&
+        widget.recentProjects.length == 1 &&
+        widget.recentProjects.single.workdir.trim() == cur) {
+      final parts = cur.replaceAll('\\', '/').split('/').where((s) => s.isNotEmpty).toList();
+      final tail = parts.length > 2 ? '…/${parts[parts.length - 2]}/${parts.last}' : cur;
+      return Semantics(
+        button: true,
+        label: cur,
+        child: Material(
+          color: p.surfaceElevated.withValues(alpha: .65),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _editFolder = true),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border.withValues(alpha: .8)),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 26,
+                    child: Icon(LucideIcons.folder, size: 18, color: p.brandStart),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      tail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: p.textPrimary,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(LucideIcons.pencil, size: 15, color: p.textSecondary),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionHeader(
           p,
           S.t('电脑项目目录', 'Project Directory'),
-          trailing: widget.recentProjects.isNotEmpty
-              ? S.t('点选常用项目', 'Tap a recent project')
-              : null,
+          trailing: widget.recentProjects.isNotEmpty ? S.t('点选常用项目', 'Tap a recent project') : null,
         ),
         if (widget.recentProjects.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -849,9 +1001,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: selected
-                          ? p.brandStart.withValues(alpha: 0.13)
-                          : p.surfaceElevated,
+                      color: selected ? p.brandStart.withValues(alpha: 0.13) : p.surfaceElevated,
                       borderRadius: BorderRadius.circular(9),
                       border: Border.all(
                         color: selected
@@ -888,11 +1038,7 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
         TextField(
           controller: _workdirCtrl,
           onChanged: (_) => setState(() {}),
-          style: TextStyle(
-            color: p.textPrimary,
-            fontSize: 12.5,
-            fontFamily: AppTheme.monoFamily,
-          ),
+          style: TextStyle(color: p.textPrimary, fontSize: 12.5, fontFamily: AppTheme.monoFamily),
           decoration: InputDecoration(
             hintText: S.t('请选择项目或输入完整路径', 'Choose a project or enter its full path'),
             isDense: true,
@@ -923,14 +1069,27 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
             children: [
               Icon(LucideIcons.plus, size: 14, color: p.brandStart),
               const SizedBox(width: 5),
-              Expanded(child: Text(
-                S.t('自定义会话标题（可选，默认取首条消息）', 'Add custom title (optional)'),
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      S.t('自定义会话标题', 'Add custom title'),
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      S.t('默认使用首条消息', 'Defaults to your first message'),
+                      style: TextStyle(color: p.textSecondary, fontSize: 12),
+                    ),
+                  ],
                 ),
-              )),
+              ),
             ],
           ),
         ),
@@ -939,10 +1098,12 @@ class _CreateSessionSheetState extends State<CreateSessionSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHeader(p, S.t('会话标题（可选）', 'Session Title (Optional)')),
+        if (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom >= 300)
+          _sectionHeader(p, S.t('会话标题（可选）', 'Session Title (Optional)')),
         const SizedBox(height: 6),
         TextField(
           controller: _titleCtrl,
+          focusNode: _titleFocus,
           autofocus: true,
           style: TextStyle(color: p.textPrimary, fontSize: 13.5),
           decoration: InputDecoration(

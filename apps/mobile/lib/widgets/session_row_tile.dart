@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
 import 'mesh_visuals.dart';
+import 'agent_brand_logo.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../services/dock_alert_center.dart';
@@ -20,6 +21,8 @@ String providerShortLabel(String id) {
   switch (id) {
     case 'antigravity':
       return 'Antigravity';
+    case 'chatgpt':
+      return 'ChatGPT';
     case 'codex':
       return 'Codex';
     case 'gemini':
@@ -41,6 +44,8 @@ String providerCompactTag(String id) {
   switch (id) {
     case 'antigravity':
       return 'AGY';
+    case 'chatgpt':
+      return 'ChatGPT';
     case 'codex':
       return 'Codex';
     case 'gemini':
@@ -62,6 +67,8 @@ Color providerAccentColor(String id, AppPalette p) {
   switch (id) {
     case 'antigravity':
       return p.brandStart;
+    case 'chatgpt':
+      return p.isDark ? const Color(0xFF71DAC1) : const Color(0xFF08725E);
     case 'codex':
       return p.directAccent;
     case 'claude':
@@ -145,6 +152,7 @@ class SessionRowTile extends StatelessWidget {
     this.workspace = false,
     this.showOrigin = true,
     this.runningOverride,
+    this.statusLabel,
     this.projectLabel,
   });
 
@@ -163,6 +171,7 @@ class SessionRowTile extends StatelessWidget {
   final bool workspace;
   final bool showOrigin;
   final bool? runningOverride;
+  final String? statusLabel;
   final String? projectLabel;
 
   @override
@@ -172,17 +181,28 @@ class SessionRowTile extends StatelessWidget {
     final alerts = DockAlertCenter.instance;
     final unread = !running && alerts.isSessionUnread(session.id, deviceId: deviceId);
     final meta = <String>[
+      if (workspace && !showProject && showProvider) providerShortLabel(session.providerId),
       ?hostLabel,
       if (showProject) projectLabel ?? session.displayProjectName,
       if (session.accessLabel.isNotEmpty) session.accessLabel,
-      if (showOrigin && session.displayOriginLabel.isNotEmpty) session.displayOriginLabel,
+      if (showOrigin && workspace && !showProject)
+        switch (session.origin) {
+          'cli' => 'CLI',
+          'desktop' => S.t('桌面端', 'Desktop'),
+          _ => S.t('来源未知', 'Unknown'),
+        }
+      else if (showOrigin && session.displayOriginLabel.isNotEmpty)
+        session.displayOriginLabel,
       if (!showProject && session.model.isNotEmpty) session.model,
     ];
-    final state = running
+    final state = statusLabel ?? (running
         ? S.t('运行中', 'Running')
         : unread
         ? alerts.unreadOutcome(deviceId, session.id)?.badge ?? S.t('刚完成', 'Done')
-        : formatRelativeTime(session.updatedAt);
+        : formatRelativeTime(session.updatedAt));
+    final statusColor = statusLabel != null
+        ? p.brandStart
+        : running ? p.onlineGreen : unread ? p.brandStart : p.textSecondary;
     final secondary = TextStyle(color: p.textSecondary, fontSize: 13, height: 1.45);
     final large = MediaQuery.textScalerOf(context).scale(13) > 16;
     final badges = <Widget>[
@@ -207,13 +227,7 @@ class SessionRowTile extends StatelessWidget {
       const SizedBox(width: 8),
       Text(
         state,
-        style: secondary.copyWith(
-          color: running
-              ? p.onlineGreen
-              : unread
-              ? p.brandStart
-              : p.textSecondary,
-        ),
+        style: secondary.copyWith(color: statusColor),
       ),
     ];
     final provider = Text(
@@ -241,11 +255,14 @@ class SessionRowTile extends StatelessWidget {
         onLongPress: onLongPress,
         child: Container(
           constraints: BoxConstraints(minHeight: showProject ? 66 : 48),
-          padding: EdgeInsets.fromLTRB(showProject ? 18 : 10, 9, showProject ? 18 : 10, 9),
+          padding: EdgeInsets.symmetric(horizontal: showProject ? 18 : 10, vertical: showProject ? 9 : 7),
           child: Row(
             children: [
               if (roomy && showProject) ...[const ProjectFolderIcon(), const SizedBox(width: 12)],
-              if (!showProject && roomy) ...[
+              if (!showProject && showProvider && !large) ...[
+                AgentBrandLogo(providerId: session.providerId, size: 22),
+                const SizedBox(width: 10),
+              ] else if (!showProject && roomy) ...[
                 Container(
                   height: 32,
                   width: 14,
@@ -285,11 +302,7 @@ class SessionRowTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 11.5,
-                                  color: running
-                                      ? p.onlineGreen
-                                      : unread
-                                      ? p.brandStart
-                                      : p.textSecondary,
+                                  color: statusColor,
                                 ),
                               ),
                             ),
@@ -318,7 +331,6 @@ class SessionRowTile extends StatelessWidget {
                           child: Text(
                             [
                               ...meta,
-                              if (showProvider) providerCompactTag(session.providerId),
                             ].join(' · '),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,

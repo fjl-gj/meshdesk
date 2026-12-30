@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../app_theme.dart';
+import 'agent_brand_logo.dart';
 import 'mesh_visuals.dart';
 import '../l10n/app_strings.dart';
 import '../models/remote_device.dart';
+import '../services/link_parser.dart';
 
 class DeviceCard extends StatelessWidget {
   const DeviceCard({
@@ -40,7 +42,9 @@ class DeviceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isOfficial = device.mode == ConnectionMode.officialTunnel;
-    final provider = device.officialProvider;
+    final provider = isOfficial
+        ? LinkParser.parse(device.endpoint)?.officialProvider ?? OfficialProvider.other
+        : OfficialProvider.other;
     final dotColor = isOfficial
         ? p.brandStart
         : (online == null ? p.textSecondary : (online! ? p.onlineGreen : p.danger));
@@ -51,9 +55,6 @@ class DeviceCard extends StatelessWidget {
               : (online!
                     ? S.t('在线 · ${latencyMs ?? 0}ms', 'Online · ${latencyMs ?? 0}ms')
                     : connectionIssue ?? S.t('离线', 'Offline')));
-    final leadingIcon = !isOfficial
-        ? LucideIcons.monitor
-        : (provider == OfficialProvider.codex ? LucideIcons.qrCode : LucideIcons.globe);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -72,11 +73,14 @@ class DeviceCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  TintIcon(
-                    leadingIcon,
-                    accent: online == false ? p.textSecondary : p.brandStart,
-                    size: 45,
-                  ),
+                  if (isOfficial && provider != OfficialProvider.other)
+                    AgentBrandLogo(providerId: provider.name, size: 45)
+                  else
+                    TintIcon(
+                      isOfficial ? LucideIcons.globe : LucideIcons.monitor,
+                      accent: online == false ? p.textSecondary : p.brandStart,
+                      size: 45,
+                    ),
                   const SizedBox(width: 11),
                   Expanded(
                     child: Column(

@@ -41,6 +41,7 @@ dependencies:
   http: ^1.6.0
   cryptography: ^2.9.0
   flutter_markdown_plus: ^1.0.12
+  flutter_svg: ^2.5.1
   markdown: ^7.3.0
   shadcn_ui: ^0.61.2
   dartssh2: ^2.10.0
@@ -63,6 +64,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/brands/
+    - assets/images/agent_portraits.png
     - assets/images/meshdesk_logo.png
   fonts:
     - family: Inter
