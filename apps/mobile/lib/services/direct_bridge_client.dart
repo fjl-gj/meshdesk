@@ -171,7 +171,19 @@ class SessionRequestException implements Exception {
   /// Preserve known access errors. A transport exception may contain a host,
   /// local path or request URL that does not belong in a preview.
   static String readMessage(Object error, String fallback) {
-    if (error is SessionRequestException || error is SessionAccessDenied) return error.toString();
+    if (error is SessionRequestException) {
+      if (error.statusCode == 403) {
+        return S.t('无法访问此内容，请核对项目权限。', 'Cannot access this content. Check project permissions.');
+      }
+      if (error.failure == BridgeFailure.offline) {
+        return S.t('电脑暂时离线，恢复连接后请重试。', 'Computer offline. Retry after it reconnects.');
+      }
+      if (error.failure == BridgeFailure.relay && const {502, 503, 504}.contains(error.statusCode)) {
+        return S.t('中继暂不可用，请稍后重试。', 'Relay unavailable. Try again shortly.');
+      }
+      return error.toString();
+    }
+    if (error is SessionAccessDenied) return error.toString();
     if (error is IOException || error is TimeoutException || error is http.ClientException) {
       return const SessionRequestException(null, BridgeFailure.transport).toString();
     }
@@ -758,6 +770,17 @@ class DirectBridgeClient {
         .toList();
   }
 
+  // Only for preview reads. A gateway error on a write cannot establish
+  // whether the operation ran, so it must retain its own outcome handling.
+  void _checkPreviewResponse(http.Response resp, String endpoint) {
+    if (const {401, 403, 408, 429, 502, 503, 504}.contains(resp.statusCode)) {
+      final failure = resp.statusCode == 408
+          ? BridgeFailure.transport
+          : BridgeFailure.response(resp, relay: !EndpointRouter.isLanEndpoint(endpoint));
+      throw SessionRequestException(resp.statusCode, failure);
+    }
+  }
+
   Future<List<int>> downloadArtifactBytes(
     String sessionId,
     String relPath, {
@@ -774,9 +797,11 @@ class DirectBridgeClient {
         payload: {'path': relPath, 'offset': offset, 'limit': chunk},
         aad: ctx.aad,
       );
+      final endpoint = _base;
       final resp = await _http
-          .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+          .post(Uri.parse('$endpoint$path'), headers: ctx.headers, body: jsonEncode(env))
           .timeout(const Duration(seconds: 20));
+      _checkPreviewResponse(resp, endpoint);
       final data = await E2eeHttp.decodeResponse(
         resp: resp,
         sharedKey: device.sharedKey!,
@@ -996,6 +1021,7 @@ class DirectBridgeClient {
       connectionRetryOnly: true,
     );
     final resp = read.resp;
+    _checkPreviewResponse(resp, read.endpoint);
     _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
@@ -1021,9 +1047,11 @@ class DirectBridgeClient {
       payload: {'path': relPath, 'untracked': untracked, if (version.isNotEmpty) 'version': version},
       aad: ctx.aad,
     );
+    final endpoint = _base;
     final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
+        .post(Uri.parse('$endpoint$path'), headers: ctx.headers, body: jsonEncode(env))
         .timeout(const Duration(seconds: 15));
+    _checkPreviewResponse(resp, endpoint);
     _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,

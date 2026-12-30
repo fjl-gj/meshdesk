@@ -111,6 +111,38 @@ void main() {
     (w) => w is IconButton && w.tooltip == S.t('回退此文件', 'Discard file'),
   );
   final commit = find.text(S.t('提交变更', 'Commit'));
+  for (final code in [502, 503, 403, 429]) {
+    test('preview read failure distinguishes offline, relay and access without a replay ($code)', () async {
+      final device = _GitClient().device;
+      final client = DirectBridgeClient(device);
+      DirectBridgeClient.resetConnectionPool(device.id);
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(device.id));
+      final requests = <String>[];
+      final message = switch (code) {
+        502 => S.t('电脑暂时离线，恢复连接后请重试。', 'Computer offline. Retry after it reconnects.'),
+        503 => S.t('中继暂不可用，请稍后重试。', 'Relay unavailable. Try again shortly.'),
+        403 => S.t('无法访问此内容，请核对项目权限。', 'Cannot access this content. Check project permissions.'),
+        _ => S.t('请求过于频繁，请稍后重试。', 'Too many requests. Try again shortly.'),
+      };
+      await http.runWithClient(() async {
+        for (final read in <Future<Object> Function()>[
+          () => client.getSessionGitStatus('same'),
+          () => client.getSessionGitDiff('same', 'sample.txt'),
+          () => client.downloadArtifactBytes('same', 'sample.txt'),
+        ]) {
+          await expectLater(read(), throwsA(isA<SessionRequestException>()
+              .having((e) => e.statusCode, 'status', code)
+              .having((e) => SessionRequestException.readMessage(e, 'fallback'), 'safe reason', message)));
+        }
+        expect(requests, ['GET status', 'POST diff', 'POST artifact']);
+      }, () => MockClient((request) async {
+        requests.add('${request.method} ${request.url.pathSegments.last}');
+        final detail = code == 502 ? "bridge node 'test-private-node' is offline" : 'test-private-node';
+        return http.Response(jsonEncode({'error': detail}), code);
+      }));
+    });
+  }
+
   for (final recover in [true, false]) {
     testWidgets('review reconnect signs at most one extra Git status GET (recover: $recover)', (tester) async {
       final device = _GitClient().device;
