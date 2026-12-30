@@ -57,6 +57,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   String? _error;
   final Set<String> _expanded = {};
   final Set<String> _loadingDiffs = {};
+  final Map<String, String> _diffErrors = {};
   final Map<String, ({String diff, bool truncated})> _diffCache = {};
 
   @override
@@ -160,7 +161,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   void _showStatus(GitStatusSnapshot st) {
     if (st.isGitRepo && (st.workdir.isEmpty || _directory(st.workdir) != _directory(widget.session.workdir))) {
       _forgetOwner();
-      throw StateError(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
+      throw SessionAccessDenied(S.t('项目已变化，请重新打开会话', 'Project changed. Reopen the session.'));
     }
     if (!st.isGitRepo) _forgetOwner();
     setState(() {
@@ -169,6 +170,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       _replacements = GitReplacements(st);
       _loading = false;
       _diffCache.clear();
+      _diffErrors.clear();
       _loadingDiffs.clear();
       _expanded.clear();
     });
@@ -190,6 +192,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       _loading = true;
       _error = null;
       _diffCache.clear();
+      _diffErrors.clear();
       _loadingDiffs.clear();
       _expanded.clear();
     });
@@ -200,7 +203,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         if (!_current(generation)) return;
         if (session.sendTarget != widget.session.sendTarget || !session.canView) {
           _forgetOwner();
-          throw StateError(S.t('会话权限已变化，请重新打开会话', 'Session access changed. Reopen the session.'));
+          throw SessionAccessDenied(S.t('会话权限已变化，请重新打开会话', 'Session access changed. Reopen the session.'));
         }
         _verifyAccess = false;
       }
@@ -218,7 +221,9 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
         _verifyAccess = true;
       }
       setState(() {
-        _error = '$e';
+        _error = SessionRequestException.readMessage(
+          e, S.t('无法读取代码变更，请核对项目和访问权限。', 'Cannot load Git changes. Check the project and your access.'),
+        );
         _loading = false;
       });
     }
@@ -275,16 +280,24 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
   Future<void> _toggleFile(GitFileChange file) async {
     AppPreferences.instance.hapticLight();
     if (_writing || _status?.files.contains(file) != true) return;
-    final generation = _generation;
     if (_expanded.contains(file.path)) {
       setState(() => _expanded.remove(file.path));
       return;
     }
     setState(() => _expanded.add(file.path));
+    await _readDiff(file);
+  }
+
+  Future<void> _readDiff(GitFileChange file) async {
+    if (_writing || _status?.files.contains(file) != true || !_expanded.contains(file.path)) return;
+    final generation = _generation;
     if (_diffCache.containsKey(file.path) || _loadingDiffs.contains(file.path)) {
       return;
     }
-    setState(() => _loadingDiffs.add(file.path));
+    setState(() {
+      _diffErrors.remove(file.path);
+      _loadingDiffs.add(file.path);
+    });
     try {
       final res = await widget.client.getSessionGitDiff(
         widget.session.id,
@@ -299,8 +312,16 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
       });
     } catch (e) {
       if (!_current(generation)) return;
+      if (_accessLost(e)) {
+        _forgetOwner();
+        _verifyAccess = true;
+        await _refresh();
+        return;
+      }
       setState(() {
-        _diffCache[file.path] = (diff: 'Error: $e', truncated: false);
+        _diffErrors[file.path] = SessionRequestException.readMessage(
+          e, S.t('无法读取差异，请刷新变更列表。', 'Cannot read the diff. Refresh the changes list.'),
+        );
         _loadingDiffs.remove(file.path);
       });
     }
@@ -506,6 +527,7 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
     final generation = _generation;
     final open = _expanded.contains(f.path);
     final loadingDiff = _loadingDiffs.contains(f.path);
+    final diffError = _diffErrors[f.path];
     final cached = _diffCache[f.path];
     final sc = _statusColor(p, f.status);
     final staged = f.status == 'R' || (f.status == 'A' && !f.untracked);
@@ -648,6 +670,16 @@ class _GitDiffScreenState extends State<GitDiffScreen> {
               const Padding(
                 padding: EdgeInsets.all(16),
                 child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+              )
+            else if (diffError != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    Text(diffError, textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary)),
+                    TextButton(onPressed: _writing ? null : () => _readDiff(f), child: Text(S.t('重试', 'Retry'))),
+                  ],
+                ),
               )
             else if (cached != null)
               GitDiffViewer(diff: cached.diff, truncated: cached.truncated),

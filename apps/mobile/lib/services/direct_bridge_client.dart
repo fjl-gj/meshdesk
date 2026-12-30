@@ -168,6 +168,16 @@ class SessionRequestException implements Exception {
   final int? statusCode;
   final BridgeFailure failure;
 
+  /// Preserve known access errors. A transport exception may contain a host,
+  /// local path or request URL that does not belong in a preview.
+  static String readMessage(Object error, String fallback) {
+    if (error is SessionRequestException || error is SessionAccessDenied) return error.toString();
+    if (error is IOException || error is TimeoutException || error is http.ClientException) {
+      return const SessionRequestException(null, BridgeFailure.transport).toString();
+    }
+    return fallback;
+  }
+
   @override
   String toString() => switch (statusCode) {
     401 => S.t('身份验证失败，请核对两端时间和配对状态。', 'Check both device clocks and pairing status.'),
@@ -437,6 +447,7 @@ class DirectBridgeClient {
     Map<String, String>? queryParameters,
     Duration timeout = const Duration(seconds: 10),
     int retries = 1,
+    bool connectionRetryOnly = false,
   }) async {
     for (var attempt = 0; ; attempt++) {
       final curBase = _base;
@@ -449,10 +460,11 @@ class DirectBridgeClient {
               : queryParameters,
         );
         final resp = await _timedGet(pool, uri, ctx, timeout);
-        if (attempt >= retries || !const {502, 503, 504}.contains(resp.statusCode)) {
+        if (connectionRetryOnly || attempt >= retries || !const {502, 503, 504}.contains(resp.statusCode)) {
           return (resp: resp, ctx: ctx, endpoint: curBase);
         }
-      } catch (_) {
+      } catch (error) {
+        if (connectionRetryOnly && error is! HandshakeException && error is! SocketException) rethrow;
         if (attempt >= retries) rethrow;
       }
       // A network callback or health check may already have replaced the
@@ -976,15 +988,19 @@ class DirectBridgeClient {
 
   Future<GitStatusSnapshot> getSessionGitStatus(String sessionId) async {
     final path = '/api/v1/sessions/$sessionId/git/status';
-    final ctx = await _sign('GET', path);
-    final resp = await _http
-        .get(Uri.parse('$_base$path'), headers: ctx.headers)
-        .timeout(const Duration(seconds: 12));
+    // A status read can also follow an uncertain write. Retry a failed
+    // connection once, but keep HTTP failures visible for explicit review.
+    final read = await _signedGetWithCtxRetry(
+      path,
+      timeout: const Duration(seconds: 12),
+      connectionRetryOnly: true,
+    );
+    final resp = read.resp;
     _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
-      aad: ctx.aad,
+      aad: read.ctx.aad,
     );
     if (resp.statusCode != 200) {
       throw Exception(data['error'] ?? '读取 Git 状态失败 (HTTP ${resp.statusCode})');
@@ -1008,6 +1024,7 @@ class DirectBridgeClient {
     final resp = await _http
         .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
         .timeout(const Duration(seconds: 15));
+    _checkGitAccess(resp);
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,

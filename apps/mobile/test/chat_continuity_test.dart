@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel;
@@ -71,7 +72,7 @@ class _Fixture extends DirectBridgeClient {
 
   final calls = <String>[];
   final files = <(String, String)>[];
-  late final fileBody = Completer<List<int>>();
+  late Completer<List<int>> fileBody = Completer<List<int>>();
 
   @override
   Future<List<int>> downloadArtifactBytes(
@@ -357,6 +358,38 @@ void main() {
     expect(find.byIcon(Icons.language_rounded), findsNothing);
     expect(client.sent, isEmpty);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('review reconnect retries a file read once and rechecks access', (tester) async {
+    var allowed = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: ArtifactViewerScreen(
+        client: client,
+        sessionId: 'A',
+        item: ArtifactItem.fromJson({'name': 'note.txt', 'path': 'note.txt', 'kind': 'doc', 'size': 4}),
+        canRead: () => allowed,
+      ),
+    ));
+    client.fileBody.completeError(const HandshakeException('private.example.invalid'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('private.example.invalid'), findsNothing);
+    final retry = find.text(S.t('重试', 'Retry'));
+    expect(retry, findsOneWidget);
+    allowed = false;
+    await tester.tap(retry);
+    await tester.pump();
+    expect(client.files, hasLength(1));
+    allowed = true;
+    client.fileBody = Completer<List<int>>();
+    await tester.tap(retry);
+    await tester.tap(retry);
+    await tester.pump();
+    expect(client.files, [('A', 'note.txt'), ('A', 'note.txt')]);
+    client.fileBody.complete(utf8.encode('done'));
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(find.byTooltip(S.t('复制全文', 'Copy All')), findsOneWidget);
   });
 
   for (final when in ['open', 'downloading', 'changed']) {

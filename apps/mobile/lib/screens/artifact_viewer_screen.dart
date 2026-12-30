@@ -44,7 +44,7 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
   }
 
   Future<void> _load() async {
-    if (!mounted || !widget.canRead()) return;
+    if (_loading || !mounted || !widget.canRead()) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -67,7 +67,9 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = SessionRequestException.readMessage(
+          e, S.t('无法读取文件，请核对文件和访问权限。', 'Could not read the file. Check the file and your access.'),
+        );
         _loading = false;
       });
     }
@@ -171,7 +173,19 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
               ),
             )
           : _error != null
-              ? Center(child: Text(_error!, style: TextStyle(color: p.danger)))
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: p.textSecondary)),
+                        const SizedBox(height: 12),
+                        OutlinedButton(onPressed: _load, child: Text(S.t('重试', 'Retry'))),
+                      ],
+                    ),
+                  ),
+                )
               : _buildPreview(p),
     );
   }

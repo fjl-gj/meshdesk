@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -55,7 +56,7 @@ class _GitClient implements DirectBridgeClient {
   var checkedSession = Completer<AgentSession>();
   Iterable<Invocation> get writes => requests.where(
       (r) => r.memberName == #commitSessionGitChanges || r.memberName == #discardSessionGitFile);
-  final diff = Completer<({String diff, bool truncated})>();
+  var diff = Completer<({String diff, bool truncated})>();
   @override
   dynamic noSuchMethod(Invocation call) {
     requests.add(call);
@@ -110,6 +111,81 @@ void main() {
     (w) => w is IconButton && w.tooltip == S.t('回退此文件', 'Discard file'),
   );
   final commit = find.text(S.t('提交变更', 'Commit'));
+  for (final recover in [true, false]) {
+    testWidgets('review reconnect signs at most one extra Git status GET (recover: $recover)', (tester) async {
+      final device = _GitClient().device;
+      final requests = <http.Request>[];
+      DirectBridgeClient.resetConnectionPool(device.id);
+      addTearDown(() => DirectBridgeClient.resetConnectionPool(device.id));
+      await http.runWithClient(() async {
+        await open(tester, DirectBridgeClient(device));
+        expect(requests.map((r) => r.method), ['GET', 'GET']);
+        expect(requests.every((r) => r.url.path == '/api/v1/sessions/same/git/status'), isTrue);
+        final nonces = requests.map((r) => r.headers['X-MeshDesk-Nonce']).toSet();
+        expect(nonces, hasLength(2));
+        expect(nonces, isNot(contains(null)));
+        expect(find.textContaining('private.example.invalid'), findsNothing);
+        if (!recover) {
+          expect(commit, findsNothing);
+          expect(find.text(const SessionRequestException(null, BridgeFailure.transport).toString()), findsOneWidget);
+          await tester.tap(find.text(S.t('重试', 'Retry')));
+          await tester.pumpAndSettle();
+          expect(requests, hasLength(3));
+        }
+        expect(find.text('change.txt'), findsOneWidget);
+      }, () => MockClient((request) async {
+        requests.add(request);
+        if (requests.length <= (recover ? 1 : 2)) throw const HandshakeException('private.example.invalid');
+        return http.Response(jsonEncode({
+          'isGitRepo': true, 'workdir': '/a',
+          'files': [{'path': 'change.txt', 'status': 'M', 'version': 'v1'}],
+        }), 200);
+      }));
+    });
+  }
+
+  testWidgets('review reconnect drops the file list until a denied diff is reauthorized', (tester) async {
+    final client = _GitClient();
+    await open(tester, client);
+    await tester.tap(find.text('" draft.txt"'));
+    client.diff.completeError(const SessionRequestException(403, BridgeFailure.auth));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('" draft.txt"'), findsNothing);
+    expect(commit, findsNothing);
+    expect(client.requests.last.memberName, #getSession);
+    client.checkedSession.completeError(const SessionAccessDenied());
+    await tester.pumpAndSettle();
+    expect(client.requests.where((r) => r.memberName == #getSessionGitDiff), hasLength(1));
+    expect(client.requests.where((r) => r.memberName == #getSessionGitStatus), hasLength(1));
+    expect(client.writes, isEmpty);
+    expect(find.text('" draft.txt"'), findsNothing);
+    expect(commit, findsNothing);
+  });
+
+  testWidgets('review reconnect cannot cache a failed diff as code or retry its POST automatically', (tester) async {
+    final client = _GitClient();
+    await open(tester, client);
+    await tester.tap(find.text('" draft.txt"'));
+    client.diff.completeError(const HandshakeException('private.example.invalid'));
+    await tester.pumpAndSettle();
+    final fullScreen = find.byTooltip(S.t('全屏/横屏查看 Diff', 'Fullscreen diff'));
+    expect(fullScreen, findsNothing);
+    expect(find.textContaining('private.example.invalid'), findsNothing);
+    expect(client.requests.where((r) => r.memberName == #getSessionGitDiff), hasLength(1));
+    client.diff = Completer<({String diff, bool truncated})>();
+    final retry = find.text(S.t('重试', 'Retry'));
+    await tester.tap(retry);
+    await tester.tap(retry);
+    await tester.pump();
+    client.diff.complete((diff: '+restored', truncated: false));
+    await tester.pumpAndSettle();
+    expect(fullScreen, findsOneWidget);
+    expect(find.text('+restored'), findsOneWidget);
+    expect(client.requests.where((r) => r.memberName == #getSessionGitDiff), hasLength(2));
+    expect(client.writes, isEmpty);
+  });
+
   test(
     'replacement groups respect segments, renames and independent roots',
     () {
