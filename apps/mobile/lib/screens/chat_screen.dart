@@ -2406,7 +2406,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               key: ValueKey((id, view)),
               queue: queue,
               compactWhileTyping: MediaQuery.viewInsetsOf(context).bottom > 0,
-              streaming: streaming,
+              dispatchBlocked: _st.queueDispatchBlocked || _phoneOffline,
               canControl: _session.canControl,
               onRemove: (qid) {
                 if (canAct()) _mgr.removeQueued(id, qid, client: widget.client);

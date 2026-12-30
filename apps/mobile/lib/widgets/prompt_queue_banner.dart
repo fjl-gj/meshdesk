@@ -9,7 +9,7 @@ class PromptQueueBanner extends StatefulWidget {
   const PromptQueueBanner({
     super.key,
     required this.queue,
-    required this.streaming,
+    required this.dispatchBlocked,
     this.canControl = true,
     this.compactWhileTyping = false,
     required this.onRemove,
@@ -18,7 +18,7 @@ class PromptQueueBanner extends StatefulWidget {
   });
 
   final List<QueuedPrompt> queue;
-  final bool streaming;
+  final bool dispatchBlocked;
   final bool canControl;
   final bool compactWhileTyping;
   final ValueChanged<String> onRemove;
@@ -70,7 +70,7 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
     final interrupted = queue.where((q) => q.interrupted).length;
     final label = S.t('队列 ${queue.length}', 'Queued ${queue.length}');
     final resume =
-        !widget.streaming &&
+        !widget.dispatchBlocked &&
         next != null &&
         (!next.id.startsWith('srv:') || (widget.canControl && next.canRemove));
     return Material(

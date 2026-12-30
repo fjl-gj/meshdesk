@@ -243,6 +243,7 @@ class ActiveSessionState {
   bool _reconciling = false;
   bool _unconfirmed = false;
   bool get needsResultCheck => _unconfirmed && !streaming && !recovering;
+  bool get queueDispatchBlocked => streaming || recovering || needsResultCheck;
 
   void _markUnconfirmed() {
     _unconfirmed = true;
@@ -999,7 +1000,7 @@ class SessionStreamManager extends ChangeNotifier {
   }) async {
     if (_released) return;
     final st = _states[sessionId];
-    if (st == null || st.streaming || st.recovering || st._queuePending || !_networkAvailable) return;
+    if (st == null || st.queueDispatchBlocked || st._queuePending || !_networkAvailable) return;
     if (expectedId != null) {
       final head = st.combinedQueue
           .where((q) => !q.id.startsWith('srv:') || !q.interrupted)
@@ -1619,6 +1620,7 @@ class SessionStreamManager extends ChangeNotifier {
         : st.messages.where((m) => m.id == assistantId && m.role == 'assistant').firstOrNull?.content;
     final buf = StringBuffer();
     var attachedLive = false;
+    var madeProgress = false;
     final expected = expectedRunId ?? (st.liveRunId.isNotEmpty ? st.liveRunId : session.runId);
     var awaitingFreshTurn = false;
     var hadError = false;
@@ -1796,6 +1798,14 @@ class SessionStreamManager extends ChangeNotifier {
                 immediate = false;
                 buf.write(evt.text ?? '');
                 final replay = buf.toString();
+                // A new outage after real progress gets its own retry budget.
+                // Replayed headers, identical prefixes and stale runs must not
+                // let a broken connection retry forever.
+                if (!madeProgress && expected.isNotEmpty && st.liveRunId == expected &&
+                    replay.length > (previous?.length ?? 0) &&
+                    (previous == null || replay.startsWith(previous))) {
+                  madeProgress = true;
+                }
                 // The stream replays from the beginning. Keep already shown
                 // text until the replay catches up or diverges.
                 if (previous == null || !previous.startsWith(replay)) {
@@ -1820,18 +1830,19 @@ class SessionStreamManager extends ChangeNotifier {
             if (transportLost && !hadError) {
               st.streaming = false;
               _syncStreamingIds();
-              if (recoverAttempt < 3) {
+              final spent = madeProgress ? 0 : recoverAttempt;
+              if (spent < 3) {
                 _scheduleStreamRecovery(
                   client: client,
                   session: session,
                   existingAssistantId: assistantId,
-                  attempt: recoverAttempt + 1,
+                  attempt: spent + 1,
                   lastError: nextErr,
                   onSettled: onSettled,
                 );
                 return;
               }
-              if (recoverAttempt >= 3) {
+              if (spent >= 3) {
                 st._markUnconfirmed();
                 final hasPartial = st.messages.any((m) =>
                     m.id == assistantId && m.role == 'assistant' && m.content.isNotEmpty);

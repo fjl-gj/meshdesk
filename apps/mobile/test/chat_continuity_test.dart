@@ -1339,6 +1339,63 @@ void main() {
       expect(st.streaming, isFalse);
     });
 
+    testWidgets('recovery budget restarts only when the same turn makes new progress', (tester) async {
+      final first = row('A', run: 'r', mine: true);
+      mgr.syncDetails(first);
+      mgr.attachLiveStream(client: client, session: first);
+      for (final delay in [1, 2, 4, 1]) {
+        final stream = client.streams.last;
+        final progress = client.streams.length == 4 ? 'partial + next' : 'partial';
+        stream.add(BridgeStreamEvent(type: 'delta', runId: 'r', text: progress));
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        await tester.pump(Duration(seconds: delay));
+      }
+      expect(client.streams, hasLength(5));
+      final last = client.streams.last;
+      last.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial + next + final'));
+      last.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await last.close();
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.single.content, 'partial + next + final');
+      expect(client.sent, isEmpty);
+    });
+
+    testWidgets('recovery budget caps identical replays and blocks unconfirmed queue dispatch', (
+      tester,
+    ) async {
+      await openComposer(tester, row('A', level: 'control'));
+      await tester.enterText(find.byType(TextField), 'primary');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      const queued = ServerQueuedTurn(id: 'one', prompt: 'one', canRemove: true);
+      mgr.syncServerQueue('A', [queued]);
+      final dispatch = find.text(S.t('立即发送', 'Send now'));
+      final st = mgr.stateOf('A');
+      for (final delay in [1, 2, 4, 0]) {
+        final stream = client.streams.last;
+        stream.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'same'));
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        if (delay > 0) {
+          expect(st.recovering, isTrue);
+          expect(dispatch, findsNothing);
+          await tester.pump(Duration(seconds: delay));
+        }
+      }
+      expect(client.streams, hasLength(4));
+      expect(st.needsResultCheck, isTrue);
+      expect(find.byKey(const Key('queue-toggle')), findsOneWidget);
+      await mgr.flushNextQueued('A', client: client, expectedId: 'srv:one');
+      expect(client.flushed, isEmpty);
+      expect(dispatch, findsNothing);
+      expect(client.sent, ['primary']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('manual outcome check reads once and never sends the prompt again', (tester) async {
       await openComposer(tester, row('A'));
       await tester.enterText(find.byType(TextField), 'original');
