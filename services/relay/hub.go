@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -325,7 +326,27 @@ func (h *RelayHub) handleBridgeConnect(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// Optional per-request correlation for encrypted message submissions only.
+// Do not emit the URL, node, device, headers, plaintext nonce or message.
+func messageTrace(r *http.Request) string {
+	if r.Method != http.MethodPost || os.Getenv("MESHDESK_TRACE_DELIVERY") != "1" {
+		return ""
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/r/"), "/")
+	nonce := r.Header.Get("X-MeshDesk-Nonce")
+	if len(parts) != 6 || parts[1] != "api" || parts[2] != "v1" || parts[3] != "sessions" ||
+		parts[5] != "messages" || len(nonce) != 24 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(nonce))
+	return fmt.Sprintf("%x", sum[:6])
+}
+
 func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
+	trace := messageTrace(r)
+	if trace != "" {
+		log.Printf("[delivery] %s relay.received", trace)
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/r/")
 	parts := strings.SplitN(rest, "/", 2)
 	nodeID := parts[0]
@@ -396,6 +417,9 @@ func (h *RelayHub) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
+	}
+	if trace != "" {
+		log.Printf("[delivery] %s relay.forwarding", trace)
 	}
 	nc.proxy.ServeHTTP(w, r)
 }

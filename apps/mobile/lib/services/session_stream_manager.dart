@@ -175,6 +175,20 @@ class ActiveSessionState {
   }
 
   void _restoreStopNotices() {
+    if (_stopNotices.isEmpty) return;
+    // A newer Studio persists terminal receipts. Replace a local fallback
+    // only when this exact run is in the verified history, not on idle.
+    for (final reply in messages.toList()) {
+      if (reply.role != 'assistant' || reply.outcome.isEmpty || reply.runId.isEmpty ||
+          reply.id.startsWith('opt_') || reply.content.trim().isEmpty) {
+        continue;
+      }
+      final notice = _stopNotices.remove(reply.runId);
+      if (notice != null) {
+        messages.remove(notice);
+        _stopAnchors.remove(notice.id);
+      }
+    }
     for (final notice in _stopNotices.values) {
       if (messages.any((m) => m.id == notice.id)) continue;
       // Legacy replies may omit timestamps. Anchor the notice to the
@@ -872,16 +886,21 @@ class SessionStreamManager extends ChangeNotifier {
     final stopped = st._stopRequestedRun;
     if (!st.streaming && stopped.isNotEmpty && (!full.running || full.runId != stopped)) {
       st._stopRequestedRun = '';
-      st._stopNotices[stopped] = ChatMessage(
-        id: 'stop_$stopped',
-        role: 'error',
-        content: S.t(
-          '停止结果未确认，请在电脑端核对，避免重复执行。',
-          'Stop unconfirmed. Check Studio before sending again.',
-        ),
-        createdAt: DateTime.now(),
+      final settled = full.messages.any(
+        (m) => m.role == 'assistant' && m.runId == stopped && m.outcome.isNotEmpty && m.content.trim().isNotEmpty,
       );
-      st._restoreStopNotices();
+      if (!settled) {
+        st._stopNotices[stopped] = ChatMessage(
+          id: 'stop_$stopped',
+          role: 'error',
+          content: S.t(
+            '停止结果未确认，请在电脑端核对，避免重复执行。',
+            'Stop unconfirmed. Check Studio before sending again.',
+          ),
+          createdAt: DateTime.now(),
+        );
+        st._restoreStopNotices();
+      }
     }
     if (!st.streaming || (st.liveRunId.isNotEmpty && st.liveRunId == full.runId)) {
       st.liveRunId = full.running ? full.runId : '';

@@ -735,6 +735,14 @@ func (s *Server) pipeRunToEncryptedSSE(w http.ResponseWriter, r *http.Request, r
 }
 
 func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	trace := deliveryLog(r)
+	trace("received")
+	admitted := false
+	defer func() {
+		if !admitted {
+			trace("rejected")
+		}
+	}()
 	id := r.PathValue("id")
 	sess, ok := s.loadAnySession(id)
 	if !ok {
@@ -771,10 +779,13 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		writeEncryptedJSON(w, r, 409, map[string]string{"error": "会话已变化、正在被网关使用或工作区正在恢复快照，请刷新后重试"})
 		return
 	}
+	admitted = true
 	if queued {
+		trace("queued")
 		s.writeSingleEncryptedSSE(w, r, provider.StreamEvent{Type: "queued", Text: "已加入电脑端发送队列"})
 		return
 	}
+	trace("accepted")
 	s.pipeRunToEncryptedSSE(w, r, run)
 }
 

@@ -527,9 +527,11 @@ class BridgeStreamEvent {
 
   // The gateway can time out after the Bridge accepted a POST. Preserve
   // the HTTP error for callers, but never treat it as safe to resubmit.
-  bool get deliveryUncertain =>
-      type == 'transport_lost' ||
-      (type == 'error' && const {408, 502, 503, 504}.contains(httpStatus));
+  bool get deliveryUncertain {
+    if (type == 'transport_lost') return true;
+    final code = httpStatus;
+    return type == 'error' && code != null && (code == 408 || code >= 500 || code < 400);
+  }
 
   factory BridgeStreamEvent.fromJson(Map<String, dynamic> j) =>
       BridgeStreamEvent(
@@ -723,6 +725,7 @@ class BridgeDiagLog {
     required this.action,
     required this.ok,
     this.sessionId = '',
+    this.trace = '',
     this.provider = '',
     this.model = '',
     this.effort = '',
@@ -732,6 +735,7 @@ class BridgeDiagLog {
 
   final DateTime? at;
   final String action;
+  final String trace;
   final bool ok;
   final String sessionId;
   final String provider;
@@ -743,6 +747,7 @@ class BridgeDiagLog {
   factory BridgeDiagLog.fromJson(Map<String, dynamic> j) => BridgeDiagLog(
         at: DateTime.tryParse(j['at'] as String? ?? ''),
         action: j['action'] as String? ?? '',
+        trace: j['trace'] as String? ?? '',
         ok: j['ok'] == true,
         sessionId: j['sessionId'] as String? ?? '',
         provider: j['provider'] as String? ?? '',

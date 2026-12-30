@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"runtime"
 	"sync"
@@ -10,6 +12,7 @@ import (
 type diagLogEntry struct {
 	At        time.Time `json:"at"`
 	Action    string    `json:"action"`
+	Trace     string    `json:"trace,omitempty"`
 	SessionID string    `json:"sessionId,omitempty"`
 	Provider  string    `json:"provider,omitempty"`
 	Model     string    `json:"model,omitempty"`
@@ -39,6 +42,23 @@ var (
 	diagMu          sync.Mutex
 	diagLogs        []diagLogEntry
 )
+
+// Correlate an authenticated request with phone and optional relay diagnostics
+// without storing the device, request nonce, project, message or response.
+func deliveryLog(r *http.Request) func(string) {
+	nonce := r.Header.Get("X-MeshDesk-Nonce")
+	if len(nonce) != 24 {
+		return func(string) {}
+	}
+	hash := sha256.Sum256([]byte(nonce))
+	trace, started := hex.EncodeToString(hash[:6]), time.Now()
+	return func(stage string) {
+		recordDiagLog(diagLogEntry{
+			Action: "bridge." + stage, Trace: trace,
+			ElapsedMs: time.Since(started).Milliseconds(), OK: stage != "rejected",
+		})
+	}
+}
 
 func recordDiagLog(e diagLogEntry) {
 	if e.At.IsZero() {

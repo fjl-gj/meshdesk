@@ -10,6 +10,7 @@ import 'device_info_service.dart';
 import 'e2ee_http.dart';
 import 'e2ee_service.dart';
 import 'endpoint_router.dart';
+import 'prompt_delivery.dart';
 
 typedef SessionSnapshot = ({
   List<AgentSession> sessions,
@@ -771,10 +772,11 @@ class DirectBridgeClient {
     Map<String, dynamic>? payload,
     Duration timeout = const Duration(seconds: 20),
     int maxAttempts = 3,
+    PromptDelivery? delivery,
   }) async {
     Object? lastErr;
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-      final client = http.Client();
+      http.Client? client;
       try {
         final hasBody = payload != null;
         final ctx = await _sign(method, path, body: hasBody, sse: true);
@@ -788,12 +790,17 @@ class DirectBridgeClient {
           );
           req.body = jsonEncode(env);
         }
+        if (delivery != null) {
+          final opened = await delivery.open(req, timeout: timeout);
+          return (client: opened.client, response: opened.response, ctx: ctx);
+        }
+        client = http.Client();
         final streamed = await client.send(req).timeout(timeout);
         return (client: client, response: streamed, ctx: ctx);
       } catch (e) {
-        client.close();
+        client?.close();
         lastErr = e;
-        if (attempt < maxAttempts && _isRetryableConnectError(e)) {
+        if (delivery == null && attempt < maxAttempts && _isRetryableConnectError(e)) {
           await Future<void>.delayed(Duration(milliseconds: 350 * attempt));
           continue;
         }
@@ -843,12 +850,14 @@ class DirectBridgeClient {
     String? reasoningEffort,
   }) async* {
     http.Client? client;
+    final delivery = PromptDelivery(device);
     try {
       final path = '/api/v1/sessions/$sessionId/messages';
       final opened = await _openSignedStream(
         method: 'POST',
         path: path,
-        // Delivery is ambiguous after a disconnect. Reattach by GET, never replay a prompt.
+        // Only the guarded body can retry a dial. Never replay this POST.
+        delivery: delivery,
         maxAttempts: 1,
         payload: {
           'prompt': prompt,
@@ -880,11 +889,25 @@ class DirectBridgeClient {
         return;
       }
 
+      var first = true;
       await for (final event in _sessionEvents(streamed, ctx.aad)) {
+        if (event.deliveryUncertain) {
+          delivery.lost();
+        } else if (first) {
+          delivery.firstFrame(event.type == 'queued');
+        }
+        first = false;
         yield event;
       }
-    } catch (e) {
-      yield BridgeStreamEvent(type: 'transport_lost', text: '$e');
+    } catch (_) {
+      if (!delivery.handedOff) {
+        yield BridgeStreamEvent(type: 'error', text: S.t(
+          '消息未发出，请检查连接后重试。', 'Message not sent. Check the connection and retry.',
+        ));
+      } else {
+        delivery.lost();
+        yield const BridgeStreamEvent(type: 'transport_lost');
+      }
     } finally {
       client?.close();
     }

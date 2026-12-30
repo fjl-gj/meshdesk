@@ -446,6 +446,10 @@ func (s *Server) sessionEndpoint(action string, h http.HandlerFunc) http.Handler
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.authorizeSession(w, r, r.PathValue("id"), action, true) {
 			h(w, r)
+		} else if action == "messages" {
+			trace := deliveryLog(r)
+			trace("received")
+			trace("rejected")
 		}
 	}
 }

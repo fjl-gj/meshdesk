@@ -2374,6 +2374,41 @@ void main() {
     });
   }
 
+  for (final merge in [false, true]) {
+    testWidgets('a durable receipt replaces only its own local stop notice, merge=$merge', (tester) async {
+      final live = row('A', provider: 'codex', mine: true);
+      mgr.syncDetails(live);
+      await mgr.sendPrompt(client: client, session: live, rawText: 'question');
+      final stream = client.streams.single;
+      stream.add(const BridgeStreamEvent(type: 'status', runId: 'r1'));
+      await tester.pump();
+      expect(await mgr.stop('A', client: client, expectedRunId: 'r1'), isTrue);
+      stream.add(const BridgeStreamEvent(type: 'error', runId: 'r1', outcome: 'cancelled', text: 'local stop'));
+      await stream.close();
+      await tester.pump();
+      final st = mgr.stateOf('A');
+      expect(st.messages.where(st.isStopNotice), hasLength(1));
+      ChatMessage persisted(String id, String run, String role) => ChatMessage.fromJson({
+        'id': id, 'role': role, 'content': role == 'user' ? 'question' : 'stored stop',
+        'runId': run, if (role == 'assistant') 'outcome': 'cancelled',
+      });
+      void refresh(List<ChatMessage> rows) {
+        if (merge) {
+          mgr.mergeTailHistory('A', rows, const [], totalMessages: rows.length);
+        } else {
+          mgr.seedHistory('A', rows, const []);
+        }
+      }
+      final old = [persisted('old-u', 'r0', 'user'), persisted('old-a', 'r0', 'assistant'),
+        persisted('new-u', 'r1', 'user')];
+      refresh(old);
+      expect(st.messages.where(st.isStopNotice), hasLength(1));
+      refresh([...old, persisted('new-a', 'r1', 'assistant')]);
+      expect(st.messages.where(st.isStopNotice), isEmpty);
+      expect(st.messages.map((m) => m.id), ['old-u', 'old-a', 'new-u', 'new-a']);
+    });
+  }
+
   for (final change in ['copy', 'primary', 'restriction']) {
     testWidgets('same-frame copy merge requires unchanged text and rights: $change', (tester) async {
       final root = canonical('A', access: 'control');

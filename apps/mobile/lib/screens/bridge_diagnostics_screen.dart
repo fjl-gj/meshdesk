@@ -7,6 +7,7 @@ import '../models/bridge_models.dart';
 import '../services/app_preferences.dart';
 import '../services/bridge_event_bus.dart';
 import '../services/direct_bridge_client.dart';
+import '../services/prompt_delivery.dart';
 
 class BridgeDiagnosticsScreen extends StatefulWidget {
   const BridgeDiagnosticsScreen({super.key, required this.client});
@@ -69,19 +70,28 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
     return '$h:$m:$s';
   }
 
+  List<BridgeDiagLog> _logs(BridgeDiagnosticsSnapshot? snap) {
+    final entries = [...?snap?.logs, ...PromptDelivery.recent(widget.client.device)];
+    entries.sort((a, b) => (b.at?.millisecondsSinceEpoch ?? 0)
+        .compareTo(a.at?.millisecondsSinceEpoch ?? 0));
+    return entries;
+  }
+
   Future<void> _copyReport() async {
     final snap = _snap;
-    if (snap == null) return;
-    final buf = StringBuffer()
-      ..writeln('MeshDesk Bridge Diagnostics')
-      ..writeln('Host: ${snap.deviceName} (v${snap.version})')
-      ..writeln('Platform: ${snap.goos}/${snap.goarch} · Uptime: ${_formatUptime(snap.uptimeSec)}')
-      ..writeln('SSE Bus: ${BridgeEventBus.forDevice(widget.client.device.id).connected ? "connected" : "fallback"}')
-      ..writeln('Runs: ${snap.activeRuns} · Queued: ${snap.queuedTurns} · Approvals: ${snap.pendingApprovals}')
-      ..writeln('Recent Logs (${snap.logs.length}):');
-    for (final l in snap.logs.reversed.take(30)) {
+    final logs = _logs(snap);
+    final buf = StringBuffer()..writeln('MeshDesk Bridge Diagnostics');
+    if (snap != null) {
+      buf
+        ..writeln('Host: ${snap.deviceName} (v${snap.version})')
+        ..writeln('Platform: ${snap.goos}/${snap.goarch} · Uptime: ${_formatUptime(snap.uptimeSec)}')
+        ..writeln('SSE Bus: ${BridgeEventBus.forDevice(widget.client.device.id).connected ? "connected" : "fallback"}')
+        ..writeln('Runs: ${snap.activeRuns} · Queued: ${snap.queuedTurns} · Approvals: ${snap.pendingApprovals}');
+    }
+    buf.writeln('Recent Logs (${logs.length}):');
+    for (final l in logs.take(30)) {
       buf.writeln(
-        '[${_formatClock(l.at)}] ${l.ok ? "OK" : "ERR"} ${l.provider}/${l.model} '
+        '[${_formatClock(l.at)}] ${l.ok ? "OK" : "ERR"} ${l.trace.isNotEmpty ? l.trace : '${l.provider}/${l.model}'} '
         '${l.action} (${l.elapsedMs}ms)${l.error.isNotEmpty ? " -> ${l.error}" : ""}',
       );
     }
@@ -106,7 +116,7 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         actions: [
-          if (snap != null)
+          if (snap != null || PromptDelivery.recent(widget.client.device).isNotEmpty)
             IconButton(
               tooltip: S.t('复制报告', 'Copy report'),
               onPressed: _copyReport,
@@ -124,10 +134,11 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
   }
 
   Widget _buildBody(AppPalette p, BridgeDiagnosticsSnapshot? snap) {
-    if (_loading && snap == null) {
+    final all = _logs(snap);
+    if (_loading && snap == null && all.isEmpty) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    if (_error != null && snap == null) {
+    if (_error != null && snap == null && all.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -144,24 +155,26 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
         ),
       );
     }
-    if (snap == null) return const SizedBox.shrink();
-
-    final logs = snap.logs.reversed
+    final logs = all
         .where((l) => !_onlyErrors || !l.ok)
         .toList();
-    final errCount = snap.logs.where((l) => !l.ok).length;
+    final errCount = all.where((l) => !l.ok).length;
 
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: [
-          _buildOverviewCard(p, snap),
+          if (snap != null)
+            _buildOverviewCard(p, snap)
+          else
+            Text(S.t('仅显示本机发送记录', 'Showing phone delivery logs only'),
+                style: TextStyle(color: p.textSecondary)),
           const SizedBox(height: 12),
           Row(
             children: [
               ChoiceChip(
-                label: Text(S.t('全部 (${snap.logs.length})', 'All (${snap.logs.length})')),
+                label: Text(S.t('全部 (${all.length})', 'All (${all.length})')),
                 selected: !_onlyErrors,
                 onSelected: (_) => setState(() => _onlyErrors = false),
               ),
@@ -339,10 +352,11 @@ class _BridgeDiagnosticsScreenState extends State<BridgeDiagnosticsScreen> {
               ),
             ],
           ),
-          if (log.model.isNotEmpty || log.sessionId.isNotEmpty) ...[
+          if (log.trace.isNotEmpty || log.model.isNotEmpty || log.sessionId.isNotEmpty) ...[
             const SizedBox(height: 3),
             Text(
               [
+                if (log.trace.isNotEmpty) log.trace,
                 if (log.model.isNotEmpty) log.model,
                 if (log.effort.isNotEmpty) 'effort:${log.effort}',
                 if (log.sessionId.isNotEmpty) 'id:${log.sessionId}',

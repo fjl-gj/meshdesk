@@ -209,14 +209,15 @@ void main() {
   test('a gateway disruption is uncertain delivery, an explicit refusal is final', () async {
     final device = paired('post-gateway');
     final client = DirectBridgeClient(device);
-    for (final code in [408, 502, 503, 504, 401, 403, 409, 429]) {
+    for (final code in [202, 307, 408, 500, 502, 503, 504, 401, 403, 409, 429]) {
       var calls = 0;
       await http.runWithClient(
         () async {
           final event = await client.streamPrompt('A', 'one request').single;
           expect(event.httpStatus, code);
           expect(event.type, 'error');
-          expect(event.deliveryUncertain, const {408, 502, 503, 504}.contains(code), reason: 'HTTP $code');
+          expect(event.deliveryUncertain, const {202, 307, 408, 500, 502, 503, 504}.contains(code),
+              reason: 'HTTP $code');
           expect(calls, 1);
         },
         () => MockClient((request) async {
