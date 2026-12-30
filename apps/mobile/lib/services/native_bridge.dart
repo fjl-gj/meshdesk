@@ -115,10 +115,18 @@ class NativeBridge {
         pendingSessionIdNotifier.value = initial;
       }
     } catch (_) {}
+    await refreshNetworkTransport();
+  }
+
+  /// A manual retry can recover a missed Android callback. A newer callback
+  /// wins if the active network changes during the platform read.
+  static Future<void> refreshNetworkTransport() async {
+    final previous = networkTransportNotifier.value;
+    final path = networkPathNotifier.value;
     try {
-      final net =
-          (await _ch.invokeMethod<String>('getNetworkTransport'))?.trim();
-      if (net != null && net.isNotEmpty) {
+      final net = (await _ch.invokeMethod<String>('getNetworkTransport'))?.trim();
+      if (net != null && net.isNotEmpty &&
+          previous == networkTransportNotifier.value && path == networkPathNotifier.value) {
         networkTransportNotifier.value = net;
       }
     } catch (_) {}

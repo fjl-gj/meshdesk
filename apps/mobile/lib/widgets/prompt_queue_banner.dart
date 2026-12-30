@@ -11,6 +11,7 @@ class PromptQueueBanner extends StatefulWidget {
     required this.queue,
     required this.streaming,
     this.canControl = true,
+    this.compactWhileTyping = false,
     required this.onRemove,
     required this.onClear,
     required this.onResumeSend,
@@ -19,6 +20,7 @@ class PromptQueueBanner extends StatefulWidget {
   final List<QueuedPrompt> queue;
   final bool streaming;
   final bool canControl;
+  final bool compactWhileTyping;
   final ValueChanged<String> onRemove;
   final VoidCallback onClear;
   final VoidCallback onResumeSend;
@@ -63,6 +65,8 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
     if (queue.isEmpty) return const SizedBox.shrink();
     final next = queue.where((q) => !q.id.startsWith('srv:') || !q.interrupted).firstOrNull;
     final p = context.palette;
+    final expanded = _expanded && !widget.compactWhileTyping;
+    final showClear = queue.any((q) => q.canRemove);
     final interrupted = queue.where((q) => q.interrupted).length;
     final label = S.t('队列 ${queue.length}', 'Queued ${queue.length}');
     final resume =
@@ -81,7 +85,14 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
                 child: InkWell(
                   key: const Key('queue-toggle'),
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() => _expanded = !_expanded),
+                  onTap: () {
+                    if (widget.compactWhileTyping) {
+                      FocusScope.of(context).unfocus();
+                      setState(() => _expanded = true);
+                    } else {
+                      setState(() => _expanded = !_expanded);
+                    }
+                  },
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 48),
                     child: Padding(
@@ -102,7 +113,7 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
                             ),
                           ),
                           Icon(
-                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            expanded ? Icons.expand_less : Icons.expand_more,
                             size: 18,
                             color: p.textSecondary,
                           ),
@@ -119,7 +130,7 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
                 ),
             ],
           ),
-          if (_expanded) ...[
+          if (expanded) ...[
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: (MediaQuery.sizeOf(context).height * .22).clamp(96, 220).toDouble(),
@@ -127,8 +138,18 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
               child: ListView.builder(
                 shrinkWrap: true,
                 primary: false,
-                itemCount: queue.length,
+                itemCount: queue.length + (showClear ? 1 : 0),
                 itemBuilder: (_, index) {
+                  if (index == queue.length) {
+                    // The bulk action belongs at the end of the scrollable list.
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _confirmClear,
+                        child: Text(widget.canControl ? S.t('清空', 'Clear') : S.t('清除我的', 'Clear mine')),
+                      ),
+                    );
+                  }
                   final item = queue[index];
                   return ListTile(
                     key: ValueKey(item.id),
@@ -158,14 +179,6 @@ class _PromptQueueBannerState extends State<PromptQueueBanner> {
                 },
               ),
             ),
-            if (queue.any((q) => q.canRemove))
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _confirmClear,
-                  child: Text(widget.canControl ? S.t('清空', 'Clear') : S.t('清除我的', 'Clear mine')),
-                ),
-              ),
           ],
         ],
       ),

@@ -67,11 +67,12 @@ abstract final class SessionSummaryCache {
     await prefs.remove('meshdesk_providers_$host');
   }
 
-  static List<AgentSession> read(SharedPreferences prefs, String deviceId, {String? clientId}) {
+  static List<AgentSession> read(SharedPreferences prefs, String deviceId, {String? clientId, String? binding}) {
     final raw = prefs.getString(_key(deviceId));
     if (raw == null || raw.isEmpty) return const [];
     final data = jsonDecode(raw);
     if (data is Map ? data['client'] != clientId : clientId != null) return const [];
+    if (data is Map && data['binding'] != null && data['binding'] != binding) return const [];
     final sessions = data is Map ? data['sessions'] : data;
     if (sessions is! List) return const [];
     return sessions
@@ -82,7 +83,7 @@ abstract final class SessionSummaryCache {
   }
 
   static Future<void> save(String deviceId, List<AgentSession> sessions, {
-    String? clientId, bool Function()? current,
+    String? clientId, String? binding, bool Function()? current,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -90,6 +91,7 @@ abstract final class SessionSummaryCache {
       final key = _key(deviceId);
       final data = jsonEncode({
         'client': clientId,
+        'binding': ?binding,
         'sessions': [for (final session in sessions) session.toSummaryJson()],
       });
       if (prefs.getString(key) != data) await prefs.setString(key, data);

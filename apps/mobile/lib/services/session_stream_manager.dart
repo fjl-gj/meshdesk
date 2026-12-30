@@ -222,9 +222,36 @@ class ActiveSessionState {
   DirectBridgeClient? _lastClient;
   AgentSession? _lastSession;
   StreamSubscription<BridgeStreamEvent>? _sub;
+  String? _assistantId;
+  Timer? _retryTimer;
+  VoidCallback? _retryStream;
+  bool _reconciling = false;
+  bool _unconfirmed = false;
+  bool get needsResultCheck => _unconfirmed && !streaming && !recovering;
+
+  void _markUnconfirmed() {
+    _unconfirmed = true;
+    canCancel = false;
+    statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
+  }
+
+  // The gap between a lost stream and its first replay frame is not idle.
+  bool get recovering => _retryStream != null || _reconciling || (_sub != null && !streaming);
+
+  void _clearRecovery() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryStream = null;
+    _reconciling = false;
+    _unconfirmed = false;
+    _assistantId = null;
+  }
+
   Timer? _throttleTimer;
   bool _dirty = false;
 }
+
+enum LocalTaskState { reconnecting, unconfirmed, interrupted, queued }
 
 class SessionStreamManager extends ChangeNotifier {
   SessionStreamManager._();
@@ -251,10 +278,15 @@ class SessionStreamManager extends ChangeNotifier {
     unawaited(manager._draftChanges.close());
     for (final state in manager._states.values.toList()) {
       state.recoveryEpoch++;
+      state._clearRecovery();
       state._throttleTimer?.cancel();
       unawaited(state._sub?.cancel());
       state._sub = null;
       state.streaming = false;
+      state.statusHint = null;
+      state._sendsCompletion = false;
+      state._submitting = false;
+      state.liveRunId = '';
       state.queue.clear();
       state._uploading = null;
       state._lastClient = null;
@@ -278,7 +310,7 @@ class SessionStreamManager extends ChangeNotifier {
     for (final manager in [instance, ..._byHost.values]) {
       manager._states.removeWhere((id, state) {
         if (state.streaming ||
-            state._sub != null ||
+            state.recovering ||
             state.queue.isNotEmpty ||
             state.serverQueue.isNotEmpty ||
             id == manager.activeVisibleSessionId ||
@@ -324,6 +356,40 @@ class SessionStreamManager extends ChangeNotifier {
     activeVisibleSessionId = null;
   }
   bool appInBackground = false;
+  bool _networkAvailable = true;
+
+  // A changed Android path can leave a healthy-looking socket silent until
+  // the heartbeat deadline. Reattach confirmed turns and pending GETs. A POST
+  // waiting for its first acknowledgement must keep its receipt listener.
+  void networkChanged({required bool available}) {
+    _networkAvailable = available;
+    for (final st in _states.values.toList()) {
+      final retry = st._retryStream;
+      if (retry != null) {
+        st._retryTimer?.cancel();
+        if (available) st._retryTimer = Timer(Duration.zero, retry);
+        continue;
+      }
+      final client = st._lastClient;
+      final session = st._lastSession;
+      final assistantId = st._assistantId;
+      final sub = st._sub;
+      if (st._submitting || (st.streaming && st.liveRunId.isEmpty) ||
+          sub == null || client == null || session == null || assistantId == null) {
+        continue;
+      }
+      st._sub = null;
+      st.streaming = st._sendsCompletion = false;
+      _scheduleStreamRecovery(
+        client: client,
+        session: session,
+        existingAssistantId: assistantId,
+        attempt: 1,
+      );
+      unawaited(sub.cancel());
+      _syncStreamingIds();
+    }
+  }
 
   ActiveSessionState stateOf(String sessionId) {
     final st = _states.putIfAbsent(sessionId, ActiveSessionState.new);
@@ -335,6 +401,23 @@ class SessionStreamManager extends ChangeNotifier {
   Listenable notifierFor(String sessionId) => stateOf(sessionId).tick;
 
   bool isStreaming(String sessionId) => _states[sessionId]?.streaming == true;
+
+  // Browsing the catalog must not create a state per row or refresh the LRU.
+  // A recycled public ID also must not inherit another project's queue.
+  LocalTaskState? localTaskState(AgentSession session) {
+    final st = _states[session.id];
+    if (st == null || st._lastSession == null || st.requiresRecheck(session) ||
+        st.accessFailure != null || !session.canView) {
+      return null;
+    }
+    if (st.needsResultCheck) return LocalTaskState.unconfirmed;
+    if (st.recovering) return LocalTaskState.reconnecting;
+    if (!session.canSend) return null;
+    if (st.queue.any((q) => q.interrupted) || st.serverQueue.any((q) => q.interrupted)) {
+      return LocalTaskState.interrupted;
+    }
+    return st.queue.isNotEmpty || st.hasPendingServerTurns ? LocalTaskState.queued : null;
+  }
   bool sendsCompletion(String sessionId) => _states[sessionId]?._sendsCompletion == true;
 
   Set<String> get streamingSessionIds =>
@@ -377,8 +460,8 @@ class SessionStreamManager extends ChangeNotifier {
             .where(
               (e) =>
                   !e.value.streaming &&
+                  !e.value.recovering &&
                   !e.value.observed &&
-                  e.value._sub == null &&
                   e.value.queue.isEmpty &&
                   e.key != activeVisibleSessionId,
             )
@@ -560,6 +643,7 @@ class SessionStreamManager extends ChangeNotifier {
       return true;
     }
     st.recoveryEpoch++;
+    st._clearRecovery();
     unawaited(st._sub?.cancel());
     st._sub = null;
     st.streaming = false;
@@ -578,6 +662,7 @@ class SessionStreamManager extends ChangeNotifier {
     final st = _states[id];
     if (st == null) return;
     st.recoveryEpoch++;
+    st._clearRecovery();
     final first = st._firstReceipt;
     st._firstReceipt = null;
     if (first != null && _receipts.contains(first) && st._sub != null) {
@@ -782,6 +867,13 @@ class SessionStreamManager extends ChangeNotifier {
     }
     st.accessFailure = null;
     st._bindSession(full);
+    // An old, empty tail does not settle a local reply. Wait for the host
+    // history to replace that bubble or for a confirmed live turn.
+    if (st.needsResultCheck &&
+        (full.running || !st.messages.any((m) => m.id == st._assistantId))) {
+      st._unconfirmed = false;
+      st.statusHint = null;
+    }
     // A disconnected subscription can miss the terminal event. The idle
     // snapshot (or a successor) alone cannot confirm how the stop ended.
     final stopped = st._stopRequestedRun;
@@ -894,7 +986,7 @@ class SessionStreamManager extends ChangeNotifier {
   }) async {
     if (_released) return;
     final st = _states[sessionId];
-    if (st == null || st.streaming || st._queuePending) return;
+    if (st == null || st.streaming || st.recovering || st._queuePending || !_networkAvailable) return;
     if (expectedId != null) {
       final head = st.combinedQueue
           .where((q) => !q.id.startsWith('srv:') || !q.interrupted)
@@ -1029,6 +1121,9 @@ class SessionStreamManager extends ChangeNotifier {
   }) async {
     if (_released) throw StateError('Host disconnected');
     final st = stateOf(session.id);
+    if (!_networkAvailable || st.recovering) {
+      throw StateError(S.t('连接恢复后请再次发送', 'Send again after reconnecting'));
+    }
     final current = st._lastSession;
     if (!st.acceptsInput(session)) {
       throw const SessionAccessDenied();
@@ -1111,7 +1206,9 @@ class SessionStreamManager extends ChangeNotifier {
           if (const {401, 403, 404, 410}.contains(status)) {
             throw SessionRequestException(status, BridgeFailure.auth);
           }
-          throw Exception(failure.type == 'error' ? failure.text : '发送结果未确认，请先核对会话');
+          throw Exception(failure.deliveryUncertain
+              ? S.t('发送结果未确认，请先核对会话', 'Delivery unconfirmed. Check the session first.')
+              : failure.text);
         } finally {
           if (dispatch.recovery == null) _receipts.remove(dispatch);
           if (st._pendingDispatch == dispatch) st._pendingDispatch = null;
@@ -1160,7 +1257,7 @@ class SessionStreamManager extends ChangeNotifier {
     );
     if (target.scope != session.sendTarget.scope) return;
     final st = stateOf(session.id);
-    if (!st.acceptsInput(session) || st.streaming) return;
+    if (!st.acceptsInput(session) || st.streaming || st.recovering || !_networkAvailable) return;
     st._lastClient = client;
     st._bindSession(session);
     final now = DateTime.now();
@@ -1171,6 +1268,7 @@ class SessionStreamManager extends ChangeNotifier {
     final epoch = ++st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch;
     st._sendsCompletion = true;
+    st._unconfirmed = false;
     st.streaming = true;
     st.liveRunId = '';
     st.canCancel = false;
@@ -1182,6 +1280,7 @@ class SessionStreamManager extends ChangeNotifier {
     final userId = 'opt_u_${now.microsecondsSinceEpoch}';
     st.messages.add(ChatMessage(id: userId, role: 'user', content: userDisplay, createdAt: now));
     final assistantId = 'opt_a_${now.microsecondsSinceEpoch}';
+    st._assistantId = assistantId;
     st.messages.add(ChatMessage(id: assistantId, role: 'assistant', content: '', createdAt: now));
     _syncStreamingIds();
     _emitSession(session.id, immediate: true);
@@ -1248,7 +1347,7 @@ class SessionStreamManager extends ChangeNotifier {
         st._firstReceipt = null;
         // An explicit refusal on the active route uses the interrupted
         // queue. An unknown delivery must only be recoverable manually.
-        if (event != null && event.type != 'transport_lost') {
+        if (event != null && !event.deliveryUncertain) {
           first.cancel();
           return _receipts.remove(first) && _mayRecoverFirst(event);
         }
@@ -1276,14 +1375,11 @@ class SessionStreamManager extends ChangeNotifier {
                 evt.type != 'transport_lost' &&
                 st.liveRunId.isNotEmpty &&
                 session.supportsRunControl;
-            switch (evt.type) {
+            switch (evt.deliveryUncertain ? 'transport_lost' : evt.type) {
               case 'transport_lost':
                 transportLost = true;
                 lostDetail = evt.text;
-                st.statusHint = S.t(
-                  '网络波动，正在无感重连实时流...',
-                  'Network hiccup, reconnecting live stream...',
-                );
+                st.statusHint = S.t('连接中断，正在恢复回复…', 'Connection lost. Reconnecting…');
               case 'queued':
                 wasQueued = true;
                 st.messages.removeWhere((m) => m.id == userId || m.id == assistantId);
@@ -1441,18 +1537,20 @@ class SessionStreamManager extends ChangeNotifier {
     VoidCallback? onSettled,
   }) {
     final st = stateOf(session.id);
-    st.statusHint = S.t('网络波动，正在恢复实时流 ($attempt/3)...', 'Reconnecting live stream ($attempt/3)...');
-    _emitSession(session.id, immediate: true);
+    st.statusHint = S.t('正在恢复回复 ($attempt/3)…', 'Reconnecting to reply ($attempt/3)…');
     final epoch = ++st.recoveryEpoch;
     final interruptedRunId = st.liveRunId;
     final delaySec = attempt == 1 ? 1 : (attempt == 2 ? 2 : 4);
-    Future.delayed(Duration(seconds: delaySec), () {
+    st._retryTimer?.cancel();
+    void retry() {
       if (st.streaming ||
           st._sub != null ||
           st.recoveryEpoch != epoch ||
           _states[session.id] != st) {
         return;
       }
+      st._retryStream = null;
+      st._retryTimer = null;
       attachLiveStream(
         client: client,
         session: session,
@@ -1462,7 +1560,10 @@ class SessionStreamManager extends ChangeNotifier {
         lastError: lastError,
         onSettled: onSettled,
       );
-    });
+    }
+    st._retryStream = retry;
+    if (_networkAvailable) st._retryTimer = Timer(Duration(seconds: delaySec), retry);
+    _emitSession(session.id, immediate: true);
   }
 
   /// Attaches to an in-flight Bridge detached run (e.g., started on desktop or before phone lock).
@@ -1477,7 +1578,7 @@ class SessionStreamManager extends ChangeNotifier {
   }) {
     if (_released || !session.canView) return;
     final st = stateOf(session.id);
-    if (st.replaced(session) || st.streaming || st._sub != null) return;
+    if (st.replaced(session) || st.streaming || st.recovering || !_networkAvailable) return;
     st._lastClient = client;
     st._bindSession(session);
 
@@ -1485,6 +1586,10 @@ class SessionStreamManager extends ChangeNotifier {
     bool stale() => _released || st.recoveryEpoch != epoch || _states[session.id] != st;
     final now = DateTime.now();
     final assistantId = reuseAssistantId ?? 'opt_a_live_${now.microsecondsSinceEpoch}';
+    st._assistantId = assistantId;
+    final previous = reuseAssistantId == null
+        ? null
+        : st.messages.where((m) => m.id == assistantId && m.role == 'assistant').firstOrNull?.content;
     final buf = StringBuffer();
     var attachedLive = false;
     final expected = expectedRunId ?? (st.liveRunId.isNotEmpty ? st.liveRunId : session.runId);
@@ -1498,6 +1603,7 @@ class SessionStreamManager extends ChangeNotifier {
       // may have advanced while offline. Drop this replay before it can write
       // to the old bubble or give the previous Stop button a new target.
       awaitingFreshTurn = true;
+      st._reconciling = true;
       final sub = st._sub;
       st._sub = null;
       st.streaming = st.canCancel = false;
@@ -1513,15 +1619,25 @@ class SessionStreamManager extends ChangeNotifier {
           limit: AppPreferences.instance.initialMessageLimit,
         );
         if (stale()) return;
-        seedHistory(
-          session.id,
-          full.messages,
-          full.artifacts,
-          startIndex: full.startIndex,
-          totalMessages: full.totalMessages,
-          hasMore: full.hasMore,
-        );
-        st.statusHint = null;
+        st._reconciling = false;
+        // An idle stream can precede persistence of the last turn. Do not
+        // erase the user's prompt and partial response with that older tail.
+        final unchangedTail = !full.running && full.serverQueue.isEmpty &&
+            st.messages.any((m) => m.id == assistantId) &&
+            full.messages.every((m) => st.messages.any((old) => old.id == m.id && old.content == m.content));
+        if (unchangedTail) {
+          st._markUnconfirmed();
+        } else {
+          seedHistory(
+            session.id,
+            full.messages,
+            full.artifacts,
+            startIndex: full.startIndex,
+            totalMessages: full.totalMessages,
+            hasMore: full.hasMore,
+          );
+          st.statusHint = null;
+        }
         syncDetails(full);
         if (full.running && full.runId.isNotEmpty && recoverAttempt < 3) {
           attachLiveStream(
@@ -1535,11 +1651,12 @@ class SessionStreamManager extends ChangeNotifier {
         }
       } catch (e) {
         if (stale()) return;
+        st._reconciling = false;
         if (invalidatesAccess(e)) {
           revokeSession(session.id, error: e);
           return;
         }
-        st.statusHint = S.t('结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
+        st._markUnconfirmed();
         _emitSession(session.id);
       }
       if (!stale()) onSettled?.call();
@@ -1548,6 +1665,7 @@ class SessionStreamManager extends ChangeNotifier {
     void ensureLiveStarted() {
       if (attachedLive) return;
       attachedLive = true;
+      st._unconfirmed = false;
       st._sendsCompletion = false;
       st.streaming = true;
       st.loadedOnce = true;
@@ -1566,6 +1684,10 @@ class SessionStreamManager extends ChangeNotifier {
             if (stale() || awaitingFreshTurn) return;
             if (evt.type == 'idle') return;
             if (evt.type == 'transport_lost') {
+              if (const {401, 403}.contains(evt.httpStatus)) {
+                revokeSession(session.id, error: SessionRequestException(evt.httpStatus, BridgeFailure.auth));
+                return;
+              }
               transportLost = true;
               nextErr = evt.text;
               return;
@@ -1641,7 +1763,12 @@ class SessionStreamManager extends ChangeNotifier {
               case 'delta':
                 immediate = false;
                 buf.write(evt.text ?? '');
-                _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
+                final replay = buf.toString();
+                // The stream replays from the beginning. Keep already shown
+                // text until the replay catches up or diverges.
+                if (previous == null || !previous.startsWith(replay)) {
+                  _replaceLast(st, assistantId, 'assistant', replay, now);
+                }
               case 'error':
                 hadError = true;
                 st.statusHint = null;
@@ -1672,8 +1799,10 @@ class SessionStreamManager extends ChangeNotifier {
                 return;
               }
               if (recoverAttempt >= 3) {
-                st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
-                if (buf.isEmpty) {
+                st._markUnconfirmed();
+                final hasPartial = st.messages.any((m) =>
+                    m.id == assistantId && m.role == 'assistant' && m.content.isNotEmpty);
+                if (!hasPartial) {
                   _replaceLast(
                     st,
                     assistantId,
@@ -1691,37 +1820,9 @@ class SessionStreamManager extends ChangeNotifier {
               }
             }
             if (!attachedLive && recoverAttempt > 0) {
-              // Detached turn already finished on desktop while we reconnected; sync final history!
-              st.statusHint = null;
-              _emitSession(session.id, immediate: true);
-              unawaited(() async {
-                try {
-                  final full = await _refreshDetails(
-                    client,
-                    session,
-                    limit: AppPreferences.instance.initialMessageLimit,
-                  );
-                  if (stale()) return;
-                  seedHistory(
-                    session.id,
-                    full.messages,
-                    full.artifacts,
-                    startIndex: full.startIndex,
-                    totalMessages: full.totalMessages,
-                    hasMore: full.hasMore,
-                  );
-                  syncDetails(full);
-                } catch (e) {
-                  if (stale()) return;
-                  if (invalidatesAccess(e)) {
-                    revokeSession(session.id, error: e);
-                    return;
-                  }
-                  st.statusHint = S.t('执行结果未确认，请刷新会话', 'Result unconfirmed. Refresh the session.');
-                  _emitSession(session.id);
-                }
-                if (!stale()) onSettled?.call();
-              }());
+              // The host may already be running the next turn by the time
+              // the idle frame arrives. Re-read the scoped session first.
+              unawaited(reconcileTurn());
               return;
             }
             if (attachedLive) {
@@ -1743,6 +1844,8 @@ class SessionStreamManager extends ChangeNotifier {
               if (!hadError) {
                 _advanceQueue(st, client, session, onSettled: onSettled);
               }
+            } else {
+              _emitSession(session.id);
             }
             onSettled?.call();
           },

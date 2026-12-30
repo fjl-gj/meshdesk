@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show IOException;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import '../models/bridge_models.dart';
@@ -48,8 +49,12 @@ class BridgeEventBus {
     }
     final same = _device?.id == device.id &&
         _device?.endpoint == device.endpoint &&
+        _device?.clientDeviceId == device.clientDeviceId &&
         _device?.sharedKey == device.sharedKey;
-    if (!same) _cursor = 0;
+    if (!same) {
+      _cursor = 0;
+      _setConnected(false);
+    }
     _device = device;
     _paused = false;
     if (same && (_sub != null || _reconnectTimer != null)) return;
@@ -75,11 +80,30 @@ class BridgeEventBus {
     _reconnectTimer = null;
     _bannerDelayTimer?.cancel();
     _bannerDelayTimer = null;
-    _sub?.cancel();
+    _closeStream();
+    _setConnected(false);
+  }
+
+  void _closeStream() {
+    final old = _sub;
+    _sub = null;
+    // Cancelling an async generator waits for its in-flight read. Closing
+    // that socket unblocks it, but can also fail the cancellation future.
+    if (old != null) unawaited(_cancelRead(old));
     _connection?.close();
     _connection = null;
-    _sub = null;
-    _setConnected(false);
+  }
+
+  Future<void> _cancelRead(StreamSubscription<BridgeHubEvent> old) async {
+    try {
+      await old.cancel();
+    } on http.ClientException {
+      // An intentionally closed HTTP stream cannot report a new outage.
+    } on IOException {
+      // The old socket may have already been lost on a network change.
+    } on TimeoutException {
+      // The old heartbeat deadline may coincide with cancellation.
+    }
   }
 
   void _setConnected(bool val, {bool fromFailure = false}) {
@@ -94,12 +118,12 @@ class BridgeEventBus {
       }
       return;
     }
-    // Grace period: hide transient 1-3s SSE reconnects after turn completion.
+    // The grace period belongs to the outage, not a single socket. The 1s
+    // and 2s retries must not invalidate it. Success and disconnect cancel it.
     if (_bannerDelayTimer == null && !disconnectedBannerNotifier.value) {
-      final gen = _generation;
       _bannerDelayTimer = Timer(const Duration(seconds: 4), () {
         _bannerDelayTimer = null;
-        if (gen == _generation && !connectedNotifier.value && _device != null) {
+        if (!_paused && !connectedNotifier.value && _device != null) {
           disconnectedBannerNotifier.value = true;
         }
       });
@@ -112,9 +136,7 @@ class BridgeEventBus {
     final gen = ++_generation;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _sub?.cancel();
-    _connection?.close();
-    _connection = null;
+    _closeStream();
 
     final client = DirectBridgeClient(target);
     // Cancelling an async generator alone can leave a silent socket

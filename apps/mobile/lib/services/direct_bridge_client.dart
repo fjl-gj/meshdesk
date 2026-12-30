@@ -16,7 +16,11 @@ typedef SessionSnapshot = ({
   List<BridgeProject>? projects,
   List<BridgeHubEvent> completed,
   int? cursor,
+  String? verifiedEndpoint,
+  int latencyMs,
 });
+
+typedef _SignedRead = ({http.Response resp, SignedContext ctx, String endpoint});
 
 class PairOutcome {
   const PairOutcome({required this.clientDeviceId, required this.sharedKey});
@@ -174,8 +178,9 @@ class SessionRequestException implements Exception {
 }
 
 class DirectBridgeClient {
-  DirectBridgeClient(this.device);
+  DirectBridgeClient(this.device, {this.cancelWatch});
   final RemoteDevice device;
+  final Future<void>? cancelWatch;
 
   static final _pools = <String, http.Client>{};
   http.Client get _http => _pools.putIfAbsent(device.id, http.Client.new);
@@ -194,6 +199,22 @@ class DirectBridgeClient {
   }
 
   String get _base => EndpointRouter.instance.activeBaseFor(device);
+
+  // Abort only the timed-out read. Closing a shared pool to retry a GET can
+  // also drop an unrelated upload, queue operation or a new route's probes.
+  Future<http.Response> _timedGet(http.Client pool, Uri uri, SignedContext ctx, Duration timeout) {
+    final abort = Completer<void>();
+    final cancel = cancelWatch;
+    final request = http.AbortableRequest(
+      'GET',
+      uri,
+      abortTrigger: cancel == null ? abort.future : Future.any([abort.future, cancel]),
+    )..headers.addAll(ctx.headers);
+    return pool.send(request).then(http.Response.fromStream).timeout(timeout, onTimeout: () {
+      abort.complete();
+      throw TimeoutException('Bridge read timed out', timeout);
+    });
+  }
 
   static Future<PairOutcome> pairDevice({
     required String endpoint,
@@ -331,9 +352,7 @@ class DirectBridgeClient {
     // Closing the shared pool here can cancel a concurrent catalog or approval.
     try {
       final ctx = await _sign('GET', '/health');
-      final resp = await _http
-          .get(Uri.parse('$base/health'), headers: ctx.headers)
-          .timeout(timeout);
+      final resp = await _timedGet(_http, Uri.parse('$base/health'), ctx, timeout);
       sw.stop();
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final data = await E2eeHttp.decodeResponse(
@@ -402,44 +421,36 @@ class DirectBridgeClient {
     }
   }
 
-  Future<({http.Response resp, SignedContext ctx})> _signedGetWithCtxRetry(
+  Future<_SignedRead> _signedGetWithCtxRetry(
     String path, {
     Map<String, String>? queryParameters,
     Duration timeout = const Duration(seconds: 10),
     int retries = 1,
   }) async {
-    Object? lastErr;
-    for (var attempt = 0; attempt <= retries; attempt++) {
+    for (var attempt = 0; ; attempt++) {
+      final curBase = _base;
+      final pool = _http;
       try {
-        final curBase = _base;
         final ctx = await _sign('GET', path);
         final uri = Uri.parse('$curBase$path').replace(
           queryParameters: (queryParameters == null || queryParameters.isEmpty)
               ? null
               : queryParameters,
         );
-        final resp = await _http.get(uri, headers: ctx.headers).timeout(timeout);
-        if ((resp.statusCode == 502 ||
-                resp.statusCode == 503 ||
-                resp.statusCode == 504) &&
-            attempt < retries) {
-          EndpointRouter.instance.markFailed(device, curBase);
-          await Future.delayed(const Duration(milliseconds: 350));
-          continue;
+        final resp = await _timedGet(pool, uri, ctx, timeout);
+        if (attempt >= retries || !const {502, 503, 504}.contains(resp.statusCode)) {
+          return (resp: resp, ctx: ctx, endpoint: curBase);
         }
-        return (resp: resp, ctx: ctx);
-      } catch (e) {
-        lastErr = e;
-        if (attempt < retries) {
-          resetConnectionPool(device.id);
-          EndpointRouter.instance.markFailed(device, _base);
-          await Future.delayed(const Duration(milliseconds: 350));
-          continue;
-        }
-        rethrow;
+      } catch (_) {
+        if (attempt >= retries) rethrow;
       }
+      // A network callback or health check may already have replaced the
+      // failed connection. Its successor must not be penalized for this read.
+      if (identical(_pools[device.id], pool) && _base == curBase) {
+        EndpointRouter.instance.markFailed(device, curBase);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
     }
-    throw lastErr ?? Exception('GET $path failed');
   }
 
   static bool _encryptedResponse(http.Response response) {
@@ -453,6 +464,7 @@ class DirectBridgeClient {
   /// The watcher's first read uses -1 to establish a quiet baseline. Older
   /// Bridges ignore the query and still provide the latest outcome per row.
   Future<SessionSnapshot> listSessionSnapshot({int? afterTurn, bool watcher = false}) async {
+    final elapsed = Stopwatch()..start();
     final res = await _signedGetWithCtxRetry('/api/v1/sessions',
       queryParameters: afterTurn == null ? null : {'afterTurn': '$afterTurn'},
       retries: watcher ? 0 : 1,
@@ -462,10 +474,12 @@ class DirectBridgeClient {
       throw SessionRequestException(res.resp.statusCode, BridgeFailure.auth);
     }
     if (res.resp.statusCode != 200) throw Exception('HTTP ${res.resp.statusCode}');
+    String? verifiedEndpoint;
     final data = await E2eeHttp.decodeResponse(
       resp: res.resp,
       sharedKey: device.sharedKey!,
       aad: res.ctx.aad,
+      onVerified: () => verifiedEndpoint = res.endpoint,
     );
     final raw = data['sessions'];
     if (raw is! List) throw const FormatException('Invalid session catalog');
@@ -478,6 +492,8 @@ class DirectBridgeClient {
           ? turns.whereType<Map<String, dynamic>>().map(BridgeHubEvent.fromJson).toList()
           : <BridgeHubEvent>[],
       cursor: (data['turnCursor'] as num?)?.toInt(),
+      verifiedEndpoint: verifiedEndpoint,
+      latencyMs: elapsed.elapsedMilliseconds,
     );
   }
 
@@ -528,7 +544,7 @@ class DirectBridgeClient {
     if (resolveOnly) qp['resolveOnly'] = '1';
     if (limit != null && limit > 0) qp['limit'] = '$limit';
     if (before != null && before >= 0) qp['before'] = '$before';
-    final ({http.Response resp, SignedContext ctx}) res;
+    final _SignedRead res;
     try {
       res = await _signedGetWithCtxRetry(path, queryParameters: qp);
     } on TimeoutException {
@@ -849,7 +865,7 @@ class DirectBridgeClient {
       if (streamed.statusCode != 200) {
         var detail = S.t('请求被拒绝 (HTTP ${streamed.statusCode})', 'Request rejected (HTTP ${streamed.statusCode})');
         try {
-          final bodyBytes = await streamed.stream.toBytes();
+          final bodyBytes = await streamed.stream.toBytes().timeout(const Duration(seconds: 6));
           final resp = http.Response.bytes(bodyBytes, streamed.statusCode);
           final dec = await E2eeHttp.decodeResponse(
             resp: resp,
@@ -889,7 +905,11 @@ class DirectBridgeClient {
       final streamed = opened.response;
       final ctx = opened.ctx;
       if (streamed.statusCode != 200) {
-        yield BridgeStreamEvent(type: 'transport_lost', text: 'HTTP ${streamed.statusCode}');
+        yield BridgeStreamEvent(
+          type: 'transport_lost',
+          text: 'HTTP ${streamed.statusCode}',
+          httpStatus: streamed.statusCode,
+        );
         return;
       }
       await for (final event in _sessionEvents(streamed, ctx.aad)) {

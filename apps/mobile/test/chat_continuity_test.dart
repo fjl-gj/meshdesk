@@ -22,6 +22,7 @@ import 'package:meshdesk_mobile/services/prompt_template_store.dart';
 import 'package:meshdesk_mobile/services/session_stream_manager.dart';
 import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_bubble.dart';
+import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
 import 'package:meshdesk_mobile/widgets/session_switcher_drawer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
@@ -83,6 +84,20 @@ class _Fixture extends DirectBridgeClient {
   final sent = <String>[];
   bool forwardPrompt = false;
   BridgeStreamEvent? httpReply;
+
+  final created = <(String, String?, String)>[];
+
+  @override
+  Future<AgentSession> createSession({
+    required String providerId,
+    required String title,
+    String? originForm,
+    String workdir = '',
+    String model = '',
+  }) async {
+    created.add((providerId, originForm, workdir));
+    return row('B', provider: providerId, origin: originForm ?? '', dir: workdir);
+  }
 
   final removed = <String>[];
   final flushed = <String>[];
@@ -517,6 +532,56 @@ void main() {
     expect(draft.rows, isEmpty);
   });
 
+  for (final change in ['workdir', 'origin', 'provider', 'permission', 'unpair', 'valid']) {
+    testWidgets('drawer creation revalidates the original project and pairing: $change', (tester) async {
+      final initial = row('A');
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: ChatScreen(client: client, session: initial, allSessions: [initial],
+            providers: const [
+              AgentProviderInfo(id: 'antigravity', name: 'Antigravity', available: true, hasDesktop: true),
+            ]),
+      ));
+      BridgeEventBus.forDevice(client.device.id).disconnect();
+      await tester.pump();
+      client.checks.first.complete(initial);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('thread-A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.edit_square));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(CreateSessionSheet);
+      expect(tester.widget<CreateSessionSheet>(sheet).defaultWorkdir, '/work/app');
+      expect(tester.widget<CreateSessionSheet>(sheet).lockedOriginForm, 'desktop');
+      if (change == 'permission') {
+        BridgeEventBus.forDevice(client.device.id).emitForTest(const BridgeHubEvent(type: 'project_access_changed'));
+        await tester.pump();
+        client.checks.last.complete(row('A', level: 'view'));
+        await tester.pumpAndSettle();
+      }
+      if (change == 'unpair') SessionStreamManager.release(client.device.id);
+      Navigator.of(tester.element(sheet)).pop(CreateSessionInput(
+        title: 'Follow up',
+        workdir: change == 'workdir' ? '/clone/app' : '/work/app',
+        providerId: change == 'provider' ? 'codex' : 'antigravity',
+        originForm: change == 'origin' ? 'cli' : 'desktop',
+      ));
+      // The new conversation has a pending history request until the
+      // fixture supplies its reply. Do not wait for its spinner to settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      if (change == 'valid') {
+        expect(client.created, [('antigravity', 'desktop', '/work/app')]);
+        expect(client.calls.last, 'B');
+        client.checks.last.complete(row('B'));
+        await tester.pumpAndSettle();
+      } else {
+        expect(client.created, isEmpty);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('open drawer drops every stale project and ignores taps after a permission change', (
     tester,
   ) async {
@@ -910,6 +975,375 @@ void main() {
       expect(st.messages, isEmpty);
     });
   }
+
+  group('single-host conversation recovery', () {
+    for (final denied in [false, true]) {
+      testWidgets('stream recovery retries a transient history failure only, denied=$denied', (tester) async {
+        await tester.pumpWidget(chat());
+        await tester.pump();
+        final bus = BridgeEventBus.forDevice(client.device.id);
+        client.checks.single.completeError(
+          denied ? const SessionAccessDenied() : TimeoutException('lost link'),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('chat-retry')), findsOneWidget);
+        bus.connectedNotifier.value = true;
+        await tester.pump();
+        expect(client.calls.length, denied ? 1 : 2);
+        if (!denied) {
+          bus.connectedNotifier.value = false;
+          bus.connectedNotifier.value = true;
+          await tester.pump();
+          expect(client.calls, ['A', 'A']);
+          client.checks.last.complete(row('A', body: 'back online'));
+          await tester.pumpAndSettle();
+          expect(find.byType(TextField), findsOneWidget);
+          expect(mgr.stateOf('A').messages.single.content, 'back online');
+        } else {
+          expect(find.byType(TextField), findsNothing);
+        }
+        expect(client.sent, isEmpty);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('session events during a read collapse into one fresh tail, with no stale attachment', (tester) async {
+      await openComposer(tester, row('A', body: 'before'));
+      final bus = BridgeEventBus.forDevice(client.device.id);
+      bus.emitForTest(const BridgeHubEvent(type: 'session_started', sessionId: 'A', runId: 'old'));
+      await tester.pump();
+      expect(client.checks, hasLength(2));
+      for (final type in ['session_finished', 'queue_changed', 'queue_changed']) {
+        bus.emitForTest(BridgeHubEvent(type: type, sessionId: 'A', runId: 'old'));
+      }
+      await tester.pump();
+      expect(client.checks, hasLength(2));
+      client.checks.last.complete(row('A', run: 'old', body: 'stale'));
+      await tester.pump();
+      expect(client.streams, isEmpty);
+      expect(client.checks, hasLength(3));
+      client.checks.last.complete(row('A', body: 'new reply'));
+      await tester.pumpAndSettle();
+      expect(mgr.stateOf('A').messages.single.content, 'new reply');
+      expect(client.checks, hasLength(3));
+      expect(client.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('old idle response cannot erase a send accepted after the read began', (tester) async {
+      await openComposer(tester, row('A'));
+      final bus = BridgeEventBus.forDevice(client.device.id);
+      bus.emitForTest(const BridgeHubEvent(type: 'queue_changed', sessionId: 'A'));
+      await tester.pump();
+      final old = client.checks.last;
+      expect(client.checks, hasLength(2));
+      await tester.enterText(find.byType(TextField), 'first prompt');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      final stream = client.streams.single;
+      stream.add(const BridgeStreamEvent(type: 'delta', text: 'real reply', runId: 'run'));
+      stream.add(const BridgeStreamEvent(type: 'done', runId: 'run'));
+      await stream.close();
+      await tester.pump();
+      old.complete(row('A', body: 'late response'));
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.map((m) => m.content), ['first prompt', 'real reply']);
+      expect(client.sent, ['first prompt']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an offline tap preserves the composer and never replays after a network change', (tester) async {
+      final transport = NativeBridge.networkTransportNotifier;
+      final previous = transport.value;
+      addTearDown(() => transport.value = previous);
+      await openComposer(tester, row('A'));
+      final input = find.byType(TextField);
+      await tester.enterText(input, 'keep me');
+      transport.value = 'none';
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      expect(client.sent, isEmpty);
+      expect(tester.widget<TextField>(input).controller!.text, 'keep me');
+      transport.value = 'wifi';
+      await tester.pump();
+      if (client.checks.length == 2) client.checks.last.complete(row('A'));
+      await tester.pump();
+      expect(client.sent, isEmpty);
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      expect(client.sent, ['keep me']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('recovery keeps the draft while replaying the accepted reply once', (tester) async {
+      await openComposer(tester, row('A'));
+      final input = find.byType(TextField);
+      final send = find.byKey(const Key('chat-send'));
+      await tester.enterText(input, 'first');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      final first = client.streams.single;
+      first.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'half'));
+      first.add(const BridgeStreamEvent(type: 'transport_lost'));
+      await first.close();
+      await tester.pump();
+      await tester.enterText(input, 'second');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      expect(client.sent, ['first']);
+      expect(tester.widget<TextField>(input).controller!.text, 'second');
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.streams, hasLength(2));
+      await tester.tap(send);
+      await tester.pump();
+      expect(client.sent, ['first']);
+      final restored = client.streams.last;
+      restored.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'whole'));
+      restored.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await restored.close();
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.map((m) => m.content), ['first', 'whole']);
+      expect(tester.widget<TextField>(input).controller!.text, 'second');
+      await tester.tap(send);
+      await tester.pump();
+      expect(client.sent, ['first', 'second']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('repeated lost GETs retain the partial reply and clear stale stop controls', (tester) async {
+      final first = row('A', run: 'r', mine: true);
+      mgr.syncDetails(first);
+      mgr.attachLiveStream(client: client, session: first);
+      client.streams.single.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial'));
+      for (final delay in [1, 2, 4, 0]) {
+        final stream = client.streams.last;
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        if (delay > 0) await tester.pump(Duration(seconds: delay));
+      }
+      final st = mgr.stateOf('A');
+      expect(client.streams, hasLength(4));
+      expect(client.sent, isEmpty);
+      expect(st.messages.where((m) => m.role == 'assistant').map((m) => m.content), ['partial']);
+      expect(st.canCancel, isFalse);
+      expect(st.statusHint, isNotEmpty);
+      expect(st.streaming, isFalse);
+    });
+
+    testWidgets('manual outcome check reads once and never sends the prompt again', (tester) async {
+      await openComposer(tester, row('A'));
+      await tester.enterText(find.byType(TextField), 'original');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-send')));
+      await tester.pump();
+      client.streams.single.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial'));
+      for (final delay in [1, 2, 4, 0]) {
+        final stream = client.streams.last;
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        if (delay > 0) await tester.pump(Duration(seconds: delay));
+      }
+      final refresh = find.byKey(const Key('chat-check-result'));
+      expect(refresh, findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'next draft');
+      await tester.pump();
+      await tester.tap(refresh);
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(client.calls, ['A', 'A']);
+      client.checks.last.complete(row('A'));
+      await tester.pump();
+      expect(refresh, findsOneWidget);
+      expect(mgr.stateOf('A').messages.last.content, 'partial');
+      await tester.tap(refresh);
+      await tester.pump();
+      client.checks.last.complete(row('A', body: 'final reply'));
+      await tester.pumpAndSettle();
+      expect(refresh, findsNothing);
+      expect(mgr.stateOf('A').messages.single.content, 'final reply');
+      expect(client.sent, ['original']);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'next draft');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a truncated replay cannot shorten an already displayed prefix', (tester) async {
+      await mgr.sendPrompt(client: client, session: row('A'), rawText: 'one');
+      final st = mgr.stateOf('A');
+      for (final text in ['partial', 'pa']) {
+        final stream = client.streams.last;
+        stream.add(BridgeStreamEvent(type: 'delta', runId: 'r', text: text));
+        stream.add(const BridgeStreamEvent(type: 'transport_lost'));
+        await stream.close();
+        await tester.pump();
+        expect(st.messages.last.content, 'partial');
+        await tester.pump(const Duration(seconds: 2));
+      }
+      final full = client.streams.last;
+      full.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial reply'));
+      full.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await full.close();
+      await tester.pump();
+      expect(st.messages.map((m) => m.content), ['one', 'partial reply']);
+      expect(client.sent, ['one']);
+    });
+
+    testWidgets('a rejected live subscription invalidates access without a retry loop', (tester) async {
+      final initial = row('A', run: 'r', body: 'private');
+      mgr.syncDetails(initial);
+      mgr.seedHistory('A', initial.messages, []);
+      mgr.attachLiveStream(client: client, session: initial);
+      final sub = client.streams.single;
+      sub.add(const BridgeStreamEvent(type: 'transport_lost', httpStatus: 403));
+      await sub.close();
+      await tester.pump(const Duration(seconds: 8));
+      final st = mgr.stateOf('A');
+      expect(st.messages, isEmpty);
+      expect(st.recovering, isFalse);
+      expect(st.accessFailure, isNotNull);
+      expect(client.streams, hasLength(1));
+      expect(client.sent, isEmpty);
+    });
+
+    testWidgets('idle without new server history keeps the last partial reply available for review',
+        (tester) async {
+      final initial = row('A', body: 'before');
+      mgr.syncDetails(initial);
+      mgr.seedHistory('A', initial.messages, []);
+      await mgr.sendPrompt(client: client, session: initial, rawText: 'one');
+      final first = client.streams.single;
+      first.add(const BridgeStreamEvent(type: 'delta', text: 'partial', runId: 'r'));
+      first.add(const BridgeStreamEvent(type: 'transport_lost'));
+      await first.close();
+      await tester.pump(const Duration(seconds: 1));
+      final retry = client.streams.last;
+      retry.add(const BridgeStreamEvent(type: 'idle'));
+      await retry.close();
+      await tester.pump();
+      client.checks.single.complete(initial);
+      await tester.pump();
+      final st = mgr.stateOf('A');
+      expect(st.messages.map((m) => m.content), ['before', 'one', 'partial']);
+      expect(st.needsResultCheck, isTrue);
+      expect(st.recovering, isFalse);
+      expect(client.sent, ['one']);
+      expect(st.queue, isEmpty);
+    });
+
+    testWidgets('a new path supersedes a silent GET before its first frame', (tester) async {
+      final first = row('A', run: 'r', mine: true);
+      mgr.syncDetails(first);
+      mgr.attachLiveStream(client: client, session: first);
+      final silent = client.streams.single;
+      expect(silent.hasListener, isTrue);
+      mgr.networkChanged(available: false);
+      await tester.pump();
+      expect(silent.hasListener, isFalse);
+      mgr.networkChanged(available: true);
+      await tester.pump(Duration.zero);
+      expect(client.streams, hasLength(2));
+      final live = client.streams.last;
+      live.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'live reply'));
+      live.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await live.close();
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.single.content, 'live reply');
+      expect(client.sent, isEmpty);
+    });
+
+    testWidgets('idle reconnect rechecks an already active successor before showing it', (tester) async {
+      final first = row('A', run: 'r1');
+      mgr.syncDetails(first);
+      mgr.attachLiveStream(client: client, session: first, recoverAttempt: 1);
+      client.streams.single.add(const BridgeStreamEvent(type: 'idle'));
+      await client.streams.single.close();
+      await tester.pump();
+      client.checks.single.complete(row('A', run: 'r2', body: 'completed'));
+      await tester.pump();
+      expect(client.streams, hasLength(2));
+      client.streams.last.add(const BridgeStreamEvent(type: 'delta', runId: 'r2', text: 'new'));
+      client.streams.last.add(const BridgeStreamEvent(type: 'done', runId: 'r2'));
+      await client.streams.last.close();
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.map((m) => m.content), ['completed', 'new']);
+      expect(client.sent, isEmpty);
+    });
+
+    testWidgets('a path change reattaches a silent acknowledged turn only once after connectivity returns',
+        (tester) async {
+      final session = row('A');
+      await mgr.sendPrompt(client: client, session: session, rawText: 'start');
+      final sent = client.streams.single;
+      sent.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'partial'));
+      await tester.pump();
+      mgr.networkChanged(available: false);
+      expect(sent.hasListener, isFalse);
+      final st = mgr.stateOf('A');
+      expect(st.recovering, isTrue);
+      await tester.pump(const Duration(minutes: 1));
+      expect(client.streams, hasLength(1));
+      expect(st.messages.last.content, 'partial');
+      mgr.networkChanged(available: true);
+      mgr.networkChanged(available: true);
+      await tester.pump(Duration.zero);
+      expect(client.streams, hasLength(2));
+      final recovered = client.streams.last;
+      recovered.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'full'));
+      recovered.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await recovered.close();
+      await tester.pump();
+      expect(st.recovering, isFalse);
+      expect(st.messages.map((m) => m.content), ['start', 'full']);
+      expect(client.sent, ['start']);
+    });
+
+    testWidgets('path changes while waiting for a receipt never resubmit or lose the acknowledgement',
+        (tester) async {
+      await mgr.sendPrompt(client: client, session: row('A'), rawText: 'one');
+      final original = client.streams.single;
+      mgr.networkChanged(available: false);
+      mgr.networkChanged(available: true);
+      await tester.pump(const Duration(seconds: 4));
+      expect(original.hasListener, isTrue);
+      original.add(const BridgeStreamEvent(type: 'delta', runId: 'r', text: 'accepted'));
+      original.add(const BridgeStreamEvent(type: 'done', runId: 'r'));
+      await original.close();
+      await tester.pump();
+      expect(mgr.stateOf('A').messages.last.content, 'accepted');
+      expect(client.sent, ['one']);
+      expect(client.streams, hasLength(1));
+    });
+
+    for (final mode in ['unpaired', 'denied', 'scope']) {
+      testWidgets('pending network recovery is cancelled when $mode', (tester) async {
+        await mgr.sendPrompt(client: client, session: row('A'), rawText: 'one');
+        client.streams.single.add(const BridgeStreamEvent(type: 'status', runId: 'r'));
+        await tester.pump();
+        mgr.networkChanged(available: false);
+        final st = mgr.stateOf('A');
+        expect(st.recovering, isTrue);
+        switch (mode) {
+          case 'unpaired':
+            SessionStreamManager.release(client.device.id);
+          case 'denied':
+            mgr.revokeSession('A');
+          case 'scope':
+            mgr.syncDetails(row('A', dir: '/other'));
+        }
+        mgr.networkChanged(available: true);
+        await tester.pump(const Duration(minutes: 1));
+        expect(st.recovering, isFalse);
+        expect(client.sent, ['one']);
+        expect(client.streams, hasLength(1));
+        expect(st.messages, isEmpty);
+      });
+    }
+  });
 
   testWidgets('the same run resumes in one bubble without another POST', (tester) async {
     final first = row('A', run: 'r1', mine: true);
@@ -3139,6 +3573,56 @@ void main() {
       expect(find.text('Gemini Neon'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('typing keeps the queue summary, then restores its tasks, dark=$dark', (t) async {
+      t.view.devicePixelRatio = 2;
+      t.view.physicalSize = const Size(720, 1280);
+      t.view.padding = const FakeViewPadding(top: 48);
+      t.view.viewPadding = const FakeViewPadding(top: 48);
+      addTearDown(t.view.reset);
+      final session = row('A', provider: 'codex', origin: 'cli', level: 'control');
+      await t.pumpWidget(MaterialApp(
+        theme: dark ? AppTheme.dark() : AppTheme.light(),
+        home: ChatScreen(
+          client: client,
+          session: session,
+          availableModels: const [ModelOption(id: 'qa-local', name: 'QA Local')],
+        ),
+      ));
+      BridgeEventBus.forDevice(client.device.id).disconnect();
+      await t.pump();
+      client.checks.single.complete(session);
+      await t.pumpAndSettle();
+      mgr.syncServerQueue('A', const [
+        ServerQueuedTurn(id: 'q1', prompt: 'First', canRemove: true, interrupted: true),
+        ServerQueuedTurn(id: 'q2', prompt: 'Second', canRemove: true),
+      ]);
+      await t.pumpAndSettle();
+      final toggle = find.byKey(const Key('queue-toggle'));
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      expect(toggle.hitTestable(), findsOneWidget);
+      expect(find.byType(ListTile), findsWidgets);
+      t.view.viewInsets = const FakeViewPadding(bottom: 498);
+      await t.pump();
+      await t.enterText(find.byType(TextField), 'Keep this draft');
+      await t.pumpAndSettle();
+      expect(toggle.hitTestable(), findsOneWidget);
+      expect(find.byType(ListTile), findsNothing);
+      expect(find.text('清空'), findsNothing);
+      expect(t.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(391));
+      await t.tap(toggle);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(find.byType(ListTile), findsWidgets);
+      expect(find.text('Keep this draft'), findsOneWidget);
+      expect(mgr.stateOf('A').combinedQueue.map((q) => q.id), ['srv:q1', 'srv:q2']);
+      expect(client.sent, isEmpty);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
     });
   }
 

@@ -475,6 +475,12 @@ class BridgeStreamEvent {
   final String? toolName;
   final String? remoteSessionId;
 
+  // The gateway can time out after the Bridge accepted a POST. Preserve
+  // the HTTP error for callers, but never treat it as safe to resubmit.
+  bool get deliveryUncertain =>
+      type == 'transport_lost' ||
+      (type == 'error' && const {408, 502, 503, 504}.contains(httpStatus));
+
   factory BridgeStreamEvent.fromJson(Map<String, dynamic> j) =>
       BridgeStreamEvent(
         type: j['type'] as String? ?? 'delta',

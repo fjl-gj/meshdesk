@@ -20,6 +20,7 @@ import '../services/prompt_template_store.dart';
 import '../services/session_watch_service.dart';
 import '../services/session_stream_manager.dart';
 import '../services/voice_service.dart';
+import '../services/workspace_identity.dart';
 import '../services/workspace_prefs.dart';
 import '../widgets/approval_banner.dart';
 import '../widgets/chat_bubble.dart';
@@ -136,6 +137,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   StreamSubscription<BridgeHubEvent>? _hubSub;
   StreamSubscription<String>? _draftSub;
   bool _liveFollowInFlight = false;
+  bool _liveFollowPending = false;
+  bool _retryHistoryOnConnect = false;
+  bool _hostWasUnavailable = false;
+  bool get _phoneOffline => NativeBridge.networkTransportNotifier.value == 'none';
+  bool get _sendPaused => _phoneOffline || _st.recovering;
   late bool _remoteRunning = widget.session.running;
 
   late final _bus = BridgeEventBus.forDevice(widget.client.device.id);
@@ -212,11 +218,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _userPickedEffort = true;
     }
     WidgetsBinding.instance.addObserver(this);
-    DockAlertCenter.instance.markSessionRead(_session.id, deviceId: widget.client.device.id);
     _bindSessionListener(_session.id);
     unawaited(PromptTemplateStore.instance.ensureLoaded());
-    _bus.connect(widget.client.device);
-    _bus.connectedNotifier.addListener(_syncLiveFollow);
+    if (!_phoneOffline) _bus.connect(widget.client.device);
+    _bus.connectedNotifier.addListener(_onConnectionChanged);
+    NativeBridge.networkTransportNotifier.addListener(_onTransportChanged);
     _watch.addListener(_catalogChanged);
     _catalogChanged();
     _hubSub = _bus.events.listen(_onHubEvent);
@@ -256,6 +262,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (current && !_detached) {
         _mgr.showSession(this, _session.id);
         _collectRecoveryDrafts();
+        if (!_guarded) _markReadWhenVisible();
       } else {
         _mgr.hideSession(this);
         if (current && !_accessDenied && _accessError == null) unawaited(_loadHistory());
@@ -270,12 +277,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _policyRevision++;
   }
 
+  void _markReadWhenVisible() {
+    // Do not rebuild the inbox during a route push or consume an alert
+    // before this exact conversation has passed its access/history read.
+    final version = _viewVersion;
+    final id = _session.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current(version) && _routeCurrent && !_guarded && _session.id == id) {
+        DockAlertCenter.instance.markSessionRead(id, deviceId: widget.client.device.id);
+      }
+    });
+  }
+
   void _catalogChanged() {
     if (!mounted || _mgr.released) return;
     final device = widget.client.device;
     if (!_watch.matchesBinding(device)) return;
     final fresh = _watch.sessionsOf(device.id);
     final health = _watch.healthOf(device.id);
+    final restored = _hostWasUnavailable && health?.reachable == true && !_watch.catalogStale(device.id);
+    _hostWasUnavailable = health?.reachable == false || _watch.catalogStale(device.id);
+    if (restored) _recoverVisibleChat();
     if (health?.failure == BridgeFailure.auth) {
       if (identical(health, _lastAuthFailure)) return;
       _lastAuthFailure = health;
@@ -339,12 +361,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!match) return;
     if (evt.type == 'session_started') {
       if (!_remoteRunning) setState(() => _remoteRunning = true);
-      if (!_st.streaming) unawaited(_pollLiveFollow());
+      if (!_st.streaming) unawaited(_pollLiveFollow(afterEvent: true));
     } else if (evt.type == 'session_finished') {
       if (_remoteRunning) setState(() => _remoteRunning = false);
-      if (!_st.streaming) unawaited(_pollLiveFollow());
+      if (!_st.streaming) unawaited(_pollLiveFollow(afterEvent: true));
     } else if (evt.type == 'queue_changed') {
-      unawaited(_pollLiveFollow(whileStreaming: true));
+      unawaited(_pollLiveFollow(whileStreaming: true, afterEvent: true));
     }
   }
 
@@ -354,10 +376,35 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _sessionListenable?.addListener(_onManagerUpdate);
   }
 
+  void _onTransportChanged() {
+    if (!mounted || _mgr.released) return;
+    setState(() {});
+    _syncLiveFollow();
+    if (!_phoneOffline) _recoverVisibleChat();
+  }
+
+  void _onConnectionChanged() {
+    if (!mounted || _mgr.released) return;
+    _syncLiveFollow();
+    if (_bus.connected) _recoverVisibleChat();
+  }
+
+  void _recoverVisibleChat() {
+    if (!_routeCurrent || _mgr.appInBackground || _phoneOffline || _detached ||
+        _accessDenied || _checkingView != null || _mgr.released) {
+      return;
+    }
+    if (_retryHistoryOnConnect && _accessError != null) {
+      unawaited(_loadHistory());
+    } else if (!_guarded && !_st.streaming && !_liveFollowInFlight) {
+      unawaited(_pollLiveFollow());
+    }
+  }
+
   void _syncLiveFollow() {
     _liveFollowTimer?.cancel();
     _liveFollowTimer = null;
-    if (_guarded) return;
+    if (_guarded || _phoneOffline || _st.recovering) return;
     if (!_st.streaming && !_mgr.appInBackground) {
       final interval = _bus.connected
           ? const Duration(seconds: 30)
@@ -368,17 +415,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _pollLiveFollow({bool whileStreaming = false}) async {
+  Future<void> _pollLiveFollow({bool whileStreaming = false, bool afterEvent = false}) async {
     if (!mounted ||
         _guarded ||
-        _liveFollowInFlight ||
+        _phoneOffline ||
+        _st.recovering ||
         _checkingView != null ||
         (_st.streaming && !whileStreaming)) {
       return;
     }
+    if (_liveFollowInFlight) {
+      _liveFollowPending |= afterEvent;
+      return;
+    }
+    _liveFollowPending = false;
     _liveFollowInFlight = true;
     final view = _viewVersion;
     final targetId = _session.id;
+    final epoch = _st.recoveryEpoch;
     try {
       final full = await widget.client.getSession(
         targetId,
@@ -390,6 +444,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _recheckAccess();
         return;
       }
+      // A newer send, a replay or an event overtook this GET. Its reply
+      // cannot replace a newer bubble or start following a completed run.
+      if (_liveFollowPending || _st.recoveryEpoch != epoch || _phoneOffline) return;
       _mgr.mergeTailHistory(
         targetId,
         full.messages,
@@ -416,7 +473,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (e) {
       if (_current(view) && _isAccessFailure(e)) _failAccess(e);
     } finally {
-      if (_current(view)) _liveFollowInFlight = false;
+      if (_current(view)) {
+        _liveFollowInFlight = false;
+        if (_liveFollowPending) {
+          _liveFollowPending = false;
+          unawaited(_pollLiveFollow(whileStreaming: true));
+        }
+      }
     }
   }
 
@@ -430,7 +493,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _watch.removeListener(_catalogChanged);
     _hubSub?.cancel();
     _draftSub?.cancel();
-    _bus.connectedNotifier.removeListener(_syncLiveFollow);
+    _bus.connectedNotifier.removeListener(_onConnectionChanged);
+    NativeBridge.networkTransportNotifier.removeListener(_onTransportChanged);
     _mgr.closeImageEditor(_imageOwner);
     _flushDraftNow(leaving: true);
     WidgetsBinding.instance.removeObserver(this);
@@ -451,12 +515,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _mgr.appInBackground = state != AppLifecycleState.resumed;
     _syncLiveFollow();
     if (_mgr.appInBackground) _flushDraftNow();
-    if (!_mgr.appInBackground && !_mgr.released) {
+    if (!_mgr.appInBackground && !_mgr.released && !_phoneOffline) {
       _bus.connect(widget.client.device);
       unawaited(ApprovalCenter.forDevice(widget.client.device.id).refresh());
-      if (!_st.streaming) {
-        unawaited(_pollLiveFollow());
-      }
+      _recoverVisibleChat();
     }
   }
 
@@ -504,6 +566,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     if (_detached) return;
+    final shouldFollow = !_guarded && !_phoneOffline && !_mgr.appInBackground &&
+        !_st.streaming && !_st.recovering;
+    if (shouldFollow != (_liveFollowTimer?.isActive == true)) _syncLiveFollow();
     _collectRecoveryDrafts();
     final cnt = _st.messages.length;
     setState(() {});
@@ -586,7 +651,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _flushDraftNow(leaving: true);
     _draft = null;
     AppPreferences.instance.hapticSelection();
-    DockAlertCenter.instance.markSessionRead(next.id, deviceId: widget.client.device.id);
     _bindSessionListener(next.id);
     _restoringDraft = true;
     _inputCtrl.clear();
@@ -618,12 +682,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _createInCurrentProject() async {
-    if (widget.providers.isEmpty || !_session.canCreateHere || _accessPending || _accessDenied) {
+    if (widget.providers.isEmpty || !canCreateFromSession(_session) || _guarded) {
       return;
     }
     final view = _viewVersion;
+    final original = _session.sendTarget;
     final input = await showModalBottomSheet<CreateSessionInput>(
       context: context,
+      useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreateSessionSheet(
@@ -634,7 +700,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         initialProviderId: _session.providerId,
       ),
     );
-    if (input == null || !mounted || view != _viewVersion) return;
+    if (input == null || !_current(view) || _guarded || _session.sendTarget != original ||
+        input.workdir != original.workdir || input.providerId != original.providerId ||
+        (_session.origin.isNotEmpty && input.originForm != _session.origin)) {
+      return;
+    }
+    final device = widget.client.device;
+    if (_watch.matchesBinding(device)) {
+      final latest = _watch.sessionsOf(device.id)?.where((s) => s.id == _session.id).firstOrNull;
+      final health = _watch.healthOf(device.id);
+      if (health?.reachable != true || _watch.catalogStale(device.id) ||
+          _watch.projectsOf(device.id)?.any((p) => p.dir == input.workdir && !p.canCreate) == true ||
+          latest?.sendTarget != original || !health!.providers.any(
+            (p) => p.id == input.providerId && p.supports(input.originForm))) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.t(
+            '来源或项目权限已变化，请刷新后重试。', 'Source or access changed. Refresh to retry.',
+          ))));
+        }
+        return;
+      }
+    }
     try {
       final created = await widget.client.createSession(
         providerId: input.providerId,
@@ -643,7 +729,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         workdir: input.workdir,
         model: input.model,
       );
-      if (!mounted || view != _viewVersion) return;
+      if (!_current(view) || _guarded || _session.sendTarget != original ||
+          created.workdir != input.workdir || created.providerId != input.providerId ||
+          (input.originForm != null && created.originForm.isNotEmpty && created.origin != input.originForm)) {
+        return;
+      }
       _drawer.created(created);
       widget.onSessionCreated?.call(created);
       await _switchSession(created);
@@ -1010,6 +1100,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _liveFollowTimer?.cancel();
     _liveFollowInFlight = false;
     final denied = _isAccessFailure(error);
+    _retryHistoryOnConnect = !denied &&
+        (error is TimeoutException ||
+            error is SessionRequestException &&
+                (error.statusCode == null || (error.statusCode ?? 0) >= 500));
     if (denied) _mgr.forgetDraftReceipts(_session);
     _clearSearch();
     setState(() {
@@ -1041,6 +1135,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _loadHistory() async {
     if (_mgr.released || _checkingView == _viewVersion) return;
+    _retryHistoryOnConnect = false;
     final view = _checkingView = _viewVersion;
     final version = ++_historyVersion;
     final targetId = _session.id;
@@ -1078,6 +1173,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _accessDenied = false;
       _accessError = null;
       _olderDraft = null;
+      _markReadWhenVisible();
       if (prefs != null) {
         _bindDraft(prefs);
         unawaited(_findOlderDraft());
@@ -1141,6 +1237,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _send([String? overrideText]) async {
     if (!_writable) return;
+    if (_sendPaused) {
+      _flushDraftNow();
+      return;
+    }
     if (!_st.acceptsInput(_session)) {
       _flushDraftNow();
       _recheckAccess();
@@ -1408,8 +1508,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ? _mgr.imageDraft(_session, _draft!.key)
         : null;
     final streaming = _st.streaming;
-    final statusHint =
-        _st.statusHint ??
+    final statusHint = _phoneOffline
+        ? S.t('手机离线，恢复连接后可发送', 'Phone offline. Send when reconnected.')
+        : _st.statusHint ??
         (_remoteRunning && !streaming
             ? S.t('电脑端运行中 · 正在实时同步输出', 'Running on desktop · syncing live')
             : null);
@@ -1422,6 +1523,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         key: ValueKey((_session.id, _accessDenied, _policyRevision)),
         currentUnavailable: _accessDenied || (_accessPending && _catalogInvalidated),
         deviceId: widget.client.device.id,
+        device: widget.client.device,
         currentSession: _session,
         allSessions: _drawer.rows,
         onSelect: (next) {
@@ -1431,14 +1533,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 (s) =>
                     s.id == next.id &&
                     s.canView &&
-                    s.providerId == next.providerId &&
-                    s.workdir == next.workdir &&
-                    s.origin == next.origin,
+                    s.sendTarget == next.sendTarget,
               )
               .firstOrNull;
           if (target != null) unawaited(_switchSession(target));
         },
-        onCreateInProject: widget.providers.isEmpty || !_session.canCreateHere || _guarded
+        onCreateInProject: widget.providers.isEmpty || !canCreateFromSession(_session) || _guarded
             ? null
             : _createInCurrentProject,
       ),
@@ -1939,7 +2039,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ),
                     ),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: height * .60),
+                      constraints: BoxConstraints(
+                        maxHeight: height * (_st.combinedQueue.isEmpty ? .60 : .68),
+                      ),
                       child: SingleChildScrollView(
                         reverse: true,
                         child: _session.canSend
@@ -2034,6 +2136,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       listenable: Listenable.merge([voice, _bus.disconnectedBannerNotifier]),
       builder: (context, _) {
         final disconnected = !_loading && _bus.disconnectedBannerNotifier.value;
+        final checkResult = !_phoneOffline && _st.needsResultCheck;
         final speaking = voice.speakingMessageId != null && voice.target == _voiceTarget;
         final canStop = streaming && _writable && _st.canCancel && expected.isNotEmpty;
         if (!disconnected && !speaking && !streaming && (hint == null || hint.isEmpty)) {
@@ -2072,13 +2175,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       style: TextStyle(fontSize: 13, height: 1.4, color: p.textPrimary),
                     ),
                   ),
-                  if (disconnected)
+                  if (disconnected || checkResult)
                     IconButton(
-                      tooltip: S.t('重新连接', 'Reconnect'),
+                      key: checkResult ? const Key('chat-check-result') : null,
+                      tooltip: checkResult ? S.t('核对会话结果', 'Check session result') : S.t('重新连接', 'Reconnect'),
                       icon: const Icon(LucideIcons.refreshCw, size: 18),
                       onPressed: () {
                         if (!_current(view)) return;
-                        _bus.reconnectNow();
+                        if (disconnected) _bus.reconnectNow();
                         unawaited(_pollLiveFollow(whileStreaming: true));
                       },
                     ),
@@ -2198,6 +2302,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             PromptQueueBanner(
               key: ValueKey((id, view)),
               queue: queue,
+              compactWhileTyping: MediaQuery.viewInsetsOf(context).bottom > 0,
               streaming: streaming,
               canControl: _session.canControl,
               onRemove: (qid) {
@@ -2485,10 +2590,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _inputCtrl,
                         builder: (_, val, _) {
-                          final ready = _inputCtrl.draftText.trim().isNotEmpty || _pendingImage != null;
+                          final ready = !_sendPaused &&
+                              (_inputCtrl.draftText.trim().isNotEmpty || _pendingImage != null);
                           final revision = _displayRevision;
                           final image = _pendingImage;
-                          final label = streaming
+                          final label = _sendPaused
+                              ? S.t('等待连接恢复', 'Waiting for connection')
+                              : streaming
                               ? S.t('加入发送队列', 'Add to queue')
                               : S.t('发送', 'Send');
                           return IconButton.filled(
@@ -2540,7 +2648,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     // An existing draft or attachment was not part of this utterance.
     if (voice.shouldSend(
-      edit: forceEdit,
+      edit: forceEdit || _sendPaused,
       hasDraft: _inputCtrl.draftText.isNotEmpty,
       hasAttachment: _pendingImage != null,
     )) {

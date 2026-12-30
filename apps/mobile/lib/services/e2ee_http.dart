@@ -41,6 +41,7 @@ class E2eeHttp {
     required http.Response resp,
     required String sharedKey,
     required String aad,
+    void Function()? onVerified,
   }) async {
     final text = utf8.decode(resp.bodyBytes, allowMalformed: true).trim();
     if (text.isEmpty) {
@@ -84,11 +85,13 @@ class E2eeHttp {
     if (decoded.containsKey('v') &&
         decoded.containsKey('n') &&
         decoded.containsKey('c')) {
-      return E2eeService.decryptJson(
+      final data = await E2eeService.decryptJson(
         sharedKeyB64: sharedKey,
         envelope: decoded,
         aad: aad,
       );
+      onVerified?.call();
+      return data;
     }
     return decoded;
   }

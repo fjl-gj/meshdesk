@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/remote_device.dart';
 import 'link_parser.dart';
 import 'session_summary_cache.dart';
+import 'workspace_prefs.dart';
 
 class DeviceRepository extends ChangeNotifier {
   static const _devicesKey = 'meshdesk_devices_v1';
@@ -135,28 +136,33 @@ class DeviceRepository extends ChangeNotifier {
         : parsed.suggestedName;
 
     if (existingIdx >= 0) {
-      final updated = _devices[existingIdx].copyWith(
-        name: customName != null && customName.trim().isNotEmpty
-            ? resolvedName
-            : _devices[existingIdx].name,
+      final previous = _devices[existingIdx];
+      final replaced = (clientDeviceId != null && clientDeviceId != previous.clientDeviceId) ||
+          (sharedKey != null && sharedKey != previous.sharedKey);
+      if (replaced) await WorkspacePrefs.instance.retainLegacyPinOwner(previous);
+      // The old position may now belong to another host. A connection status
+      // update is harmless, but never overwrite a removal or a newer pairing.
+      final index = _devices.indexWhere((d) => d.id == previous.id &&
+          d.clientDeviceId == previous.clientDeviceId && d.sharedKey == previous.sharedKey);
+      if (index < 0) throw StateError('配对已变更，请重新选择主机');
+      final current = _devices[index];
+      final updated = current.copyWith(
+        name: customName != null && customName.trim().isNotEmpty ? resolvedName : current.name,
         endpoint: parsed.endpoint,
-        token: parsed.token ?? _devices[existingIdx].token,
-        clientDeviceId: clientDeviceId ?? _devices[existingIdx].clientDeviceId,
-        sharedKey: sharedKey ?? _devices[existingIdx].sharedKey,
+        token: parsed.token ?? current.token,
+        clientDeviceId: clientDeviceId ?? current.clientDeviceId,
+        sharedKey: sharedKey ?? current.sharedKey,
         instanceId: parsed.instanceId,
         conversationId: parsed.conversationId,
-        note: note ?? _devices[existingIdx].note,
+        note: note ?? current.note,
       );
-      final previous = _devices[existingIdx];
-      final replaced = updated.clientDeviceId != previous.clientDeviceId ||
-          updated.sharedKey != previous.sharedKey;
-      _devices[existingIdx] = updated;
+      _devices[index] = updated;
       await _persist();
-      notifyListeners();
       if (replaced) {
         await SessionSummaryCache.forgetTurns(updated.id, previousClient: previous.clientDeviceId);
         await SessionSummaryCache.forgetCatalog(updated.id, previousClient: previous.clientDeviceId);
       }
+      notifyListeners();
       return updated;
     }
 

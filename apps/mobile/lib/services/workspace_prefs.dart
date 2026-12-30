@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/bridge_models.dart';
+import '../models/remote_device.dart';
+import 'workspace_identity.dart';
+
 class WorkspacePrefs extends ChangeNotifier {
   WorkspacePrefs._();
   static final WorkspacePrefs instance = WorkspacePrefs._();
@@ -9,6 +13,8 @@ class WorkspacePrefs extends ChangeNotifier {
   static const _kPinnedSessions = 'meshdesk_pinned_sessions';
   static const _kHiddenSessions = 'meshdesk_hidden_sessions';
   static const _kWatchedSessions = 'meshdesk_watched_sessions';
+  static const _pinOwner = 'meshdesk_legacy_pin_owner_';
+  final _pinOwners = <String, String>{};
 
   static const _kUnwatched = 'meshdesk_unwatched_sessions';
   final Set<String> _unwatched = {};
@@ -29,6 +35,10 @@ class WorkspacePrefs extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _pinnedProjects.addAll(prefs.getStringList(_kPinnedProjects) ?? const []);
     _pinnedSessions.addAll(prefs.getStringList(_kPinnedSessions) ?? const []);
+    for (final key in prefs.getKeys().where((key) => key.startsWith(_pinOwner))) {
+      final owner = prefs.get(key);
+      if (owner is String) _pinOwners[key.substring(_pinOwner.length)] = owner;
+    }
     _hiddenSessions.addAll(prefs.getStringList(_kHiddenSessions) ?? const []);
     _unwatched.addAll(prefs.getStringList(_kUnwatched) ?? const []);
     _watchedSessions.addAll(prefs.getStringList(_kWatchedSessions) ?? const []);
@@ -91,9 +101,10 @@ class WorkspacePrefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> hideSession(String id) async {
+  Future<void> hideSession(String id, {String? pin}) async {
     _hiddenSessions.add(id);
     _pinnedSessions.remove(id);
+    if (pin != null) _pinnedSessions.remove(pin);
     _watchedSessions.remove(id);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
@@ -123,6 +134,17 @@ class WorkspacePrefs extends ChangeNotifier {
   }
 
   HostWorkspacePrefs forDevice(String? id) => HostWorkspacePrefs(this, id);
+
+  // Older pins carry the host ID only. On the first replacement, reserve
+  // them for their original pairing, without deleting the user's bookmarks.
+  Future<void> retainLegacyPinOwner(RemoteDevice previous) async {
+    await ensureLoaded();
+    if (_pinOwners.containsKey(previous.id)) return;
+    final binding = pairingKey(previous);
+    _pinOwners[previous.id] = binding;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_pinOwner${previous.id}', binding);
+  }
 
   Future<void> _migrateSession(String from, String to) async {
     if (from == to) return;
@@ -187,11 +209,25 @@ class HostWorkspacePrefs {
   bool isSessionWatched(String id) => _prefs.isSessionWatched(key(id));
   bool isSessionHidden(String id) => _prefs.isSessionHidden(key(id));
   bool isSessionPinned(String id) => _prefs.isSessionPinned(key(id));
+  bool ownsLegacyPins(RemoteDevice device) {
+    final owner = _prefs._pinOwners[device.id];
+    return owner == null || owner == pairingKey(device);
+  }
+  String? sessionPin(AgentSession session, RemoteDevice? device) {
+    if (_prefs.pinnedSessions.isEmpty) return null;
+    if (device != null) {
+      final scoped = sessionPinKey(pairingKey(device), session);
+      if (isSessionPinned(scoped)) return scoped;
+      if (!ownsLegacyPins(device)) return null;
+    }
+    return isSessionPinned(session.id) ? session.id : null;
+  }
   bool isProjectPinned(String name) => _prefs.isProjectPinned(key(name));
   Future<void> togglePinProject(String name) => _prefs.togglePinProject(key(name));
   Future<void> togglePinSession(String id) => _prefs.togglePinSession(key(id));
   Future<void> toggleWatchSession(String id) => _prefs.toggleWatchSession(key(id));
-  Future<void> hideSession(String id) => _prefs.hideSession(key(id));
+  Future<void> hideSession(String id, {String? pin}) =>
+      _prefs.hideSession(key(id), pin: pin == null ? null : key(pin));
   Future<void> mergeWatchedFromSync(Iterable<String> ids) =>
       _prefs.mergeWatchedFromSync(ids.where((id) => id.isNotEmpty).map(key));
   Future<void> restoreAllHidden() => _prefs.restoreHiddenFor(_prefix);

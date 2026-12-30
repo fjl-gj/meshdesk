@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import '../models/remote_device.dart';
+import '../services/workspace_identity.dart';
 import '../services/session_stream_manager.dart';
 import '../services/workspace_prefs.dart';
 import 'provider_filter_dropdown.dart';
@@ -74,6 +76,7 @@ class SessionSwitcherDrawer extends StatefulWidget {
     required this.currentSession,
     this.currentUnavailable = false,
     this.deviceId,
+    this.device,
     required this.allSessions,
     required this.onSelect,
     this.onCreateInProject,
@@ -81,6 +84,7 @@ class SessionSwitcherDrawer extends StatefulWidget {
 
   final bool currentUnavailable;
   final String? deviceId;
+  final RemoteDevice? device;
   final AgentSession currentSession;
   final List<AgentSession> allSessions;
   final ValueChanged<AgentSession> onSelect;
@@ -127,11 +131,16 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
             ];
             final scoped = available.where((s) {
               if (!_onlyCurrentProject || s.id == current.id) return true;
-              return current.workdir.isNotEmpty &&
+              return isProjectDirectory(current.workdir) &&
                   s.workdir == current.workdir &&
                   s.providerId == current.providerId &&
-                  s.origin == current.origin;
+                  s.origin == current.origin &&
+                  (s.origin.isNotEmpty || s.originForm == current.originForm);
             }).toList();
+            final pinned = {
+              for (final row in scoped)
+                if (prefs.sessionPin(row, widget.device) != null) row.id,
+            };
             final list =
                 scoped.where((s) {
                   if (!_onlyCurrentProject &&
@@ -147,8 +156,8 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                       s.providerId.toLowerCase().contains(q) ||
                       providerShortLabel(s.providerId).toLowerCase().contains(q);
                 }).toList()..sort((a, b) {
-                  final ap = prefs.isSessionPinned(a.id) ? 1 : 0;
-                  final bp = prefs.isSessionPinned(b.id) ? 1 : 0;
+                  final ap = pinned.contains(a.id) ? 1 : 0;
+                  final bp = pinned.contains(b.id) ? 1 : 0;
                   if (ap != bp) return bp - ap;
                   if (_onlyCurrentProject && a.threadOrder != b.threadOrder) {
                     return (a.threadOrder ?? 0x7fffffff).compareTo(b.threadOrder ?? 0x7fffffff);
@@ -263,6 +272,7 @@ class _SessionSwitcherDrawerState extends State<SessionSwitcherDrawer> {
                               deviceId: widget.deviceId,
                               session: s,
                               selected: s.id == widget.currentSession.id,
+                              isPinned: pinned.contains(s.id),
                               showProject: !_onlyCurrentProject,
                               showProvider: !_onlyCurrentProject && _providerFilter == null,
                               compact: true,

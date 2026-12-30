@@ -68,6 +68,37 @@ class _StreamClient extends DirectBridgeClient {
   }) => stream.stream;
 }
 
+class _HangingProbes extends http.BaseClient {
+  final pending = <String>{};
+  final cancelled = <String>{};
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    if (path == '/health' || path == '/api/v1/sessions') {
+      pending.add(path);
+      await (request as http.AbortableRequest).abortTrigger!;
+      cancelled.add(path);
+      throw http.RequestAbortedException(request.url);
+    }
+    return http.StreamedResponse(Stream.value(utf8.encode('{"items":[]}')), 200);
+  }
+}
+
+class _EventClient extends http.BaseClient {
+  final events = StreamController<List<int>>();
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      http.StreamedResponse(events.stream, 200);
+
+  @override
+  void close() {
+    if (events.isClosed) return;
+    events.addError(http.ClientException('Connection closed while receiving data'));
+    unawaited(events.close());
+  }
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final watch = SessionWatchService.instance;
@@ -1003,6 +1034,229 @@ void main() {
       return http.Response('{"error":"unsigned"}', status);
     }));
     DirectBridgeClient.resetConnectionPool(d.id);
+  });
+
+  group('relay recovery', () {
+    final d = host('usa').copyWith(endpoint: 'https://relay.meshdeskai.com/qa');
+    Future<http.Response> catalog(http.Request r, String title) async {
+      final stamp = r.headers['X-MeshDesk-Ts'];
+      final data = await E2eeService.encryptJson(
+        sharedKeyB64: d.sharedKey!,
+        payload: {
+          'sessions': [task(title).toSummaryJson()],
+        },
+        aad: '${d.clientDeviceId}|$stamp|GET|/api/v1/sessions',
+      );
+      return http.Response(jsonEncode(data), 200);
+    }
+
+    for (final cold in [true, false]) {
+      test('a slow health check cannot discard a verified relay catalog, cold=$cold', () async {
+        var slow = cold;
+        var publicChecks = 0;
+        await http.runWithClient(() async {
+          watch.watchDevices([d]);
+          await watch.pollNow();
+          if (!cold) {
+            expect(watch.healthOf(d.id)?.reachable, isTrue);
+            slow = true;
+            await watch.pollNow();
+            await watch.pollNow();
+          }
+          expect(watch.healthOf(d.id)?.failure, isNull);
+          expect(watch.healthOf(d.id)?.reachable, isTrue);
+          expect(watch.sessionsOf(d.id)?.single.title, 'task-live');
+          expect(watch.lastCatalogSync(d), isNotNull);
+          expect(watch.lastCatalogSync(d.copyWith(clientDeviceId: 'obsolete')), isNull);
+          expect(watch.syncing(d.id), isFalse);
+          expect(publicChecks, 0);
+          slow = false;
+          await watch.pollNow();
+          expect(watch.healthOf(d.id)?.remoteDeviceName, 'QA');
+        }, () => MockClient((r) async {
+          if (r.method == 'HEAD') {
+            publicChecks++;
+            throw TimeoutException('public probe');
+          }
+          if (r.url.path.endsWith('/health') && slow) throw TimeoutException('health');
+          if (r.url.path.endsWith('/sessions')) return catalog(r, slow ? 'live' : 'normal');
+          return http.Response('{"deviceName":"QA","items":[]}', 200);
+        }));
+      });
+    }
+
+    test('a denied parallel catalog wins over a health timeout and clears stale titles', () async {
+      await SessionSummaryCache.save(d.id, [task('cached')], clientId: d.clientDeviceId);
+      await http.runWithClient(() async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(watch.healthOf(d.id)?.failure, BridgeFailure.auth);
+        expect(watch.sessionsOf(d.id), isEmpty);
+      }, () => MockClient((r) async {
+        if (r.url.path.endsWith('/health')) throw TimeoutException('health');
+        if (r.url.path.endsWith('/sessions')) return http.Response('{}', 403);
+        return http.Response('{"items":[]}', 200);
+      }));
+    });
+
+    test('a cached or unsigned catalog never proves relay connectivity', () async {
+      await SessionSummaryCache.save(d.id, [task('cached')], clientId: d.clientDeviceId);
+      await http.runWithClient(() async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(watch.healthOf(d.id)?.failure, BridgeFailure.connectivity);
+        expect(watch.sessionsOf(d.id)?.single.title, 'task-cached');
+        expect(watch.lastCatalogSync(d), isNull);
+      }, () => MockClient((r) async {
+        if (r.url.path.endsWith('/health') || r.method == 'HEAD') throw TimeoutException('network');
+        return http.Response('{"sessions":[],"items":[]}', 200);
+      }));
+    });
+
+    test('retry preempts a stalled read only on the chosen host and coalesces taps', () async {
+      final other = host('other-pc');
+      final waiting = Completer<void>();
+      final next = Completer<void>();
+      var checks = 0, otherChecks = 0;
+      await http.runWithClient(() async {
+        watch.watchDevices([d, other]);
+        await watch.pollNow(overrideDevice: other);
+        await until(() => checks == 1);
+        final one = watch.retryHost(d);
+        final two = watch.retryHost(d);
+        await until(() => checks == 2);
+        next.complete();
+        await Future.wait([one, two]).timeout(const Duration(seconds: 2));
+        expect(otherChecks, 1);
+        expect(checks, 2);
+        expect(watch.healthOf(d.id)?.remoteDeviceName, 'fresh');
+        waiting.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(watch.healthOf(d.id)?.remoteDeviceName, 'fresh');
+        await watch.retryHost(d.copyWith(clientDeviceId: 'obsolete'));
+        expect(checks, 2);
+      }, () => MockClient((r) async {
+        if (r.url.path.endsWith('/health')) {
+          if (r.url.host == 'relay.meshdeskai.com') {
+            final first = ++checks == 1;
+            await (first ? waiting : next).future;
+            return http.Response(first ? '{"deviceName":"old"}' : '{"deviceName":"fresh"}', 200);
+          }
+          otherChecks++;
+        }
+        return http.Response('{"items":[],"sessions":[]}', 200);
+      }));
+    });
+
+    test('verified recovery is automatic after both relay reads initially fail', () async {
+      var reads = 0;
+      await http.runWithClient(() async {
+        watch.watchDevices([d]);
+        await watch.pollNow();
+        expect(watch.healthOf(d.id)?.failure, BridgeFailure.connectivity);
+        await until(() => watch.healthOf(d.id)?.reachable == true);
+        expect(watch.sessionsOf(d.id)?.single.title, 'task-restored');
+        expect(reads, 2);
+      }, () => MockClient((r) async {
+        if (r.url.path.endsWith('/sessions') && ++reads > 1) return catalog(r, 'restored');
+        throw TimeoutException('relay');
+      }));
+    });
+
+    test('a delayed verified response cannot resurrect an unpaired host', () async {
+      final delayed = Completer<void>();
+      var reading = false;
+      await http.runWithClient(() async {
+        watch.watchDevices([d]);
+        await until(() => reading);
+        watch.watchDevices(const []);
+        delayed.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(watch.healthOf(d.id), isNull);
+        expect(watch.sessionsOf(d.id), isNull);
+      }, () => MockClient((r) async {
+        if (r.url.path.endsWith('/sessions')) {
+          reading = true;
+          await delayed.future;
+          return catalog(r, 'late');
+        }
+        throw TimeoutException('health');
+      }));
+    });
+
+    test('unpairing aborts both in-flight watch reads', () async {
+      final probes = _HangingProbes();
+      await http.runWithClient(() async {
+        watch.watchDevices([host('abort-read')]);
+        await until(() => probes.pending.length == 2);
+        watch.watchDevices(const []);
+        await until(() => probes.cancelled.length == 2);
+        expect(probes.cancelled, probes.pending);
+      }, () => probes);
+    });
+
+    test('an interrupted route cannot vouch for a replacement endpoint', () async {
+      final arrived = Completer<void>();
+      final old = host('reroute');
+      final router = EndpointRouter.instance;
+      const next = 'https://another.example.invalid';
+      await http.runWithClient(() async {
+        watch.watchDevices([old]);
+        await arrived.future;
+        router.markActive(old.id, next);
+        await watch.pollNow();
+        expect(watch.healthOf(old.id)?.reachable, isFalse);
+        expect(watch.sessionsOf(old.id), isNull);
+      }, () => MockClient((r) async {
+        if (r.url.path == '/health') {
+          await arrived.future;
+          throw TimeoutException('health');
+        }
+        if (r.url.path == '/api/v1/sessions') {
+          arrived.complete();
+          final data = await E2eeService.encryptJson(
+            sharedKeyB64: old.sharedKey!,
+            payload: {'sessions': [task('wrong').toSummaryJson()]},
+            aad: '${old.clientDeviceId}|${r.headers['X-MeshDesk-Ts']}|GET|/api/v1/sessions',
+          );
+          return http.Response(jsonEncode(data), 200);
+        }
+        return http.Response('{"items":[]}', 200);
+      }));
+    });
+
+    test('closing a live event socket during reconnect or removal handles cancellation errors', () async {
+      final clients = <_EventClient>[];
+      await http.runWithClient(() async {
+        final bus = BridgeEventBus.forDevice(d.id);
+        bus.connect(d);
+        await until(() => clients.single.events.hasListener);
+        bus.reconnectNow();
+        await until(() => clients.length == 2 && clients.last.events.hasListener);
+        BridgeEventBus.release(d.id);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(clients.every((client) => client.events.isClosed), isTrue);
+      }, () {
+        final client = _EventClient();
+        clients.add(client);
+        return client;
+      });
+    });
+
+    for (final status in [401, 502]) {
+      test('explicit health rejection $status wins over a racing catalog', () async {
+        await http.runWithClient(() async {
+          watch.watchDevices([d]);
+          await watch.pollNow();
+          expect(watch.healthOf(d.id)?.failure, status == 401 ? BridgeFailure.auth : BridgeFailure.offline);
+          expect(watch.sessionsOf(d.id) ?? [], isEmpty);
+        }, () => MockClient((r) async {
+          if (r.url.path.endsWith('/health')) return status == 401 ? http.Response('{}', 401) : unavailable();
+          if (r.url.path.endsWith('/sessions')) return catalog(r, 'old');
+          return http.Response('{"items":[]}', 200);
+        }));
+      });
+    }
   });
 
   test('a slow PC starts its catalog immediately and retains its own cache until verified', () async {

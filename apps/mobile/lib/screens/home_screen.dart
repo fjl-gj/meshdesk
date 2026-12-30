@@ -307,7 +307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     connectionIssue: _watch.healthOf(device.id)?.failure?.label,
                     latencyMs: _watch.healthOf(device.id)?.latencyMs,
                     onConnect: () => _connect(device),
-                    onRetry: _probeAllDevices,
+                    onRetry: () => _watch.retryHost(device),
                     onTogglePin: () => widget.repo.togglePin(device.id),
                     onEdit: () => _editDevice(widget.repo.devices.firstWhere((d) => d.id == device.id)),
                     onCopyLink: () => _copyLink(device),
