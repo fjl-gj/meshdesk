@@ -1214,6 +1214,59 @@ void main() {
   }
 
   group('single-host conversation recovery', () {
+    for (final scenario in ['delivered', 'reattached', 'newer', 'legacy', 'incomplete']) {
+      testWidgets('run banner follows the matching terminal receipt: $scenario', (tester) async {
+        await openComposer(tester, row('A'));
+        final bus = BridgeEventBus.forDevice(client.device.id);
+        final banner = find.text(S.t('电脑端运行中 · 正在实时同步输出', 'Running on desktop · syncing live'));
+        await tester.enterText(find.byType(TextField), 'first');
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat-send')));
+        await tester.pump();
+        final first = client.streams.single;
+        first.add(const BridgeStreamEvent(type: 'delta', runId: 'first', text: 'partial'));
+        await tester.pump();
+        bus.emitForTest(BridgeHubEvent(
+          type: 'session_started', sessionId: 'A', runId: scenario == 'legacy' ? '' : 'first',
+        ));
+        await tester.pump();
+        if (scenario == 'reattached') {
+          first.add(const BridgeStreamEvent(type: 'transport_lost'));
+          await first.close();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(client.streams, hasLength(2));
+          client.streams.last.add(const BridgeStreamEvent(type: 'delta', runId: 'first', text: 'partial'));
+          await tester.pump();
+        }
+        if (scenario == 'newer') {
+          bus.emitForTest(const BridgeHubEvent(type: 'session_started', sessionId: 'A', runId: 'second'));
+          await tester.pump();
+          bus.emitForTest(const BridgeHubEvent(type: 'session_finished', sessionId: 'A', runId: 'first'));
+          await tester.pump();
+        }
+        final stream = client.streams.last;
+        stream.add(BridgeStreamEvent(
+          type: 'done', runId: 'first', outcome: scenario == 'incomplete' ? '' : 'succeeded',
+        ));
+        await stream.close();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(mgr.stateOf('A').streaming, isFalse);
+        final terminal = scenario == 'delivered' || scenario == 'reattached';
+        expect(banner, terminal ? findsNothing : findsOneWidget);
+        if (scenario == 'newer') {
+          // Replaying the preceding start after the reply arrived cannot
+          // displace an active run or hide its progress.
+          bus.emitForTest(const BridgeHubEvent(type: 'session_started', sessionId: 'A', runId: 'first'));
+          await tester.pump();
+          expect(banner, findsOneWidget);
+        }
+        expect(client.sent, ['first']);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
     for (final denied in [false, true]) {
       testWidgets('stream recovery retries a transient history failure only, denied=$denied', (tester) async {
         await tester.pumpWidget(chat());

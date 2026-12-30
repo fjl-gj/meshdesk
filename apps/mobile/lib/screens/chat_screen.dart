@@ -144,7 +144,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _hostWasUnavailable = false;
   bool get _phoneOffline => NativeBridge.networkTransportNotifier.value == 'none';
   bool get _sendPaused => _phoneOffline || _st.recovering;
-  late bool _remoteRunning = widget.session.running;
+  // A reply can finish over the stream while session_finished is lost on
+  // the separate event connection. Null means idle, '' is an older host
+  // reporting work without an ID. Only a receipt for this run supersedes it.
+  late String? _remoteRunId = _runningId(widget.session);
+  static String? _runningId(AgentSession session) =>
+      session.running ? ChatMessage.readRunId(session.runId) : null;
+
+  bool _hasTerminalReceipt(String id) =>
+      id.isNotEmpty && _st.messages.reversed.any((m) =>
+          m.role == 'assistant' && m.runId == id && m.outcome.isNotEmpty);
+
+  bool get _remoteRunning {
+    final id = _remoteRunId;
+    if (id == null) return false;
+    return _st.streaming || _st.recovering || _st.needsResultCheck || !_hasTerminalReceipt(id);
+  }
 
   late final _bus = BridgeEventBus.forDevice(widget.client.device.id);
   late final _mgr = SessionStreamManager.forDevice(widget.client.device.id);
@@ -362,10 +377,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             (rid.isNotEmpty && evt.sessionId == rid));
     if (!match) return;
     if (evt.type == 'session_started') {
-      if (!_remoteRunning) setState(() => _remoteRunning = true);
+      final id = ChatMessage.readRunId(evt.runId);
+      if (_hasTerminalReceipt(id)) return;
+      if (_remoteRunId != id) setState(() => _remoteRunId = id);
       if (!_st.streaming) unawaited(_pollLiveFollow(afterEvent: true));
     } else if (evt.type == 'session_finished') {
-      if (_remoteRunning) setState(() => _remoteRunning = false);
+      final id = _remoteRunId;
+      if (id != null && (id.isEmpty || evt.runId.isEmpty || id == evt.runId)) {
+        setState(() => _remoteRunId = null);
+      }
       if (!_st.streaming) unawaited(_pollLiveFollow(afterEvent: true));
     } else if (evt.type == 'queue_changed') {
       unawaited(_pollLiveFollow(whileStreaming: true, afterEvent: true));
@@ -457,8 +477,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       _session = full;
       _mgr.syncDetails(full);
-      if (_remoteRunning != full.running) {
-        setState(() => _remoteRunning = full.running);
+      final runningId = _runningId(full);
+      if (_remoteRunId != runningId) {
+        setState(() => _remoteRunId = runningId);
         _syncLiveFollow();
       }
       if (full.running && !_st.streaming) {
@@ -669,7 +690,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _userPickedModel = false;
       _userPickedEffort = false;
       _applyModelString(next.model);
-      _remoteRunning = next.running;
+      _remoteRunId = _runningId(next);
       _showArtifacts = false;
       _loadingOlder = false;
       _stickToBottom = true;
@@ -1199,7 +1220,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             full.model.isNotEmpty) {
           _applyModelString(full.model);
         }
-        _remoteRunning = full.running;
+        _remoteRunId = _runningId(full);
         _loading = false;
         _lastMsgCount = _st.messages.length;
       });
