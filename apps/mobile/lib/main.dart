@@ -11,6 +11,7 @@ import 'services/cloud_account_service.dart';
 import 'services/native_bridge.dart';
 import 'services/device_repository.dart';
 import 'services/direct_bridge_client.dart';
+import 'services/project_view_preferences.dart';
 import 'services/relay_repository.dart';
 import 'services/voice_service.dart';
 import 'services/workspace_prefs.dart';
@@ -45,6 +46,7 @@ Future<void> main() async {
     AppUpdater.resolveCurrentVersion(),
     AppStrings.instance.load(),
     AppPreferences.instance.load(),
+    ProjectViewPreferences.initialize(),
     VoiceService.instance.load(),
     WorkspacePrefs.instance.ensureLoaded(),
   ]);

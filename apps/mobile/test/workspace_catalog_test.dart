@@ -198,7 +198,7 @@ void main() {
   });
 
   for (final dark in [true, false]) {
-    testWidgets('source folder toggles scope and live cards fit narrow phones, dark=$dark', (
+    testWidgets('live cards fit narrow phones with large text, dark=$dark', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(320, 740);
@@ -210,43 +210,26 @@ void main() {
         row(1),
       ]);
       expect(catalog.multipleProviders, isFalse);
-      WorkspaceScope? selected;
       await tester.pumpWidget(
         MaterialApp(
           theme: dark ? AppTheme.dark() : AppTheme.light(),
           home: Scaffold(
             body: MediaQuery(
               data: const MediaQueryData(size: Size(320, 740), textScaler: TextScaler.linear(1.6)),
-              child: StatefulBuilder(
-                builder: (context, rebuild) => ListView(
-                  children: [
-                    SourceStrip(
-                      sections: catalog.sections,
-                      selected: selected,
-                      onSelect: (s) => rebuild(() => selected = s),
-                    ),
-                    RunningDeck(
-                      rows: catalog.recent,
-                      multiHost: true,
-                      onOpen: (_) {},
-                      onActions: (_) {},
-                    ),
-                  ],
-                ),
+              child: RunningDeck(
+                rows: catalog.recent,
+                multiHost: true,
+                onOpen: (_) {},
+                onActions: (_) {},
               ),
             ),
           ),
         ),
       );
-      final first = catalog.sections.first.scope;
-      final folder = find.byKey(ValueKey(('filter_folder', first)));
-      await tester.tap(folder);
+      expect(find.textContaining('a very long task title'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('next_running')));
       await tester.pumpAndSettle();
-      expect(selected, first);
-      expect(find.byIcon(Icons.check), findsOneWidget);
-      await tester.tap(folder);
-      await tester.pumpAndSettle();
-      expect(selected, isNull);
+      expect(find.text('Task 1'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

@@ -6,9 +6,13 @@ import 'package:meshdesk_mobile/app_theme.dart';
 import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
+import 'package:meshdesk_mobile/screens/workspace_browser.dart';
+import 'package:meshdesk_mobile/services/session_summary_cache.dart';
 import 'package:meshdesk_mobile/services/workspace_catalog.dart';
 import 'package:meshdesk_mobile/widgets/device_card.dart';
 import 'package:meshdesk_mobile/widgets/mesh_visuals.dart';
+import 'package:meshdesk_mobile/widgets/project_session_group.dart';
+import 'package:meshdesk_mobile/widgets/provider_workspace_section.dart';
 import 'package:meshdesk_mobile/widgets/session_row_tile.dart';
 import 'package:meshdesk_mobile/widgets/workspace_cards.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,11 +38,11 @@ void main() {
     endpoint: 'https://relay.meshdeskai.com',
     createdAt: DateTime.utc(2026),
   );
-  CatalogRow item(String provider, String origin) => CatalogRow(
+  CatalogRow item(String provider, String origin, [String suffix = '']) => CatalogRow(
     HostedSession(
       host,
       AgentSession.fromJson({
-        'id': '$provider-$origin',
+        'id': '$provider-$origin$suffix',
         'title': '检查深浅色布局',
         'providerId': provider,
         'originForm': origin,
@@ -52,21 +56,27 @@ void main() {
     watched: false,
   );
   final active = item('antigravity', 'cli');
-  final sections = WorkspaceCatalog([active, item('antigravity', 'desktop'), item('qa103', 'cli')])
-      .sections;
+  final sources = [active, item('antigravity', 'desktop'), item('qa103', 'cli')];
 
   for (final dark in [false, true]) {
-    Future<void> draw(WidgetTester t, Widget child, {double width = 360, double scale = 1}) async {
+    Future<void> draw(
+      WidgetTester t,
+      Widget child, {
+      double width = 360,
+      double scale = 1,
+      bool scroll = true,
+    }) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = Size(width, 800);
       addTearDown(t.view.reset);
       await t.pumpWidget(
         MaterialApp(
           theme: dark ? AppTheme.dark() : AppTheme.light(),
-          home: MediaQuery(
+          builder: (context, navigator) => MediaQuery(
             data: MediaQueryData(size: Size(width, 800), textScaler: TextScaler.linear(scale)),
-            child: Scaffold(body: SingleChildScrollView(child: child)),
+            child: navigator!,
           ),
+          home: scroll ? Scaffold(body: SingleChildScrollView(child: child)) : child,
         ),
       );
       await t.pumpAndSettle();
@@ -88,27 +98,51 @@ void main() {
       }
     });
     testWidgets(
-      'three sources are fully visible and selectable without horizontal scrolling, dark=$dark',
+      'projects start at the first group and all sources remain selectable in Filter, dark=$dark',
       (t) async {
-        WorkspaceScope? selected;
+        await SessionSummaryCache.save(host.id, [
+          for (final row in sources) row.session,
+          item('antigravity', 'cli', '-second').session,
+        ]);
+        final filter = find.byKey(const ValueKey('workspace_scope'));
         for (final (width, scale) in [(360.0, 1.0), (390.0, 1.0), (320.0, 1.5)]) {
           await draw(
             t,
-            SourceStrip(sections: sections, selected: null, onSelect: (s) => selected = s),
+            WorkspaceBrowser(devices: [host], embedded: true),
             width: width,
             scale: scale,
+            scroll: false,
           );
-          final tops = <double>{};
-          for (final section in sections) {
-            final target = find.byKey(ValueKey(('filter_folder', section.scope)));
-            final rect = t.getRect(target);
-            tops.add(rect.top);
-            expect(rect.left, greaterThanOrEqualTo(15.9));
-            expect(rect.right, lessThanOrEqualTo(width - 15.9));
-            await t.tap(target);
-            expect(selected, section.scope);
+          final groups = find.byType(ProviderHeading);
+          expect(groups, findsNWidgets(3));
+          expect(
+            t.getTopLeft(groups.first).dy - t.getTopLeft(find.byType(CustomScrollView)).dy,
+            closeTo(0, .1),
+          );
+          expect(find.byType(ProjectFolderIcon), findsNWidgets(3));
+          for (final row in sources) {
+            await t.tap(filter);
+            await t.pumpAndSettle();
+            expect(find.text('1 个项目 · 2 个会话'), findsOneWidget);
+            final choice = find.widgetWithText(ListTile, scopeLabel(row.scope));
+            await t.ensureVisible(choice);
+            await t.pumpAndSettle();
+            await t.tap(choice);
+            await t.pumpAndSettle();
+            expect(groups, findsNothing);
+            expect(t.widget<ProjectHeading>(find.byType(ProjectHeading)).count, row == active ? 2 : 1);
+            final label = find.descendant(of: filter, matching: find.byType(Text));
+            expect(t.widget<Text>(label).semanticsLabel, scopeLabel(row.scope));
+            expect(t.widget<Text>(label).data, endsWith(originName(row.scope.origin)));
+            final text = find.descendant(of: label, matching: find.byType(RichText));
+            expect(t.renderObject<RenderParagraph>(text).didExceedMaxLines, isFalse);
           }
-          expect(tops.length, scale == 1 ? 1 : greaterThan(1));
+          await t.tap(filter);
+          await t.pumpAndSettle();
+          await t.tap(find.text('全部来源'));
+          await t.pumpAndSettle();
+          expect(groups, findsNWidgets(3));
+          expect(t.takeException(), isNull);
         }
       },
     );

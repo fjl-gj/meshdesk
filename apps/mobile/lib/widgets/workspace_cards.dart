@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/workspace_catalog.dart';
 import 'agent_brand_logo.dart';
+import 'agent_portrait.dart';
 import 'mesh_visuals.dart';
 import 'session_row_tile.dart';
 
@@ -17,11 +18,13 @@ class RunningDeck extends StatefulWidget {
     required this.multiHost,
     this.mint = false,
     this.failure,
+    this.activity,
   });
   final List<CatalogRow> rows;
   final ValueChanged<HostedSession> onOpen, onActions;
   final bool multiHost, mint;
   final String? Function(String)? failure;
+  final String? Function(CatalogRow)? activity;
   @override
   State<RunningDeck> createState() => _RunningDeckState();
 }
@@ -69,6 +72,7 @@ class _RunningDeckState extends State<RunningDeck> {
           final useArt = box.maxWidth >= 310 && MediaQuery.textScalerOf(context).scale(15) < 19;
           // Both the drawing and the text use the same boundary, even at 360 dp.
           final artWidth = (box.maxWidth * .34).clamp(104.0, 160.0);
+          final persona = useArt ? AgentPersona.forAgent(s.providerId, model: s.model) : null;
           return DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(24),
@@ -84,7 +88,13 @@ class _RunningDeckState extends State<RunningDeck> {
               child: Stack(
                 alignment: Alignment.centerRight,
                 children: [
-                  if (useArt)
+                  if (persona != null)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: AgentPortrait(persona: persona, size: artWidth),
+                    )
+                  else if (useArt)
                     Positioned(
                       right: 0,
                       width: artWidth,
@@ -132,7 +142,7 @@ class _RunningDeckState extends State<RunningDeck> {
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     const ActivityBars(Color(0xffa0ffdb)),
-                                    Text(S.t('运行中', 'Running')),
+                                    Text(widget.activity?.call(row) ?? S.t('运行中', 'Running')),
                                     Text('· ${formatRelativeTime(s.updatedAt)}'),
                                     if (row.pinned)
                                       Icon(
@@ -260,182 +270,6 @@ class _RunningDeckState extends State<RunningDeck> {
           );
         },
       ),
-    );
-  }
-}
-
-class SourceStrip extends StatelessWidget {
-  const SourceStrip({
-    super.key,
-    required this.sections,
-    required this.selected,
-    required this.onSelect,
-  });
-  final List<CatalogSection> sections;
-  final WorkspaceScope? selected;
-  final ValueChanged<WorkspaceScope?> onSelect;
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final multi = sections.map((s) => s.scope.provider).toSet().length > 1;
-    return LayoutBuilder(
-      builder: (context, box) {
-        if (sections.isEmpty) return const SizedBox.shrink();
-        const gap = 8.0;
-        final available = box.maxWidth - 32;
-        final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final columns = ((available + gap) / (102 * scale + gap)).floor().clamp(1, sections.length);
-        final width = (available - (columns - 1) * gap) / columns;
-        final compact = width < 152 * scale;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-          child: Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            children: [
-              for (final section in sections)
-                Builder(
-                  builder: (context) {
-                    final scope = section.scope;
-                    final current = scope == selected;
-                    final mint = scope.origin == 'desktop';
-                    final accent = mint ? p.onlineGreen : p.brandStart;
-                    final projects = section.projects.length;
-                    final sessions = section.projects.fold<int>(0, (a, v) => a + v.rows.length);
-                    final stats = S.t(
-                      '$projects 个项目 · $sessions 个会话',
-                      '$projects projects · $sessions chats',
-                    );
-                    return Semantics(
-                      selected: current,
-                      button: true,
-                      label: '${scopeLabel(scope)} · $stats',
-                      excludeSemantics: true,
-                      onTap: () => onSelect(current ? null : scope),
-                      child: Material(
-                        borderRadius: BorderRadius.circular(22),
-                        clipBehavior: Clip.antiAlias,
-                        color: p.canvas,
-                        child: Ink(
-                          width: width,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: mint
-                                  ? (p.isDark
-                                        ? const [Color(0xff17433f), Color(0xff14322e)]
-                                        : const [Color(0xffe2f9f3), Color(0xffc5f1e4)])
-                                  : (p.isDark
-                                        ? const [Color(0xff352858), Color(0xff2a2340)]
-                                        : const [Color(0xfff1edff), Color(0xffe4ddff)]),
-                            ),
-                            border: Border.all(
-                              width: 1.5,
-                              color: current ? accent : Colors.transparent,
-                            ),
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                          child: InkWell(
-                            key: ValueKey(('filter_folder', scope)),
-                            onTap: () => onSelect(current ? null : scope),
-                            child: Padding(
-                              padding: EdgeInsets.all(compact ? 9 : 13),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SizedBox(
-                                    height: compact ? 46 : 68,
-                                    child: Stack(
-                                      children: [
-                                        Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: SizedBox(
-                                            width: compact ? 49 : 74,
-                                            child: FittedBox(child: SourceFolder(origin: scope.origin)),
-                                          ),
-                                        ),
-                                        Align(
-                                          alignment: Alignment.topRight,
-                                          child: CircleAvatar(
-                                            radius: compact ? 10 : 13,
-                                            backgroundColor: current
-                                                ? accent
-                                                : p.canvas.withValues(alpha: .56),
-                                            child: Icon(
-                                              current ? Icons.check : Icons.north_east_rounded,
-                                              size: compact ? 13 : 16,
-                                              color: current ? p.canvas : p.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    compact && multi
-                                        ? providerShortLabel(scope.provider)
-                                        : multi
-                                        ? scopeLabel(scope)
-                                        : originName(scope.origin),
-                                    maxLines: compact ? 1 : 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: compact ? 13 : 16,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  if (compact && multi)
-                                    Text(
-                                      originName(scope.origin),
-                                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                                    ),
-                                  const SizedBox(height: 4),
-                                  if (compact)
-                                    DefaultTextStyle(
-                                      style: TextStyle(color: p.textPrimary, fontSize: 12),
-                                      child: Wrap(
-                                        spacing: 9,
-                                        children: [
-                                          for (final (icon, count) in [
-                                            (Icons.folder_outlined, projects),
-                                            (Icons.chat_bubble_outline_rounded, sessions),
-                                          ])
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(icon, size: 13, color: p.textSecondary),
-                                                const SizedBox(width: 3),
-                                                Flexible(child: Text('$count')),
-                                              ],
-                                            ),
-                                        ],
-                                      ),
-                                    )
-                                  else
-                                    Text(
-                                      stats,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: p.textPrimary.withValues(alpha: .8),
-                                        height: 1.4,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

@@ -4,11 +4,14 @@ import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
 import '../models/remote_device.dart';
 import '../widgets/session_row_tile.dart' show providerShortLabel;
+import 'workspace_identity.dart';
 import 'workspace_prefs.dart';
 
 enum WorkspaceView { recent, projects, running }
 
 enum ProjectSort { desktop, recent, name }
+
+enum ProjectGrouping { agent, project, source }
 
 typedef WorkspaceScope = ({String provider, String origin});
 
@@ -60,7 +63,7 @@ class CatalogRow {
   WorkspaceScope get scope => item.scope;
   AgentSession get session => item.session;
   RemoteDevice get host => item.host;
-  Object get id => (host.id, host.clientDeviceId, session.id);
+  Object get id => (pairingKey(host), session.id, session.sendTarget.scope);
 
   static int byTime(CatalogRow a, CatalogRow b) {
     if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -85,28 +88,112 @@ int _order(int? a, int? b) => a == b
     ? -1
     : a.compareTo(b);
 
+typedef ProjectLocation = (String, String, String);
+
+ProjectLocation _location(CatalogRow row) {
+  final s = row.session;
+  return (
+    pairingKey(row.host),
+    s.workdir,
+    isProjectDirectory(s.workdir) ? '' : jsonEncode([s.providerId, s.originForm, s.id]),
+  );
+}
+
+/// A folder is a presentation group. Its rows always retain their original
+/// hosted session. A command must select an explicit source within the folder.
 class CatalogProject {
-  CatalogProject(this.host, this.scope, this.dir, this.name);
+  CatalogProject(this.location, this.host, this.name);
+  final ProjectLocation location;
   final RemoteDevice host;
-  final WorkspaceScope scope;
-  final String dir;
+  String get dir => location.$2;
+  bool get resolved => location.$3.isEmpty;
   final String name;
   final rows = <CatalogRow>[];
+  final bySource = <WorkspaceScope, List<CatalogRow>>{};
+  final pinnedSources = <WorkspaceScope, String>{};
   late DateTime latest;
   int? order;
-  bool pinned = false;
   bool showPath = false;
+
+  bool get pinned => pinnedSources.isNotEmpty;
   bool get ungrouped =>
-      dir.isEmpty && (name.isEmpty || const {'未分组', '默认工作区', 'ungrouped'}.contains(name.toLowerCase()));
-  bool get canCreate => dir.isNotEmpty && rows.every((r) => r.session.canCreateHere);
-  String get pinId => jsonEncode([scope.provider, scope.origin, dir, if (dir.isEmpty) name]);
-  Object get id => (host.id, host.clientDeviceId, scope, dir, dir.isEmpty ? name : '');
+      !resolved && (name.isEmpty || const {'未分组', '默认工作区', 'ungrouped'}.contains(name.toLowerCase()));
+
+  String pinFor(WorkspaceScope source) =>
+      'project-v2-${workspaceKey([location.$1, dir, source.provider, source.origin])}';
+  String get pinId => pinFor(bySource.keys.single);
 
   void add(CatalogRow row) {
     if (rows.isEmpty || row.session.updatedAt.isAfter(latest)) latest = row.session.updatedAt;
     if (_order(row.session.projectOrder, order) < 0) order = row.session.projectOrder;
     rows.add(row);
+    bySource.putIfAbsent(row.scope, () => []).add(row);
   }
+
+  void include(CatalogProject source) {
+    for (final row in source.rows) {
+      add(row);
+    }
+    if (_order(source.order, order) < 0) order = source.order;
+    showPath |= source.showPath;
+    pinnedSources.addAll(source.pinnedSources);
+  }
+
+  /// Re-evaluate against the live concrete rows again after each modal.
+  List<WorkspaceScope> createTargets(List<AgentProviderInfo> providers) {
+    if (!resolved) return const [];
+    final targets = <WorkspaceScope>{};
+    for (final entry in bySource.entries) {
+      if (!entry.value.every((r) => canCreateFromSession(r.session))) continue;
+      final source = entry.key;
+      final agent = providers.where((p) => p.id == source.provider && p.available).firstOrNull;
+      if (agent == null) continue;
+      if (source.origin.isNotEmpty) {
+        if (agent.supports(source.origin)) targets.add(source);
+      } else {
+        // No history for a particular runtime. A modern host advertises its
+        // choices explicitly. A legacy host must keep its own default.
+        if (agent.hasCli == true) targets.add((provider: agent.id, origin: 'cli'));
+        if (agent.hasDesktop == true) targets.add((provider: agent.id, origin: 'desktop'));
+        if (agent.hasCli == null && agent.hasDesktop == null) targets.add(source);
+      }
+    }
+    return targets.where((s) => bySource[s]?.every((r) => r.session.canCreateHere) ?? true).toList();
+  }
+
+  bool allowsCreation(
+    WorkspaceScope target, {
+    required List<AgentProviderInfo> providers,
+    required List<AgentSession> sessions,
+    required List<BridgeProject>? projects,
+  }) {
+    if (!createTargets(providers).contains(target)) return false;
+    final records = bySource[target] ?? bySource[(provider: target.provider, origin: '')];
+    if (records == null) return false;
+    if (projects?.any((p) => p.dir == dir && !p.canCreate) == true) return false;
+    final current = sessions.where(
+      (s) =>
+          s.providerId == target.provider &&
+          s.workdir == dir &&
+          (s.origin == target.origin || s.origin == records.first.scope.origin),
+    );
+    final original = {for (final row in records) (row.session.id, row.session.sendTarget.scope)};
+    return current.every(canCreateFromSession) &&
+        current.any((s) => original.contains((s.id, s.sendTarget.scope)));
+  }
+
+  final _keys = <ProjectGrouping, String>{};
+  String expansionKey(ProjectGrouping grouping) => _keys.putIfAbsent(
+    grouping,
+    () => workspaceKey([
+      grouping.name,
+      location.$1,
+      dir,
+      location.$3,
+      if (grouping != ProjectGrouping.project) bySource.keys.first.provider,
+      if (grouping == ProjectGrouping.source) bySource.keys.single.origin,
+    ]),
+  );
 
   static int compare(CatalogProject a, CatalogProject b, ProjectSort sort) {
     // Native positions are local to each PC. Keep hosts together in the
@@ -127,7 +214,10 @@ class CatalogProject {
     }
     final name = a.name.toLowerCase().compareTo(b.name.toLowerCase());
     if (name != 0) return name;
-    return a.dir.compareTo(b.dir);
+    final path = a.dir.compareTo(b.dir);
+    if (path != 0) return path;
+    final binding = a.location.$1.compareTo(b.location.$1);
+    return binding != 0 ? binding : a.location.$3.compareTo(b.location.$3);
   }
 }
 
@@ -137,30 +227,27 @@ class CatalogSection {
   final List<CatalogProject> projects;
 }
 
-/// Build once per directory revision. Search filters these ordered objects
-/// without renaming groups, changing their order, or mutating expansion state.
+/// Build once per catalog revision. Keep the source tree as the authority for
+/// sorting, targeted actions and totals. Build the other trees only on demand.
 class WorkspaceCatalog {
   WorkspaceCatalog(List<CatalogRow> rows, {this.sort = ProjectSort.desktop}) {
     recent = [...rows]..sort(CatalogRow.byTime);
-    final grouped = <WorkspaceScope, Map<Object, CatalogProject>>{};
-    final desktopOrders = <(String, String, String), Set<int>>{};
-    final names = <(String, String), Set<String>>{};
+    final grouped = <WorkspaceScope, Map<ProjectLocation, CatalogProject>>{};
+    final desktopOrders = <(ProjectLocation, String), Set<int>>{};
+    final names = <(String, String), Set<ProjectLocation>>{};
     for (final r in rows) {
       final s = r.session;
       final scope = r.scope;
-      final dir = s.workdir;
+      final location = _location(r);
       final name = s.displayProjectName;
-      final group = grouped.putIfAbsent(scope, () => {});
-      final project = group.putIfAbsent((
-        r.host.id,
-        dir,
-        dir.isEmpty ? name : '',
-      ), () => CatalogProject(r.host, scope, dir, name));
+      final project = grouped
+          .putIfAbsent(scope, () => {})
+          .putIfAbsent(location, () => CatalogProject(location, r.host, name));
       project.add(r);
-      if (scope.origin == 'desktop' && dir.isNotEmpty && s.projectOrder != null) {
-        desktopOrders.putIfAbsent((r.host.id, s.providerId, dir), () => {}).add(s.projectOrder!);
+      if (scope.origin == 'desktop' && project.resolved && s.projectOrder != null) {
+        desktopOrders.putIfAbsent((location, s.providerId), () => {}).add(s.projectOrder!);
       }
-      names.putIfAbsent((r.host.id, name), () => {}).add(dir);
+      names.putIfAbsent((location.$1, name), () => {}).add(location);
     }
     final scopes = grouped.keys.toList()
       ..sort((a, b) {
@@ -169,51 +256,79 @@ class WorkspaceCatalog {
         const order = ['cli', 'desktop', ''];
         return order.indexOf(a.origin).compareTo(order.indexOf(b.origin));
       });
+    final locations = <ProjectLocation>{};
     for (final scope in scopes) {
       final projects = grouped[scope]!.values.toList();
       for (final p in projects) {
+        locations.add(p.location);
         if (scope.origin == 'cli' && p.order == null) {
-          final source = desktopOrders[(p.host.id, scope.provider, p.dir)];
+          final source = desktopOrders[(p.location, scope.provider)];
           if (source?.length == 1) p.order = source!.single;
         }
         final prefs = p.rows.first.item.prefs;
-        p.showPath = names[(p.host.id, p.name)]!.length > 1;
+        p.showPath = names[(p.location.$1, p.name)]!.length > 1;
         for (final row in p.rows) {
           row.projectLabel = p.showPath && p.dir.isNotEmpty ? p.dir : null;
         }
-        p.pinned =
-            prefs.isProjectPinned(p.pinId) ||
-            (!p.showPath && prefs.isProjectPinned(p.name)) ||
-            (p.dir.isNotEmpty && prefs.isProjectPinned(p.dir));
+        if (p.resolved) {
+          final pin = [
+            p.pinId,
+            if (prefs.ownsLegacyPins(p.host)) ...[
+              jsonEncode([scope.provider, scope.origin, p.dir]),
+              p.dir,
+              if (!p.showPath) p.name,
+            ],
+          ].where(prefs.isProjectPinned).firstOrNull;
+          if (pin != null) p.pinnedSources[scope] = pin;
+        }
         p.rows.sort(sort == ProjectSort.desktop ? CatalogRow.byThread : CatalogRow.byTime);
       }
-      projects.sort((a, b) => CatalogProject.compare(a, b, sort));
+      _sortProjects(projects);
       sections.add(CatalogSection(scope, projects));
     }
+    projectCount = locations.length;
   }
 
   final ProjectSort sort;
+  late final int projectCount;
   late final List<CatalogRow> recent;
   final sections = <CatalogSection>[];
 
-  // Sections are ordered by provider, then by origin within each provider.
   bool get multipleProviders =>
       sections.isNotEmpty && sections.first.scope.provider != sections.last.scope.provider;
-}
 
-class ProjectHeader {
-  ProjectHeader(this.project, this.matches, this.expanded);
-  final CatalogProject project;
-  final int matches;
-  final bool expanded;
-}
+  void _sortProjects(List<CatalogProject> projects) =>
+      projects.sort((a, b) => CatalogProject.compare(a, b, sort));
 
-extension CatalogProjection on WorkspaceCatalog {
+  List<CatalogProject> _merge(Iterable<CatalogSection> sources) {
+    final groups = <ProjectLocation, CatalogProject>{};
+    for (final source in sources) {
+      for (final p in source.projects) {
+        groups.putIfAbsent(p.location, () => CatalogProject(p.location, p.host, p.name)).include(p);
+      }
+    }
+    final folders = groups.values.toList();
+    for (final p in folders) {
+      // Thread positions are local to a runtime. Keep desktop order within
+      // each run of rows and sort across runtimes by time for other modes.
+      if (sort != ProjectSort.desktop) p.rows.sort(CatalogRow.byTime);
+    }
+    _sortProjects(folders);
+    return folders;
+  }
+
+  late final _byAgent = <String, List<CatalogProject>>{
+    for (final provider in sections.map((s) => s.scope.provider).toSet())
+      provider: _merge(sections.where((s) => s.scope.provider == provider)),
+  };
+  late final _byProject = _merge(sections);
+
   List<Object> visible({
     required WorkspaceView view,
     required WorkspaceScope? scope,
     required String query,
     required Map<Object, bool> expanded,
+    ProjectGrouping grouping = ProjectGrouping.source,
     Map<Object, bool> searchExpansion = const {},
     bool initiallyExpandFirst = true,
   }) {
@@ -229,24 +344,76 @@ extension CatalogProjection on WorkspaceCatalog {
       ];
     }
     final result = <Object>[];
-    for (final section in sections) {
-      if (scope != null && scope != section.scope) continue;
-      var first = true;
-      for (final project in section.projects) {
+    final state = q.isEmpty ? expanded : searchExpansion;
+    void append(List<CatalogProject> projects, {String? provider, String? origin}) {
+      final heading = provider == null ? null : CatalogHeading(provider, origin);
+      final show = heading == null || (state[heading.id] ?? true);
+      var count = 0;
+      for (final project in projects) {
         final matches = q.isEmpty ? project.rows : project.rows.where(match).toList();
         if (matches.isEmpty) continue;
-        if (first && scope == null) {
-          result.add(section);
-          if ((q.isEmpty ? expanded : searchExpansion)[section.scope] == false) break;
+        final first = count == 0;
+        if (first && heading != null) result.add(heading);
+        count += matches.length;
+        if (!show) continue;
+        final id = project.expansionKey(grouping);
+        final open = state[id] ?? (q.isNotEmpty || (initiallyExpandFirst && first));
+        result.add(ProjectHeader(project, id, matches.length, open));
+        if (!open) continue;
+        if (grouping == ProjectGrouping.project) {
+          for (final source in project.bySource.entries) {
+            final rows = q.isEmpty ? source.value : source.value.where(match).toList();
+            if (rows.isEmpty) continue;
+            result.add(ProjectSourceLabel(source.key, rows.length));
+            result.addAll(rows);
+          }
+        } else {
+          result.addAll(matches);
         }
-        final open = q.isEmpty
-            ? expanded.putIfAbsent(project.id, () => initiallyExpandFirst && first)
-            : searchExpansion[project.id] ?? true;
-        result.add(ProjectHeader(project, matches.length, open));
-        if (open) result.addAll(matches);
-        first = false;
+      }
+      heading?.count = count;
+    }
+
+    if (scope != null) {
+      for (final section in sections) {
+        if (scope == section.scope) append(section.projects);
+      }
+    } else {
+      switch (grouping) {
+        case ProjectGrouping.source:
+          for (final s in sections) {
+            append(s.projects, provider: s.scope.provider, origin: s.scope.origin);
+          }
+        case ProjectGrouping.agent:
+          for (final e in _byAgent.entries) {
+            append(e.value, provider: e.key);
+          }
+        case ProjectGrouping.project:
+          append(_byProject);
       }
     }
     return result;
   }
+}
+
+class CatalogHeading {
+  CatalogHeading(this.provider, this.origin);
+  final String provider;
+  final String? origin;
+  int count = 0;
+  late final String id = jsonEncode(['heading', provider, origin]);
+}
+
+class ProjectHeader {
+  ProjectHeader(this.project, this.id, this.matches, this.expanded);
+  final CatalogProject project;
+  final String id;
+  final int matches;
+  final bool expanded;
+}
+
+class ProjectSourceLabel {
+  const ProjectSourceLabel(this.scope, this.count);
+  final WorkspaceScope scope;
+  final int count;
 }
