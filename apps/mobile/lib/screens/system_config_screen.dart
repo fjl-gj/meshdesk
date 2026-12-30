@@ -231,7 +231,7 @@ class _SystemConfigScreenState extends State<SystemConfigScreen> {
                     p,
                     icon: LucideIcons.trash2,
                     title: S.t('清理会话与草稿缓存', 'Clear Session & Draft Cache'),
-                    subtitle: S.t('不影响已绑定主机、密钥和偏好设置', 'Keeps paired hosts, keys & settings intact'),
+                    subtitle: S.t('含本机验收标记。保留主机、密钥和偏好', 'Includes local review marks. Keeps hosts, keys and settings.'),
                     onTap: () async {
                       final n = await prefs.clearRuntimeCaches();
                       SessionStreamManager.clearInactiveHistory();

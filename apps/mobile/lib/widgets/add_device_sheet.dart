@@ -287,6 +287,16 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> {
                     ),
                   ),
                 ],
+                if (isE2ee) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    S.t(
+                      '请核对地址和主机名称。保存后，这台手机可以访问电脑授权的项目。配对码过期请在电脑重新生成。',
+                      'Check the address and host name. Saving gives this phone access to authorized projects. Generate a new code on the computer if it expires.',
+                    ),
+                    style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.5),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 GradientActionButton(
                   label: _pairing

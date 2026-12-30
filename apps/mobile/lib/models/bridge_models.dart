@@ -108,6 +108,10 @@ class ArtifactItem {
   final int size;
   final DateTime updatedAt;
 
+  bool sameFile(ArtifactItem other) =>
+      path == other.path && name == other.name && kind == other.kind &&
+      size == other.size && updatedAt == other.updatedAt;
+
   factory ArtifactItem.fromJson(Map<String, dynamic> j) => ArtifactItem(
         path: j['path'] as String? ?? '',
         name: j['name'] as String? ?? '',
@@ -153,6 +157,8 @@ class ChatMessage {
     required this.createdAt,
     this.thought = '',
     this.toolSteps = const [],
+    this.runId = '',
+    this.outcome = '',
   });
 
   final String id;
@@ -161,11 +167,55 @@ class ChatMessage {
   final DateTime createdAt;
   final String thought;
   final List<SavedToolStep> toolSteps;
+  final String runId;
+  final String outcome;
+
+  // Native histories and older Studio versions have no per-turn receipt.
+  // A session's latest run is never evidence for one of its older replies.
+  static String readRunId(Object? raw) =>
+      raw is String && raw.isNotEmpty && raw.length <= 128 && raw.trim() == raw &&
+              !RegExp(r'[\x00-\x20\x7f]').hasMatch(raw)
+          ? raw
+          : '';
+
+  ChatMessage withReceipt(String run, {String result = ''}) => ChatMessage(
+    id: id,
+    role: role,
+    content: content,
+    createdAt: createdAt,
+    thought: thought,
+    toolSteps: toolSteps,
+    runId: run,
+    outcome: result,
+  );
+
+  bool sameDetails(ChatMessage other) {
+    if (id != other.id || role != other.role || content != other.content ||
+        runId != other.runId || outcome != other.outcome ||
+        thought != other.thought || toolSteps.length != other.toolSteps.length) {
+      return false;
+    }
+    for (var i = 0; i < toolSteps.length; i++) {
+      final a = toolSteps[i], b = other.toolSteps[i];
+      if (a.toolName != b.toolName || a.summary != b.summary) return false;
+    }
+    return true;
+  }
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) {
     final rawSteps = (j['toolSteps'] as List<dynamic>?) ?? const [];
+    final id = j['id'] as String? ?? '';
+    final runId = id.trim().isNotEmpty && const {'user', 'assistant'}.contains(j['role'])
+        ? readRunId(j['runId'])
+        : '';
+    final result = j['outcome'];
     return ChatMessage(
-      id: j['id'] as String? ?? '',
+      id: id,
+      runId: runId,
+      outcome: runId.isNotEmpty && j['role'] == 'assistant' && result is String &&
+              const {'succeeded', 'cancelled', 'failed', 'rejected'}.contains(result)
+          ? result
+          : '',
       role: j['role'] as String? ?? 'assistant',
       content: j['content'] as String? ?? '',
       thought: j['thought'] as String? ?? '',

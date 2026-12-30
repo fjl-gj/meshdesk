@@ -108,6 +108,7 @@ class AppPreferences extends ChangeNotifier {
               k.startsWith('meshdesk_sessions_') ||
               k.startsWith('meshdesk_draft_') ||
               k.startsWith('meshdesk_chat_snap_v1_') ||
+              k.startsWith('meshdesk_turn_review_v1_') ||
               k == 'meshdesk_chat_snap_index_v1' ||
               k.startsWith('meshdesk_providers_'),
         );

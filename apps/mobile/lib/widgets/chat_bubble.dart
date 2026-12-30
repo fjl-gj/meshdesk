@@ -22,6 +22,7 @@ class ChatBubble extends StatelessWidget {
     this.isStreaming = false,
     this.onQuote,
     this.onRetry,
+    this.onReview,
     this.onOpenLocalPreview,
     this.provider,
     this.origin,
@@ -32,6 +33,7 @@ class ChatBubble extends StatelessWidget {
   final bool isStreaming;
   final ValueChanged<String>? onQuote;
   final VoidCallback? onRetry;
+  final VoidCallback? onReview;
   final ValueChanged<String>? onOpenLocalPreview;
 
   @override
@@ -222,6 +224,13 @@ class ChatBubble extends StatelessWidget {
                   label: S.t('引用', 'Quote'),
                   color: p.textSecondary,
                   onTap: _quoteText,
+                ),
+              if (onReview != null)
+                _QuickActionChip(
+                  icon: Icons.fact_check_outlined,
+                  label: S.t('核对结果', 'Review'),
+                  color: p.brandStart,
+                  onTap: onReview!,
                 ),
               for (final lt in localTargets)
                 _QuickActionChip(
@@ -416,10 +425,10 @@ class _QuickActionChip extends StatelessWidget {
           children: [
             Icon(icon, size: 16, color: color),
             const SizedBox(width: 4),
-            Text(
+            Flexible(child: Text(
               label,
               style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w500),
-            ),
+            )),
           ],
         ),
       ),

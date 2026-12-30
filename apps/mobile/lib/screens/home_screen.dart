@@ -142,6 +142,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final res = await showModalBottomSheet<AddDeviceResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddDeviceSheet(initialRaw: initialRaw, expectedHostId: expectedHostId),
     );
@@ -269,7 +270,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (all.isEmpty && _cloud.hosts.isEmpty)
           EmptyDeviceView(
             onScan: _openScanner,
-            onManualAdd: () => _openAddSheet(),
+            onManualAdd: () => _openAddSheet(autoConnect: true),
           )
         else
           RefreshIndicator(

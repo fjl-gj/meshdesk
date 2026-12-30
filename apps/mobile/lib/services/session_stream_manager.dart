@@ -484,11 +484,10 @@ class SessionStreamManager extends ChangeNotifier {
     bool? hasMore,
   }) {
     final st = stateOf(sessionId);
-    final prevLen = st.messages.length;
-    final prevLastId = prevLen > 0 ? st.messages.last.id : '';
-    final prevLastContent = prevLen > 0 ? st.messages.last.content : '';
-    final prevArtLen = st.artifacts.length;
-    final wasLoaded = st.loadedOnce;
+    final unchanged = st.loadedOnce &&
+        !st.streaming && st.messages.length == messages.length &&
+        _sameFiles(st.artifacts, artifacts) &&
+        messages.asMap().entries.every((e) => st.messages[e.key].sameDetails(e.value));
 
     st.loadedOnce = true;
     st.artifacts
@@ -503,14 +502,6 @@ class SessionStreamManager extends ChangeNotifier {
       if (totalMessages != null) st.totalMessages = totalMessages;
       if (hasMore != null) st.hasMore = hasMore;
     }
-    final nextLen = st.messages.length;
-    final unchanged =
-        wasLoaded &&
-        !st.streaming &&
-        prevLen == nextLen &&
-        prevArtLen == st.artifacts.length &&
-        (nextLen == 0 ||
-            (st.messages.last.id == prevLastId && st.messages.last.content == prevLastContent));
     if (!unchanged) {
       _emitSession(sessionId, immediate: true);
     }
@@ -537,6 +528,10 @@ class SessionStreamManager extends ChangeNotifier {
 
   static bool _isOptimisticId(String id) => id.startsWith('opt_u_') || id.startsWith('opt_a_');
 
+  static bool _sameFiles(List<ArtifactItem> current, List<ArtifactItem> next) =>
+      current.length == next.length &&
+      next.asMap().entries.every((e) => current[e.key].sameFile(e.value));
+
   bool mergeTailHistory(
     String sessionId,
     List<ChatMessage> tail,
@@ -545,7 +540,7 @@ class SessionStreamManager extends ChangeNotifier {
   }) {
     final st = stateOf(sessionId);
     if (st.streaming) return false;
-    var changed = artifacts.length != st.artifacts.length;
+    var changed = !_sameFiles(st.artifacts, artifacts);
     st.artifacts
       ..clear()
       ..addAll(artifacts);
@@ -566,9 +561,7 @@ class SessionStreamManager extends ChangeNotifier {
       final idx = st.messages.indexWhere((e) => e.id == m.id);
       if (idx >= 0) {
         final cur = st.messages[idx];
-        if (cur.content != m.content ||
-            cur.thought != m.thought ||
-            cur.toolSteps.length != m.toolSteps.length) {
+        if (!cur.sameDetails(m)) {
           st.messages[idx] = m;
           changed = true;
         }
@@ -1367,7 +1360,23 @@ class SessionStreamManager extends ChangeNotifier {
               st.queue.insert(0, retainedDraft());
             }
             st._submitting = false;
-            if (evt.runId.isNotEmpty) st.liveRunId = evt.runId;
+            if (transportLost) return;
+            if (evt.runId.isNotEmpty && st.liveRunId.isNotEmpty && evt.runId != st.liveRunId) {
+              // A POST belongs to one turn. Reconcile via GET before allowing
+              // a different run to replace the answer or the stop target.
+              transportLost = true;
+              st.canCancel = false;
+              st.statusHint = S.t('任务已变化，正在核对回复…', 'Task changed. Checking the reply…');
+              _emitSession(session.id, immediate: true);
+              return;
+            }
+            if (evt.runId.isNotEmpty && st.liveRunId.isEmpty) {
+              st.liveRunId = evt.runId;
+              final idx = st.messages.lastIndexWhere((m) => m.id == userId);
+              if (idx >= 0) {
+                st.messages[idx] = st.messages[idx].withReceipt(ChatMessage.readRunId(evt.runId));
+              }
+            }
             st.canCancel =
                 evt.type != 'queued' &&
                 evt.type != 'error' &&
@@ -1416,6 +1425,7 @@ class SessionStreamManager extends ChangeNotifier {
                 if (st._stopRequestedRun == st.liveRunId) st._stopRequestedRun = '';
                 st.statusHint = null;
             }
+            _recordReply(st, assistantId, evt);
             _emitSession(session.id, immediate: immediate);
           },
           onDone: () {
@@ -1718,15 +1728,19 @@ class SessionStreamManager extends ChangeNotifier {
               case 'user_prompt':
                 final prompt = (evt.text ?? '').trim();
                 final hasExistingAssistant = st.messages.any((m) => m.id == assistantId);
-                final alreadyInTail = st.messages
-                    .skip(st.messages.length > 3 ? st.messages.length - 3 : 0)
-                    .any((m) => m.role == 'user' && m.content.trim() == prompt);
+                final run = ChatMessage.readRunId(evt.runId);
+                final last = st.messages.lastOrNull;
+                final alreadyInTail =
+                    (run.isNotEmpty && st.messages.any((m) => m.role == 'user' && m.runId == run)) ||
+                    (last != null && last.role == 'user' && last.runId.isEmpty &&
+                        last.content.trim() == prompt);
                 if (prompt.isNotEmpty && !alreadyInTail && !hasExistingAssistant) {
                   st.messages.add(
                     ChatMessage(
                       id: 'opt_u_live_${now.microsecondsSinceEpoch}',
                       role: 'user',
                       content: prompt,
+                      runId: run,
                       createdAt: now,
                     ),
                   );
@@ -1779,6 +1793,7 @@ class SessionStreamManager extends ChangeNotifier {
                 if (st._stopRequestedRun == st.liveRunId) st._stopRequestedRun = '';
                 st.statusHint = null;
             }
+            _recordReply(st, assistantId, evt);
             _emitSession(session.id, immediate: immediate);
           },
           onDone: () {
@@ -1861,6 +1876,22 @@ class SessionStreamManager extends ChangeNotifier {
             onSettled?.call();
           },
         );
+  }
+
+  // Only an explicit terminal event for this stream can attest to execution.
+  // Never turn an EOF, an old session summary or agent text into a success.
+  static void _recordReply(ActiveSessionState st, String id, BridgeStreamEvent event) {
+    if ((event.type != 'done' && event.type != 'error') || event.deliveryUncertain) return;
+    final run = ChatMessage.readRunId(event.runId);
+    if (run.isEmpty || run != st.liveRunId) return;
+    final index = st.messages.lastIndexWhere((m) => m.id == id);
+    if (index < 0) return;
+    final msg = st.messages[index];
+    if (msg.role != 'assistant' || msg.content.isEmpty) return;
+    final verified = event.type == 'done'
+        ? event.outcome == 'succeeded'
+        : const {'failed', 'rejected', 'cancelled'}.contains(event.outcome);
+    st.messages[index] = msg.withReceipt(run, result: verified ? event.outcome : '');
   }
 
   static String _normToolDetail(String raw) {

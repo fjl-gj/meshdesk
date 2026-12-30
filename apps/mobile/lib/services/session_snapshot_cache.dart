@@ -82,6 +82,10 @@ class SessionSnapshotCache {
               'id': m.id,
               'role': m.role,
               'content': _safeTrim(m.content, _maxContentChars),
+              if (m.runId.isNotEmpty && m.content.runes.length <= _maxContentChars) ...{
+                'runId': m.runId,
+                if (m.outcome.isNotEmpty) 'outcome': m.outcome,
+              },
               if (m.thought.isNotEmpty)
                 'thought': _safeTrim(m.thought, 2000),
               if (m.toolSteps.isNotEmpty)

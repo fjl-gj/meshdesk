@@ -19,6 +19,7 @@ import '../services/native_bridge.dart';
 import '../services/prompt_template_store.dart';
 import '../services/session_watch_service.dart';
 import '../services/session_stream_manager.dart';
+import '../services/turn_review.dart';
 import '../services/voice_service.dart';
 import '../services/workspace_identity.dart';
 import '../services/workspace_prefs.dart';
@@ -33,6 +34,7 @@ import '../widgets/prompt_template_sheet.dart';
 import '../widgets/prompt_shortcuts.dart';
 import '../widgets/session_switcher_drawer.dart';
 import '../widgets/tool_trace_card.dart';
+import '../widgets/turn_result_sheet.dart';
 import '../widgets/voice_record_button.dart';
 import 'artifact_viewer_screen.dart';
 import 'git_diff_screen.dart';
@@ -1409,6 +1411,104 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _reviewReply(int view, ChatMessage selected) async {
+    if (!_current(view) || _guarded || !_routeCurrent) return;
+    final session = _session;
+    final host = widget.client.device;
+    final state = _st;
+    final target = session.sendTarget;
+    final canControl = session.projectAccess == 'control';
+    TurnReview? read() {
+      if (!_current(view) || _guarded || !identical(state, _st) ||
+          _session.id != session.id || _session.sendTarget != target ||
+          pairingKey(host) != pairingKey(widget.client.device) ||
+          state.accessFailure != null || state.requiresRecheck(_session)) {
+        return null;
+      }
+      return TurnReview.find(state.messages, selected);
+    }
+    final original = read();
+    if (original == null) return;
+    final key = original.acceptanceKey(host, session);
+    bool current() {
+      final latest = read();
+      return latest != null && latest.execution == original.execution;
+    }
+
+    FocusScope.of(context).unfocus();
+    final destination = await showModalBottomSheet<ReviewDestination>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: state.tick,
+        builder: (_, _) {
+          final latest = read();
+          final valid = latest != null && latest.execution == original.execution;
+          final live = state.toolTraces[selected.id];
+          return TurnResultSheet(
+            review: valid ? latest : null,
+            files: valid ? List.of(state.artifacts) : const [],
+            steps: !valid ? const [] : live == null || live.isEmpty
+                ? selected.toolSteps
+                : [for (final s in live) SavedToolStep(toolName: s.toolName, summary: s.detail)],
+            canControl: valid && canControl,
+            acceptanceKey: valid ? key : null,
+            current: current,
+          );
+        },
+      ),
+    );
+    if (!mounted || destination == null || !current() || ModalRoute.isCurrentOf(context) != true) return;
+    switch (destination) {
+      case ReviewDiff():
+        if (canControl) await _openGitDiff();
+      case ReviewWeb(:final url):
+        if (canControl && LocalhostPreviewTarget.extractFromText(selected.content).any((u) => u.rawUrl == url)) {
+          await openRemoteLocalhostPreview(context, host, url);
+        }
+      case ReviewFile(:final file):
+        await _openArtifact(view, file);
+    }
+  }
+
+  Future<void> _openArtifact(int view, ArtifactItem file) async {
+    if (!_current(view) || _guarded) return;
+    final state = _st;
+    final session = _session;
+    final client = widget.client;
+    var invalidated = false;
+    bool canRead() {
+      // An old preview cannot come back to life after a later re-grant.
+      invalidated |= !_current(view) || _guarded || !identical(state, _st) ||
+          _session.id != session.id || _session.sendTarget != session.sendTarget ||
+          pairingKey(client.device) != pairingKey(widget.client.device) ||
+          state.accessFailure != null || state.requiresRecheck(_session) ||
+          !_session.canView || !state.artifacts.any(file.sameFile);
+      return !invalidated;
+    }
+    if (!canRead()) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ListenableBuilder(
+        listenable: state.tick,
+        builder: (_, _) => canRead()
+            ? ArtifactViewerScreen(
+                client: client, sessionId: session.id, item: file, canRead: canRead,
+              )
+            : Scaffold(
+                appBar: AppBar(),
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(S.t('文件或权限已变化，请返回会话重新打开。', 'File or access changed. Reopen from the chat.')),
+                  ),
+                ),
+              ),
+      ),
+    ));
+  }
+
   Future<void> _openGitDiff() async {
     AppPreferences.instance.hapticLight();
     final view = _viewVersion;
@@ -1920,6 +2020,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                       provider: _session.providerId,
                                       origin: _session.displayOriginLabel,
                                       isStreaming: isLastStreaming,
+                                      onReview: msg.role != 'assistant' || isLastStreaming
+                                          ? null
+                                          : () => _reviewReply(view, msg),
                                       onOpenLocalPreview: !_session.canControl
                                           ? null
                                           : (url) {
@@ -2724,6 +2827,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildArtifactList(AppPalette p, List<ArtifactItem> artifacts) {
+    final view = _viewVersion;
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: artifacts.length,
@@ -2749,12 +2853,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               style: TextStyle(color: p.textSecondary, fontSize: 12),
             ),
             trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) =>
-                    ArtifactViewerScreen(client: widget.client, sessionId: _session.id, item: item),
-              ),
-            ),
+            onTap: () => _openArtifact(view, item),
           ),
         );
       },

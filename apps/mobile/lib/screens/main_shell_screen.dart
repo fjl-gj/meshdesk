@@ -263,9 +263,14 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
       MaterialPageRoute(builder: (_) => const ScannerScreen()),
     );
     if (code == null || !mounted) return;
+    await _openAddSheet(code);
+  }
+
+  Future<void> _openAddSheet([String? code]) async {
     final res = await showModalBottomSheet<AddDeviceResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddDeviceSheet(initialRaw: code),
     );
@@ -315,6 +320,7 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
                         selectedId: _selectedHost,
                         onHostSelected: _selectHost,
                         onScanTap: _openScanner,
+                        onManualAdd: _openAddSheet,
                       ),
                     )
                   : const SizedBox.shrink(),

@@ -9,9 +9,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meshdesk_mobile/app_theme.dart';
+import 'package:meshdesk_mobile/l10n/app_strings.dart';
 import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/screens/chat_screen.dart';
+import 'package:meshdesk_mobile/screens/artifact_viewer_screen.dart';
 import 'package:meshdesk_mobile/services/bridge_event_bus.dart';
 import 'package:meshdesk_mobile/services/chat_draft.dart';
 import 'package:meshdesk_mobile/services/device_repository.dart';
@@ -24,6 +26,7 @@ import 'package:meshdesk_mobile/services/voice_service.dart';
 import 'package:meshdesk_mobile/widgets/chat_bubble.dart';
 import 'package:meshdesk_mobile/widgets/create_session_sheet.dart';
 import 'package:meshdesk_mobile/widgets/session_switcher_drawer.dart';
+import 'package:meshdesk_mobile/widgets/turn_result_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
 
@@ -67,6 +70,20 @@ class _Fixture extends DirectBridgeClient {
       );
 
   final calls = <String>[];
+  final files = <(String, String)>[];
+  late final fileBody = Completer<List<int>>();
+
+  @override
+  Future<List<int>> downloadArtifactBytes(
+    String sessionId,
+    String relPath, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    files.add((sessionId, relPath));
+    final data = await fileBody.future;
+    onProgress?.call(data.length, data.length);
+    return data;
+  }
   final aliasCalls = <String>[];
   Future<AgentSession> Function(String)? aliasReply;
 
@@ -198,6 +215,193 @@ void main() {
     client.checks.last.complete(session);
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
+  }
+
+  test('turn review refreshes a receipt even when the reply text and step count are unchanged', () {
+    ChatMessage message(String run, String step) => ChatMessage.fromJson({
+      'id': 'a',
+      'role': 'assistant',
+      'content': 'tests passed',
+      if (run.isNotEmpty) 'runId': run,
+      if (run.isNotEmpty) 'outcome': 'succeeded',
+      'toolSteps': [{'toolName': 'command', 'summary': step}],
+    });
+    mgr.seedHistory('A', [message('', 'old')], const []);
+    expect(mgr.mergeTailHistory('A', [message('r1', 'old')], const [], totalMessages: 1), isTrue);
+    expect(mgr.mergeTailHistory('A', [message('r1', 'new')], const [], totalMessages: 1), isTrue);
+    expect(mgr.stateOf('A').messages.single.toolSteps.single.summary, 'new');
+    expect(mgr.mergeTailHistory('A', [message('r1', 'new')], const [], totalMessages: 1), isFalse);
+    expect(mgr.mergeTailHistory('A', [message('', 'new')], const [], totalMessages: 1), isTrue);
+  });
+
+  for (final result in ['succeeded', 'cancelled', '', 'published']) {
+    testWidgets('turn review only records a verified terminal result "$result"', (tester) async {
+      await mgr.sendPrompt(client: client, session: row('A'), rawText: 'run once');
+      final sub = client.streams.single;
+      sub.add(const BridgeStreamEvent(type: 'delta', text: 'CI passed', runId: 'first'));
+      await tester.pump();
+      final messages = mgr.stateOf('A').messages;
+      expect(messages.first.runId, 'first');
+      expect(messages.last.outcome, isEmpty);
+      sub.add(BridgeStreamEvent(
+        type: result == 'cancelled' ? 'error' : 'done',
+        outcome: result,
+        runId: 'first',
+      ));
+      await sub.close();
+      await tester.pump();
+      expect(messages.last.role, 'assistant');
+      expect(messages.last.runId, 'first');
+      expect(messages.last.outcome, result == 'published' ? '' : result);
+      expect(client.sent, ['run once']);
+    });
+  }
+
+  testWidgets('turn review does not reuse repeated text to join different stream turns', (tester) async {
+    final previous = [
+      for (final role in ['user', 'assistant'])
+        ChatMessage.fromJson({'id': role, 'role': role, 'runId': 'old', 'content': 'hello'}),
+    ];
+    mgr.seedHistory('A', previous, const []);
+    mgr.attachLiveStream(client: client, session: row('A', run: 'current'));
+    final sub = client.streams.single;
+    sub.add(const BridgeStreamEvent(type: 'user_prompt', text: 'hello', runId: 'current'));
+    sub.add(const BridgeStreamEvent(type: 'delta', text: 'hello', runId: 'current'));
+    sub.add(const BridgeStreamEvent(type: 'done', outcome: 'succeeded', runId: 'current'));
+    await sub.close();
+    await tester.pump();
+    final messages = mgr.stateOf('A').messages;
+    expect(messages.map((m) => m.runId), ['old', 'old', 'current', 'current']);
+    expect(messages.map((m) => m.outcome), ['', '', '', 'succeeded']);
+    expect(client.sent, isEmpty);
+  });
+
+  testWidgets('turn review ignores a different POST receipt and rechecks by GET', (tester) async {
+    await mgr.sendPrompt(client: client, session: row('A'), rawText: 'once');
+    final sub = client.streams.single;
+    sub.add(const BridgeStreamEvent(type: 'delta', text: 'answer', runId: 'good'));
+    sub.add(const BridgeStreamEvent(type: 'done', outcome: 'succeeded', runId: 'wrong'));
+    await sub.close();
+    await tester.pump();
+    final state = mgr.stateOf('A');
+    expect(state.messages.last.outcome, isEmpty);
+    expect(state.liveRunId, 'good');
+    expect(state.recovering, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    final replay = client.streams.last;
+    replay.add(const BridgeStreamEvent(type: 'delta', text: 'answer', runId: 'good'));
+    replay.add(const BridgeStreamEvent(type: 'done', outcome: 'succeeded', runId: 'good'));
+    await replay.close();
+    await tester.pump();
+    expect(state.messages.last.runId, 'good');
+    expect(state.messages.last.outcome, 'succeeded');
+    expect(client.sent, ['once']);
+  });
+
+  testWidgets('turn review stays on an older reply, keeps the draft and hides revoked content', (tester) async {
+    final session = AgentSession.fromJson({
+      ...row('A').toSummaryJson(),
+      'messages': [
+        for (final turn in ['older', 'latest']) ...[
+          {'id': 'q-$turn', 'role': 'user', 'content': 'question-$turn', 'runId': turn},
+          {'id': 'a-$turn', 'role': 'assistant', 'content': 'answer-$turn', 'runId': turn,
+           'outcome': turn == 'older' ? 'cancelled' : 'succeeded'},
+        ],
+      ],
+    });
+    await openComposer(tester, session);
+    await tester.enterText(find.byType(TextField), 'unsent local draft');
+    final first = find.byIcon(Icons.fact_check_outlined).first;
+    await tester.ensureVisible(first);
+    await tester.pumpAndSettle();
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    final sheet = find.byType(TurnResultSheet);
+    expect(sheet, findsOneWidget);
+    expect(find.text(S.t('已中断', 'Interrupted')), findsOneWidget);
+    expect(find.text(S.t('执行成功', 'Execution succeeded')), findsNothing);
+    await tester.tap(find.text(S.t('查看本轮原文', 'View original turn')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.text('question-older')), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('question-latest')), findsNothing);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'unsent local draft');
+    await tester.ensureVisible(first);
+    await tester.pumpAndSettle();
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    mgr.revokeSession('A', error: const SessionAccessDenied());
+    await tester.pumpAndSettle();
+    expect(tester.widget<TurnResultSheet>(sheet).review, isNull);
+    expect(find.textContaining('answer-older'), findsNothing);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('turn review never assigns a session outcome to an old unnumbered message', (tester) async {
+    final session = AgentSession.fromJson({
+      ...row('A', level: 'chat').toSummaryJson(),
+      'runId': 'latest',
+      'outcome': 'succeeded',
+      'messages': [
+        {'id': 'a', 'role': 'assistant', 'content': 'CI passed. Published. http://localhost:8081'},
+      ],
+    });
+    await openComposer(tester, session);
+    await tester.tap(find.byIcon(Icons.fact_check_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text(S.t('缺少本轮执行回执', 'No verified result for this turn')), findsOneWidget);
+    expect(find.text(S.t('标为已验收', 'Mark accepted')), findsNothing);
+    expect(find.byIcon(Icons.difference_outlined), findsNothing);
+    expect(find.byIcon(Icons.language_rounded), findsNothing);
+    expect(client.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final when in ['open', 'downloading', 'changed']) {
+    testWidgets('turn review rechecks selected session file while $when', (tester) async {
+      final session = AgentSession.fromJson({
+        ...row('A', body: 'answer').toSummaryJson(),
+        'messages': [
+          {'id': 'a', 'role': 'assistant', 'content': 'report'},
+        ],
+        'artifacts': [
+          {'name': 'report.txt', 'path': 'data/report.txt', 'kind': 'doc', 'size': 8},
+        ],
+      });
+      await openComposer(tester, session);
+      await tester.tap(find.byIcon(Icons.fact_check_outlined));
+      await tester.pumpAndSettle();
+      expect(client.files, isEmpty);
+      final link = find.byIcon(Icons.insert_drive_file_outlined);
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.files, [('A', 'data/report.txt')]);
+      if (when != 'downloading') {
+        client.fileBody.complete(utf8.encode('verified'));
+        await tester.pumpAndSettle();
+        expect(find.text('verified'), findsOneWidget);
+      }
+      if (when == 'changed') {
+        final other = ArtifactItem.fromJson({
+          'name': 'report.txt', 'path': 'data/report.txt', 'kind': 'doc', 'size': 19,
+        });
+        expect(mgr.mergeTailHistory('A', session.messages, [other], totalMessages: 1), isTrue);
+      } else {
+        mgr.revokeSession('A', error: const SessionAccessDenied());
+      }
+      if (when == 'downloading') client.fileBody.complete(utf8.encode('verified'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ArtifactViewerScreen), findsNothing);
+      expect(find.text('verified'), findsNothing);
+      expect(find.byIcon(Icons.download_rounded), findsNothing);
+      expect(client.sent, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
   }
 
   testWidgets('shortcut appends to the editable draft without auto-sending, even with a quote', (

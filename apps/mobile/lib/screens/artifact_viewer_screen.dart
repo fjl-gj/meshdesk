@@ -17,11 +17,13 @@ class ArtifactViewerScreen extends StatefulWidget {
     required this.client,
     required this.sessionId,
     required this.item,
+    required this.canRead,
   });
 
   final DirectBridgeClient client;
   final String sessionId;
   final ArtifactItem item;
+  final bool Function() canRead;
 
   @override
   State<ArtifactViewerScreen> createState() => _ArtifactViewerScreenState();
@@ -42,6 +44,7 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted || !widget.canRead()) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -52,10 +55,11 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
         widget.sessionId,
         widget.item.path,
         onProgress: (r, t) {
-          if (mounted && t > 0) setState(() => _progress = r / t);
+          if (!mounted || !widget.canRead()) throw const SessionAccessDenied();
+          if (t > 0) setState(() => _progress = r / t);
         },
       );
-      if (!mounted) return;
+      if (!mounted || !widget.canRead()) return;
       setState(() {
         _bytes = Uint8List.fromList(raw);
         _loading = false;
@@ -87,7 +91,7 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
   Future<void> _saveToDownloads() async {
     if (_bytes == null) await _load();
     final data = _bytes;
-    if (data == null || !mounted) return;
+    if (data == null || !mounted || !widget.canRead()) return;
     try {
       String? savedPath;
       if (Platform.isAndroid) {
@@ -129,6 +133,7 @@ class _ArtifactViewerScreenState extends State<ArtifactViewerScreen> {
             IconButton(
               tooltip: S.t('复制全文', 'Copy All'),
               onPressed: () async {
+                if (!mounted || !widget.canRead()) return;
                 final text = utf8.decode(_bytes!, allowMalformed: true);
                 await Clipboard.setData(ClipboardData(text: text));
                 if (!context.mounted) return;

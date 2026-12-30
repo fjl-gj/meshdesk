@@ -303,6 +303,56 @@ void main() {
   );
 
   for (final language in [AppLanguage.en, AppLanguage.zh]) {
+    for (final (size, scale) in [
+      (const Size(320, 568), 1.35),
+      (const Size(360, 760), 1.0),
+      (const Size(412, 915), 1.0),
+      (const Size(640, 360), 1.35),
+      (const Size(360, 640), 2.0),
+    ]) {
+      testWidgets('first-run pairing in Hosts and Sessions $size x$scale $language', (t) async {
+        viewport(t, size, scale);
+        t.view.viewPadding = const FakeViewPadding(top: 24, bottom: 10);
+        t.view.padding = const FakeViewPadding(top: 24, bottom: 10);
+        final initial = AppStrings.instance.language;
+        addTearDown(() => AppStrings.instance.setLanguage(initial));
+        await AppStrings.instance.setLanguage(language);
+        final repo = DeviceRepository();
+        await repo.load();
+        final dark = language == AppLanguage.en;
+        await t.pumpWidget(shell(MainShellScreen(deviceRepo: repo, relayRepo: RelayRepository()), dark));
+        await t.pumpAndSettle();
+        final dock = find.byType(FloatingDockBar);
+        for (final tab in ['hosts', 'sessions']) {
+          if (tab == 'sessions') {
+            await t.tap(find.descendant(of: dock, matching: find.text(S.t('会话', 'Sessions'))));
+            await t.pumpAndSettle();
+          }
+          final cta = find.text(S.t('扫码连接主机', 'Scan QR to connect'));
+          final paste = find.text(S.t('粘贴配对链接', 'Paste a pairing link'));
+          final button = find.ancestor(of: cta, matching: find.byType(FilledButton));
+          expect(t.getBottomLeft(button).dy, lessThan(t.getTopLeft(dock).dy));
+          expect(cta.hitTestable(), findsOneWidget);
+          await t.ensureVisible(paste);
+          await t.pumpAndSettle();
+          await t.tap(paste);
+          await t.pumpAndSettle();
+          expect(find.byType(AddDeviceSheet), findsOneWidget);
+          await t.enterText(find.byType(TextField).first, link);
+          await t.pumpAndSettle();
+          final submit = find.text(S.t('安全配对并保存', 'Pair & Save'));
+          await t.ensureVisible(submit);
+          await t.pumpAndSettle();
+          expect(submit.hitTestable(), findsOneWidget);
+          Navigator.of(t.element(submit)).pop();
+          await t.pumpAndSettle();
+          expect(repo.devices, isEmpty);
+          expect(t.takeException(), isNull);
+        }
+        await t.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
     testWidgets('settings and navigation align at phone width $language', (
       t,
     ) async {

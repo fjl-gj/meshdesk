@@ -98,7 +98,7 @@ void main() {
               } else {
                 await frame({'seq': 1, 'type': 'delta', 'text': 'part', 'runId': 'run-A'});
                 await frame({'seq': 2, 'type': 'delta', 'text': ' two', 'runId': 'run-A'});
-                await frame({'seq': 3, 'type': 'done', 'runId': 'run-A'});
+                await frame({'seq': 3, 'type': 'done', 'runId': 'run-A', 'outcome': 'succeeded'});
               }
             case 'GET /api/v1/sessions/A':
               response.headers.contentType = ContentType.json;
@@ -136,6 +136,8 @@ void main() {
       expect(state.messages.map((m) => (m.role, m.content)), [('user', 'hello'), ('assistant', 'part two')]);
       expect(state.queue, isEmpty);
       expect(state.statusHint, isNull);
+      expect(state.messages.map((m) => m.runId), gateway ? ['', ''] : ['run-A', 'run-A']);
+      expect(state.messages.last.outcome, gateway ? '' : 'succeeded');
     });
   }
 }
