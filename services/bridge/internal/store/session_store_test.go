@@ -1,9 +1,62 @@
 package store
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestSessionStoreTurnReceiptsPersistAndPreserveOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	st, err := NewSessionStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := st.Create("codex", "legacy session", "/demo", "").ID
+	other := st.Create("codex", "other", "/demo", "").ID
+	if err := st.AppendAssistantMessage(id, "old", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	prompt := Message{Role: "user", RunID: "run_a", Content: "question"}
+	reply := Message{Role: "assistant", RunID: "run_a", Outcome: "succeeded", Content: "answer",
+		ToolSteps: []ToolStep{{ToolName: "command", Summary: "go test"}}}
+	if err := st.AppendTurnMessage(id, "", prompt); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendTurnMessage(other, "", reply); err == nil {
+		t.Fatal("orphan reply in another session")
+	}
+	if err := st.AppendTurnMessage(id, "thread", reply); err != nil {
+		t.Fatal(err)
+	}
+	reply.ToolSteps[0].Summary = "modified"
+	for _, invalid := range []Message{prompt, reply,
+		{Role: "user", Content: "no run"}, {Role: "user", RunID: "b", Outcome: "succeeded"},
+		{Role: "user", RunID: " b"}, {Role: "assistant", RunID: "b", Outcome: "published"},
+	} {
+		if err := st.AppendTurnMessage(id, "", invalid); err == nil {
+			t.Fatal("accepted invalid or duplicate receipt", invalid)
+		}
+	}
+	reloaded, err := NewSessionStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reloaded.Get(id)
+	if !ok || len(got.Messages) != 3 || got.RemoteSessionID != "thread" {
+		t.Fatalf("bad persisted session %+v", got)
+	}
+	old, err := json.Marshal(got.Messages[0])
+	if err != nil || strings.Contains(string(old), "runId") || strings.Contains(string(old), "outcome") {
+		t.Fatalf("legacy receipt was invented: %s", old)
+	}
+	q, a := got.Messages[1], got.Messages[2]
+	if q.RunID != prompt.RunID || q.Outcome != "" || a.RunID != q.RunID || a.Outcome != reply.Outcome ||
+		len(a.ToolSteps) != 1 || a.ToolSteps[0].Summary != "go test" || a.ID == "" || a.CreatedAt.IsZero() {
+		t.Fatal("bad saved receipt", q, a)
+	}
+}
 
 func TestSessionStoreSetRemoteSessionIDPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")

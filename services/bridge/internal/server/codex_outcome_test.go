@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -110,5 +111,55 @@ func TestNativeCodexInterruptedKeepsPartialAnswer(t *testing.T) {
 	if len(saved.Messages) != 2 || !strings.Contains(saved.Messages[1].Content, "partial") ||
 		!strings.Contains(saved.Messages[1].Content, "中断") {
 		t.Fatal("interrupted answer missing or unlabelled")
+	}
+	assertTurnHistory(t, s, id, r)
+}
+
+// Check the wire format, including two indistinguishable prompts and answers.
+// A client must not assign the latest run to an earlier message.
+func TestSessionIdentityReopenRepeatedTurns(t *testing.T) {
+	s, _, a, _, _ := newPolicyFixture(t)
+	p := &codexOutcomeAgent{}
+	s.registry = provider.NewRegistry(p)
+	id := s.store.Create("codex", "history", a, "").ID
+	var runs []*detachedRun
+	for i := 0; i < 2; i++ {
+		d, _ := s.loadAnySession(id)
+		r, _, _ := s.dispatchOrEnqueueTurn(id, d, p, a, "same", "", "", "mobile")
+		if r == nil {
+			t.Fatal("turn not registered")
+		}
+		waitRunEnd(t, s, id)
+		if r.outcome != "succeeded" {
+			t.Fatalf("unexpected outcome %q", r.outcome)
+		}
+		runs = append(runs, r)
+	}
+	if runs[0].runID == runs[1].runID {
+		t.Fatal("reused run ID")
+	}
+	assertTurnHistory(t, s, id, runs...)
+}
+
+func assertTurnHistory(t *testing.T, s *Server, id string, runs ...*detachedRun) {
+	t.Helper()
+	d, ok := s.loadAnySession(id)
+	if !ok {
+		t.Fatal("missing session")
+	}
+	data, err := json.Marshal(d.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(data, &rows); err != nil || len(rows) != 2*len(runs) {
+		t.Fatalf("invalid message history: %s", data)
+	}
+	for i, run := range runs {
+		question, answer := rows[i*2], rows[i*2+1]
+		if run.runID == "" || question["runId"] != run.runID || question["outcome"] != nil ||
+			answer["runId"] != run.runID || answer["outcome"] != run.outcome {
+			t.Fatalf("turn %d has no matching execution receipt: %s", i, data)
+		}
 	}
 }

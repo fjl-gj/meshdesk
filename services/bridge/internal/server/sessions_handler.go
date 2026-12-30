@@ -304,6 +304,12 @@ func (s *Server) launchDetachedTurn(
 			stop := context.AfterFunc(run.binding, cancel)
 			defer stop()
 		}
+		savedPrompt := false
+		fail := func(outcome, notice string) {
+			s.finishUnsuccessful(run, savedPrompt, provider.StreamEvent{
+				Type: "error", Text: notice, Outcome: outcome,
+			}, notice, "")
+		}
 		valid := func(allowStoppedResult bool) bool {
 			// Admission may predate an approval, a writer wait or a snapshot.
 			// Re-read the native identity before trusting the original grant.
@@ -311,20 +317,28 @@ func (s *Server) launchDetachedTurn(
 				s.mu.Lock()
 				run.pauseQueue = true
 				s.mu.Unlock()
-				run.finish(provider.StreamEvent{Type: "error", Text: "无法确认原生会话的项目或来源，后续任务已暂停，请刷新后重新选择", Outcome: "cancelled"})
+				fail("cancelled", "无法确认原生会话的项目或来源，后续任务已暂停，请刷新后重新选择")
 				return false
 			}
 			if run.device != "" && s.auth != nil {
 				if _, ok := s.auth.SharedKey(run.device); !ok {
-					run.finish(provider.StreamEvent{Type: "error", Text: "设备已解除绑定", Outcome: "cancelled"})
+					fail("cancelled", "设备已解除绑定，任务已取消。")
 					return false
 				}
 			}
 			s.mu.RLock()
 			revoked := run.revoked
 			s.mu.RUnlock()
-			if path, a := s.policy().resolve(workdir); a < run.required || pathKey(path) != pathKey(workdir) || revoked || (!allowStoppedResult && runCtx.Err() != nil) || (run.binding != nil && run.binding.Err() != nil) || !s.tgBot.TopicCurrent(run.tg) {
-				run.finish(provider.StreamEvent{Type: "error", Text: "授权或连接已变化，任务已取消", Outcome: "cancelled"})
+			if path, a := s.policy().resolve(workdir); a < run.required || pathKey(path) != pathKey(workdir) || revoked || (run.binding != nil && run.binding.Err() != nil) || !s.tgBot.TopicCurrent(run.tg) {
+				fail("cancelled", grantChangedNotice)
+				return false
+			}
+			if !allowStoppedResult && runCtx.Err() != nil {
+				if runCtx.Err() == context.DeadlineExceeded {
+					fail("failed", failureNotice(runCtx.Err()))
+				} else {
+					fail("cancelled", "任务已停止。")
+				}
 				return false
 			}
 			return true
@@ -333,10 +347,13 @@ func (s *Server) launchDetachedTurn(
 			return
 		}
 		if sess.Source == "bridge" {
-			if err := s.store.AppendMessage(id, "user", prompt, ""); err != nil {
+			if err := s.store.AppendTurnMessage(id, "", store.Message{
+				Role: "user", Content: prompt, RunID: run.runID,
+			}); err != nil {
 				run.finish(provider.StreamEvent{Type: "error", Text: "消息未保存，任务未启动，请检查电脑端存储"})
 				return
 			}
+			savedPrompt = true
 		}
 		if matched, level, reason := provider.EvaluateHighRisk(prompt); matched {
 			run.publish(provider.StreamEvent{
@@ -352,18 +369,14 @@ func (s *Server) launchDetachedTurn(
 				RiskLevel:  level,
 			})
 			if aprErr != nil || !approved {
-				msg := "已拒绝高风险操作"
+				if !valid(false) {
+					return
+				}
 				if aprErr != nil {
-					msg = "高风险操作审批未通过：" + aprErr.Error()
+					fail("failed", "高风险操作审批未通过，任务未启动。")
+				} else {
+					fail("rejected", "已拒绝高风险操作，任务未启动。")
 				}
-				outcome := "rejected"
-				if aprErr != nil {
-					outcome = "failed"
-				}
-				if runCtx.Err() == context.Canceled {
-					outcome = "cancelled"
-				}
-				run.finish(provider.StreamEvent{Type: "error", Text: msg, Outcome: outcome})
 				return
 			}
 			run.publish(provider.StreamEvent{
@@ -385,7 +398,9 @@ func (s *Server) launchDetachedTurn(
 		} else if run.required == control {
 			release, acquired := s.acquireWriter(runCtx, run)
 			if !acquired {
-				run.finish(provider.StreamEvent{Type: "error", Text: "等待工作区时已取消", Outcome: "cancelled"})
+				if valid(false) {
+					fail("cancelled", "等待工作区时已取消")
+				}
 				return
 			}
 			defer run.releaseWriter(release)
@@ -396,7 +411,9 @@ func (s *Server) launchDetachedTurn(
 				mode = s.permissionMode(permissionKey(sess.SessionSummary))
 			}
 			if err := s.capturePreTurnCheckpoint(runCtx, id, workdir); err != nil {
-				run.finish(provider.StreamEvent{Type: "error", Text: "无法建立修改前恢复点，请检查 Git 工作区和磁盘权限"})
+				if valid(false) {
+					fail("failed", "无法建立修改前恢复点，请检查 Git 工作区和磁盘权限")
+				}
 				return
 			}
 			if !valid(false) {
@@ -413,7 +430,8 @@ func (s *Server) launchDetachedTurn(
 		}
 		if sess.Source == "bridge" && sess.RemoteSessionID == "" && sess.OriginForm != "" && nativePrefixes[sess.ProviderID] != "" {
 			if _, err := s.sessionOrigin(sess.ProviderID, sess.OriginForm); err != nil {
-				run.finish(provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: "failed"})
+				s.finishUnsuccessful(run, savedPrompt, provider.StreamEvent{Type: "error", Text: err.Error(), Outcome: "failed"},
+					"会话来源不可用，请在电脑端检查智能体配置。", "")
 				return
 			}
 		}
@@ -476,7 +494,7 @@ func (s *Server) launchDetachedTurn(
 			s.mu.Lock()
 			run.pauseQueue = true
 			s.mu.Unlock()
-			run.finish(provider.StreamEvent{Type: "error", Text: "会话关联冲突或保存失败，已暂停后续任务。请核对原生会话，勿重复执行", Outcome: "failed"})
+			fail("failed", "会话关联冲突或保存失败，已暂停后续任务。请核对原生会话，勿重复执行")
 			return
 		}
 		// A targeted stop may reach the provider after a terminal response.
@@ -484,10 +502,15 @@ func (s *Server) launchDetachedTurn(
 		s.mu.RLock()
 		cause, requestedStop := runCtx.Err(), run.stopRequested && !run.revoked
 		s.mu.RUnlock()
+		if errors.Is(err, provider.ErrCodexStopUnconfirmed) {
+			s.mu.Lock()
+			run.pauseQueue = true
+			s.mu.Unlock()
+		}
+		if !valid(true) {
+			return
+		}
 		if sess.ProviderID == "codex" && !errors.Is(err, provider.ErrCodexStopUnconfirmed) {
-			if !valid(true) {
-				return
-			}
 			if cause == context.Canceled && requestedStop {
 				if !errors.Is(err, context.Canceled) {
 					cause = nil // Codex returned a definitive completion or failure.
@@ -500,33 +523,32 @@ func (s *Server) launchDetachedTurn(
 			err = cause
 		}
 		if err != nil {
-			recordDiagLog(diagLogEntry{
-				Action: "send_message", SessionID: id, Provider: sess.ProviderID,
-				Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
-				OK: false, Error: err.Error(),
-			})
-			outcome, message := "failed", err.Error()
+			outcome, message, notice := "failed", err.Error(), failureNotice(err)
+			partial := ""
 			switch {
 			case errors.Is(err, provider.ErrCodexStopUnconfirmed):
-				// The caller cancelled its request, but the provider may still
-				// be running. Hold the queued turns atomically on unregister.
-				s.mu.Lock()
-				run.pauseQueue = true
-				s.mu.Unlock()
 				message = "Codex 停止结果未确认，后续任务已暂停。请核对原生会话，勿重复执行"
+				notice = message
 			case errors.Is(err, provider.ErrCodexInterrupted):
 				outcome = "cancelled"
 				message = "Codex 任务已中断"
-				if sess.Source == "bridge" && res.AssistantText != "" {
-					partial := "【任务已中断，仅保留部分回复】\n\n" + res.AssistantText
-					if s.store.AppendMessage(id, "assistant", partial, res.RemoteSessionID) != nil {
-						message += "，部分回复未保存，请核对原生会话"
-					}
-				}
-			case cause == context.Canceled:
+				notice = message
+			case cause == context.Canceled || errors.Is(err, context.Canceled):
 				outcome = "cancelled"
+				message = "任务已停止。"
+				notice = message
 			}
-			run.finish(provider.StreamEvent{Type: "error", Text: message, Outcome: outcome})
+			if savedPrompt && !errors.Is(err, provider.ErrCodexStopUnconfirmed) {
+				partial = run.partialReply(res.AssistantText)
+			}
+			recordDiagLog(diagLogEntry{
+				Action: "send_message", SessionID: id, Provider: sess.ProviderID,
+				Model: model, Effort: effort, ElapsedMs: time.Since(startedAt).Milliseconds(),
+				OK: false, Error: notice,
+			})
+			s.finishUnsuccessful(run, savedPrompt, provider.StreamEvent{
+				Type: "error", Text: message, Outcome: outcome,
+			}, notice, partial)
 			return
 		}
 		if sess.Source == "bridge" && res.AssistantText != "" {
@@ -534,7 +556,10 @@ func (s *Server) launchDetachedTurn(
 			savedThought := strings.TrimSpace(thoughtBuf.String())
 			savedSteps := append([]store.ToolStep(nil), toolSteps...)
 			traceMu.Unlock()
-			if s.store.AppendAssistantMessage(id, res.AssistantText, res.RemoteSessionID, savedThought, savedSteps) != nil {
+			if s.store.AppendTurnMessage(id, res.RemoteSessionID, store.Message{
+				Role: "assistant", Content: res.AssistantText, RunID: run.runID, Outcome: "succeeded",
+				Thought: savedThought, ToolSteps: savedSteps,
+			}) != nil {
 				run.finish(provider.StreamEvent{Type: "error", Text: "任务已执行，但回复未保存，请核对结果，勿重复执行"})
 				return
 			}

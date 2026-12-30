@@ -106,8 +106,13 @@ func TestNativeCodexStopRevocationWinsDuringCleanup(t *testing.T) {
 			close(p.done)
 			waitRunEnd(t, s, id)
 			rec, _ := s.store.Get(id)
-			if r.outcome != "cancelled" || r.answer != "" || len(rec.Messages) != 1 {
+			if r.outcome != "cancelled" || r.answer != "" || len(rec.Messages) != 2 {
 				t.Fatal("stale credentials used to publish a finished result", r.outcome, len(rec.Messages))
+			}
+			notice := rec.Messages[1]
+			if notice.Content != grantChangedNotice || notice.RunID != r.runID || notice.Outcome != "cancelled" ||
+				notice.Role != "assistant" || notice.Thought != "" || len(notice.ToolSteps) != 0 {
+				t.Fatal("only a fixed revocation notice is allowed after losing access")
 			}
 		})
 	}

@@ -20,9 +20,13 @@ type ToolStep struct {
 }
 
 type Message struct {
-	ID        string     `json:"id"`
-	Role      string     `json:"role"` // user | assistant | system
-	Content   string     `json:"content"`
+	ID      string `json:"id"`
+	Role    string `json:"role"` // user | assistant | system
+	Content string `json:"content"`
+	// Optional on historical and native messages. Only the running Bridge
+	// assigns these values. An execution outcome is not a delivery receipt.
+	RunID     string     `json:"runId,omitempty"`
+	Outcome   string     `json:"outcome,omitempty"`
 	Thought   string     `json:"thought,omitempty"`
 	ToolSteps []ToolStep `json:"toolSteps,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
@@ -183,14 +187,28 @@ func (s *SessionStore) CreateSession(providerID, title, workdir, model string, o
 }
 
 func (s *SessionStore) AppendMessage(sessionID, role, content, remoteID string) error {
-	return s.appendMessageWithTrace(sessionID, role, content, remoteID, "", nil)
+	return s.appendMessage(sessionID, remoteID, Message{Role: role, Content: content})
 }
 
 func (s *SessionStore) AppendAssistantMessage(
 	sessionID, content, remoteID, thought string,
 	steps []ToolStep,
 ) error {
-	return s.appendMessageWithTrace(sessionID, "assistant", content, remoteID, thought, steps)
+	return s.appendMessage(sessionID, remoteID, Message{
+		Role: "assistant", Content: content, Thought: thought, ToolSteps: steps,
+	})
+}
+
+// AppendTurnMessage associates a Bridge prompt or a saved reply with the
+// same run ID used by its event stream. Never guess from content or position.
+func (s *SessionStore) AppendTurnMessage(sessionID, remoteID string, msg Message) error {
+	if strings.TrimSpace(msg.RunID) == "" || msg.RunID != strings.TrimSpace(msg.RunID) ||
+		!(msg.Role == "user" && msg.Outcome == "" ||
+			msg.Role == "assistant" && (msg.Outcome == "succeeded" || msg.Outcome == "cancelled" ||
+				msg.Outcome == "failed" || msg.Outcome == "rejected")) {
+		return errors.New("invalid turn receipt")
+	}
+	return s.appendMessage(sessionID, remoteID, msg)
 }
 
 func truncateRunes(s string, max int) string {
@@ -201,10 +219,7 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max]) + "…"
 }
 
-func (s *SessionStore) appendMessageWithTrace(
-	sessionID, role, content, remoteID, thought string,
-	steps []ToolStep,
-) error {
+func (s *SessionStore) appendMessage(sessionID, remoteID string, msg Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	original, ok := s.sessions[sessionID]
@@ -212,6 +227,19 @@ func (s *SessionStore) appendMessageWithTrace(
 		return fmt.Errorf("session not found")
 	}
 	sess := *original
+	if msg.RunID != "" {
+		previousRole := ""
+		for i := len(sess.Messages) - 1; i >= 0; i-- {
+			if m := sess.Messages[i]; m.RunID == msg.RunID {
+				previousRole = m.Role
+				break
+			}
+		}
+		if msg.Role == "user" && previousRole != "" || msg.Role == "assistant" && previousRole != "user" {
+			return errors.New("duplicate or unmatched turn message")
+		}
+	}
+	steps := msg.ToolSteps
 	var cleanSteps []ToolStep
 	if len(steps) > 0 {
 		limit := len(steps)
@@ -231,8 +259,8 @@ func (s *SessionStore) appendMessageWithTrace(
 		}
 	}
 	now := time.Now()
-	if role == "user" && isPlaceholderSessionTitle(sess.Title) {
-		firstLine := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(content, "\r", " "), "\n", " "))
+	if msg.Role == "user" && isPlaceholderSessionTitle(sess.Title) {
+		firstLine := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(msg.Content, "\r", " "), "\n", " "))
 		if firstLine != "" {
 			sess.Title = truncateRunes(firstLine, 36)
 		}
@@ -240,14 +268,11 @@ func (s *SessionStore) appendMessageWithTrace(
 	if sess.ProjectName == "" && sess.Workdir != "" {
 		sess.ProjectName = deriveProjectName(sess.Workdir)
 	}
-	sess.Messages = append(sess.Messages[:len(sess.Messages):len(sess.Messages)], Message{
-		ID:        fmt.Sprintf("m_%d", now.UnixNano()),
-		Role:      role,
-		Content:   content,
-		Thought:   truncateRunes(thought, 2400),
-		ToolSteps: cleanSteps,
-		CreatedAt: now,
-	})
+	msg.ID = fmt.Sprintf("m_%d", now.UnixNano())
+	msg.Thought = truncateRunes(msg.Thought, 2400)
+	msg.ToolSteps = cleanSteps
+	msg.CreatedAt = now
+	sess.Messages = append(sess.Messages[:len(sess.Messages):len(sess.Messages)], msg)
 	if remoteID != "" {
 		if err := s.checkRemoteLocked(&sess, remoteID); err != nil {
 			return err
