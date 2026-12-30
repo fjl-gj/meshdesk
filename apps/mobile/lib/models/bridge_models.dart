@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../l10n/app_strings.dart';
+import 'mobile_image_prompt.dart';
 
 class ModelOption {
   const ModelOption({
@@ -202,7 +203,7 @@ class ChatMessage {
     return true;
   }
 
-  factory ChatMessage.fromJson(Map<String, dynamic> j) {
+  factory ChatMessage.fromJson(Map<String, dynamic> j, {String? Function(String)? imageName}) {
     final rawSteps = (j['toolSteps'] as List<dynamic>?) ?? const [];
     final id = j['id'] as String? ?? '';
     final runId = id.trim().isNotEmpty && const {'user', 'assistant'}.contains(j['role'])
@@ -217,7 +218,9 @@ class ChatMessage {
           ? result
           : '',
       role: j['role'] as String? ?? 'assistant',
-      content: j['content'] as String? ?? '',
+      content: j['role'] == 'user'
+          ? MobileImagePrompt.display(j['content'] as String? ?? '', nameFor: imageName)
+          : j['content'] as String? ?? '',
       thought: j['thought'] as String? ?? '',
       toolSteps: rawSteps
           .whereType<Map<String, dynamic>>()
@@ -389,6 +392,7 @@ class AgentSession {
   factory AgentSession.fromJson(
     Map<String, dynamic> j, {
     List<dynamic>? rawQueue,
+    String? Function(String)? imageName,
   }) {
     final rawMsgs = (j['messages'] as List<dynamic>?) ?? const [];
     final rawArts = (j['artifacts'] as List<dynamic>?) ?? const [];
@@ -398,7 +402,7 @@ class AgentSession {
         .toList();
     final qList = (rawQueue ?? const [])
         .whereType<Map<String, dynamic>>()
-        .map(ServerQueuedTurn.fromJson)
+        .map((q) => ServerQueuedTurn.fromJson(q, imageName: imageName))
         .toList();
     final workdir = j['workdir'] as String? ?? '';
     final rawProj = (j['projectName'] as String? ?? '').trim();
@@ -411,7 +415,8 @@ class AgentSession {
       projectName: proj.isEmpty ? S.t('未分组', 'Ungrouped') : proj,
       projectKey: j['projectKey'] as String? ?? '',
       projectAccess: j['projectAccess'] as String? ?? '',
-      title: j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
+      title: MobileImagePrompt.display(j['title'] as String? ?? S.t('未命名会话', 'Untitled Session'),
+          nameFor: imageName, title: true),
       workdir: workdir,
       model: j['model'] as String? ?? '',
       running: (j['hasLiveRun'] as bool?) ?? (j['running'] as bool?) ?? false,
@@ -431,7 +436,7 @@ class AgentSession {
       remoteSessionId: j['remoteSessionId'] as String?,
       messages: rawMsgs
           .whereType<Map<String, dynamic>>()
-          .map(ChatMessage.fromJson)
+          .map((m) => ChatMessage.fromJson(m, imageName: imageName))
           .toList(),
       artifacts: arts,
       serverQueue: qList,
@@ -495,9 +500,9 @@ class ServerQueuedTurn {
   final bool interrupted;
   final bool wasRunning;
 
-  factory ServerQueuedTurn.fromJson(Map<String, dynamic> j) => ServerQueuedTurn(
+  factory ServerQueuedTurn.fromJson(Map<String, dynamic> j, {String? Function(String)? imageName}) => ServerQueuedTurn(
         id: j['id'] as String? ?? '',
-        prompt: j['prompt'] as String? ?? '',
+        prompt: MobileImagePrompt.display(j['prompt'] as String? ?? '', nameFor: imageName),
         source: j['source'] as String? ?? '',
         canRemove: j['canRemove'] as bool?,
         interrupted: j['interrupted'] == true,

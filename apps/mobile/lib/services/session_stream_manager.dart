@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/bridge_models.dart';
+import '../models/mobile_image_prompt.dart';
 import 'app_preferences.dart';
 import 'chat_draft.dart';
 import 'direct_bridge_client.dart';
@@ -1273,9 +1274,7 @@ class SessionStreamManager extends ChangeNotifier {
     st._lastClient = client;
     st._bindSession(session);
     final now = DateTime.now();
-    final userDisplay = image != null
-        ? '[${S.t('图片', 'Image')}: ${image.name}]${rawText.isNotEmpty ? '\n$rawText' : ''}'
-        : rawText;
+    final userDisplay = image != null ? MobileImagePrompt.caption(image.name, rawText) : rawText;
 
     final epoch = ++st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch;
@@ -1320,13 +1319,9 @@ class SessionStreamManager extends ChangeNotifier {
         );
         if (stale()) return;
         st._uploading = null;
-        final prefix = S.t(
-          '请查看我刚从手机上传的本地图片文件：$remotePath',
-          'Please inspect the local image I just uploaded from mobile: $remotePath',
-        );
-        promptToSend = rawText.isEmpty
-            ? S.t('$prefix\n请分析图片内容。', '$prefix\nPlease analyze this image.')
-            : '$prefix\n\n$rawText';
+        promptToSend = MobileImagePrompt.build(remotePath, rawText);
+        st.statusHint = S.t('图片已上传，正在发送…', 'Image uploaded. Sending…');
+        _emitSession(session.id, immediate: true);
       } catch (e) {
         if (stale()) return;
         st._uploading = null;
@@ -1404,6 +1399,8 @@ class SessionStreamManager extends ChangeNotifier {
                 st.liveRunId.isNotEmpty &&
                 session.supportsRunControl;
             switch (evt.deliveryUncertain ? 'transport_lost' : evt.type) {
+              case 'user_prompt':
+                st.statusHint = S.t('电脑已收到，等待回复…', 'Received by Studio. Waiting for reply…');
               case 'transport_lost':
                 transportLost = true;
                 lostDetail = evt.text;
@@ -1433,6 +1430,7 @@ class SessionStreamManager extends ChangeNotifier {
                 _appendToolTraceDedup(st, assistantId, name.isEmpty ? 'tool' : name, detail);
               case 'delta':
                 immediate = false;
+                if (buf.isEmpty) st.statusHint = null;
                 buf.write(evt.text ?? '');
                 _replaceLast(st, assistantId, 'assistant', buf.toString(), now);
               case 'error':
@@ -1745,7 +1743,8 @@ class SessionStreamManager extends ChangeNotifier {
             var immediate = true;
             switch (evt.type) {
               case 'user_prompt':
-                final prompt = (evt.text ?? '').trim();
+                final prompt = MobileImagePrompt.display((evt.text ?? '').trim(),
+                    nameFor: (path) => client.uploadedName(session.id, session.workdir, path));
                 final hasExistingAssistant = st.messages.any((m) => m.id == assistantId);
                 final run = ChatMessage.readRunId(evt.runId);
                 final last = st.messages.lastOrNull;

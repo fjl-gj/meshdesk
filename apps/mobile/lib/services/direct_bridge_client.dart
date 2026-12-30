@@ -11,6 +11,7 @@ import 'e2ee_http.dart';
 import 'e2ee_service.dart';
 import 'endpoint_router.dart';
 import 'prompt_delivery.dart';
+import 'workspace_identity.dart';
 
 typedef SessionSnapshot = ({
   List<AgentSession> sessions,
@@ -184,6 +185,15 @@ class DirectBridgeClient {
   final Future<void>? cancelWatch;
 
   static final _pools = <String, http.Client>{};
+  // Keep original display names only in this process, scoped to a verified
+  // pairing, session and project. Old uploads fall back to their basename.
+  static final _uploadNames = <String, String>{};
+
+  String _uploadKey(String id, String workdir, String path) =>
+      workspaceKey([pairingKey(device), id, workdir, path]);
+
+  String? uploadedName(String id, String workdir, String path) =>
+      _uploadNames[_uploadKey(id, workdir, path)];
   http.Client get _http => _pools.putIfAbsent(device.id, http.Client.new);
   static final Set<String> _reportedEndpoints = {};
 
@@ -580,11 +590,13 @@ class DirectBridgeClient {
       sharedKey: device.sharedKey!,
       aad: res.ctx.aad,
     );
+    final session = data['session'] as Map<String, dynamic>;
     return AgentSession.fromJson({
-      ...data['session'] as Map<String, dynamic>,
+      ...session,
       for (final key in ['hasLiveRun', 'canCancel', 'runId', 'canonicalSessionId', 'taskControlVersion'])
         if (data.containsKey(key)) key: data[key],
-    }, rawQueue: data['queue'] as List<dynamic>?);
+    }, rawQueue: data['queue'] as List<dynamic>?,
+        imageName: (path) => uploadedName(id, session['workdir'] as String? ?? '', path));
   }
 
   Future<List<ServerQueuedTurn>> deleteServerQueue(
@@ -695,7 +707,13 @@ class DirectBridgeClient {
     if (resp.statusCode != 200) {
       throw Exception(data['error'] ?? '图片上传失败 (HTTP ${resp.statusCode})');
     }
-    return data['path'] as String? ?? '';
+    final remote = data['path'] as String? ?? '';
+    if (remote.trim().isEmpty || remote.contains(RegExp(r'[\r\n\x00]'))) {
+      throw const FormatException('Invalid image upload receipt');
+    }
+    _uploadNames[_uploadKey(sessionId, workdir, remote)] = fileName;
+    if (_uploadNames.length > 64) _uploadNames.remove(_uploadNames.keys.first);
+    return remote;
   }
 
   Future<List<Map<String, dynamic>>> listRelays() async {
