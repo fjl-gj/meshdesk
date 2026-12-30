@@ -1627,6 +1627,72 @@ void main() {
     mgr.revokeSession('A');
   });
 
+  testWidgets('image receipt hides upload exceptions and keeps a single editable copy', (
+    tester,
+  ) async {
+    final image = PickedImage(name: 'first.png', bytes: Uint8List(4));
+    client.uploading = Completer<String>();
+    final pending = mgr.sendPrompt(client: client, session: row('A'), rawText: 'review', image: image);
+    client.uploading!.completeError(Exception('HandshakeException private-file.test /tmp/photo.png'));
+    await pending;
+    final st = mgr.stateOf('A');
+    expect(st.queue.single.image, same(image));
+    expect(st.messages.last.content, isNot(contains('private-file.test')));
+    expect(st.messages.last.content, isNot(contains('HandshakeException')));
+    expect(client.sent, isEmpty);
+    client.uploading = Completer<String>()..complete('/work/app/.meshdesk_uploads/img_10_1.png');
+    await mgr.flushNextQueued('A', client: client);
+    expect(client.uploads, hasLength(2));
+    expect(client.sent.single, contains('review'));
+    expect(st.messages.where((m) => m.role == 'user'), hasLength(1));
+    expect(st.messages.where((m) => m.role == 'error'), isEmpty);
+    mgr.revokeSession('A');
+  });
+
+  for (final variant in ['same', 'changed permission', 'rejected', 'new request']) {
+    testWidgets('image receipt belongs to the unsent queue item only · $variant', (tester) async {
+      final image = PickedImage(name: 'first.png', bytes: Uint8List(4));
+      final session = row('A', level: 'control');
+      const path = '/work/app/.meshdesk_uploads/img_10_1.png';
+      const fresh = '/work/app/.meshdesk_uploads/img_20_1.png';
+      client.uploading = Completer<String>()..complete(path);
+      await mgr.sendPrompt(client: client, session: session, rawText: 'review', image: image);
+      final st = mgr.stateOf('A');
+      final event = variant == 'rejected'
+          ? const BridgeStreamEvent(type: 'error', httpStatus: 409, text: 'rejected')
+          : const BridgeStreamEvent(type: 'error', beforeBody: true, text: 'not sent');
+      for (var i = 0; i < (variant == 'same' ? 2 : 1); i++) {
+        final stream = client.streams.last;
+        stream.add(event);
+        await stream.close();
+        await tester.pump();
+        expect(st.queue.single.interrupted, isTrue);
+        expect(st.queue.single.preview, isNot(contains(path)));
+        final other = _Fixture('other-pairing');
+        await mgr.flushNextQueued('A', client: other, expectedId: st.queue.single.id);
+        expect(other.sent, isEmpty);
+        expect(other.uploads, isEmpty);
+        if (variant == 'changed permission') mgr.syncDetails(row('A'));
+        client.uploading = Completer<String>()..complete(fresh);
+        final id = st.queue.single.id;
+        if (variant == 'new request') {
+          await mgr.removeQueued('A', id, client: client);
+          await mgr.sendPrompt(client: client, session: session, rawText: 'review', image: image);
+        } else {
+          await mgr.flushNextQueued('A', client: client, expectedId: id);
+        }
+        expect(client.uploads, hasLength(variant == 'same' ? 1 : 2));
+        expect(client.sent.last, contains(variant == 'same' ? path : fresh));
+      }
+      expect(st.messages.every((m) => !m.content.contains('.meshdesk_uploads')), isTrue);
+      if (variant == 'same') {
+        expect(st.messages.where((m) => m.role == 'user'), hasLength(1));
+        expect(st.messages.where((m) => m.role == 'error'), isEmpty);
+      }
+      mgr.revokeSession('A');
+    });
+  }
+
   testWidgets('failed upload remains a single explicit retry with original image', (tester) async {
     final image = PickedImage(name: 'first.png', bytes: Uint8List(4));
     await mgr.enqueueOrSend(client: client, session: row('A'), rawText: 'analyze', image: image);

@@ -35,10 +35,12 @@ class _PromptRequest extends http.BaseRequest {
 /// Per-pairing, in-memory diagnostics only. The correlation code is the first
 /// six bytes of SHA-256 of the random request nonce. No extra wire fields.
 class PromptDelivery {
-  PromptDelivery(RemoteDevice host) : _binding = pairingKey(host);
+  PromptDelivery(RemoteDevice host) : _binding = pairingKey(host), _prefix = 'phone.';
+  PromptDelivery.image(RemoteDevice host) : _binding = pairingKey(host), _prefix = 'phone.image_';
 
   static final _logs = <String, List<BridgeDiagLog>>{};
   final String _binding;
+  final String _prefix;
   final _clock = Stopwatch()..start();
   String _trace = '';
   bool _handedOff = false;
@@ -52,7 +54,7 @@ class PromptDelivery {
     entries.add(
       BridgeDiagLog(
         at: DateTime.now(),
-        action: 'phone.$stage',
+        action: '$_prefix$stage',
         trace: _trace,
         elapsedMs: _clock.elapsedMilliseconds,
         ok: ok,

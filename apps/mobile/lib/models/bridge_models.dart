@@ -515,6 +515,7 @@ class BridgeStreamEvent {
     required this.type,
     this.text,
     this.httpStatus,
+    this.beforeBody = false,
     this.runId = '',
     this.outcome = '',
     this.toolName,
@@ -527,6 +528,7 @@ class BridgeStreamEvent {
   final String? text;
   // Set by the local HTTP client only, never from the stream payload.
   final int? httpStatus;
+  final bool beforeBody;
   final String? toolName;
   final String? remoteSessionId;
 

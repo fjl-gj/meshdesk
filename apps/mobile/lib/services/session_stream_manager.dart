@@ -55,6 +55,18 @@ class QueuedPrompt {
   }
 }
 
+typedef _ImageReceipt = ({String path, Stopwatch age});
+
+// Only the exact interrupted queue item can reuse its confirmed upload.
+// Keep the remote path out of drafts, preferences and the queue model.
+typedef _ImageAttempt = ({
+  String key,
+  String sessionId,
+  String userId,
+  String replyId,
+  _ImageReceipt? receipt,
+});
+
 class _SessionTick extends ValueNotifier<int> {
   _SessionTick() : super(0);
   bool get observed => hasListeners;
@@ -344,6 +356,7 @@ class SessionStreamManager extends ChangeNotifier {
 
   final Map<String, ActiveSessionState> _states = {};
   final _receipts = <_DraftReceipt>{};
+  final _imageAttempts = Expando<_ImageAttempt>();
   final _composerImages = <(Object, String), ComposerImage>{};
   final _draftChanges = StreamController<String>.broadcast();
   Stream<String> get draftChanges => _draftChanges.stream;
@@ -1031,6 +1044,12 @@ class SessionStreamManager extends ChangeNotifier {
     if (c == null || session == null || !session.canSend) return;
     final target = st.queue.first.target;
     if (target != null && target.scope != session.sendTarget.scope) return;
+    final attempt = _imageAttempts[st.queue.first];
+    if (attempt != null &&
+        (attempt.sessionId != sessionId ||
+            attempt.key != ChatDraft.keyFor(c.device, session.sendTarget))) {
+      return;
+    }
     final next = st.queue.removeAt(0);
     _emitSession(sessionId, immediate: true);
     await sendPrompt(
@@ -1039,6 +1058,7 @@ class SessionStreamManager extends ChangeNotifier {
       rawText: next.rawText,
       queuedTarget: target,
       image: next.image,
+      retryOf: next,
       model: next.model,
       reasoningEffort: next.reasoningEffort,
     );
@@ -1261,6 +1281,7 @@ class SessionStreamManager extends ChangeNotifier {
     required String rawText,
     SessionTarget? queuedTarget,
     PickedImage? image,
+    QueuedPrompt? retryOf,
     String? model,
     String? reasoningEffort,
   }) async {
@@ -1276,6 +1297,23 @@ class SessionStreamManager extends ChangeNotifier {
     st._bindSession(session);
     final now = DateTime.now();
     final userDisplay = image != null ? MobileImagePrompt.caption(image.name, rawText) : rawText;
+    _ImageReceipt? uploaded;
+    if (image != null && retryOf != null && retryOf.target == target &&
+        identical(retryOf.image, image) && retryOf.rawText == rawText) {
+      final previous = _imageAttempts[retryOf];
+      _imageAttempts[retryOf] = null;
+      if (previous != null && previous.sessionId == session.id &&
+          previous.key == ChatDraft.keyFor(client.device, target)) {
+        // A failed local attempt is not another turn in Studio history.
+        st.messages.removeWhere((m) => m.runId.isEmpty &&
+            ((m.id == previous.userId && m.role == 'user') ||
+                (m.id == previous.replyId && m.role == 'error')));
+        final receipt = previous.receipt;
+        if (receipt != null && receipt.age.elapsed < const Duration(minutes: 10)) {
+          uploaded = receipt;
+        }
+      }
+    }
 
     final epoch = ++st.recoveryEpoch;
     bool stale() => _released || st.recoveryEpoch != epoch;
@@ -1286,7 +1324,10 @@ class SessionStreamManager extends ChangeNotifier {
     st.canCancel = false;
     st._submitting = true;
     st.loadedOnce = true;
-    st.statusHint = image != null
+    final sendingImage = S.t('图片已上传，正在发送…', 'Image uploaded. Sending…');
+    st.statusHint = uploaded != null
+        ? sendingImage
+        : image != null
         ? S.t('正在 E2EE 加密上传图片...', 'Uploading image over E2EE...')
         : S.t('正在连接 ${session.providerId}...', 'Connecting to ${session.providerId}...');
     final userId = 'opt_u_${now.microsecondsSinceEpoch}';
@@ -1308,7 +1349,21 @@ class SessionStreamManager extends ChangeNotifier {
       createdAt: now,
       interrupted: true,
     );
-    if (image != null) {
+    void retainUnsentImage(_ImageReceipt? receipt) {
+      final item = retainedDraft();
+      _imageAttempts[item] = (
+        key: ChatDraft.keyFor(client.device, target),
+        sessionId: session.id,
+        userId: userId,
+        replyId: assistantId,
+        receipt: receipt,
+      );
+      st.queue.insert(0, item);
+    }
+
+    if (uploaded != null) {
+      promptToSend = MobileImagePrompt.build(uploaded.path, rawText);
+    } else if (image != null) {
       st._uploading = retainedDraft();
       try {
         final remotePath = await client.uploadImage(
@@ -1321,16 +1376,23 @@ class SessionStreamManager extends ChangeNotifier {
         if (stale()) return;
         st._uploading = null;
         promptToSend = MobileImagePrompt.build(remotePath, rawText);
-        st.statusHint = S.t('图片已上传，正在发送…', 'Image uploaded. Sending…');
+        uploaded = (path: remotePath, age: Stopwatch()..start());
+        st.statusHint = sendingImage;
         _emitSession(session.id, immediate: true);
-      } catch (e) {
+      } catch (_) {
         if (stale()) return;
         st._uploading = null;
-        st.queue.insert(0, retainedDraft());
+        retainUnsentImage(null);
         st._submitting = false;
         st.streaming = false;
         st.statusHint = null;
-        _replaceLast(st, assistantId, 'error', S.t('图片上传失败：$e', 'Image upload failed: $e'), now);
+        final message = image.bytes.length > 8 * 1024 * 1024
+            ? S.t('图片超过 8 MB，请缩小后再发送。', 'Image exceeds 8 MB. Reduce its size and try again.')
+            : S.t(
+                '图片上传未确认，消息未发出。图文已保留，请检查网络和权限后手动重试。',
+                'Image upload unconfirmed. Message not sent. Check your connection and access, then retry from the queue.',
+              );
+        _replaceLast(st, assistantId, 'error', message, now);
         _syncStreamingIds();
         _emitSession(session.id, immediate: true);
         return;
@@ -1372,7 +1434,11 @@ class SessionStreamManager extends ChangeNotifier {
             if (stale()) return;
             var immediate = true;
             if (st._submitting && refused) {
-              st.queue.insert(0, retainedDraft());
+              if (image != null) {
+                retainUnsentImage(evt.beforeBody ? uploaded : null);
+              } else {
+                st.queue.insert(0, retainedDraft());
+              }
             }
             st._submitting = false;
             if (transportLost) return;

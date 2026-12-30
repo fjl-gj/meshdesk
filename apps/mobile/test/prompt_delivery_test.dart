@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:meshdesk_mobile/models/bridge_models.dart';
 import 'package:meshdesk_mobile/models/remote_device.dart';
 import 'package:meshdesk_mobile/services/direct_bridge_client.dart';
 import 'package:meshdesk_mobile/services/e2ee_service.dart';
@@ -28,6 +29,65 @@ RemoteDevice _host(String id) => RemoteDevice(
 );
 
 void main() {
+  test('image receipt cannot be inferred from untrusted stream JSON', () {
+    final event = BridgeStreamEvent.fromJson({'type': 'error', 'beforeBody': true});
+    expect(event.beforeBody, isFalse);
+  });
+
+  for (final lost in [false, true]) {
+    test('image receipt limits retries to a failed handshake · lost=$lost', () async {
+      final host = _host('image-$lost');
+      var attempts = 0;
+      var handedOff = 0;
+      http.ByteStream? stale;
+      final request = http.runWithClient(
+        () => DirectBridgeClient(host).uploadImage(
+          sessionId: 'abc',
+          fileName: 'photo.png',
+          bytes: [11, 42],
+          workdir: '/project',
+        ),
+        () => _Transport((req) async {
+          attempts++;
+          expect(req.followRedirects, isFalse);
+          final input = req.finalize();
+          if (!lost && attempts == 1) {
+            stale = input;
+            throw const HandshakeException('before body');
+          }
+          final envelope = jsonDecode(await input.bytesToString());
+          handedOff++;
+          if (lost) throw const SocketException('dropped after writing');
+          final aad = '${host.clientDeviceId}|${req.headers['X-MeshDesk-Ts']}|POST|${req.url.path}';
+          final data = await E2eeService.decryptJson(
+            sharedKeyB64: host.sharedKey!,
+            envelope: envelope,
+            aad: aad,
+          );
+          expect(data['fileName'], 'photo.png');
+          expect(base64Decode(data['dataB64']), [11, 42]);
+          final response = await E2eeService.encryptJson(
+            sharedKeyB64: host.sharedKey!,
+            payload: {'path': '/project/.meshdesk_uploads/img_1_1.png'},
+            aad: aad,
+          );
+          return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(response))), 200);
+        }),
+      );
+      if (lost) {
+        await expectLater(request, throwsA(isA<SocketException>()));
+      } else {
+        expect(await request, '/project/.meshdesk_uploads/img_1_1.png');
+        await expectLater(stale!.toBytes(), throwsA(isA<http.ClientException>()));
+      }
+      expect(attempts, lost ? 1 : 2);
+      expect(handedOff, 1);
+      final logs = PromptDelivery.recent(host);
+      expect(logs.where((entry) => entry.action == 'phone.image_body'), hasLength(1));
+      expect(logs.every((e) => e.error.isEmpty && e.sessionId.isEmpty), isTrue);
+    });
+  }
+
   for (final slowBody in [false, true]) {
     test('first dial deadline never resends or releases an expired body · $slowBody', () async {
       final host = _host('deadline-$slowBody');
@@ -114,6 +174,7 @@ void main() {
         {'dial': 'queued', 'lost reply': 'transport_lost', 'offline': 'error'}[failure],
       );
       expect(events.single.deliveryUncertain, failure == 'lost reply');
+      expect(events.single.beforeBody, failure == 'offline');
       if (late != null) await expectLater(late!.toBytes(), throwsA(isA<http.ClientException>()));
     });
   }

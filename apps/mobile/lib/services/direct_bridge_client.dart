@@ -696,9 +696,20 @@ class DirectBridgeClient {
       },
       aad: ctx.aad,
     );
-    final resp = await _http
-        .post(Uri.parse('$_base$path'), headers: ctx.headers, body: jsonEncode(env))
-        .timeout(const Duration(seconds: 25));
+    // Creating a file is itself a write. Retry only a dial that never
+    // consumed the encrypted body, with the original total time budget.
+    final request = http.Request('POST', Uri.parse('$_base$path'))
+      ..headers.addAll(ctx.headers)
+      ..body = jsonEncode(env);
+    const budget = Duration(seconds: 25);
+    final clock = Stopwatch()..start();
+    final opened = await PromptDelivery.image(device).open(request, timeout: budget);
+    final http.Response resp;
+    try {
+      resp = await http.Response.fromStream(opened.response).timeout(budget - clock.elapsed);
+    } finally {
+      opened.client.close();
+    }
     final data = await E2eeHttp.decodeResponse(
       resp: resp,
       sharedKey: device.sharedKey!,
@@ -919,7 +930,7 @@ class DirectBridgeClient {
       }
     } catch (_) {
       if (!delivery.handedOff) {
-        yield BridgeStreamEvent(type: 'error', text: S.t(
+        yield BridgeStreamEvent(type: 'error', beforeBody: true, text: S.t(
           '消息未发出，请检查连接后重试。', 'Message not sent. Check the connection and retry.',
         ));
       } else {
